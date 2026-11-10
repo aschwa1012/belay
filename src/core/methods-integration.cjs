@@ -10,6 +10,7 @@ const { err } = require('./errors.cjs');
 const rows = require('./rows.cjs');
 const G = require('./git.cjs');
 const W = require('./methods-worktree.cjs');
+const { isPathId } = require('./path-id.cjs');
 const J = require('./judged.cjs');
 const H = require('./git-hooks.cjs');
 const { runCommand, outputTails, DEFAULT_COMMAND_TIMEOUT_MS, ACCEPTANCE_BUDGET_MS } = require('./evaluate.cjs');
@@ -79,9 +80,30 @@ async function abandonStale(E, caller, repo, into, takeOver = false) {
   return left.map((r) => r.id);
 }
 
+// The folder of an integration worktree: `integrate-` and a short name, so a path inside it stays under Windows' limit. A run's own
+// branch (`belay/integrate/<run id>`) is named by the first 8 characters of the run id (a tree made by an older belay carries the whole
+// branch name in the folder; they are found by the path the integration row recorded, never by this name). Another branch is named
+// by itself when short, else by its first 24 characters and a hash of the whole name. An existing, non-empty folder of another
+// branch makes the name longer by the same rule (16 characters, then the whole id), never reuses it.
+function integrationPath(repo, into, exists = (p) => fs.existsSync(p) && fs.readdirSync(p).length > 0) { // `exists`: a folder with something in it, or a path git still lists
+  const own = /^belay\/integrate\/([A-Za-z0-9][A-Za-z0-9._-]*)$/.exec(into);
+  const hash = require('node:crypto').createHash('sha1').update(into).digest('hex');
+  const flat = into.replace(/\//g, '-');
+  // A trailing `.` or `-` is dropped (a name ending in `.` is not a path id); a name that is still not one is skipped, and the hash
+  // name, always valid, ends every list.
+  const names = (own ? [8, 16, own[1].length].map((n) => `integrate-${own[1].slice(0, n).replace(/[.-]+$/, '')}`)
+    : [flat.length <= 32 ? `integrate-${flat}` : `integrate-${flat.slice(0, 24).replace(/[.-]+$/, '')}-${hash.slice(0, 8)}`])
+    .filter((n, i, all) => isPathId(n) && all.indexOf(n) === i);
+  names.push(`integrate-${hash.slice(0, 16)}`);
+  const dir = G.fwd(path.join(path.dirname(repo), `${path.basename(repo)}.worktrees`));
+  const paths = names.map((n) => `${dir}/${n}`);
+  return paths.find((p) => !exists(p)) || paths[paths.length - 1];
+}
+
 // The tree the merge happens in: where `into` is checked out (it must be clean), else a new integration worktree.
 async function integrationTree(E, repo, into, args, tasks, abandoned = []) {
-  const found = (await G.worktrees(repo)).find((w) => w.branch === into);
+  const listed = await G.worktrees(repo);
+  const found = listed.find((w) => w.branch === into);
   if (found) {
     // A worker working in that tree (or under it) would have the merge land under its edits (check finding 3).
     const w = W.liveWorkerIn(E, found.path);
@@ -96,7 +118,7 @@ async function integrationTree(E, repo, into, args, tasks, abandoned = []) {
     }
     return { path: found.path, created: false, junctions: [] };
   }
-  const wtPath = G.fwd(path.join(path.dirname(repo), `${path.basename(repo)}.worktrees`, W.pathName(`integrate-${into.replace(/\//g, '-')}`, 'into')));
+  const wtPath = integrationPath(repo, into, (p) => (fs.existsSync(p) && fs.readdirSync(p).length > 0) || listed.some((w) => G.samePath(w.path, p)));
   if (fs.existsSync(wtPath) && fs.readdirSync(wtPath).length) throw err('E_EXISTS', `${wtPath} exists and is not empty`, { path: wtPath });
   const existed = await G.branchExists(repo, into);
   if (existed) {
@@ -381,4 +403,4 @@ async function remove(E, caller, args) {
   });
 }
 
-module.exports = { merge, list, get, remove, rerun };
+module.exports = { merge, list, get, remove, rerun, integrationPath };

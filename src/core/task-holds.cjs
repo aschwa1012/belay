@@ -109,6 +109,34 @@ function scanOverlaps(store, files, exceptId, asker, mine = SHARED) {
   return out;
 }
 
+// Every task `deps` names, and every task those name in turn (ids only; a missing row ends that branch). A task created with these
+// dependencies cannot be assigned until each is done (task.assign refuses it), and a done task holds nothing, so the two are never
+// worked at once: at creation a holder in this set is no clash. A hand take-over (lease.takeControl) and an assignment are not
+// exempt: they run the scan without this set.
+function dependencyClosure(store, deps) {
+  const seen = new Set(), todo = Array.isArray(deps) ? [...deps] : [];
+  while (todo.length) {
+    const id = todo.pop();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const t = rows.current(store, 'task', id);
+    if (t && Array.isArray(t.depends_on)) todo.push(...t.depends_on);
+  }
+  return seen;
+}
+
+// A holder that depends on `taskId` (directly or through others) and is not being worked: it is open with no unreleased lease, so
+// it cannot be assigned before `taskId` is done (task.assign refuses it) and is no clash for `taskId`'s activation. One that an
+// operator took over (a lease) is worked, and holds for real.
+const isIdle = (store, t) => { const l = rows.currentLeaseForTask(store, t.id); return t.state === 'open' && !(l && !l.released_at); };
+// An open task nobody holds and no tree holds yet, whose plan spawns its builder: the build step cuts it a tree of its own (a task
+// that repairs another is not built by the plan).
+const idleBuildsInOwnTree = (store, t) => isIdle(store, t) && !(t.worktree && t.worktree.path && !t.worktree.removed_at) && !t.repairs
+  && !!(t.policy && t.policy.build && t.policy.build.spawn);
+function idleDependentOf(store, other, taskId) {
+  return isIdle(store, other) && dependencyClosure(store, other.depends_on).has(taskId);
+}
+
 const findClashes = (...a) => scanOverlaps(...a).filter((c) => c.same_tree);
 
 // The overlaps ADR 0059 decision 2 let through, in the shape create and assign report them.
@@ -121,7 +149,11 @@ function resumeOverlaps(store, runId) {
   const out = [];
   for (const t of rows.currentAll(store, 'task')) {
     if (t.run_id !== runId || !holdOf(t, liveness).holds) continue;
-    for (const c of findClashes(store, t.files_owned, t.id, undefined, treeOf(store, t))) out.push({ task_id: t.id, other_task_id: c.task.id, files: c.files });
+    const idleT = isIdle(store, t), mine = idleT ? dependencyClosure(store, t.depends_on) : null; // once per task, not per clash
+    for (const c of findClashes(store, t.files_owned, t.id, undefined, treeOf(store, t))) {
+      if (idleDependentOf(store, c.task, t.id) || (idleT && mine.has(c.task.id))) continue; // ordered: never worked together
+      out.push({ task_id: t.id, other_task_id: c.task.id, files: c.files });
+    }
   }
   return out;
 }
@@ -139,4 +171,4 @@ function activationRun(store, task, candidateRunId) {
   return liveness(task.run_id).live ? task.run_id : null;
 }
 
-module.exports = { activationRun, resumeOverlaps, overlaps, runLiveness, holdOf, findClashes, scanOverlaps, acrossTrees, treeOf, OPERATOR };
+module.exports = { activationRun, resumeOverlaps, overlaps, runLiveness, holdOf, findClashes, scanOverlaps, acrossTrees, treeOf, dependencyClosure, idleDependentOf, idleBuildsInOwnTree, isIdle, OPERATOR };

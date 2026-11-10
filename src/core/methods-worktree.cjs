@@ -264,6 +264,7 @@ async function worktreeCreate(E, caller, args) {
     if (fs.existsSync(wtPath) && fs.readdirSync(wtPath).length) throw err('E_EXISTS', `${wtPath} exists and is not empty`, { path: wtPath });
     await H.mustAdd(top, ['worktree', 'add', '-b', branch, '--', wtPath, baseSha], `the worktree for task ${task.id} could not be added`, () => undoAdd(top, { path: wtPath, branch }, baseSha));
     const rec = { repo: top, path: wtPath, branch, base_ref: baseRef, base_sha: baseSha, junctions: [], junctions_skipped: [], created_at: Date.now(), created_by: E.writtenBy(caller), removed_at: null };
+    const lp = await require('./long-paths.cjs').noteFor(top, baseSha, wtPath); if (lp) rec.long_paths = lp;
     try {
       await makeJunctions(top, wtPath, junctions, rec.junctions, rec.junctions_skipped);
       const row = E.store.tx(() => {

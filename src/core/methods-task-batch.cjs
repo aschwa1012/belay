@@ -94,6 +94,7 @@ async function makeTree(E, caller, top, it, checked, made, undone) {
     return r;
   });
   const rec = { repo: top, path: wtPath, branch, base_ref: it.tree, base_sha: baseSha, junctions: [], junctions_skipped: [], created_at: Date.now(), created_by: E.writtenBy(caller), removed_at: null };
+  const lp = await require('./long-paths.cjs').noteFor(top, baseSha, wtPath); if (lp) rec.long_paths = lp;
   made.push({ task_id: it.id, top, rec });
   await W.makeJunctions(top, wtPath, W.junctionList(undefined), rec.junctions, rec.junctions_skipped);
   return rec;

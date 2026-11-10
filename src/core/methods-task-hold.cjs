@@ -17,13 +17,16 @@ function filesOverlap({ task, files }, hint) {
 // that is leased or released. The hint names only a remedy that would be accepted.
 function canTakeTree(store, t) {
   if (!t || (t.worktree && t.worktree.path && !t.worktree.removed_at) || t.state !== 'open') return false;
+  // A task whose dependencies are not all done is cut its tree by the plan once they are merged; once they are done and merged; a tree made now would lack their work.
+  if ((t.depends_on || []).some((d) => { const x = rows.current(store, 'task', d); return x && x.state !== 'done'; })) return false; // a cancelled dependency is never satisfied (assign refuses it for ever)
   const l = rows.currentLeaseForTask(store, t.id);
   return !(l && !l.released_at);
 }
 const treeHint = (store, asker) => (holder) => {
   const can = [asker, holder].filter((t) => canTakeTree(store, t)).map((t) => t.id);
   return can.length ? `give task ${can.join(' or ')} its own worktree (task_worktree) first, and the two can own the same paths`
-    : `task ${holder.id} is worked in this tree, so wait until it is done, or cancel it`;
+    : holds.isIdle(store, holder) ? `task ${holder.id} has not started and waits in this tree for its dependencies; give the tasks a plan that spawns their builders (policy.build.spawn, which cuts each its own tree when built), or wait until it is done, or cancel it`
+      : `task ${holder.id} is worked in this tree, so wait until it is done, or cancel it`;
 };
 
 function runNotLive(task, worker) {
@@ -44,7 +47,8 @@ function resolveOwner(store, task, candidateRunId, worker, report) {
   const moves = ownerRun != null && ownerRun !== task.run_id;
   const asker = moves ? null : { run_id: ownerRun == null ? task.run_id : ownerRun };
   const mine = holds.treeOf(store, task, worker || null);
-  const scan = holds.scanOverlaps(store, task.files_owned, task.id, asker, mine);
+  // A dependent of this task that nobody works yet cannot be assigned before this one is done: it is no clash (the plan cuts it its own tree then).
+  const scan = holds.scanOverlaps(store, task.files_owned, task.id, asker, mine).filter((c) => !holds.idleDependentOf(store, c.task, task.id));
   const first = scan.find((c) => c.same_tree);
   if (first) throw filesOverlap(first, treeHint(store, task));
   if (report) report.push(...holds.acrossTrees(scan));

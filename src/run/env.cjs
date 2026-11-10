@@ -140,7 +140,7 @@ function buildEnv(base, { substrate = 'claude-code', cwd = null, mcpToolTimeoutM
   // system rather than a clean deny (measured, ADR 0020 §Context). Scrubbed above so a worker never
   // inherits the operator's own value; set here only when this spawn actually asked for one.
   if (typeof mcpToolTimeoutMs === 'number') out.MCP_TOOL_TIMEOUT = String(mcpToolTimeoutMs);
-  return out;
+  return require('../core/long-paths.cjs').withLongPaths(out); // a worker's git reads a tree with paths past 260 characters as belay's does
 }
 
 module.exports = { parseEnvAllow, ALLOW_EXACT, ALLOW_PREFIXES, WORKER_MARKER, SCRUB_EXACT, SCRUB_PREFIXES, SCRUB_CWD, SCRUB_ENV_EXTRA, CODEX_RUST_LOG, buildEnv, fwd };

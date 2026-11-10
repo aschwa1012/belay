@@ -90,18 +90,24 @@ function one(E, caller, args, own, runTop) {
 
   if (own.follows_up) require('./methods-follow-up.cjs').checkCap(E, caller, id, own.follows_up); // ADR 0064 decision 5: its own cap, never a fix round
 
+  const plan = require('./policy-plan.cjs').forCreate(rows.current(E.store, 'run', caller.run_id), args, { repairs, follows_up: own.follows_up, acceptance }); // ADR 0071: checked before the append, so a refused plan writes nothing
   let overlaps = [];
   if (filesOwned && filesOwned.length) {
     // ADR 0046 decision 1: only a task that holds its files (its run is live) can refuse this one. ADR 0059 decision 4: a new
     // task has no tree yet, so it is judged as shared, and only a holder in the shared tree refuses it; one in its own
     // worktree is reported in `overlaps`.
-    const scan = holds.scanOverlaps(E.store, filesOwned, null, undefined, tree ? holds.treeOf(E.store, { worktree: tree }, null) : undefined); // an inherited tree is its own
+    // A holder this task depends on (directly or through others) is ordered before it: this task cannot be assigned until that one is done, so they are never worked together and it is no clash.
+    const ordered = holds.dependencyClosure(E.store, deps);
+    // A holder nobody works yet whose plan spawns its builder is cut its own tree when it is built, and so is this task when its plan
+    // spawns too (or it has a tree): neither writes in the shared tree, so they are no clash. Activation stays strict, and a build by a named worker cuts no tree.
+    const ownTree = !!tree || !!(!repairs && plan.policy && plan.policy.build && plan.policy.build.spawn);
+    const scan = holds.scanOverlaps(E.store, filesOwned, null, undefined, tree ? holds.treeOf(E.store, { worktree: tree }, null) : undefined) // an inherited tree is its own
+      .filter((c) => !ordered.has(c.task.id) && !(ownTree && holds.idleBuildsInOwnTree(E.store, c.task)));
     const first = scan.find((c) => c.same_tree);
     if (first) throw filesOverlap(first, treeHint(E.store, null));
     overlaps = holds.acrossTrees(scan);
   }
 
-  const plan = require('./policy-plan.cjs').forCreate(rows.current(E.store, 'run', caller.run_id), args, { repairs, follows_up: own.follows_up, acceptance }); // ADR 0071: checked before the append, so a refused plan writes nothing
   const planNotice = repairs && plan.policy && plan.policy.build ? 'the plan does not build a task that repairs another, so policy.build is not used: assign it with task_assign. The policy stated here replaces the plan of the work for this fix: name re_review and fix in it if it should be re-reviewed and sent back on a failed check; it is merged with its work under the plan of the work' : null; // the build gate is `!repairs` (policy-exec.cjs)
   // A fix task with no lines of its own carries the lines of the work it repairs.
   const lines = queries.length ? queries : (repairs && (rows.current(E.store, 'task', repairs) || {}).memory_queries) || null;

@@ -27,18 +27,28 @@ const HARDENED = new Set(['status', 'diff']);
 // tree, whose config and hooks are a worker's code, so it is a check process.
 async function run(cwd, args, { timeoutMs = GIT_TIMEOUT_MS, env = null, register = 'check', onChild = null } = {}) { // env: extra variables, e.g. a temporary GIT_INDEX_FILE
   const argv = ['git', ...args];
+  // Every call also runs with core.longpaths=true, per command and never written to a config: a tree whose files pass Windows' 260 characters can be made, read and removed (without it, `worktree add` fails, status calls the files modified and `worktree remove` fails).
   // Every call also runs with no fsmonitor program and no untracked cache, so a global core.fsmonitor=true starts no daemon that outlives the call (invariant 2) and no cache file is written (ADR 0065 amendment 3). `argv` in the result stays as asked.
   const safe = !env && HARDENED.has(args[0]);
   const r = safe
     ? await safeGit(args[0] === 'diff' ? ['diff', '--no-ext-diff', '--no-textconv', ...args.slice(1)] : args, cwd, timeoutMs, { tail: LIST_TAIL, lineEndings: true, register, ...(onChild ? { onChild } : {}) })
-    : await runCommand(['git', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', ...args], cwd, timeoutMs, { env: { ...gitEnv(), ...(env || {}) }, tail: LIST_TAIL, register, ...(onChild ? { onChild } : {}) });
+    : await runCommand(['git', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', '-c', 'core.longpaths=true', ...args], cwd, timeoutMs, { env: { ...gitEnv(), ...(env || {}) }, tail: LIST_TAIL, register, ...(onChild ? { onChild } : {}) });
   return {
     ok: r.executable && r.exit_code === 0 && !r.timed_out && !r.truncated, exit_code: r.exit_code, timed_out: r.timed_out,
     stdout: r.stdout, stderr: (r.stderr || r.spawn_error || '').trim().slice(0, 800), stderr_tail: (r.stderr || '').trim().slice(-800), argv, cwd: fwd(cwd),
   };
 }
 
-const failure = (r, what) => err('E_GIT', `${what}: git ${r.argv.slice(1).join(' ')} exited ${r.timed_out ? 'by timeout' : r.exit_code}${r.stderr ? `: ${r.stderr.split('\n')[0]}` : ''}`,
+// The line of git's stderr that names the cause: the first `error:` or `fatal:` line, else the first line (a `worktree add` prints
+// "Preparing worktree" before it fails). A path that is too long for Windows says so.
+function causeLine(stderr, tail) {
+  const lines = String(stderr || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const hit = lines.find((l) => /^(error|fatal):/.test(l)) || lines[0] || '';
+  const cut = hit.length > 300 ? `${hit.slice(0, 300)}...` : hit;
+  return /Filename too long/i.test(`${stderr || ''}${tail || ''}`) ? `${cut} (a path in the tree passes the Windows limit even with core.longpaths=true, so the location needs a shorter path)` : cut;
+}
+
+const failure = (r, what) => err('E_GIT', `${what}: git ${r.argv.slice(1).join(' ')} exited ${r.timed_out ? 'by timeout' : r.exit_code}${r.stderr ? `: ${causeLine(r.stderr, r.stderr_tail)}` : ''}`,
   { argv: r.argv, cwd: r.cwd, exit_code: r.exit_code, timed_out: !!r.timed_out, stderr: r.stderr });
 
 async function must(cwd, args, what, opts) {

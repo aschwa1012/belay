@@ -414,7 +414,7 @@ async function takeControl(E, caller, args) {
     let overlaps = [];
     if (task.state !== 'done' && Array.isArray(task.files_owned) && task.files_owned.length) {
       if (holds.activationRun(E.store, task, null) == null) throw runNotLive(task, null);
-      const scan = holds.scanOverlaps(E.store, task.files_owned, task.id, { run_id: task.run_id }, holds.treeOf(E.store, task, holds.OPERATOR));
+      const scan = holds.scanOverlaps(E.store, task.files_owned, task.id, { run_id: task.run_id }, holds.treeOf(E.store, task, holds.OPERATOR)).filter((c) => !holds.idleDependentOf(E.store, c.task, task.id)); // a dependent nobody works yet waits for this task
       const first = scan.find((c) => c.same_tree);
       if (first) throw filesOverlap(first);
       overlaps = holds.acrossTrees(scan);
