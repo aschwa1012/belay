@@ -57,7 +57,7 @@ test('a planned task, a refuted review, the policy fix, then the run wait: the s
     const first = await rw.wait({ ms: 300, t0: 0, workers: [] });
     assert.deepStrictEqual(first.exceptions.map((e) => [e.exception, e.task_id]), [['E5', bad.id]], JSON.stringify(first));
     assert.strictEqual(first.digest.steps, 1, JSON.stringify(first));
-    assert.match(first.digest.text, /fix .* done -> task:/);
+    assert.match(first.digest.text, /fix .*: handed to builder-1 -> task:/);
     const second = await rw.wait({ ms: 300, t0: c.t, workers: [] });
     assert.strictEqual(second.digest, undefined, 'the step is shown once');
 

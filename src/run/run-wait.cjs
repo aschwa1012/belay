@@ -133,7 +133,7 @@ function createRunWait({ core, runId, dataDir, armed = () => true, settled = nul
     // exception, if any, in the next return, each in one place.
     let rows = []; let digestError = null;
     if (!aborted()) {
-      try { rows = await D.listSteps(core, runId); } catch (e) { digestError = (e && e.code) || 'E_INTERNAL'; }
+      try { rows = await D.listFresh(core, dataDir, runId); } catch (e) { digestError = (e && e.code) || 'E_INTERNAL'; }
       if (hooks.afterRows) await hooks.afterRows();
     }
     const idle = aborted() ? {} : await idleOf();

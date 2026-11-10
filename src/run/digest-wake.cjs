@@ -22,7 +22,7 @@ const HEAD = 'belay: policy steps since the last digest (a record of what belay 
 async function claim({ core, dataDir, runId, armed = () => true, now = Date.now }) {
   if (!dataDir || !armed()) return null;
   let rows;
-  try { rows = await D.listSteps(core, runId); } catch { return null; } // unread: nothing is claimed, and the next pass asks again
+  try { rows = await D.listFresh(core, dataDir, runId); } catch { return null; } // unread: nothing is claimed, and the next pass asks again
   let rec;
   try { rec = D.claimDigest({ dataDir, runId, rows, form: { head: HEAD, sep: '\n' }, via: 'wake', now }); } catch { return null; } // a file error (EPERM, EBUSY, E_BUSY) claims nothing: the steps stay for the next asker, and the run goes on
   return rec ? { event: 'policy_digest', worker_id: `digest:${runId}`, turn: 0, seq: null, text: rec.text, digest_n: rec.n } : null;

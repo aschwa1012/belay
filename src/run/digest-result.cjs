@@ -1,0 +1,67 @@
+'use strict';
+// digest-result.cjs — what a policy step came to, for the digest line (ADR 0074 amendment 14). A step row says only that it finished
+// (`done`); the fact the orchestrator needs is in the row the step made or acted on: the review's verdict, the integration's checks. The
+// text comes from those rows and nothing else. A fact that is not recorded (a review with no verdict yet, a row that cannot be read) is
+// said as what is known, or left out so the line keeps the step's own outcome. It never guesses a result.
+
+const RW = require('./review-wake.cjs');
+
+const REVIEWS = new Set(['review', 're_review', 'reask']);
+const HANDED = { fix: '', fix_eval: 'failed evaluation ', fix_run: 'failed run ', fix_commit: 'uncommitted work ', fix_conflict: 'conflict ', fix_checks: 'failed checks ' }; // what was handed to the builder
+const idOf = (ref, kind) => { const m = new RegExp(`^${kind}:(.+)$`).exec(String(ref || '')); return m ? m[1] : null; };
+// A command as a name: its first three words, and for `node --test ...` the test files (their last path part, two at most), which the first three never reach.
+function nameOf(argv) {
+  if (!Array.isArray(argv)) return '?';
+  if (argv[0] === 'node' && argv.includes('--test')) {
+    const files = argv.slice(1).filter((a, i, all) => !String(a).startsWith('-') && all[i - 1] !== '--require' && all[i - 1] !== '-r').map((a) => String(a).split(/[\\/]/).pop());
+    return `node --test${files.length ? ` ${files.slice(0, 2).join(' ')}${files.length > 2 ? ` +${files.length - 2}` : ''}` : ''}`;
+  }
+  return argv.slice(0, 3).join(' ');
+}
+const cmdOf = (c) => `${nameOf(c.argv)}${c.exit_code != null ? ` exit ${c.exit_code}` : ''}`;
+
+function reviewText(row, r) {
+  const f = RW.reviewOf(row);
+  if (!f) return `${r.step === 'reask' ? 'asked again' : 'assigned'}${r.worker_id ? ` to ${r.worker_id}` : ''}, no verdict recorded yet`;
+  const n = [f.blocking.n ? `${f.blocking.n} blocking` : '', f.should_fix.n ? `${f.should_fix.n} should-fix` : ''].filter(Boolean);
+  if (f.verdict === 'holds') return `holds${n.length ? `, ${n.join(', ')}` : ''}${f.tree_changed ? ', tree changed' : ''}`;
+  return `refuted${f.tree_changed ? ', tree changed' : ''}, ${f.blocking.n} blocking, ${f.should_fix.n} should-fix`;
+}
+
+function integrationText(i) {
+  const failing = (Array.isArray(i.checks) ? i.checks : []).filter((c) => c && c.passed === false).map(cmdOf);
+  if (i.state === 'conflict') { const files = i.conflict && Array.isArray(i.conflict.files) ? i.conflict.files.slice(0, 2).join(', ') : ''; return `conflict${files ? `: ${files}` : ''}`; }
+  if (i.state === 'failed' || i.state === 'abandoned') return `${i.state}${i.error && i.error.message ? `: ${i.error.message}` : ''}`;
+  if (i.state === 'merging') return 'merge still running';
+  if (i.state === 'evaluated' && i.passed === false) return `merged, checks failed${failing.length ? `: ${failing.join('; ')}` : ''}`;
+  if (i.state === 'evaluated' && i.passed === true) return 'merged, checks passed';
+  if (i.state === 'evaluated' || i.state === 'merged') return 'merged, no check result recorded';
+  return null;
+}
+
+// -> the result text of one finished step, or null (the line then shows the step's own outcome). Never throws.
+async function resultOf(core, r) {
+  if (!r || r.outcome !== 'done') return null;
+  try {
+    if (REVIEWS.has(r.step)) { const id = idOf(r.row_ref, 'task'); return id ? reviewText(await core.task.get({ task_id: id }), r) : null; }
+    if (r.step in HANDED) return r.worker_id ? `${HANDED[r.step]}handed to ${r.worker_id}` : null;
+    if (r.step === 'integrate') { const id = idOf(r.row_ref, 'integration'); return id ? integrationText(await core.integration.get({ id })) : null; }
+    if (r.step === 'follow_up') { const id = idOf(r.row_ref, 'task'); return id ? `follow-up task ${id.slice(0, 8)} made` : null; }
+    if (r.step === 'build') return r.worker_id ? `given to ${r.worker_id}` : null;
+    if (r.step === 'note_flaky') return 'flaky check noted';
+  } catch { /* unreadable: the line keeps the outcome */ }
+  return null;
+}
+
+// Rows with `result` set on those of `rows` that `want(r)` accepts (the finished ones no digest has taken). Reads only, one lookup a step.
+async function withResults(core, rows, want) {
+  const out = [];
+  for (const r of rows) {
+    if (!want(r)) { out.push(r); continue; }
+    const result = await resultOf(core, r);
+    out.push(result ? { ...r, result } : r);
+  }
+  return out;
+}
+
+module.exports = { resultOf, withResults };

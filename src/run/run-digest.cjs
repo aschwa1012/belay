@@ -27,7 +27,9 @@ const finished = (r) => !!r && Number.isInteger(Number(r.seq)) && !!r.outcome &&
 
 // One step as one line: ids, states and counts. The error is belay's own text (an E_ code and its message), cut short.
 function lineOf(r, short = false) {
-  if (short) return `#${r.seq} ${scrub(r.step, 24)} ${scrub(r.task_id || '-', 40)} ${scrub(r.outcome, 12)}`;
+  // `result` is what the step came to, read from the row it made (digest-result.cjs); a step with none keeps its outcome word
+  if (short) return `#${r.seq} ${scrub(r.step, 24)} ${scrub(r.task_id || '-', 40)}${r.result ? `: ${scrub(r.result, 70)}` : ` ${scrub(r.outcome, 12)}`}`;
+  if (r.result) return `#${r.seq} ${scrub(r.step, 24)} ${scrub(r.task_id || '-', 40)}: ${scrub(r.result, 160)}${r.row_ref ? ` -> ${scrub(r.row_ref, 60)}` : ''}${r.worker_id && !String(r.result).includes(r.worker_id) ? ` by ${scrub(r.worker_id, 40)}` : ''}`;
   const to = r.row_ref ? ` -> ${scrub(r.row_ref, 60)}` : '';
   const by = r.worker_id ? ` by ${scrub(r.worker_id, 40)}` : '';
   const why = r.error ? `: ${scrub(r.error, 60)}` : '';
@@ -198,23 +200,30 @@ async function listSteps(core, runId) {
   return rows;
 }
 
-const WAKE_CAP = 221; // the wake text cap (policy-wakes.cjs WAKE_TEXT_MAX): the digest that rides a wake is one more wake line
-const WAKE_HEAD = 'belay: policy steps since the last wake: ';
-
-// ADR 0074 decision 4: the interactive path. The digest of the steps no digest has taken yet, as one wake line (short lines), or null.
-async function wakeDigest({ core, dataDir, runId, now = Date.now, claimant = null, hooks = {} }) {
-  const rows = await listSteps(core, runId); // a failed read throws: the caller tells it from nothing new, and asks again
-  const rec = claimDigest({ dataDir, runId, rows, cap: WAKE_CAP, form: { head: WAKE_HEAD, sep: '; ', short: true }, via: 'wake', now, claimant, hooks });
-  return rec ? { id: `${runId}:digest:${rec.n}`, text: rec.text, n: rec.n } : null;
+// listSteps, with `result` set on the finished steps no digest has taken yet (digest-result.cjs): one read of the row each made, no write.
+async function listFresh(core, dataDir, runId) {
+  const rows = await listSteps(core, runId);
+  const { covered } = coverage(dirOf(dataDir, runId));
+  return require('./digest-result.cjs').withResults(core, rows, (r) => finished(r) && !covered.has(Number(r.seq)));
 }
 
-// The interactive path when a wake is there to carry it: the digest as the tail of that wake's own line, in `cap` bytes (the room the wake
+
+// ADR 0074 decision 4, amendment 14: the interactive path. A digest is only ever the tail of an exception or done wake, never a wake of its own.
+// The digest as the tail of that wake's own line, in `cap` bytes (the room the wake
 // leaves in the 221-byte line). Null when the room is too small to show a step (nothing is claimed; the steps wait for the next asker).
 const FOLD_HEAD = ' | belay did: ';
 const FOLD_MIN_CAP = bytes(FOLD_HEAD) + 40; // the head and one short step line
+// A room too small for a step line still says how many steps wait, when it can: a pointer, claiming nothing (the steps stay owed, and worker_wait returns them).
+const pointer = (n) => ` | +${n} step${n === 1 ? '' : 's'}: worker_wait`;
+const POINTER_MIN_CAP = bytes(pointer(1)); // the shortest pointer; the one for the real count is checked against `cap` below
 async function foldDigest({ core, dataDir, runId, cap, now = Date.now, claimant = null, hooks = {} }) {
-  if (!(cap >= FOLD_MIN_CAP)) return null;
-  const rows = await listSteps(core, runId);
+  if (!(cap >= FOLD_MIN_CAP)) {
+    if (!(cap >= POINTER_MIN_CAP)) return null;
+    const { covered } = coverage(dirOf(dataDir, runId));
+    const n = (await listSteps(core, runId)).filter((r) => finished(r) && !covered.has(Number(r.seq))).length;
+    return n && bytes(pointer(n)) <= cap ? { text: pointer(n), n: null } : null;
+  }
+  const rows = await listFresh(core, dataDir, runId);
   const rec = claimDigest({ dataDir, runId, rows, cap, form: { head: FOLD_HEAD, sep: '; ', short: true }, via: 'wake', now, claimant, hooks, minShown: 1 });
   return rec ? { text: rec.text, n: rec.n } : null;
 }
@@ -227,4 +236,4 @@ async function receiptField(core, dataDir, runId) {
   return digests.length || steps ? { digests } : {};
 }
 
-module.exports = { finished, wakeUid, deathUid, lifeOf, release, confirm, releaseUnconfirmed, readDeliveries, isClaimed, listSteps, wakeDigest, foldDigest, FOLD_MIN_CAP, receiptField, claimDigest, claimException, readDigests, build, lineOf, CAP_BYTES };
+module.exports = { finished, wakeUid, deathUid, lifeOf, release, confirm, releaseUnconfirmed, readDeliveries, isClaimed, listSteps, listFresh, foldDigest, FOLD_MIN_CAP, receiptField, claimDigest, claimException, readDigests, build, lineOf, CAP_BYTES };

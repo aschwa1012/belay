@@ -158,7 +158,8 @@ test('interactive: a digest whose room is under FOLD_MIN_CAP claims nothing', as
   try {
     const dataDir = fwd(base);
     const core = { policy: { list: async () => ({ rows: [stepRow(1, 'fix', 'W', 'task:f1')] }) } };
-    assert.strictEqual(await D.foldDigest({ core, dataDir, runId: RUN, cap: D.FOLD_MIN_CAP - 1 }), null);
+    assert.deepStrictEqual(await D.foldDigest({ core, dataDir, runId: RUN, cap: D.FOLD_MIN_CAP - 1 }), { text: ' | +1 step: worker_wait', n: null }, 'a pointer, no step line');
+    assert.strictEqual(await D.foldDigest({ core, dataDir, runId: RUN, cap: 10 }), null);
     assert.deepStrictEqual(D.readDigests(dataDir, RUN), [], 'nothing claimed');
     const fit = await D.foldDigest({ core, dataDir, runId: RUN, cap: D.FOLD_MIN_CAP + 30 });
     assert.ok(fit && /^ \| belay did: #1 fix W/.test(fit.text) && bytes(fit.text) <= D.FOLD_MIN_CAP + 30);

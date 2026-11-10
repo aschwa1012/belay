@@ -117,7 +117,7 @@ test('with nothing to report the wait returns at its bound as a timeout, with th
   assert.strictEqual(r2.digest, undefined, 'the same step is not shown again');
   core.steps[1].outcome = 'done'; core.steps[1].row_ref = 'task:rB';
   const r3 = await rw.wait(args(c, { ms: 200 }));
-  assert.match(r3.digest.text, /B done -> task:rB/, 'a step that finished late is in the next digest');
+  assert.match(r3.digest.text, /B: handed to coder -> task:rB/, 'a step that finished late is in the next digest');
 });
 
 test('the digest is capped at 2 KB: the oldest lines go first and the count says how many', async () => {

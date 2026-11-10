@@ -62,7 +62,6 @@ function startWakePublisher({
   const callWatcher = require('./call-wake.cjs').createCallWatcher({ core, runId }); // a still_running integrate or task_evaluate
   const policyWatcher = require('./policy-wakes.cjs').createPolicyWatcher({ core, runId, dataDir }); // ADR 0073: the exceptions of a run under a plan
   let stallWatch = null; // stall-wake.cjs, made on the first poll
-  const quiet = require('./digest-quiet.cjs').createQuiet(); // ADR 0074 amendment 2: when the steps no wake carried are published on their own
   let wasHeld = false;
   let stopped = false;
   let inFlight = false;
@@ -131,18 +130,6 @@ function startWakePublisher({
     send(sock, `${JSON.stringify({ hb: now() })}\n`);
   });
   server.on('error', (e) => { stats.errors += 1; stats.last_error = `server: ${(e && e.code) || e}`; });
-
-  // The digest rides the next wake as one more wake line (run-digest.cjs): claimed, so the run wait never returns a step this line showed.
-  async function rideDigest() {
-    try {
-      const d = await require('./run-digest.cjs').wakeDigest({ core, dataDir, runId, now });
-      if (!d) return true; // read, and nothing new
-      const line = `${JSON.stringify({ id: d.id, text: d.text })}\n`;
-      retained.push(line); if (retained.length > RETAIN_MAX) retained.shift();
-      for (const c of clients) send(c, line);
-      return true;
-    } catch (e) { stats.errors += 1; stats.last_error = `digest: ${(e && (e.code || e.message)) || e}`; return false; }
-  }
 
   // The digest as the tail of `carrier`'s line, in the room that wake leaves under the 221-byte cap (its text plus a ref, at most). null: no room
   // (nothing is claimed), nothing new, or the read failed (asked again on a later pass).
@@ -213,9 +200,8 @@ function startWakePublisher({
         while (queue.length) {
           const q = queue.shift();
           if (q !== carrier || !rider) { publish(q); continue; }
-          if (!publish(q, rider)) { try { require('./run-digest.cjs').release({ dataDir, runId, digestN: rider.n }); } catch { stats.errors += 1; stats.last_error = 'release'; } } // not published: the steps stay for the next asker
+          if (!publish(q, rider)) { try { if (rider.n != null) require('./run-digest.cjs').release({ dataDir, runId, digestN: rider.n }); } catch { stats.errors += 1; stats.last_error = 'release'; } } // not published: the steps stay for the next asker
         }
-        if (!rider && armed && list) { const k = require('./digest-quiet.cjs').due(quiet, policyWatcher.snapshot(), list.workers || [], runId); if (k && await rideDigest()) require('./digest-quiet.cjs').mark(quiet, k); } // amendment 2: at a quiet moment the steps no wake carried (or no wake had room for) come on their own; a failed read is asked again
       }
     } finally {
       inFlight = false;

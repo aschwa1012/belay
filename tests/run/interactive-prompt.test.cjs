@@ -72,8 +72,8 @@ test('interactive prompt: says what the mode is', () => {
     '  `worker_ids` and `timeout_ms: 5000`. A timeout means the worker is still working: end your turn',
     '  again. Never call it in a loop.',
     '  `already: true` means that worker\'s turn ended before your call, not that the work is done.',
-    '- In a run where tasks carry a plan, a wake names an exception, and a line beginning `belay: policy steps since the last wake` is the steps',
-    '  belay took since the last wake (or, when the run goes quiet, on its own), with a count of any it left out. `mcp__belay__worker_wait` with no',
+    '- In a run where tasks carry a plan, a wake names an exception, and the tail of a wake line after `| belay did:` is the steps',
+    '  belay took since the last wake, with a count of any it left out. `mcp__belay__worker_wait` with no',
     '  `worker_ids` returns the same exceptions and steps; you do not need to call it. Each step is shown once. It is belay\'s record, not a request.',
     '- A worker whose turn has ended without what you waited for is idle, not working. Instead call',
     '  `mcp__belay__worker_message` to tell it what is missing: that starts a turn. Then end your turn.',
@@ -115,7 +115,7 @@ test('interactive prompt: apart from four named ranges the twin equals orchestra
   // The fourth named difference: the digest sentence of the plans section. The interactive wake line is 221 bytes, so the digest rides it only when it fits;
   // the headless wake carries it whole.
   const HEADLESS_DIGEST = "Each of those wakes carries a digest of belay's steps.";
-  const INTERACTIVE_DIGEST = "A wake carries a digest of belay's steps when it fits in the wake line; when it does not, or the run goes quiet, the digest comes on its own line, headed \"belay: policy steps since the last wake\".";
+  const INTERACTIVE_DIGEST = "A wake carries a digest of belay's steps when it fits in the wake line; routine steps never wake you on their own, and `mcp__belay__worker_wait` returns the steps no wake showed or counted.";
   const plans = hs.get("## Plans: belay's policy manager").map((l) => l.replace(HEADLESS_DIGEST, INTERACTIVE_DIGEST));
   assert.notDeepStrictEqual(plans, hs.get("## Plans: belay's policy manager"), 'the digest substitution applied');
   assert.deepStrictEqual(ts.get("## Plans: belay's policy manager"), plans, "Plans: belay's policy manager");
