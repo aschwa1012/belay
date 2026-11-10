@@ -36,7 +36,7 @@ function checkPrompt({ promptText, promptFile, mode, levers, timeoutMs }, opts =
   let shipped;
   try { shipped = opts.templateText !== undefined ? opts.templateText : fs.readFileSync(path.join(PROMPTS_DIR, name), 'utf8'); }
   catch { return []; } // no template to compare with: nothing to say
-  const fix = `copy src/run/prompts/${name} again and re-add your brief`;
+  const fix = `replace it with a fresh copy (belay prompt --${mode === 'interactive' ? 'interactive' : 'headless'} --out <file> --force) and re-add your brief, or remove "prompt_file" to use belay's own`;
   const out = [];
   const have = markerVersion(promptText), want = markerVersion(shipped);
   if (want) {

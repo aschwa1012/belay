@@ -26,7 +26,8 @@ const KNOWN_KEYS = new Set([
   'native_memory', 'handback_question', // eval-only (0.3.2 memory eval); parseLevers folds them into the run's memory levers
 
 ]);
-// Exactly one of prompt_file (a fully custom prompt) and brief_file (belay's template around the operator's brief) is also required.
+// At most one of prompt_file (a fully custom prompt) and brief_file (belay's template around the operator's brief) is named; with neither,
+// the run uses belay's shipped template for its mode (an interactive run needs nothing more; cmd-run.cjs refuses a headless run with no brief).
 const REQUIRED_KEYS = ['worktree'];
 const PROMPT_KEYS = ['prompt_file', 'brief_file'];
 
@@ -36,13 +37,17 @@ const PROMPT_KEYS = ['prompt_file', 'brief_file'];
 // config's agents.orchestrator.effort.
 // Job ids are a prefix (up to 11), the run id, a hyphen and a base-36 time (up to 9): 40 keeps them inside the 64-character id grammar.
 const RUN_ID_MAX = 40;
+const NO_SPEC_HELP = '; to make one run `belay init --spec`, or start an interactive session without one: `belay run --interactive`';
 function parseSpec(specPath, cwd, opts = {}) {
-  let raw;
-  try { raw = fs.readFileSync(specPath, 'utf8').replace(/^\uFEFF/, ''); } // a leading UTF-8 BOM is not part of the JSON
-  catch (e) { return { error: `could not read spec file ${specPath}: ${e.message}` }; }
   let spec;
-  try { spec = JSON.parse(raw); }
-  catch (e) { return { error: `spec file ${specPath} is not valid JSON: ${e.message}` }; }
+  if (opts.defaultSpec) spec = { ...opts.defaultSpec }; // `belay run --interactive` with no spec file: the built-in defaults, no file read
+  else {
+    let raw;
+    try { raw = require('./text-read.cjs').readText(specPath); } // a UTF-8 or UTF-16 byte-order mark is not part of the JSON
+    catch (e) { return { error: `could not read spec file ${specPath}: ${e.message}${e.code === 'ENOENT' ? NO_SPEC_HELP : ''}` }; }
+    try { spec = JSON.parse(raw); }
+    catch (e) { return { error: `spec file ${specPath} is not valid JSON: ${e.message}` }; }
+  }
   if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
     return { error: `spec file ${specPath} must be a JSON object` };
   }
@@ -57,9 +62,11 @@ function parseSpec(specPath, cwd, opts = {}) {
 
   const given = PROMPT_KEYS.filter((k) => spec[k] !== undefined && spec[k] !== null && spec[k] !== '');
   if (given.length === 2) return { error: 'spec gives both "prompt_file" and "brief_file": use prompt_file for a fully custom prompt, or brief_file for the belay template around your brief, not both' };
-  if (given.length === 0) return { error: 'spec is missing "prompt_file" (a fully custom prompt) or "brief_file" (the belay template around your brief)' };
 
-  const specDir = fwd(path.dirname(specPath));
+  const emptyKey = given.length === 0 && PROMPT_KEYS.find((k) => spec[k] !== undefined);
+  if (emptyKey) return { error: `"${emptyKey}" is empty: give a path, or remove the key to use belay's own template` };
+
+  const specDir = opts.defaultSpec ? fwd(cwd) : fwd(path.dirname(specPath));
   const resolveRel = (p) => (path.isAbsolute(String(p)) ? fwd(p) : fwd(path.resolve(specDir, String(p))));
 
   const worktree = resolveRel(spec.worktree);
@@ -68,14 +75,15 @@ function parseSpec(specPath, cwd, opts = {}) {
   if (!wtStat.isDirectory()) return { error: `worktree ${worktree} is not a directory` };
 
   let promptFile = null, promptText = null, briefFile = null, briefText = null;
-  if (given[0] === 'brief_file') {
+  if (given.length === 0) { /* neither: belay's shipped template for the run's mode; cmd-run.cjs fills it in once the mode is known */ }
+  else if (given[0] === 'brief_file') {
     briefFile = resolveRel(spec.brief_file);
-    try { briefText = fs.readFileSync(briefFile, 'utf8'); }
+    try { briefText = require('./text-read.cjs').readText(briefFile); }
     catch (e) { return { error: `brief_file ${briefFile} could not be read: ${e.message}` }; }
     if (!briefText.trim()) return { error: `brief_file ${briefFile} is empty` };
   } else {
     promptFile = resolveRel(spec.prompt_file);
-    try { promptText = fs.readFileSync(promptFile, 'utf8'); }
+    try { promptText = require('./text-read.cjs').readText(promptFile); }
     catch (e) { return { error: `prompt_file ${promptFile} could not be read: ${e.message}` }; }
   }
 
@@ -113,7 +121,7 @@ function parseSpec(specPath, cwd, opts = {}) {
   if (!isPathId(runId)) return { error: pathIdMessage('run_id', runId) };
   if (runId.length > RUN_ID_MAX) return { error: `run_id ${JSON.stringify(runId.slice(0, 50))} is ${runId.length} characters and the limit is ${RUN_ID_MAX}: belay's own job worker ids carry it (archreview-<run_id>-<time>) and must stay within 64` }; // it names the orchestrator's temp directory and prefixes job worker ids
   return {
-    specPath, worktree, promptFile, promptText, briefFile, briefText, runId, levers,
+    specPath: opts.defaultSpec ? null : specPath, shippedOnly: given.length === 0, worktree, promptFile, promptText, briefFile, briefText, runId, levers,
     model: orch.model.value, effort: orch.effort.value, agentSettings: { orchestrator: orch }, agentDefaults: agents,
     allowedTools: spec.allowed_tools === undefined ? null : spec.allowed_tools,
     orchestratorDirRaw: spec.orchestrator_dir ? resolveRel(spec.orchestrator_dir) : null,

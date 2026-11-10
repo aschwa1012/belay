@@ -31,11 +31,13 @@ function seedConfig(dataDirOverride, writeDir) {
   return refused ? { data_dir: C.KEYS.data_dir.default, outside: refused } : { data_dir: rel };
 }
 
-const USAGE = 'usage: belay init [--fetch | --no-fetch] [--data <dir>] [--json]\n  --fetch     download the embedding model without asking\n  --no-fetch  never download it, never ask\n';
+const USAGE = 'usage: belay init [--spec] [--gitignore] [--fetch | --no-fetch] [--data <dir>] [--json]\n  --spec       also write a starter belay-spec.json (never overwrites one)\n  --gitignore  append the data directory to .gitignore (otherwise belay only says what to add)\n  --fetch      download the embedding model without asking\n  --no-fetch   never download it, never ask\n';
 
 async function run(ctx) {
   const IE = require('./init-embedder.cjs');
-  const flags = IE.takeFlags(ctx.argv);
+  const F = require('./init-files.cjs');
+  const mine = F.takeFlags(ctx.argv);
+  const flags = IE.takeFlags(mine.rest);
   const message = flags.error || (flags.rest.length ? `unknown argument ${flags.rest[0]}` : null);
   if (message) return { code: 2, text: `belay init: ${message}\n\n${USAGE}`, json: { error: message } };
 
@@ -81,6 +83,8 @@ async function run(ctx) {
   if (!dataDirExisted) fs.mkdirSync(dataDir, { recursive: true });
 
   const model = await IE.offer(ctx, flags.fetch);
+  const spec = F.starterSpec(writeDir, mine.spec);
+  const ignore = F.gitignore(writeDir, dataDir, mine.gitignore);
 
   const payload = {
     path: configPath,
@@ -93,8 +97,13 @@ async function run(ctx) {
     ...(created && project ? { project: project.name, project_source: project.source } : {}),
     ...(outsideNote ? { note: outsideNote } : {}),
     embedder: model,
+    spec,
+    gitignore: ignore,
+    next_command: F.nextSteps(model)[0],
+    next_commands: F.nextSteps(model),
   };
-  const code = model.action === 'fetch_failed' ? 1 : 0;
+  // What was asked for and did not happen is a failure (exit 1), with the receipt of what did happen intact.
+  const code = model.action === 'fetch_failed' || ignore.action === 'failed' || spec.action === 'failed' ? 1 : 0;
 
   if (ctx.json) return { code, text: '', json: payload };
 
@@ -108,6 +117,8 @@ async function run(ctx) {
   if (found.parse_error) lines.push(`warning: ${found.parse_error}`);
   if (outsideNote) lines.push(`note: ${outsideNote}`);
   if (model.line) lines.push(model.line);
+  const rel = path.relative(writeDir, dataDir).split(path.sep).join('/');
+  lines.push(...F.lines({ spec, ignore, model, dataRel: rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : null }));
   lines.push('');
   return { code, text: lines.join('\n'), json: payload };
 }

@@ -1,0 +1,106 @@
+'use strict';
+// init-files.cjs — what `belay init` does beyond the config file: the optional starter spec (--spec), the .gitignore line for the data
+// directory (reported always, appended only with --gitignore), and the lines that say what to run next and what to commit. Pure but for
+// the files it is asked to write; it never overwrites a spec and never edits a .gitignore without the flag. A write that fails is a
+// result with `action: 'failed'`, never a thrown error, so the receipt of what was already written survives it.
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const SPEC_NAME = 'belay-spec.json';
+const RUN_COMMAND = 'belay run --interactive';
+const FETCH_COMMAND = 'belay embedder fetch';
+const STARTER_SPEC = { worktree: '.', mode: 'interactive' };
+
+const mb = (n) => Math.max(1, Math.round(n / 1e6));
+
+// Strips --spec and --gitignore. { rest, spec, gitignore }.
+function takeFlags(argv) {
+  return { rest: argv.filter((a) => a !== '--spec' && a !== '--gitignore'), spec: argv.includes('--spec'), gitignore: argv.includes('--gitignore') };
+}
+
+// Whether `dir` or a parent holds a .git entry (a folder, or the file a worktree has).
+function inGitRepo(dir) {
+  let d = path.resolve(dir);
+  for (;;) {
+    if (fs.existsSync(path.join(d, '.git'))) return true;
+    const up = path.dirname(d);
+    if (up === d) return false;
+    d = up;
+  }
+}
+
+// Whether the file's lines end the folder `name` up as ignored: a line naming it (`name`, `name/`, `/name`, `/name/`, `name/*`, `name/**`),
+// not undone by a later `!` line for the same names.
+function ignores(text, name) {
+  const forms = [name, `${name}/`, `/${name}`, `/${name}/`, `${name}/*`, `/${name}/*`, `${name}/**`, `/${name}/**`];
+  const want = new Set(forms);
+  const undo = new Set(forms.map((f) => `!${f}`));
+  let ignored = false;
+  for (const raw of String(text).replace(/^﻿/, '').split(/\r?\n/)) {
+    const l = raw.trim();
+    if (want.has(l)) ignored = true;
+    else if (undo.has(l)) ignored = false;
+  }
+  return ignored;
+}
+
+// { action, path, line } for the data dir's ignore line. action: not_git | outside_project | already_ignored | added | suggested | failed.
+function gitignore(writeDir, dataDir, add) {
+  const rel = path.relative(writeDir, dataDir).split(path.sep).join('/');
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return { action: 'outside_project', path: null, line: null };
+  const line = `${rel}/`;
+  const file = `${writeDir}/.gitignore`;
+  if (!inGitRepo(writeDir)) return { action: 'not_git', path: file, line };
+  let text = '';
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') return { action: 'failed', path: file, line, error: e.message }; }
+  if (ignores(text, rel)) return { action: 'already_ignored', path: file, line };
+  if (!add) return { action: 'suggested', path: file, line };
+  const eol = text.includes('\r\n') ? '\r\n' : '\n'; // a CRLF file gets a CRLF line
+  try { fs.appendFileSync(file, `${text && !/\n$/.test(text) ? eol : ''}${line}${eol}`); } catch (e) { return { action: 'failed', path: file, line, error: e.message }; }
+  return { action: 'added', path: file, line };
+}
+
+// { action, path, bytes?, error? }: created | kept (one is there and is never touched) | not_asked | failed.
+function starterSpec(writeDir, want) {
+  const file = `${writeDir}/${SPEC_NAME}`;
+  if (!want) return { action: 'not_asked', path: file };
+  try { fs.writeFileSync(file, `${JSON.stringify(STARTER_SPEC, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' }); }
+  catch (e) {
+    if (e.code !== 'EEXIST') return { action: 'failed', path: file, error: e.message };
+    try { return { action: 'kept', path: file, bytes: fs.statSync(file).size }; } catch (e2) { return { action: 'failed', path: file, error: e2.message }; }
+  }
+  return { action: 'created', path: file, bytes: fs.statSync(file).size };
+}
+
+// What to run next, in order: the model fetch first when the model is not in the cache (a run does not start without it).
+function nextSteps(model) {
+  const missing = model && model.present === false;
+  return missing ? [FETCH_COMMAND, RUN_COMMAND] : [RUN_COMMAND];
+}
+
+// The text lines for the receipt: the spec, the .gitignore, what to commit, and the next command.
+function lines({ spec, ignore, dataRel, model }) {
+  const out = [];
+  if (spec.action === 'created') out.push(`wrote ${spec.path} (${spec.bytes} bytes): the interactive defaults, which \`${RUN_COMMAND}\` also uses when this file is absent`);
+  if (spec.action === 'kept') out.push(`kept ${spec.path} (${spec.bytes} bytes); it already existed and was not touched`);
+  if (spec.action === 'failed') out.push(`could not write ${spec.path}: ${spec.error}`);
+  if (ignore.action === 'added') out.push(`added ${ignore.line} to ${ignore.path}`);
+  if (ignore.action === 'already_ignored') out.push(`${ignore.line} is already ignored by ${ignore.path}`);
+  if (ignore.action === 'suggested') out.push(`${ignore.line} is not in ${ignore.path}: add that line, or run belay init --gitignore to have it appended (belay does not edit your .gitignore otherwise)`);
+  if (ignore.action === 'not_git') out.push(`this is not a git repository, so ${ignore.path} was not touched; if you make one, keep ${ignore.line} out of it`);
+  if (ignore.action === 'failed') out.push(`${ignore.path} was not changed: ${ignore.error}; add this line to it by hand: ${ignore.line}`);
+  out.push(`commit belay.config.json (and ${SPEC_NAME} if you made one); do not commit ${dataRel ? `${dataRel}/` : 'the data directory'}, which holds the run store`);
+  out.push('');
+  const steps = nextSteps(model);
+  if (steps.length === 2) {
+    const size = model && model.bytes ? `, about ${mb(model.bytes)} MB, one time` : '';
+    out.push(`next: ${steps[0]}   (the embedding model is not downloaded yet${size}; a run does not start without it)`);
+    out.push(`then: ${steps[1]}`);
+  } else out.push(`next: ${steps[0]}`);
+  out.push(`  ${RUN_COMMAND} starts an interactive session here with belay's own orchestrator instructions; they ship with belay and refresh on upgrade, so nothing is copied.`);
+  out.push('  to edit them: belay prompt --interactive --out prompt.md, then name it as "prompt_file" in a belay-spec.json');
+  return out;
+}
+
+module.exports = { takeFlags, gitignore, starterSpec, lines, nextSteps, inGitRepo, RUN_COMMAND, SPEC_NAME };

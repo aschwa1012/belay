@@ -54,7 +54,7 @@ test('mode: interactive refuses mcp_tool_timeout_ms above 120000 and a prompt wi
   res = await r.done;
   assert.strictEqual(res.code, 2);
   assert.match(res.text, /lacks the line <!-- belay-mode: interactive -->/);
-  assert.match(res.text, /src\/run\/prompts\/orchestrator-interactive\.md/);
+  assert.match(res.text, /belay prompt --interactive --out prompt\.md/);
   assert.ok(!fs.existsSync(r.dataDir));
 
   // The flag alone selects the mode over a headless spec key, and is refused the same way.

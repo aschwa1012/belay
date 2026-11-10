@@ -29,6 +29,7 @@ function workerRefusal({ name, mode, argv = [], fix = false, env = process.env }
   if (typeof id !== 'string' || !id) return null;
   let verb = null;
   if (name === 'settings') verb = argv.length >= 2 ? 'settings' : null; // mode W for its write form only: `settings` and `settings <key>` read the config
+  else if (name === 'prompt') verb = argv.includes('--out') ? 'prompt --out' : null; // printing the template reads; --out writes a file
   else if (mode !== 'R') verb = name;
   else if (name === 'doctor' && fix) verb = 'doctor --fix';
   else if (name === 'memory' && !isMemoryRead(argv)) verb = `memory ${argv[0] === undefined ? '' : argv[0]}`.trim();

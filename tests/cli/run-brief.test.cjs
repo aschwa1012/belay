@@ -2,7 +2,7 @@
 require('../helpers/tmp.cjs');
 process.env.BELAY_TEST_MODE = '1'; process.env.BELAY_TEST_SKIP_EMBEDDER_WARMUP = '1';
 // run-brief.test.cjs — a spec's brief_file: belay's shipped template around the operator's brief; prompt_file stays for a custom
-// prompt; both, neither, an unreadable or an empty brief is a usage error.
+// prompt; both, an unreadable or an empty brief is a usage error, and neither is belay's template alone (first-run.test.cjs).
 
 const { test } = require('node:test');
 const assert = require('node:assert');
@@ -31,7 +31,7 @@ function sandbox(spec, files = {}) {
 }
 const parse = (s) => parseSpec(s.specPath, s.dir, { found: NOCONF });
 
-test('spec validation: exactly one of prompt_file and brief_file, and the brief must be readable and non-empty', () => {
+test('spec validation: not both of prompt_file and brief_file (neither is the shipped template), and the brief must be readable and non-empty', () => {
   const both = sandbox({ prompt_file: 'p.md', brief_file: 'b.md' }, { 'p.md': 'x', 'b.md': 'y' });
   const neither = sandbox({});
   const missing = sandbox({ brief_file: 'nope.md' });
@@ -40,8 +40,8 @@ test('spec validation: exactly one of prompt_file and brief_file, and the brief 
   try {
     const e1 = parse(both).error;
     assert.match(e1, /"prompt_file"/); assert.match(e1, /"brief_file"/); assert.match(e1, /both/);
-    const e2 = parse(neither).error;
-    assert.match(e2, /"prompt_file"/); assert.match(e2, /"brief_file"/);
+    const e2 = parse(neither).error; // first-run.test.cjs covers what a run does with it
+    assert.strictEqual(e2, undefined, 'neither key is valid: the shipped template');
     assert.match(parse(missing).error, /brief_file .*nope\.md could not be read/);
     assert.match(parse(empty).error, /brief_file .* is empty/);
     const p = parse(ok);

@@ -61,7 +61,7 @@ function storeChecks(dataDir) {
   } else {
     // The one finding --fix can repair: creating an empty directory is not a repair of anyone's
     // data.
-    out.push(row('data-dir', MISSING, `${dataDir} does not exist`, { path: dataDir, fixable: true, fix: 'mkdir' }));
+    out.push(row('data-dir', MISSING, `${dataDir} does not exist; belay init creates it (as does belay doctor --fix)`, { path: dataDir, fixable: true, fix: 'mkdir' }));
   }
 
   const dbPath = `${dataDir}/memory.db`;
@@ -141,7 +141,7 @@ async function memoryIndexCheck(dataDir) {
     });
     if (marker === '1') return row('memory-index', OK, 'present (meta.memory_fts_version is 1, read from a copy of the store; the index itself was not opened)', { path: dbPath, state: 'present' });
     if (marker === '0') return row('memory-index', ERROR, 'unsupported (FTS5 not compiled): meta.memory_fts_version is 0, so keyword and hybrid search report E_NO_INDEX on this machine', { path: dbPath, state: 'unsupported' });
-    return row('memory-index', MISSING, `${ABSENT}${marker === null ? '' : `; meta.memory_fts_version is ${JSON.stringify(marker)}, which this build does not know`}`, { path: dbPath, state: 'absent' });
+    return row('memory-index', MISSING, `${ABSENT}${marker === null ? '' : `; meta.memory_fts_version is ${JSON.stringify(marker)}, which this build does not know`}; the first run that opens this store builds it`, { path: dbPath, state: 'absent' });
   } catch (e) {
     return row('memory-index', ERROR, `the store could not be copied and read: ${e.message}`, { path: dbPath });
   }
@@ -187,6 +187,32 @@ function spawnRegisterCheck() {
   return parts.length ? row('spawn-register', ERROR, parts.join('. '), extra) : row('spawn-register', OK, `no unreadable file in ${p.dir}, and nothing in ${p.corrupt}`, extra);
 }
 
+// Before a first run the rows that name a file belay has not made yet are expected to be absent. `expected` marks them (the verdict
+// stays `missing`, so the JSON shape is as before plus this field) and the text says "not yet" for them; a row that needs action keeps its word.
+function markExpected(checks, found, dataDir) {
+  const noConfig = !found.found;
+  const noStore = !statOf(`${dataDir}/memory.db`);
+  for (const c of checks) {
+    if (c.verdict !== MISSING) continue;
+    if (noConfig && (c.check === 'config-present' || c.check === 'config-parses' || c.check === 'data-dir')) c.expected = true;
+    if (noStore && (c.check === 'store-db' || c.check === 'memory-index')) c.expected = true;
+  }
+  if (noConfig) return { state: 'not_set_up', blocking: [] };
+  // A row that stops a run from starting and needs action is named before anything says the project is ready.
+  const blocking = checks.filter((c) => c.verdict !== OK && !c.expected && BLOCKS_RUN.has(c.check)).map((c) => c.check);
+  if (blocking.length) return { state: 'needs_action', blocking };
+  return { state: noStore ? 'ready' : 'in_use', blocking: [] };
+}
+
+const BLOCKS_RUN = new Set(['config-parses', 'config-data-dir', 'claude-binary', 'mcp-adapter', 'embedder']);
+
+const STATE_LINE = {
+  not_set_up: () => 'not set up here yet: run `belay init`',
+  needs_action: (b) => `not ready to run: ${b.join(', ')} ${b.length === 1 ? 'needs' : 'need'} action (see below)`,
+  ready: () => 'ready to run: there is no store here yet; the first run creates it',
+  in_use: () => null,
+};
+
 async function run(ctx) {
   if (ctx.argv.length) {
     const message = `unknown argument ${ctx.argv[0]}`;
@@ -203,6 +229,7 @@ async function run(ctx) {
   const dataDir = refused ? C.dataDirOf(found, { ...ctx, dataDir: `${found.dir}/${C.KEYS.data_dir.default}`, dataDirGiven: true }) : C.dataDirOf(found, ctx);
   const checks = [...configChecks(found), ...(refused ? [row('config-data-dir', ERROR, refused, { path: found.path })] : []), ...storeChecks(dataDir), ...substrateChecks(found), ...embedderChecks(), await memoryIndexCheck(dataDir), memoryProjectCheck(found), spawnRegisterCheck()];
 
+  const { state, blocking } = markExpected(checks, found, dataDir);
   const fixed = ctx.fix ? applyFix(checks) : [];
 
   const counts = { ok: 0, missing: 0, error: 0 };
@@ -218,22 +245,26 @@ async function run(ctx) {
     config_path: found.path,
     mode: ctx.fix ? 'fix' : 'read-only',
     fixed,
+    state,
+    ...(blocking.length ? { blocking } : {}),
   };
   if (ctx.json) return { code: 0, text: '', json: payload };
 
   const width = Math.max(...checks.map((c) => c.check.length));
+  const notYet = checks.filter((c) => c.expected && c.verdict === MISSING).length;
   const lines = [
+    ...(STATE_LINE[state](blocking) ? [STATE_LINE[state](blocking), ''] : []),
     found.found ? `config: ${found.path}` : 'config: none found',
     `store:  ${dataDir}`,
     `mode:   ${payload.mode}`,
     '',
-    ...checks.map((c) => `  ${c.verdict.padEnd(7)} ${c.check.padEnd(width)}  ${c.evidence}`),
+    ...checks.map((c) => `  ${(c.expected && c.verdict === MISSING ? 'not yet' : c.verdict).padEnd(7)} ${c.check.padEnd(width)}  ${c.evidence}`),
     '',
-    `${counts.ok} ok, ${counts.missing || 0} missing, ${counts.error || 0} error`
+    `${counts.ok} ok, ${(counts.missing || 0) - notYet} missing, ${counts.error || 0} error${notYet ? `, ${notYet} not yet` : ''}`
       + (fixed.length ? `; --fix repaired ${fixed.join(', ')}` : ''),
     '',
   ];
   return { code: 0, text: lines.join('\n'), json: payload };
 }
 
-module.exports = { run };
+module.exports = { run, markExpected };

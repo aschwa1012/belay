@@ -37,7 +37,7 @@ test('a copy without the marker warns, naming the file and the fix', () => {
   assert.strictEqual(w.length, 1);
   assert.strictEqual(w[0].code, 'prompt_no_marker');
   assert.match(w[0].message, /C:\/x\/prompt\.md/);
-  assert.match(w[0].message, /copy src\/run\/prompts\/orchestrator\.md again and re-add your brief/);
+  assert.match(w[0].message, /replace it with a fresh copy \(belay prompt --headless --out <file> --force\) and re-add your brief, or remove "prompt_file" to use belay's own/);
 });
 
 test('an older marker warns; the same or a newer one does not', () => {
@@ -91,7 +91,7 @@ test('belay run: a current copy has an empty prompt_warnings; without --json a s
   try {
     assert.strictEqual(bad.status, 0, bad.stderr.slice(-600));
     assert.strictEqual((bad.stderr.match(/belay: warning: prompt_file/g) || []).length, 1);
-    assert.match(bad.stderr, /copy src\/run\/prompts\/orchestrator\.md again/);
+    assert.match(bad.stderr, /belay prompt --headless --out <file> --force/);
   } finally { cleanup(bad.dir); }
 });
 

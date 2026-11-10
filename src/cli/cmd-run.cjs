@@ -44,7 +44,7 @@ const openCore = resolveOpenCore();
 function usageError(message) {
   return {
     code: 2,
-    text: `belay run: ${message}\n\nusage: belay run <spec.json> [--interactive] [--effort <level>] [--data <dir>] [--json]\n`,
+    text: `belay run: ${message}\n\nusage: belay run [<spec.json>] [--interactive] [--effort <level>] [--data <dir>] [--json]\n`,
     json: { error: message },
   };
 }
@@ -63,17 +63,19 @@ async function run(ctx) {
   const eff = parseEffort(ctx.argv);
   if (eff.error) return usageError(eff.error);
   const fl = RI.takeFlag(eff.rest);
-  if (fl.rest.length !== 1) {
-    return usageError(`belay run needs exactly one argument, a path to a spec JSON file; got ${fl.rest.length}`);
-  }
-  const specPath = fwd(path.resolve(ctx.cwd, fl.rest[0]));
   const found = C.discover(ctx.cwd);
-  const parsed = parseSpec(specPath, ctx.cwd, { found, effort: eff.effort });
+  const chosen = require('./run-default-spec.cjs').resolveSpec(fl.rest, fl.interactive, ctx.cwd, found);
+  if (chosen.error) return usageError(chosen.error);
+  const specPath = chosen.specPath;
+  const parsed = parseSpec(specPath, ctx.cwd, { found, effort: eff.effort, defaultSpec: chosen.defaultSpec });
   if (parsed.error) return usageError(parsed.error);
+  if (chosen.root && !ctx.json) process.stderr.write(specPath ? `belay: spec ${specPath}\n` : `belay: no spec: belay's defaults for ${chosen.root}\n`); // which one a bare --interactive used
   eff.effort = parsed.effort; // --effort, else the config's agents.orchestrator.effort; parsed.agentSettings names which
   const mode = fl.interactive ? 'interactive' : parsed.mode; // ADR 0037 decision 1: the flag wins over the spec key
   const BR = require('./run-brief.cjs');
-  if (parsed.briefText !== null) { // brief_file: belay's own template for this mode, the brief appended after the lever substitution
+  if (parsed.shippedOnly && mode !== 'interactive') return usageError('this headless run has no brief for the orchestrator to work from: the spec names neither "brief_file" nor "prompt_file"; add "brief_file" (the task, in a file), or start an interactive session with --interactive and type the brief yourself');
+  const shipped = parsed.briefText !== null || parsed.shippedOnly; // belay's own template for this mode; with brief_file the brief is appended after the lever substitution, with neither key an interactive run's brief is typed
+  if (shipped) {
     const t = BR.shippedTemplate(mode);
     parsed.promptFile = t.file; parsed.promptText = t.text;
   }
@@ -81,7 +83,7 @@ async function run(ctx) {
   if (modeRefusal) return usageError(modeRefusal);
   // ADR 0031: the counts say what the orchestrator was actually told; the receipt never claims a cap it was not.
   // An interactive run has no timeout (refused above), so its prompt is told none (L3).
-  parsed.promptWarnings = parsed.briefText !== null ? [] : require('./run-prompt-check.cjs').checkPrompt({ promptText: parsed.promptText, promptFile: parsed.promptFile, mode, levers: parsed.levers, timeoutMs: parsed.timeout_ms }); // a stale copy of the template: a warning, never a refusal
+  parsed.promptWarnings = shipped ? [] : require('./run-prompt-check.cjs').checkPrompt({ promptText: parsed.promptText, promptFile: parsed.promptFile, mode, levers: parsed.levers, timeoutMs: parsed.timeout_ms }); // a stale copy of the template: a warning, never a refusal
   const sub = mode === 'interactive'
     ? substituteLevers(parsed.promptText, parsed.levers, 0, { mode: 'interactive' })
     : substituteLevers(parsed.promptText, parsed.levers, parsed.timeout_ms, { startedAt: Date.now() }); // the rule's start and deadline (ADR 0037 amendment 7); rendered at launch, so a little before the run's own clock starts

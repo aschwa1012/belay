@@ -63,7 +63,7 @@ function refusal(mode, parsed) {
     return `an interactive run needs mcp_tool_timeout_ms of at most ${MAX_INTERACTIVE_MCP_TOOL_TIMEOUT_MS}: at 120 s an interactive session moves a running call to the background whatever the variable says; got ${parsed.mcp_tool_timeout_ms}`;
   }
   if (!hasMarker(parsed.promptText)) {
-    return `an interactive run needs an interactive prompt: ${parsed.promptFile} lacks the line ${INTERACTIVE_MARKER}; start from ${INTERACTIVE_PROMPT}`;
+    return `an interactive run needs an interactive prompt: ${parsed.promptFile} lacks the line ${INTERACTIVE_MARKER}; remove "prompt_file" to use belay's own prompt, or make a copy to edit with: belay prompt --interactive --out prompt.md`;
   }
   return null;
 }
