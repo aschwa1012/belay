@@ -25,7 +25,7 @@ test('the headless prompt waits by the wake: no blocking wait, at most a short c
 
 test('the interactive prompt says the run wait returns nothing the wakes do not', () => {
   const t = read('orchestrator-interactive.md');
-  assert.ok(t.includes('`worker_ids` returns the same exceptions and steps; you do not need to call it.'));
+  assert.ok(t.includes('`worker_ids` returns the same exceptions and steps; call it when a wake ends ` | +N steps: worker_wait` (no room to show them).'), 'a check for a pointer the wake had no room to expand, not a way to wait');
   assert.ok(t.includes('Never call it in a loop.'));
 });
 
