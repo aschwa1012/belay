@@ -2,7 +2,7 @@
 require('../helpers/tmp.cjs');
 // status-landed.test.cjs — a work whose conflict was repaired by a fix task that was merged is merged: the core's per-task integration fact says so (integration-state.cjs, `via_fix`),
 // and so every reader of that fact does the same: the dependency gate and the build step's `from_run` (the dependent's tree is cut from the integration branch, with the work in it),
-// the integrate offer, the done wake, and the reader's `blocked_by`. Also the receipts hand-back line and the read-batch retry.
+// the integrate offer, the done wake, and the reader's `blocked_by`. Also the receipts hand-back line.
 
 const { test } = require('node:test');
 const assert = require('node:assert');
@@ -13,7 +13,6 @@ const RF = require('../../src/run/policy-rounds.cjs');
 const { due } = require('../../src/run/policy-exec.cjs');
 const DW = require('../../src/run/done-wake.cjs');
 const PW = require('../../src/run/policy-wakes.cjs');
-const { retry } = require('../../src/cli/read-retry.cjs');
 
 const RUN = 'run1';
 const INTO = `belay/integrate/${RUN}`;
@@ -89,16 +88,4 @@ test('a plan-spawned builder of a work that landed through its fix is retired; o
   assert.strictEqual(failed.integration.state, 'merged');
   assert.strictEqual(workFinished(failed, PLAN), false, 'merged through a fix whose checks failed: the builder is still needed');
   assert.ok(ix.length);
-});
-
-test('a read batch whose owner stops between two reads is taken again once; any other failure is not retried', async () => {
-  let calls = 0;
-  assert.strictEqual(await retry(async () => { calls += 1; if (calls === 1) throw Object.assign(new Error('lost'), { code: 'E_OWNER_LOST' }); return 'ok'; }), 'ok');
-  assert.strictEqual(calls, 2);
-  let other = 0;
-  await assert.rejects(retry(async () => { other += 1; throw Object.assign(new Error('x'), { code: 'E_INTERNAL' }); }), /x/);
-  assert.strictEqual(other, 1);
-  let twice = 0;
-  await assert.rejects(retry(async () => { twice += 1; throw Object.assign(new Error('lost'), { code: 'E_OWNER_LOST' }); }), /lost/);
-  assert.strictEqual(twice, 2, 'once, not for ever');
 });

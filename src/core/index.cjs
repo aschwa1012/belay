@@ -165,13 +165,8 @@ class Core {
 
   // Run `fn()` with every read that has no owner to answer it served from ONE copy of the store (taken at the first such read, deleted
   // when `fn` settles), not one copy per call. Reads an owner answers are unchanged. For read calls only; a write is not part of it.
-  async readBatch(fn) {
-    if (this._batch) return fn();
-    let finish;
-    const batch = this._batch = { source: null, fallback: null, store: null, copy: null, done: new Promise((r) => { finish = r; }) };
-    try { return await fn(); }
-    finally { this._batch = null; finish(); if (batch.copy) await batch.copy.catch(() => {}); }
-  }
+  // A batch whose owner is lost in the middle of it is taken again once (read-batch.cjs).
+  async readBatch(fn) { return require('./read-batch.cjs').run(this, fn); }
 
   // MF3-1 (invariants 4 and 7): liveness for the long vector bound comes from an ANSWER, never from a
   // pid. Before a call that needs a vector waits the long bound, the owner gets the same 300 ms ping

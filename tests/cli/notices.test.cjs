@@ -251,13 +251,22 @@ test('readBatch commits to one source: the owner that answered first is never sw
     const copies = [];
     CR.hooks.copy = (src) => { if (/memory\.db$/.test(String(src))) copies.push(String(src)); };
     try {
-      // Owner first: the second read finds no owner. It fails loudly, and no copy is made.
+      // Owner first: the second read finds no owner. The batch is never mixed (no copy is made for the one that began on the owner); it is taken again ONCE on a fresh batch, which
+      // finds no answering owner and reads one copy. A second loss is the error.
       const a = await openCore({ dataDir, caller: { role: 'operator', run_id: RUN, pid: process.pid }, embed: false });
-      let n = 0;
+      let n = 0; let attempts = 0;
       a._tryOwner = async () => (++n === 1 ? { ok: true, value: { runs: [] } } : { ok: false });
       try {
-        await assert.rejects(a.readBatch(async () => { await a.run.list({}); await a.worker.list({}); }), (e) => e.code === 'E_OWNER_LOST');
-        assert.strictEqual(copies.length, 0, 'no fallback copy');
+        const got = await a.readBatch(async () => { attempts += 1; return [await a.run.list({}), await a.worker.list({})]; });
+        assert.strictEqual(attempts, 2, 'the batch was retaken once');
+        assert.strictEqual(copies.length, 1, 'the retaken batch read one copy; the first, on the owner, made none');
+        assert.ok(Array.isArray(got[1].workers));
+        copies.length = 0;
+        let m = 0; let tries = 0;
+        a._tryOwner = async () => (++m % 2 === 1 ? { ok: true, value: { runs: [] } } : { ok: false }); // the owner answers each batch's first read and then not
+        await assert.rejects(a.readBatch(async () => { tries += 1; await a.run.list({}); await a.worker.list({}); }), (e) => e.code === 'E_OWNER_LOST');
+        assert.strictEqual(tries, 2, 'once, not for ever');
+        assert.strictEqual(copies.length, 0, 'a second loss makes no copy');
       } finally { await a.close(); }
       // Copy first: the owner is asked once, then never, though it would now answer with a newer row.
       const b = await openCore({ dataDir, caller: { role: 'operator', run_id: RUN, pid: process.pid }, embed: false });

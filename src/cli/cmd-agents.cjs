@@ -340,7 +340,7 @@ async function run(ctx) {
 
   const core = await openCore({ dataDir, caller: { role: 'operator', run_id: parsed.runId || 'cli', pid: process.pid } });
   try {
-    return await require('./read-retry.cjs').retry(() => core.readBatch(async () => { // one store copy for every read below; taken again once if the owner stops between two reads
+    return await core.readBatch(async () => { // one store copy for every read below; the core takes the batch again once if the owner is lost in the middle of it
       const { chosen, source } = await P.chooseRun(core, parsed.runId);
       if (!chosen) {
         const message = parsed.runId ? `no run row exists for ${parsed.runId}` : 'no run rows exist';
@@ -379,7 +379,7 @@ async function run(ctx) {
         ...(chosen.budget_usd != null ? { budget: require('../core/run-budget.cjs').blockOf(chosen, spend, orchestrator.cost_basis === 'transcript, API rates' || orchestrator.cost_unpriced ? { orchestrator: { counted: false, estimate: true, usd: orchestrator.cost_usd || 0, partial: !!orchestrator.cost_unpriced, priced: orchestrator.cost_usd != null, unpriced_text: orchestrator.cost_unpriced_text || null, why: 'an estimate priced from its session transcript at API rates; it never counts toward the limit' } } : null) } : {}), // reported spend beside its limit; no query for a run without one
       };
       return { code: 0, text: renderText(receipt), json: receipt };
-    }));
+    });
   } catch (e) {
     return { code: 1, text: `belay agents: ${P.clean(e.message, 200)}\n`, json: { error: { code: e.code || 'E_INTERNAL', message: e.message } } };
   } finally {

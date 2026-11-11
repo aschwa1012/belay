@@ -88,7 +88,7 @@ async function run(ctx) {
   // (build step 4a): the argument if given, else run.list()'s alive-preferring choice.
   const core = await openCore({ dataDir, caller: { role: 'operator', run_id: parsed.runId || 'cli', pid: process.pid } });
   try {
-    return await require('./read-retry.cjs').retry(() => core.readBatch(async () => { // one store copy for every read below; taken again once if the owner stops between two reads
+    return await core.readBatch(async () => { // one store copy for every read below; the core takes the batch again once if the owner is lost in the middle of it
       let runId = parsed.runId;
       let runIdSource = parsed.runId ? 'argument' : null;
       if (parsed.runId && !parsed.all) {
@@ -119,7 +119,7 @@ async function run(ctx) {
         tasks, ...(belay !== undefined ? { belay } : {}),
       };
       return { code: 0, text: renderText(tasks, belay), json: receipt };
-    }));
+    });
   } catch (e) {
     const detail = { code: e.code || 'E_INTERNAL', message: e.message };
     return { code: 1, text: `belay tasks: ${e.message}\n`, json: { error: detail } };
