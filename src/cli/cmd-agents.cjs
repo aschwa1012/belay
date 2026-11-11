@@ -296,7 +296,7 @@ const grouped = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
 function contextText(a) {
   if (a.stream_error) return `context not recorded (stream error ${P.v(a.stream_error, 40)})`;
-  if (a.context_tokens == null) return 'context not recorded';
+  if (a.context_tokens == null) return a.state === 'starting' ? 'context not yet known (starting)' : 'context not recorded';
   if (a.context_window == null) return `context ${grouped(a.context_tokens)} tokens`; // no window to show: none was reported, and belay keeps no table of them
   return `context ${grouped(a.context_tokens)} of ${grouped(a.context_window)} tokens (${a.context_pct}%${a.window_source && a.window_source !== 'own result line' ? `, window from ${P.v(a.window_source, 60)}` : ''})`;
 }
@@ -305,7 +305,7 @@ function renderText(rc) {
   const lines = [];
   for (const a of rc.agents) {
     const task = a.task ? `${P.v(a.task.id, 40)}${a.task.title ? ` ${P.v(a.task.title, 40)}` : ''}` : '-';
-    const head = `${P.v(a.id, 40)}${a.role != null ? `  role ${P.v(a.role, 20)}` : ''}  model ${P.v(a.model, 40)}${a.effort != null ? `  effort ${P.v(a.effort, 10)}` : ''}  state ${P.v(a.state, 12)}${a.role === 'orchestrator' && a.display_state === 'unknown' && a.state === 'alive' ? '' : `  display ${P.v(a.display_state, 12)}`}${a.silent_for_ms != null ? `  silent ${a.silent_for_ms >= 120000 ? `${Math.floor(a.silent_for_ms / 60000)} min` : `${Math.round(a.silent_for_ms / 1000)} s`}` : ''}`; // an interactive orchestrator has no stream to derive a display from: its display is left out, not printed as unknown // a field belay has no value for is left out, not printed as not recorded
+    const head = `${P.v(a.id, 40)}${a.role != null ? `  role ${P.v(a.role, 20)}` : ''}  model ${a.model == null && a.state === 'starting' ? 'not yet known (starting)' : P.v(a.model, 40)}${a.effort != null ? `  effort ${P.v(a.effort, 10)}` : ''}  state ${P.v(a.state, 12)}${a.role === 'orchestrator' && a.display_state === 'unknown' && a.state === 'alive' ? '' : `  display ${P.v(a.display_state, 12)}`}${a.silent_for_ms != null ? `  silent ${a.silent_for_ms >= 120000 ? `${Math.floor(a.silent_for_ms / 60000)} min` : `${Math.round(a.silent_for_ms / 1000)} s`}` : ''}`; // an interactive orchestrator has no stream to derive a display from: its display is left out, not printed as unknown // a field belay has no value for is left out, not printed as not recorded
     lines.push(...P.wrapLine('', head));
     if (a.model_fallback) lines.push(...P.wrapLine('  ', require('../core/model-switch.cjs').line('', a.model_fallback)));
     lines.push(...P.wrapLine('  ', `task ${task}  cache ${D.cacheText(a.cache)}`));
@@ -340,7 +340,7 @@ async function run(ctx) {
 
   const core = await openCore({ dataDir, caller: { role: 'operator', run_id: parsed.runId || 'cli', pid: process.pid } });
   try {
-    return await core.readBatch(async () => { // one store copy for every read below
+    return await require('./read-retry.cjs').retry(() => core.readBatch(async () => { // one store copy for every read below; taken again once if the owner stops between two reads
       const { chosen, source } = await P.chooseRun(core, parsed.runId);
       if (!chosen) {
         const message = parsed.runId ? `no run row exists for ${parsed.runId}` : 'no run rows exist';
@@ -379,7 +379,7 @@ async function run(ctx) {
         ...(chosen.budget_usd != null ? { budget: require('../core/run-budget.cjs').blockOf(chosen, spend, orchestrator.cost_basis === 'transcript, API rates' || orchestrator.cost_unpriced ? { orchestrator: { counted: false, estimate: true, usd: orchestrator.cost_usd || 0, partial: !!orchestrator.cost_unpriced, priced: orchestrator.cost_usd != null, unpriced_text: orchestrator.cost_unpriced_text || null, why: 'an estimate priced from its session transcript at API rates; it never counts toward the limit' } } : null) } : {}), // reported spend beside its limit; no query for a run without one
       };
       return { code: 0, text: renderText(receipt), json: receipt };
-    });
+    }));
   } catch (e) {
     return { code: 1, text: `belay agents: ${P.clean(e.message, 200)}\n`, json: { error: { code: e.code || 'E_INTERNAL', message: e.message } } };
   } finally {

@@ -34,6 +34,7 @@ before(async () => {
     ids.b = (await c.task.create({ spec: 'second task', depends_on: [ids.a], policy: { build: { worker: 'b1' } } })).id;
     ids.plain = (await c.task.create({ spec: 'plain task' })).id;
     await c.worker.write({ id: 'w1', substrate: 'claude-code', pid: liveProc.pid, pid_image: 'node.exe', state: 'running', turns: 1, mid_turn: 1, started_at: Date.now() });
+    await c.worker.write({ id: 'w2', substrate: 'claude-code', state: 'starting', started_at: Date.now() });
   } finally { if (c) { try { await c.shutdownOwner(); } catch { /* best effort */ } try { await c.close(); } catch { /* best effort */ } } }
   // w1's stream: a Bash call still open, written a little while ago.
   fs.mkdirSync(`${dataDir}/workers/w1`, { recursive: true });
@@ -83,4 +84,11 @@ test('belay agents says what a worker is doing: the open tool call and how long,
   assert.strictEqual(w.doing.open_tool.summary, 'npm test -- tests/run/policy-exec.test.cjs');
   assert.ok(w.doing.open_tool.open_ms >= 120000 && w.doing.open_tool.open_ms < 600000, `the call has been open about two minutes: ${w.doing.open_tool.open_ms}`);
   assert.match(cli(['agents', 'run-view']).stdout, /doing: in a turn; Bash npm test -- tests\/run\/policy-exec\.test\.cjs open 2m/);
+});
+
+test('a worker still starting reads as not yet known, not as a fault, in agents and receipts', () => {
+  const a = cli(['agents', 'run-view']).stdout;
+  assert.match(a, /^w2  .*model not yet known \(starting\)/m);
+  assert.match(a, /context not yet known \(starting\)/);
+  assert.match(cli(['receipts', 'run-view']).stdout, /worker w2[^\n]*\n  model not yet known \(starting\)/);
 });

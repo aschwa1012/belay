@@ -409,6 +409,6 @@ function createPolicyWatcher({ core, runId, enabled = false, dataDir = null }) {
 }
 
 // Landed: merged, and the integration's checks did not fail. The executor's build gate, the stalled wake and the E1 build raise all read this one test.
-const mergedOk = (d) => !!(d.integration && d.integration.state === 'merged') && d.integration.passed !== false && d.integration.checks_passed !== false;
+const mergedOk = (d) => !!(d.integration && d.integration.state === 'merged') && d.integration.passed !== false && d.integration.checks_passed !== false; // the core's per-task fact (integration-state.cjs), which already counts a work landed through its fix
 
 module.exports = { mergedOk, unplannedEscalation, escalationFact, fixRoundsLeft, derive, readRevisions, familyIds, exceptionOf, policyOf, rootOf, haltScope, haltedIds, textOf, wakeOf, createPolicyWatcher, HALTING, HALT_SCOPE, WAKE_TEXT_MAX };

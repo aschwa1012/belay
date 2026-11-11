@@ -10,6 +10,7 @@ const { openCore } = require(path.join(ROOT, 'src', 'core', 'index.cjs'));
 (async () => {
   const c = await openCore({ dataDir: process.argv[2], caller: { role: 'orchestrator', run_id: 'r-wedge', pid: process.pid }, embed: true });
   await c.task.create({ spec: 'elect' });
+  if (process.argv[4]) await c.run.attach({ adapter_pid: Number(process.argv[4]) }); // argv[4]: a live pid to name as the run's adapter, for a test of the status ladder
   process.stdout.write('READY\n');
   // WEDGED is written synchronously just before the loop starts, so a test waits for it instead of guessing a delay.
   setTimeout(() => { fs.writeSync(1, 'WEDGED\n'); const end = Date.now() + Number(process.argv[3] || 8000); while (Date.now() < end) { /* wedged */ } process.exit(0); }, 200);

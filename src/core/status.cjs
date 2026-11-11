@@ -19,6 +19,7 @@ const { count: heldCount } = require('./notes-held.cjs');
 
 const RESPONSIVE_WINDOW_MS = 30000;
 const OWNER_PING_TIMEOUT_MS = 300;
+const OWNER_REPING_MS = 1500; // a ping that timed out on a loaded host may be answered by a second, longer request
 const WATCHED = new Set(['starting', 'running']);
 
 async function get(E, caller, args = {}) {
@@ -75,19 +76,23 @@ async function get(E, caller, args = {}) {
     // Its pid is alive and its pipe does not exist yet; pinging it would only spend the budget proving
     // what the lock already said, and a starting owner is not an owner that answers.
     const starting = !!(lock && lock.listening === false);
-    let answered = null, pingMs = null, reason = null;
+    let answered = null, pingMs = null, reason = null, timedOut = false; // timedOut: the pipe took the request and nothing answered (invariant 7's wedged case); a missing pipe is not that
     const mark = alive && !starting ? unresponsive.get(lock.pipe || pipeName(dataDir), lock.pid) : null;
     if (alive && starting) { answered = false; reason = 'the owner holds the lock but has not started listening yet'; }
-    else if (mark) { answered = false; reason = unresponsive.describeStatus(mark); }
-    else if (alive) { const r = await ping(dataDir, OWNER_PING_TIMEOUT_MS); answered = r.ok; pingMs = r.ms; reason = r.ok ? null : r.reason; }
+    else if (mark) { answered = false; timedOut = true; reason = unresponsive.describeStatus(mark); } // a mark is set only by an answer or dial that timed out
+    else if (alive) {
+      let r = await ping(dataDir, OWNER_PING_TIMEOUT_MS);
+      if (!r.ok && r.code === 'E_TIMEOUT' && pidAlive(lock.pid)) r = await ping(dataDir, OWNER_REPING_MS); // one more, longer, only when the first timed out: a missing pipe (ENOENT) says the lock is stale, and asking again helps nothing
+      answered = r.ok; pingMs = r.ms; reason = r.ok ? null : r.reason; timedOut = !r.ok && r.code === 'E_TIMEOUT';
+    }
     ownerAlive = alive && answered === true;
     ownerBy = alive
       ? (starting
         ? 'owner.lock pid check plus the lock\'s own listening marker, which says the pipe is not up yet'
-        : mark ? `owner.lock pid check; ${unresponsive.describeStatus(mark)}`
-        : `owner.lock pid check plus a bounded ping over ${pipeName(dataDir)} (${OWNER_PING_TIMEOUT_MS} ms)`)
+        : mark ? `owner.lock pid check; ${unresponsive.describeStatus(mark)}; pid ${lock.pid} is alive and took the request without answering (slow under load, or wedged), so the owner is not established (not stopped)`
+        : `owner.lock pid check plus a bounded ping over ${pipeName(dataDir)} (${OWNER_PING_TIMEOUT_MS} ms${timedOut ? `, then ${OWNER_REPING_MS} ms` : ''})${answered === false ? `; ${timedOut ? `pid ${lock.pid} is alive and took the request without answering either (${reason}): slow under load, or wedged, so the owner is not established` : `no owner listens on its pipe (${reason}): the lock is stale or its pid was reused`}` : ''}`)
       : (lock ? 'owner.lock read plus a pid check' : 'no owner.lock in the data dir');
-    ownerDetail = { pid: lock ? lock.pid : null, pid_alive: alive, pipe: lock ? lock.pipe : pipeName(dataDir), listening: lock ? lock.listening !== false : null, answered, ping_ms: pingMs, reason };
+    ownerDetail = { pid: lock ? lock.pid : null, pid_alive: alive, pipe: lock ? lock.pipe : pipeName(dataDir), listening: lock ? lock.listening !== false : null, answered, ping_ms: pingMs, reason, timed_out: timedOut };
   }
   rung('owner-alive', ownerAlive, ownerBy, ownerDetail, s3);
 
@@ -132,7 +137,10 @@ async function get(E, caller, args = {}) {
     { checked: respFacts.length, window_ms: RESPONSIVE_WINDOW_MS, idle_between_turns: quiet.length, workers: respFacts }, s6);
 
   const firstFour = configured && storeRung && ownerAlive && runAdapterAlive;
-  const verdict = !firstFour ? 'stopped' : (workersAlive && responsive ? 'alive' : 'degraded');
+  // An owner whose pid is alive and whose pipe took the request without answering (E_TIMEOUT: slow under load, or wedged; a ping can time out on a loaded host while the owner is
+  // alive) is not shown as stopped: the verdict is degraded and the owner rung names why. No pipe at all (ENOENT: a stale lock, a reused pid) and a dead pid stay stopped.
+  const ownerSilent = !ownerAlive && !!ownerDetail && ownerDetail.pid_alive === true && ownerDetail.timed_out === true;
+  const verdict = !firstFour ? ((configured && storeRung && runAdapterAlive && ownerSilent) ? 'degraded' : 'stopped') : (workersAlive && responsive ? 'alive' : 'degraded');
 
   // G3 follow-up: the stamp of the store this engine already holds open (the owner's, or a read's
   // throwaway copy). Two primary-key selects on an open handle; nothing is opened, written or imported.

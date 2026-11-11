@@ -73,6 +73,13 @@ function factOf(r, id) {
 const landedBy = (task, r) => task.state === 'done' && task.results && Number(task.results.evaluated_at) <= Number(r.written_at);
 // The merge names what its commit contains (`covers`, ADR 0060 decision 4); a row from before it falls back to the time.
 const contains = (r, mergedId, task) => { const m = (r.merged || []).find((x) => x.task_id === mergedId); return m && Array.isArray(m.covers) ? m.covers.includes(task.id) : true; };
+// A fix of the work (its `repairs` chain reaches the task) that works on the task's branch carries the work to the branch it is merged into, even when it rebased and so does not
+// contain the commit the work was judged at (`covers` cannot name the work then): the plan's own conflict and checks fixes are exactly that. The merge entry must not be `empty`.
+function fixOf(task, p, peers) {
+  const byId = new Map(peers.map((x) => [x.id, x]));
+  for (let cur = p, n = 0; cur && cur.repairs && n < 20; n += 1) { if (cur.repairs === task.id) return true; cur = byId.get(cur.repairs); }
+  return false;
+}
 function factFor(r, task, peers) {
   let own = Array.isArray(r.task_ids) && r.task_ids.includes(task.id) ? factOf(r, task.id) : null;
   // Its own entry counts as merged only when the merged commit contains what it was judged on: an `empty` or older commit did not
@@ -84,6 +91,8 @@ function factFor(r, task, peers) {
     const f = factOf(r, p.id);
     if (!f || f.state !== 'merged') continue;
     if (contains(r, p.id, task)) return { ...f, via: p.id };
+    const entry = (r.merged || []).find((x) => x.task_id === p.id);
+    if (entry && !entry.empty && fixOf(task, p, peers)) return { ...f, via: p.id, via_fix: true }; // landed through its fix: the fix's merge is the work's
   }
   return own;
 }

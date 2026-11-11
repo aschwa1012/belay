@@ -239,7 +239,10 @@ function brk(line) {
 }
 
 function handoffLines(h) {
-  const head = `  handoff ${h.verdict == null ? 'not recorded' : `"${clean(h.verdict)}"`}  by ${v(h.by)}  at ${h.at == null ? 'not recorded' : iso(h.at)}`;
+  // A hand-back by release with no verdict is the normal builder's: say what is true (it handed back; it gave no structured result, or a result with no verdict), not that something is missing.
+  const given = h.result && typeof h.result === 'object' ? Object.keys(h.result) : [];
+  const what = h.verdict != null ? `"${clean(h.verdict)}"` : given.length ? `by release; result fields: ${clean(given.join(', '), 80)}` : 'by release; no structured result given';
+  const head = `  handoff ${what}  by ${v(h.by)}  at ${h.at == null ? 'not recorded' : iso(h.at)}`;
   const lines = [head];
   if (h.summary != null) lines.push(...wrap('    summary ', clean(h.summary, 200)));
   return lines;
@@ -262,7 +265,7 @@ function renderText(rc) {
   ];
   for (const w of rc.workers) {
     lines.push(`worker ${v(w.id)}  ${w.substrate == null ? '' : clean(w.substrate)}  state ${v(w.state)}  exit ${v(w.exit_code)}`);
-    lines.push(`  model ${v(w.model)}  turns ${v(w.turns)}  wall ${wallText(w)}  cost ${money(w.cost_usd)}${w.cost_source ? ' reported' : ''}${costNote(w)}  tools ${v(w.tool_calls)}`);
+    lines.push(`  model ${w.model == null && w.state === 'starting' ? 'not yet known (starting)' : v(w.model)}  turns ${v(w.turns)}  wall ${wallText(w)}  cost ${money(w.cost_usd)}${w.cost_source ? ' reported' : ''}${costNote(w)}  tools ${v(w.tool_calls)}`);
     lines.push(tokensLine(w));
     if (w.model_fallback) lines.push(`  ${require('../core/model-switch.cjs').line('', w.model_fallback)}`);
     if (w.compactions) lines.push(`  compactions ${w.compactions.count} (harness ${w.compactions.harness}, auto ${w.compactions.auto})  last ${v(w.compactions.last_pre_tokens)} -> ${v(w.compactions.last_post_tokens)} tokens  max hook ${w.compactions.max_hook_bytes} B`);
@@ -370,4 +373,4 @@ async function run(ctx) {
   }
 }
 
-module.exports = { run };
+module.exports = { run, handoffLines };

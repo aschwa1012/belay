@@ -49,7 +49,7 @@ function integrationOf(t) {
   const i = t.integration;
   if (!i) return null;
   const checks = i.state === 'merging' ? (i.stale ? ':stale' : '') : i.state !== 'merged' ? '' : i.passed === true ? ':passed' : i.passed === false ? ':failed' : ':unchecked';
-  return `${i.state}${i.into ? `:${i.into}` : ''}${checks}`;
+  return `${i.state}${i.into ? `:${i.into}` : ''}${checks}${i.via_fix ? ` (through its fix task ${i.via})` : ''}`; // via_fix: the work landed through a fix of it that was merged (integration-state.cjs)
 }
 
 function cell(t, c) {
@@ -88,7 +88,7 @@ async function run(ctx) {
   // (build step 4a): the argument if given, else run.list()'s alive-preferring choice.
   const core = await openCore({ dataDir, caller: { role: 'operator', run_id: parsed.runId || 'cli', pid: process.pid } });
   try {
-    return await core.readBatch(async () => { // one store copy for every read below
+    return await require('./read-retry.cjs').retry(() => core.readBatch(async () => { // one store copy for every read below; taken again once if the owner stops between two reads
       let runId = parsed.runId;
       let runIdSource = parsed.runId ? 'argument' : null;
       if (parsed.runId && !parsed.all) {
@@ -119,7 +119,7 @@ async function run(ctx) {
         tasks, ...(belay !== undefined ? { belay } : {}),
       };
       return { code: 0, text: renderText(tasks, belay), json: receipt };
-    });
+    }));
   } catch (e) {
     const detail = { code: e.code || 'E_INTERNAL', message: e.message };
     return { code: 1, text: `belay tasks: ${e.message}\n`, json: { error: detail } };

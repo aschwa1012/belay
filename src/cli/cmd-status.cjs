@@ -86,7 +86,7 @@ async function run(ctx) {
   // rung says so, and the copy path against an absent memory.db self-heals in a throwaway.
   const core = await openCore({ dataDir, caller: { role: 'operator', run_id: parsed.runId || 'cli', pid: process.pid } });
   try {
-   return await core.readBatch(async () => { // one store copy for every read below
+   return await require('./read-retry.cjs').retry(() => core.readBatch(async () => { // one store copy for every read below; taken again once if the owner stops between two reads
     let runId = parsed.runId;
     let runIdSource = parsed.runId ? 'argument' : null;
     const { runs } = await core.run.list({});
@@ -118,7 +118,7 @@ async function run(ctx) {
     const receipt = { ...st, belay: runRow ? bf.jsonOf(await bf.factsOf(core, runRow, dataDir), runRow) : undefined, run_id_source: runIdSource, ...(flakes.length ? { check_flake: flakes, check_flake_total: flaked.total } : {}), ...(notice ? { memory_notice: notice } : {}), ...(retrieval ? { retrieval } : {}) };
     // Exit 0 whenever the ladder was read, whatever the verdict: a dead system is a valid answer.
     return { code: 0, text: renderText(receipt), json: receipt };
-   });
+   }));
   } catch (e) {
     const detail = { code: e.code || 'E_INTERNAL', message: e.message };
     return { code: 1, text: `belay status: ${e.message}\n`, json: { error: detail } };
