@@ -59,6 +59,8 @@ test('a stale lock whose pid belongs to an unrelated live process (no pipe) read
     assert.strictEqual(rung.established, false);
     assert.match(rung.by, /no owner listens on its pipe .*the lock is stale or its pid was reused/);
     assert.strictEqual(rung.detail.timed_out, false);
+    assert.match(rung.by, /bounded ping over \S+ \(300 ms\)/);
+    assert.ok(!/1500/.test(rung.by), `no second ping was sent, so the text names none: ${rung.by}`);
     assert.strictEqual(st.verdict, 'stopped', 'nothing is listening: a live unrelated pid does not make the system degraded');
   } finally { try { process.kill(sleeper.pid); } catch { /* gone */ } if (c) await c.close(); cleanup(dir); }
 });

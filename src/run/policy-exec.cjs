@@ -45,6 +45,8 @@ function planOf(task, byId) {
 }
 const handBy = (t) => (t && t.handoff && typeof t.handoff.by === 'string' ? t.handoff.by : null);
 const merged = (t) => !!(t.integration && t.integration.state === 'merged');
+// The work a plan-spawned worker was spawned for needs it no more: cancelled, merged with no failed check (itself, or through a merged fix of it: the core's fact), or a plan that merges nothing whose review holds.
+const workFinished = (w, plan) => w.state === 'cancelled' || (merged(w) && w.integration.passed !== false && w.integration.checks_passed !== false) || (!plan.integrate && w.state === 'done' && !!w.review && w.review.state === 'holds');
 const mergedOk = PW.mergedOk; // landed, and its integration's checks did not fail (the build gate's test, shared with policy-wakes.cjs)
 
 // The builds in flight, as task ids: a leased work task, or a build or relaunch a pass has claimed (`started`) whose tree or spawn is still under way and holds no lease
@@ -413,7 +415,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
       const w = byId.get(taskId);
       if (!w) continue;
       const plan = PW.policyOf(w, byId) || {};
-      const finished = w.state === 'cancelled' || (merged(w) && w.integration.passed !== false && w.integration.checks_passed !== false) || (!plan.integrate && w.state === 'done' && w.review && w.review.state === 'holds');
+      const finished = workFinished(w, plan);
       if (!finished) continue;
       if (tasks.some((t) => t.lease && t.lease.holder === wid && !t.lease.expired && t.state !== 'done' && t.state !== 'cancelled')) continue;
       retired.add(wid);
@@ -450,4 +452,4 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   return { settle: () => Promise.all([...pending]), tick, close, arm: () => { armed = true; }, isArmed: () => armed, pass, due };
 }
 
-module.exports = { RESTART_GRACE_MS, createPolicyExecutor, due, buildsInFlight, planOf, keyOf, mergedOk, MAX_PARALLEL_BUILDS };
+module.exports = { workFinished, RESTART_GRACE_MS, createPolicyExecutor, due, buildsInFlight, planOf, keyOf, mergedOk, MAX_PARALLEL_BUILDS };

@@ -77,6 +77,20 @@ test('receipts: a builder that handed back by release says so', () => {
   assert.match(handoffLines({ verdict: 'holds', by: 'rv', at: 1, result: { verdict: 'holds' } })[0], /^  handoff "holds"  by rv/);
 });
 
+test('a plan-spawned builder of a work that landed through its fix is retired; one whose work did not land, or whose fix failed its checks, is not', () => {
+  const { workFinished } = require('../../src/run/policy-exec.cjs');
+  const { wt, ix } = runRows();
+  assert.strictEqual(workFinished(wt, PLAN), true, 'the work is merged through its fix: its builder is no longer needed');
+  const { work, fix, ix: rows0 } = rows();
+  const conflicted = { ...wt, integration: S.ofTask(work, [rows0[1]], [fix]) }; // only the conflict row: nothing landed
+  assert.strictEqual(workFinished(conflicted, PLAN), false);
+  const red = rows0.map((r, i) => (i === 0 ? { ...r, passed: false, checks: [{ argv: ['t'], task_ids: ['today', 'fix-today'], passed: false }] } : r));
+  const failed = { ...wt, integration: S.ofTask(work, red, [fix]) };
+  assert.strictEqual(failed.integration.state, 'merged');
+  assert.strictEqual(workFinished(failed, PLAN), false, 'merged through a fix whose checks failed: the builder is still needed');
+  assert.ok(ix.length);
+});
+
 test('a read batch whose owner stops between two reads is taken again once; any other failure is not retried', async () => {
   let calls = 0;
   assert.strictEqual(await retry(async () => { calls += 1; if (calls === 1) throw Object.assign(new Error('lost'), { code: 'E_OWNER_LOST' }); return 'ok'; }), 'ok');

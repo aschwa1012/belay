@@ -76,13 +76,13 @@ async function get(E, caller, args = {}) {
     // Its pid is alive and its pipe does not exist yet; pinging it would only spend the budget proving
     // what the lock already said, and a starting owner is not an owner that answers.
     const starting = !!(lock && lock.listening === false);
-    let answered = null, pingMs = null, reason = null, timedOut = false; // timedOut: the pipe took the request and nothing answered (invariant 7's wedged case); a missing pipe is not that
+    let answered = null, pingMs = null, reason = null, timedOut = false, repinged = false; // timedOut: the pipe took the request and nothing answered (invariant 7's wedged case); a missing pipe is not that
     const mark = alive && !starting ? unresponsive.get(lock.pipe || pipeName(dataDir), lock.pid) : null;
     if (alive && starting) { answered = false; reason = 'the owner holds the lock but has not started listening yet'; }
     else if (mark) { answered = false; timedOut = true; reason = unresponsive.describeStatus(mark); } // a mark is set only by an answer or dial that timed out
     else if (alive) {
       let r = await ping(dataDir, OWNER_PING_TIMEOUT_MS);
-      if (!r.ok && r.code === 'E_TIMEOUT' && pidAlive(lock.pid)) r = await ping(dataDir, OWNER_REPING_MS); // one more, longer, only when the first timed out: a missing pipe (ENOENT) says the lock is stale, and asking again helps nothing
+      if (!r.ok && r.code === 'E_TIMEOUT' && pidAlive(lock.pid)) { repinged = true; r = await ping(dataDir, OWNER_REPING_MS); } // one more, longer, only when the first timed out: a missing pipe (ENOENT) says the lock is stale, and asking again helps nothing
       answered = r.ok; pingMs = r.ms; reason = r.ok ? null : r.reason; timedOut = !r.ok && r.code === 'E_TIMEOUT';
     }
     ownerAlive = alive && answered === true;
@@ -90,7 +90,7 @@ async function get(E, caller, args = {}) {
       ? (starting
         ? 'owner.lock pid check plus the lock\'s own listening marker, which says the pipe is not up yet'
         : mark ? `owner.lock pid check; ${unresponsive.describeStatus(mark)}; pid ${lock.pid} is alive and took the request without answering (slow under load, or wedged), so the owner is not established (not stopped)`
-        : `owner.lock pid check plus a bounded ping over ${pipeName(dataDir)} (${OWNER_PING_TIMEOUT_MS} ms${timedOut ? `, then ${OWNER_REPING_MS} ms` : ''})${answered === false ? `; ${timedOut ? `pid ${lock.pid} is alive and took the request without answering either (${reason}): slow under load, or wedged, so the owner is not established` : `no owner listens on its pipe (${reason}): the lock is stale or its pid was reused`}` : ''}`)
+        : `owner.lock pid check plus a bounded ping over ${pipeName(dataDir)} (${OWNER_PING_TIMEOUT_MS} ms${repinged ? `, then ${OWNER_REPING_MS} ms` : ''})${answered === false ? `; ${timedOut ? `pid ${lock.pid} is alive and took the request without answering either (${reason}): slow under load, or wedged, so the owner is not established` : `no owner listens on its pipe (${reason}): the lock is stale or its pid was reused`}` : ''}`)
       : (lock ? 'owner.lock read plus a pid check' : 'no owner.lock in the data dir');
     ownerDetail = { pid: lock ? lock.pid : null, pid_alive: alive, pipe: lock ? lock.pipe : pipeName(dataDir), listening: lock ? lock.listening !== false : null, answered, ping_ms: pingMs, reason, timed_out: timedOut };
   }
