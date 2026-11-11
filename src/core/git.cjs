@@ -32,10 +32,10 @@ async function run(cwd, args, { timeoutMs = GIT_TIMEOUT_MS, env = null, register
   const safe = !env && HARDENED.has(args[0]);
   const r = safe
     ? await safeGit(args[0] === 'diff' ? ['diff', '--no-ext-diff', '--no-textconv', ...args.slice(1)] : args, cwd, timeoutMs, { tail: LIST_TAIL, lineEndings: true, register, ...(onChild ? { onChild } : {}) })
-    : await runCommand(['git', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', '-c', 'core.longpaths=true', ...args], cwd, timeoutMs, { env: { ...gitEnv(), ...(env || {}) }, tail: LIST_TAIL, register, ...(onChild ? { onChild } : {}) });
+    : await runCommand(['git', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', '-c', 'core.longpaths=true', ...args], cwd, timeoutMs, { env: { ...gitEnv(), ...(env || {}) }, tail: LIST_TAIL, register, cleanStderr: true, ...(onChild ? { onChild } : {}) });
   return {
     ok: r.executable && r.exit_code === 0 && !r.timed_out && !r.truncated, exit_code: r.exit_code, timed_out: r.timed_out,
-    stdout: r.stdout, stderr: (r.stderr || r.spawn_error || '').trim().slice(0, 800), stderr_tail: (r.stderr || '').trim().slice(-800), argv, cwd: fwd(cwd),
+    stdout: r.stdout, stderr: require('./failing-check.cjs').stderrFor(r.stderr || r.spawn_error || ''), stderr_tail: String(r.stderr || '').trim().slice(-800), argv, cwd: fwd(cwd),
   };
 }
 

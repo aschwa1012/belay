@@ -245,4 +245,4 @@ async function receiptField(core, dataDir, runId) {
   return digests.length || steps ? { digests } : {};
 }
 
-module.exports = { finished, wakeUid, deathUid, lifeOf, release, confirm, releaseUnconfirmed, readDeliveries, isClaimed, listSteps, listFresh, foldDigest, FOLD_MIN_CAP, receiptField, claimDigest, claimException, readDigests, build, lineOf, CAP_BYTES };
+module.exports = { waitOf, finished, wakeUid, deathUid, lifeOf, release, confirm, releaseUnconfirmed, readDeliveries, isClaimed, listSteps, listFresh, foldDigest, FOLD_MIN_CAP, receiptField, claimDigest, claimException, readDigests, build, lineOf, CAP_BYTES };

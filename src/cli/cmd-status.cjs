@@ -51,6 +51,8 @@ function renderText(receipt) {
   if (receipt.run && receipt.run.orch_model_fallback) lines.push(require('../core/model-switch.cjs').line('orchestrator', receipt.run.orch_model_fallback));
   for (const w of receipt.workers || []) if (w.model_fallback) lines.push(require('../core/model-switch.cjs').line(`worker ${w.id}`, w.model_fallback));
   lines.push(...require('../core/status-plans.cjs').lines(receipt)); // ADR 0071 decision 5
+  lines.push(...require('./belay-facts.cjs').statusWorkerLines(receipt.workers));
+  if (require('./belay-facts.cjs').textOf(receipt.belay)) lines.push(require('./belay-facts.cjs').textOf(receipt.belay));
   lines.push(...require('../core/policy-log.cjs').statusLines(receipt)); // 0.4.0: the newest policy steps, facts only
   for (const w of receipt.workers || []) { // a turn that has not ended: an estimate from the worker's stream, apart from the reported cost
     if (w.cost_in_flight_usd != null) lines.push(`worker ${w.id}: $${w.cost_in_flight_usd.toFixed(2)} ${w.cost_in_flight_source}${w.cost_in_flight_partial ? ` (partial: ${w.cost_in_flight_partial_why || 'stream not yet read to its end'})` : ''}, not in its reported cost ${w.cost_usd == null ? 'not recorded' : `$${Number(w.cost_usd).toFixed(2)}`}`);
@@ -84,6 +86,7 @@ async function run(ctx) {
   // rung says so, and the copy path against an absent memory.db self-heals in a throwaway.
   const core = await openCore({ dataDir, caller: { role: 'operator', run_id: parsed.runId || 'cli', pid: process.pid } });
   try {
+   return await core.readBatch(async () => { // one store copy for every read below
     let runId = parsed.runId;
     let runIdSource = parsed.runId ? 'argument' : null;
     const { runs } = await core.run.list({});
@@ -111,9 +114,11 @@ async function run(ctx) {
     const flaked = await core.check.flake({ limit: 10 }); const flakes = flaked.keys; // 0.4.0: the newest ten flipped keys through a partial index, and how many there are
     const notice = require('../core/memory-notice.cjs').noticeForRun(runs.find(r => r.id === runId) || null, found); // a live run's own levers win over the config file
     const retrieval = require('../core/retrieval-view.cjs').describe(runs.find(r => r.id === runId) || null, core.ownerInfo()); // the pinned routing and any fallback in force, from the run row
-    const receipt = { ...st, run_id_source: runIdSource, ...(flakes.length ? { check_flake: flakes, check_flake_total: flaked.total } : {}), ...(notice ? { memory_notice: notice } : {}), ...(retrieval ? { retrieval } : {}) };
+    const bf = require('./belay-facts.cjs');
+    const receipt = { ...st, belay: runRow ? bf.jsonOf(await bf.factsOf(core, runRow, dataDir), runRow) : undefined, run_id_source: runIdSource, ...(flakes.length ? { check_flake: flakes, check_flake_total: flaked.total } : {}), ...(notice ? { memory_notice: notice } : {}), ...(retrieval ? { retrieval } : {}) };
     // Exit 0 whenever the ladder was read, whatever the verdict: a dead system is a valid answer.
     return { code: 0, text: renderText(receipt), json: receipt };
+   });
   } catch (e) {
     const detail = { code: e.code || 'E_INTERNAL', message: e.message };
     return { code: 1, text: `belay status: ${e.message}\n`, json: { error: detail } };

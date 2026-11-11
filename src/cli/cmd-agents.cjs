@@ -226,7 +226,7 @@ function streamPathOf(dataDir, id) {
   return /[\\/]/.test(sid) || sid === '..' || sid === '.' ? null : `${dataDir}/workers/${sid}/stream.jsonl`;
 }
 
-function workerRow(w, tasksById, dataDir, { now, pending, leaseTaskOf = new Map(), inFlight = null }) {
+function workerRow(w, tasksById, dataDir, { now, pending, leaseTaskOf = new Map(), inFlight = null, doingBytes = null }) {
   const claude = w.substrate === 'claude-code';
   const streamPath = streamPathOf(dataDir, w.id);
   // A Codex stream is not Claude Code's: what it carries is not parsed here, so its context is not recorded.
@@ -242,7 +242,7 @@ function workerRow(w, tasksById, dataDir, { now, pending, leaseTaskOf = new Map(
     state: nn(w.state), ...(w.stopped_by ? { stopped_by: w.stopped_by } : {}), context_tokens: ctx.context_tokens, context_window: ctx.context_window, context_pct: ctx.context_pct,
     window_source: ctx.context_window != null ? 'own result line' : null,
     cost_estimated: !!w.cost_source, cost_usd: rowCost, cost_source: rowCost == null ? null : 'worker row cost_usd', ...estimatedCost(w, rowCost), ...require('../core/inflight-cost.cjs').workerFigures(inFlight, w),
-    ...D.workerDisplay(w, { pending: pending.has(w.id), stall: stallAge(w, dataDir, now), now }), cache: D.cacheOf(scan, now),
+    ...D.workerDisplay(w, { pending: pending.has(w.id), stall: stallAge(w, dataDir, now), now }), cache: D.cacheOf(scan, now), ...require('./belay-facts.cjs').doingOf(w, streamPath, now, doingBytes),
     stream_path: streamPath, stream_exists: !!scan.exists, stream_error: scan.error, result_ts_ms: scan.result_ts_ms,
   };
 }
@@ -313,7 +313,10 @@ function renderText(rc) {
     const estNote = a.cost_estimate_empty ? ' (not estimated: stream tail over 16 MB)' : a.cost_estimated ? ` + ${a.cost_estimated_usd == null ? 'not priced' : P.money(a.cost_estimated_usd)} estimated (${a.cost_estimated_source}${a.cost_estimate_truncated ? ', truncated' : ''}${a.cost_estimated_unpriced_models && a.cost_estimated_unpriced_models.length ? `, partial: no rate for ${a.cost_estimated_unpriced_models.join(', ')}` : ''}) = ${P.money(a.cost_combined_usd)}` : '';
     const flNote = a.cost_in_flight_usd != null ? ` + ${P.money(a.cost_in_flight_usd)} ${a.cost_in_flight_source}${a.cost_in_flight_partial ? ` (partial: ${a.cost_in_flight_partial_why || 'stream not yet read to its end'})` : ''}` : '';
     lines.push(...P.wrapLine('  ', `${contextText(a)}  ${cost}${estNote}${flNote}`));
+    lines.push(...require('./belay-facts.cjs').doingLines(a));
   }
+  if (rc.agents.length && require('./belay-facts.cjs').pausedLine(rc)) lines.push(require('./belay-facts.cjs').pausedLine(rc));
+  if (rc.agents.length && require('./belay-facts.cjs').textOf(rc.belay)) lines.push(require('./belay-facts.cjs').textOf(rc.belay));
   if (!rc.agents.length) return '(no agents)\n';
   const f = rc.footer;
   const total = f.total_cost_usd == null ? 'not recorded' : P.money(f.total_cost_usd);
@@ -356,7 +359,7 @@ async function run(ctx) {
       const { dir: orchDir, stream_path: orchStream } = P.orchestratorStreamPath(chosen.id, parsed.dir, ctx.cwd);
       const runWorkers = everyWorker.filter((w) => w.run_id === chosen.id);
       const inFlight = require('./agents-cost.cjs').inFlightFor(chosen, runWorkers, dataDir); // published figures, else read from the live streams
-      const workers = runWorkers.map((w) => workerRow(w, tasksById, dataDir, { now, pending, leaseTaskOf, inFlight }));
+      const workers = runWorkers.map((w) => workerRow(w, tasksById, dataDir, { now, pending, leaseTaskOf, inFlight, doingBytes: require('./belay-facts.cjs').bytesFor(runWorkers) }));
       const orchestrator = orchestratorRow(chosen, orchStream, now);
       fillFromTranscript(orchestrator, orchDir, chosen, { now });
       borrowWindow(orchestrator, workers);
@@ -365,13 +368,13 @@ async function run(ctx) {
       const spend = chosen.budget_usd != null ? await core.usage.spend({ run_id: chosen.id }) : null; // no query for a run without a limit
       const receipt = {
         run_id: chosen.id, run_id_source: source, ...D.modeOf(orchDir, chosen, orchestrator.stream_exists ? D.streamStart(orchStream) : null),
-        started_at_ms: nn(chosen.started_at), paused_at_ms: nn(chosen.paused_at), ended_at_ms: nn(chosen.ended_at),
+        started_at_ms: nn(chosen.started_at), paused_at_ms: nn(chosen.paused_at), paused_by: nn(chosen.paused_by), ended_at_ms: nn(chosen.ended_at),
         tasks: { done: runTasks.filter((t) => t.state === 'done').length, total: runTasks.length },
         max_fix_rounds: nn(chosen.max_fix_rounds), max_conflict_rounds: nn(chosen.max_conflict_rounds), // the run row records the limit, not the rounds used
         fix_hard_cap: nn(chosen.fix_hard_cap), fix_hard_cap_source: nn(chosen.fix_hard_cap_source),
         memory_notice: require('../core/memory-notice.cjs').noticeForRun(chosen, null), // this run's own notice (or null): the panel shows it, never the config's
         retrieval_models: require('../core/retrieval-view.cjs').models(require('../core/retrieval-view.cjs').describe(chosen, core.ownerInfo())), // the pinned embedder and reranker with their state, from the run row
-        agents, footer: footerOf(agents), owner: core.ownerInfo(),
+        agents, footer: footerOf(agents), owner: core.ownerInfo(), belay: require('./belay-facts.cjs').jsonOf(await require('./belay-facts.cjs').factsOf(core, chosen, dataDir, now), chosen), // what belay itself is doing (the band's and the panel's belay line)
         ...(pricesApplied.error ? { prices_warning: `${pricesApplied.error}; the built-in price table is in use` } : {}),
         ...(chosen.budget_usd != null ? { budget: require('../core/run-budget.cjs').blockOf(chosen, spend, orchestrator.cost_basis === 'transcript, API rates' || orchestrator.cost_unpriced ? { orchestrator: { counted: false, estimate: true, usd: orchestrator.cost_usd || 0, partial: !!orchestrator.cost_unpriced, priced: orchestrator.cost_usd != null, unpriced_text: orchestrator.cost_unpriced_text || null, why: 'an estimate priced from its session transcript at API rates; it never counts toward the limit' } } : null) } : {}), // reported spend beside its limit; no query for a run without one
       };

@@ -318,6 +318,7 @@ function textOf(e) {
   const head = `belay: exception ${e.exception}, task ${e.task_id}, trigger ${e.trigger.table}:${e.trigger.id}:${e.trigger.seq}, field ${e.field}.`;
   const halt = HALTING.has(e.exception) ? ' Halted.' : '';
   const titles = Array.isArray(d.titles) && d.titles.length ? ` ${list(d.titles)}.` : '';
+  const room0 = WAKE_TEXT_MAX - bytes(head) - bytes(halt);
   let body;
   switch (e.exception) {
     case 'E1': body = e.field === 'outside_plan' ? ' Evaluated outside the plan, before any hand-back or while a worker holds it: review and merge it yourself.' : ` The plan has no ${e.field} step for this.`; break;
@@ -328,7 +329,7 @@ function textOf(e) {
     case 'E13': body = ` Task ${d.task} done; its run merge checks did not finish: ${d.commands.slice(0, 2).join('; ')}${d.commands.length > 2 ? `; +${d.commands.length - 2}` : ''}. The merge runs them; if too slow, narrow them.`; break;
     case 'E7': body = ` Review ${d.review} holds with ${d.n} should-fix.${titles}`; break;
     case 'E9': body = ` Step ${d.step} not taken: ${clean(d.error)}.`; break;
-    case 'E8': body = d.step === 'fix_checks' ? ` ${d.step}: ${clean(d.error)}.` : ` Step ${d.step} failed: ${clean(d.error)}.`; break; // fix_checks drops "Step ... failed" so the cause fits the cap; the repair recipe is in the prompt
+    case 'E8': { const fc = d.step === 'fix_checks'; const lead = fc ? ` ${d.step}: ` : ` Step ${d.step} failed: `; body = `${lead}${fc ? clean(d.error) : endCut(d.error, room0 - bytes(lead) - 1)}.`; break; } // fix_checks writes its deciding fact first (repair's recipe); any other step keeps its code and the END of its cause: a git or check failure names itself last
     default: body = '';
   }
   const room = WAKE_TEXT_MAX - bytes(head);
@@ -336,6 +337,8 @@ function textOf(e) {
   return cut(`${head}${cut(body, room - bytes(keep))}${keep}`, WAKE_TEXT_MAX);
 }
 const clean = (s) => String(s || 'no reason').replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 80);
+// A cause cut to `max` bytes keeping its code and its end (`E_GIT: the integration worktree ... [cut] ... Filename too long`); progress lines are not text.
+const endCut = (s, max) => { const t = require('../core/failing-check.cjs').cleanLines(String(s || 'no reason')).join(' ').replace(/[\x00-\x1f\x7f]+/g, ' '); if (bytes(t) <= max) return t; const h = Math.floor(max * 0.55); return `${cut(t, h)}...${cut(t.slice(-Math.max(8, max - h - 3)), max - h - 3)}`; };
 
 const wakeOf = (e) => ({ event: 'evaluated', worker_id: `policy:${e.exception}:${e.field}:${e.task_id}`, turn: 0, seq: e.seq, task_id: e.task_id, exception: e.exception, trigger: `${e.trigger.table}:${e.trigger.id}:${e.trigger.seq}`, field: e.field, key: e.key, text: textOf(e) });
 

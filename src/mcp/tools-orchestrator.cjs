@@ -44,7 +44,7 @@ const ORCHESTRATOR = [
   },
   {
     name: 'worker_last_reply',
-    description: 'The text a worker\'s last finished turn ended with, from the stream belay recorded (max 4 KB), marked as data; messages_written_mid_turn: what became of mid-turn texts.',
+    description: 'The text a worker\'s last finished turn ended with, from the stream belay recorded (max 4 KB), marked as data; messages_written_mid_turn: what became of mid-turn texts. doing: its last tool call, any open one, age of its last event.',
     inputSchema: S({ worker_id: str() }, ['worker_id']),
   },
   {

@@ -85,7 +85,7 @@ function resolveWindowsShim(argv, platform = process.platform, execPath = proces
 // `register: 'check'` records the child in the machine-wide spawn register the moment it exists (ADR 0045 decision 4): the command is code a
 // worker wrote, and a process that descends from it must not be taken for the operator. A record that cannot be written ends the child
 // and the child is ended at once (fail closed; it may have run for an instant before the kill). check-register.cjs keeps the record stamped and retires it at exit.
-function runCommand(argvGiven, cwd, timeoutMs, { env, tail = TAIL, onChild, keep = 'head', register = null } = {}) {
+function runCommand(argvGiven, cwd, timeoutMs, { env, tail = TAIL, onChild, keep = 'head', register = null, cleanStderr = false, activity = false } = {}) {
   return new Promise(resolve => {
     const t0 = Date.now();
     // A missing worktree or cwd is named as such: left to spawn it reads as ENOENT for the executable.
@@ -102,13 +102,16 @@ function runCommand(argvGiven, cwd, timeoutMs, { env, tail = TAIL, onChild, keep
     }
     if (onChild) onChild(child);
     let unregister = () => {};
+    const endActivity = activity ? require('./activity.cjs').begin(argvGiven, cwd) : () => {}; // what the owner is running now, for a reader (activity.cjs)
     if (register && child.pid) {
       try { unregister = require('./check-register.cjs').begin(child, register, spawnedAt, 'a worker-controlled command'); } catch (e) {
+        endActivity();
         const exited = child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : new Promise((done) => child.once('exit', done));
         return Promise.all([killTree(child), exited]).then(() => resolve({ executable: false, exit_code: null, ms: Date.now() - t0, timed_out: false, stdout: '', stderr: '', spawn_error: `ended at once, not run to completion: ${(e && e.message) || e}` }));
       }
     }
-    const out = capture(keep, tail), errText = capture(keep);
+    const out = capture(keep, tail), errText = capture(cleanStderr ? 'ends' : keep); // cleanStderr: git's progress lines are not kept, and the end of stderr is (failing-check.cjs)
+    const FC = cleanStderr ? require('./failing-check.cjs').progressFilter() : null; const dec = new StringDecoder('utf8');
     let settled = false, timedOut = false, killing = null, pipesDropped = false;
     const timer = setTimeout(() => {
       timedOut = true; killing = killTree(child);
@@ -120,6 +123,7 @@ function runCommand(argvGiven, cwd, timeoutMs, { env, tail = TAIL, onChild, keep
     // A grandchild that outlives its parent and holds our pipes would keep `close` from ever firing, and nothing
     // may kill it by a bare pid; so after a short grace our ends of the pipes are dropped and the survivor is left.
     child.once('exit', () => {
+      endActivity();
       try { unregister(); } catch { /* the record stays; the next read retires it */ }
       // Only the kill's right to fire ends here; the pipe drop is armed after a timeout too, whatever the tree kill reported,
       // since a holder outside the killed tree (reparented away from the child) would keep `close` from ever arriving.
@@ -129,7 +133,7 @@ function runCommand(argvGiven, cwd, timeoutMs, { env, tail = TAIL, onChild, keep
       child.once('close', () => clearTimeout(drop));
     });
     child.stdout.on('data', d => out.add(d));
-    child.stderr.on('data', d => errText.add(d));
+    child.stderr.on('data', d => { if (!FC) errText.add(d); else { const k = FC.add(dec.write(d)); if (k) errText.add(Buffer.from(k)); } });
     const sizes = () => (keep === 'ends' ? { stdout_bytes: out.bytes, stderr_bytes: errText.bytes, ...(out.section ? { stdout_failing: out.section } : {}) } : {});
     // The direct child's `close` arrives while the tree kill is still walking the tree, so the result waits
     // for the kill to report: a caller that reads `timed_out` must be able to trust that the tree is
@@ -137,14 +141,15 @@ function runCommand(argvGiven, cwd, timeoutMs, { env, tail = TAIL, onChild, keep
     const finish = r => {
       if (settled) return;
       settled = true;
+      endActivity();
       clearTimeout(timer);
       Promise.resolve(killing).then(k => resolve({ ...r, tree_kill: k || null, ...(pipesDropped ? { pipes_dropped: 'the command exited but a process it started still held its output pipes; belay closed its ends after 2000 ms and left that process running' } : {}) }));
     };
     child.on('error', e => finish({ executable: false, exit_code: null, ms: Date.now() - t0, timed_out: timedOut, stdout: out.text(), stderr: errText.text(), ...sizes(), spawn_error: e.code || e.message }));
-    child.on('close', (code, signal) => finish({
+    child.on('close', (code, signal) => { if (FC) { const l = FC.end(); if (l) errText.add(Buffer.from(l)); } finish({
       executable: true, exit_code: code, signal: signal || null, ms: Date.now() - t0, timed_out: timedOut,
       stdout: out.text(), stderr: errText.text(), ...sizes(), truncated: out.truncated,
-    }));
+    }); });
   });
 }
 
@@ -292,7 +297,7 @@ async function runAcceptance(acceptance, worktree, filesOwned, { base, baseSourc
     }
     const once = async (room) => {
       let mine = null;
-      const r = await runCommand(c.argv, cwd, Math.min(own, room), { keep: 'ends', register: 'check', ...(cancel ? { onChild: (ch) => { mine = ch; cancel.live.add(ch); if (cancel.cancelled) killTree(ch); } } : {}) });
+      const r = await runCommand(c.argv, cwd, Math.min(own, room), { keep: 'ends', register: 'check', activity: true, ...(cancel ? { onChild: (ch) => { mine = ch; cancel.live.add(ch); if (cancel.cancelled) killTree(ch); } } : {}) });
       if (mine) cancel.live.delete(mine);
       return r;
     };

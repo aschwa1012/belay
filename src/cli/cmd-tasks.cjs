@@ -33,7 +33,7 @@ function parseArgs(argv) {
 
 const COLUMNS = [
   'id', 'state', 'spec', 'lease_id', 'holder', 'holder_role', 'lease_expires_at', 'lease_expired',
-  'holder_pid_alive', 'holds_files', 'holds_reason', 'last_checkpoint_id', 'last_checkpoint_at', 'depends_on', 'integration',
+  'holder_pid_alive', 'holds_files', 'holds_reason', 'last_checkpoint_id', 'last_checkpoint_at', 'depends_on', 'integration', 'now',
 ];
 
 // The first 60 characters of the spec, one line: newlines collapse to spaces before the cut, so a
@@ -55,6 +55,7 @@ function integrationOf(t) {
 function cell(t, c) {
   if (c === 'spec') return specOf(t);
   if (c === 'integration') return integrationOf(t);
+  if (c === 'now') return t.blocked_by ? `blocked: ${t.blocked_by.text}` : t.merging ? t.merging.text : t.evaluating ? t.evaluating.text : t.ready || null; // what holds the task, or what runs for it (belay-facts.cjs)
   if (c === 'lease_id') return t.lease ? t.lease.id : null;
   if (c === 'holder') return t.lease ? t.lease.holder : null;
   if (c === 'holder_role') return t.lease ? t.lease.holder_role : null;
@@ -67,12 +68,12 @@ function cell(t, c) {
 
 function fmt(v) { return v === null || v === undefined ? '-' : String(v); }
 
-function renderText(tasks) {
+function renderText(tasks, belay) {
   if (!tasks.length) return '(no tasks)\n';
   const rows = tasks.map(t => COLUMNS.map(c => fmt(cell(t, c))));
   const widths = COLUMNS.map((c, i) => Math.max(c.length, ...rows.map(r => r[i].length)));
   const line = vals => vals.map((v, i) => v.padEnd(widths[i])).join('  ');
-  const lines = [line(COLUMNS), ...rows.map(line), ''];
+  const lines = [line(COLUMNS), ...rows.map(line), ...(require('./belay-facts.cjs').textOf(belay) ? [require('./belay-facts.cjs').textOf(belay)] : []), ''];
   return lines.join('\n');
 }
 
@@ -105,13 +106,19 @@ async function run(ctx) {
         } else runIdSource = 'none';
       }
       const { tasks: everyTask } = await core.task.list({});
-      const tasks = parsed.all ? everyTask : (runId ? everyTask.filter(t => t.run_id === runId) : []);
+      let tasks = parsed.all ? everyTask : (runId ? everyTask.filter(t => t.run_id === runId) : []);
+      let belay;
+      const runRow = runId && !parsed.all ? (await core.run.list({})).runs.find(r => r.id === runId) : null;
+      if (runRow) { // why a task waits and what runs for it: the plan executor's own gates (src/run/row-facts.cjs, gate-facts.cjs); a failed read leaves the rows as the core gave them
+        const bf = require('./belay-facts.cjs'); const f = await bf.factsOf(core, runRow, dataDir);
+        if (f) { tasks = require('../run/row-facts.cjs').annotate(tasks, f.snap, f.act, f.blocked, { detail: true }); belay = bf.jsonOf(f, runRow); }
+      }
       const receipt = {
         run_id: parsed.all ? null : (runId || null),
         run_id_source: parsed.all ? 'all' : runIdSource,
-        tasks,
+        tasks, ...(belay !== undefined ? { belay } : {}),
       };
-      return { code: 0, text: renderText(tasks), json: receipt };
+      return { code: 0, text: renderText(tasks, belay), json: receipt };
     });
   } catch (e) {
     const detail = { code: e.code || 'E_INTERNAL', message: e.message };

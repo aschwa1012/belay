@@ -114,7 +114,9 @@ function lean(out) {
 
 // `detail`: the shape of one task the orchestrator is reading (task_evaluate's row, task_list with task_ids): the hand-back
 // whole and every check. Otherwise the row of a listing: the hand-back's field names and the checks counted, failing named.
-function compactTask(row, { detail = false } = {}) {
+// `collapse` (task_list's task_ids): a passing command check is one line (its command, ms); every failing check, and a verdict or hand-back check, stays whole. view debug has every check.
+const lite = (c) => ({ kind: 'command', command: require('../core/failing-check.cjs').commandLine(c.argv, 100), passed: true, ms: c.ms, ...(c.flaky ? { flaky: true } : {}) });
+function compactTask(row, { detail = false, collapse = false } = {}) {
   if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
   const out = {};
   for (const [k, v] of Object.entries(row)) if (!ROW_DROP.has(k) && (detail || !SUMMARY_DROP.has(k))) out[k] = v;
@@ -134,7 +136,7 @@ function compactTask(row, { detail = false } = {}) {
     const checks = Array.isArray(r.checks) ? (detail ? allChecks : r.checks) : [];
     const { checks: _c, ...facts } = r;
     if (facts.env && typeof facts.env === 'object') { const { inputs: _i, ...shown } = facts.env; facts.env = shown; } // ADR 0080: the fingerprint, the facts and the names that changed; the per-input digests stay in the store
-    out.results = detail ? { ...facts, checks: checks.map(compactCheck) }
+    out.results = detail ? { ...facts, checks: checks.map((c) => (collapse && c && c.kind === 'command' && c.passed === true && Array.isArray(c.argv) ? lite(c) : compactCheck(c))) }
       : summaryResults(facts, checks);
   } else if (r !== undefined) out.results = r;
   if (!detail && out.integration && typeof out.integration === 'object') { const { id: _i, at: _a, ...i } = out.integration; out.integration = i.head ? { ...i, head: String(i.head).slice(0, 10) } : i; }
@@ -154,7 +156,7 @@ function narrow(answer, ids, shape) {
 // task_list: summary rows; `task_ids` narrows the listing to those tasks and answers each in the detail shape.
 function taskList(answer, { task_ids = null } = {}) {
   if (!answer || !Array.isArray(answer.tasks)) return answer;
-  if (Array.isArray(task_ids) && task_ids.length) return narrow(answer, task_ids, (t) => compactTask(t, { detail: true }));
+  if (Array.isArray(task_ids) && task_ids.length) return narrow(answer, task_ids, (t) => compactTask(t, { detail: true, collapse: true }));
   return { ...answer, tasks: answer.tasks.map((t) => compactTask(t)) };
 }
 
@@ -311,7 +313,7 @@ const VIEWED = { task_list: taskList, task_evaluate: taskEvaluate, integrate, ta
 const isViewed = (name) => typeof name === 'string' && Object.prototype.hasOwnProperty.call(VIEWED, name);
 const bad = (message, detail) => Object.assign(new Error(message), { code: 'E_ARGS', detail });
 
-async function viewed(name, args, run) {
+async function viewed(name, args, run, facts = null) { // `facts`: { call, dataDir, runId }, for task_list's blocked_by (task-facts.cjs)
   const shape = isViewed(name) ? VIEWED[name] : null;
   if (!shape || !args || typeof args !== 'object' || Array.isArray(args)) return run(args);
   const { view, ...rest } = args;
@@ -327,7 +329,9 @@ async function viewed(name, args, run) {
     if (!Array.isArray(ids) || !ids.length || !answer || !Array.isArray(answer.tasks)) return answer;
     return narrow(answer, ids, (t) => t);
   }
-  return name === 'task_list' ? taskList(answer, { task_ids: ids }) : shape(answer);
+  if (name !== 'task_list') return shape(answer);
+  const out = taskList(answer, { task_ids: ids });
+  return facts ? require('./task-facts.cjs').add(out, { ...facts, detail: Array.isArray(ids) && ids.length > 0 }) : out;
 }
 
 module.exports = { compactTask, compactCheck, taskList, taskEvaluate, integrate, withTask, memoryReport, leaseRelease, viewed, isViewed, VIEWED, SPEC_HEAD };

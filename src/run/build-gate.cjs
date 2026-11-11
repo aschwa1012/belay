@@ -1,0 +1,111 @@
+'use strict';
+// build-gate.cjs — the gates of the plan executor's build and integrate steps, as one function each that answers "what holds this task",
+// in plain words. policy-exec.cjs `due` takes a step exactly when the function answers null; gate-facts.cjs (task_list, `belay tasks`,
+// the "belay" line) prints the answer when it is not. One definition, so what a reader is told and what the executor does cannot differ.
+// Pure: rows in, an answer out. An answer: { code, text, task?, integration?, failing? }; null means the gate is open.
+
+const PW = require('./policy-wakes.cjs');
+const FC = require('../core/failing-check.cjs');
+
+const arr = (v) => (Array.isArray(v) ? v : []);
+// The plan's own trigger: belay's evaluation of a hand-back (`trigger: 'release'`), or a `done` whose evaluation is at or after the task's latest hand-back (the
+// orchestrator's own task_evaluate of a released task) with no live lease held. A done with no hand-back before its evaluation is not the plan's.
+const isRelease = (t) => !!(t && t.results && (t.results.trigger === 'release' || (t.state === 'done' && !(t.lease && !t.lease.released_at && t.holder_pid_alive !== false) && t.handoff && Number(t.results.evaluated_at) >= Number(t.handoff.at))));
+const keyOf = (step, t) => `${step}|${t.table}|${t.id}|${t.seq}`; // a step and its trigger: one claim per key
+
+// A repair of the head: its tree was cut from the run's integration branch by name (a sha is not recognised), and it either depends on nothing, or on merged work that
+// includes the red work (the work the newest red integration blames: `red.root`, else the newest red merge whoever made it, `RF.blamedOf`; every dependency merged). An
+// ordinary dependent that does not name the red work still waits for a green head.
+function repairsHeadOf({ runId, byId, rf, red, RF }) {
+  return (t) => {
+    if (!t.worktree || ![`belay/integrate/${runId}`, `refs/heads/belay/integrate/${runId}`].includes(t.worktree.base_ref)) return false;
+    const deps = arr(t.depends_on);
+    if (!deps.length) return true;
+    const redWork = red ? red.root : (rf ? RF.blamedOf(rf) : null);
+    return !!redWork && deps.includes(redWork) && deps.every((d) => isMerged(byId.get(d) || {}));
+  };
+}
+
+// The claims that stop a step being taken again: every step row but a skip the claim reopens (E_PAUSED, E_NOT_NOW), by key. The executor's pass and the
+// readers filter by this map, so a step that already ended (an exception that halts nothing, a skip for E9) is not offered again by either.
+function claimedMap(steps) {
+  const m = new Map();
+  for (const s of arr(steps)) if (!(s.outcome === 'skipped' && /^E_(PAUSED|NOT_NOW)/.test(s.error || ''))) m.set(keyOf(s.step, { table: s.trigger_table, id: s.trigger_id, seq: Number(s.trigger_seq) || 0 }), s);
+  return m;
+}
+
+// Why a due candidate ({ step, trigger }) is not taken though its gates are open: a claim for its key already ended. null when none holds it.
+function claimBlock(c, claimed) {
+  const s = claimed.get(keyOf(c.step, c.trigger));
+  if (!s) return null;
+  const why = String(s.error || '').replace(/[\x00-\x1f\x7f]+/g, ' ').trim();
+  return { code: 'step_claimed', step: c.step, text: `the plan already tried to ${c.step} this and the step ended ${s.outcome}${why ? `: ${why.length > 140 ? `${why.slice(0, 40)}...${why.slice(-95)}` : why}` : ''}; nothing retakes it until the task changes: assign it to a worker, amend it, or cancel it` };
+}
+const isMerged = (t) => !!(t && t.integration && t.integration.state === 'merged');
+const names = (i) => arr(i && i.checks_failing).slice(0, 3).join('; ');
+
+// Why one dependency `id` of a task is not ready (done and, when its plan merges it, merged with its checks passing), or null when it is.
+// `ctx`: { byId, ints } (ints: integration id -> the integration row, for the failing command and its output).
+function depBlock(id, ctx) {
+  const u = ctx.byId.get(id);
+  if (!u) return { code: 'dep_missing', task: id, text: `task ${id} it depends on was not found` };
+  if (u.state === 'cancelled') return { code: 'dep_cancelled', task: id, text: `task ${id} it depends on was cancelled, so it never becomes done: amend this task's depends_on` };
+  if (u.state !== 'done') return { code: 'dep_not_done', task: id, text: `waiting for task ${id} to be done (it is ${u.state})` };
+  if (!(PW.policyOf(u, ctx.byId) || {}).integrate || PW.mergedOk(u)) return null;
+  const i = u.integration;
+  if (isMerged(u)) { // merged, with a check failing on the merged head
+    const row = ctx.ints && i.id ? ctx.ints.get(i.id) : null;
+    const failing = row ? FC.failingOf(arr(row.checks).filter((c) => !arr(c.task_ids).length || c.task_ids.includes(id))) : []; // this task's own checks and the call's, not another task's in the same unit
+    const what = failing.length ? failing.map((f) => FC.oneLine(f, 120)).join('; ') : names(i) || 'a check';
+    return { code: 'dep_checks_failed', task: id, integration: i.id || null, failing, text: `task ${id} is merged but its checks failed on the merged head (${what}); the failure must be repaired before this task builds` };
+  }
+  const st = i && i.state;
+  if (st === 'merging') return { code: 'dep_merging', task: id, text: `task ${id} is merging now; this task builds when its merge lands with passing checks` };
+  if (st === 'conflict' || st === 'failed' || st === 'abandoned') return { code: 'dep_merge_stopped', task: id, text: `task ${id}'s last merge ended ${st}; this task builds when task ${id} is merged with passing checks` };
+  return { code: 'dep_not_merged', task: id, text: `waiting for task ${id} to merge (it is done and not on the run's branch yet)` };
+}
+
+// The build step's gate for a work task. `plan`: the task's plan or null. `ctx.built`: a Map or Set of the ids a build step already took.
+// Null when the executor may build it now (a free slot is a further condition, the caller's).
+function buildBlock(x, plan, ctx) {
+  if (x.repairs) return { code: 'fix_task', text: 'a fix task: the step that made it assigns its builder' };
+  if (!plan) return { code: 'no_plan', text: 'carries no plan: the orchestrator assigns it (task_assign)' };
+  if (!plan.build) return { code: 'no_build_step', text: 'its plan has no build step: the orchestrator assigns it (task_assign)' };
+  if (x.state !== 'open') return { code: 'not_open', text: `is ${x.state}, not open` };
+  if (x.lease) return { code: 'leased', text: 'a worker holds its lease' };
+  if (ctx.built.has(x.id)) {
+    const o = typeof ctx.built.get === 'function' ? ctx.built.get(x.id) : null;
+    return { code: 'build_taken', text: `a build step already took it${o ? ` (${o})` : ''} and its builder did not finish it: the orchestrator was woken and decides` };
+  }
+  for (const d of arr(x.depends_on)) { const b = depBlock(d, ctx); if (b && !(ctx.repairsHead && ctx.repairsHead(x))) return b; }
+  return null;
+}
+
+// The integrate step's gate for a done work task whose plan merges on a hold. `ctx`: { byId, ints, rf, mf (the merge-side fix done for it),
+// merging (an integration of the run is merging), red ({ integration, root } or null), RF (policy-rounds) }. Null when the executor may
+// merge it now. A task already on the branch with no merge fix pending is `merged`, which is no hold.
+function mergeBlock(x, ctx) {
+  const { rf, mf, merging, red, RF } = ctx;
+  if (rf && RF.commitHeld(x, rf)) return { code: 'no_commit', text: `no commit to merge (${RF.noCommit(x) || 'nothing committed'}); its builder is asked to commit` };
+  if (!x.review) return { code: 'awaiting_review', text: 'waiting for its review' };
+  if (x.review.state !== 'holds') return { code: 'review_not_holding', text: x.review.state === 'refuted' ? 'its review refuted it: its builder fixes it first' : `its review is ${x.review.state}` };
+  if (isMerged(x) && !(mf && !isMerged(mf))) return { code: 'merged', text: 'merged' };
+  const R = ctx.byId.get(x.review.review_id);
+  if (!(R && R.run_id === ctx.runId && isRelease(R))) return { code: 'review_row', text: 'the review row that holds it is not a released review of this run, so the plan does not merge it' };
+  if (merging) return { code: 'merge_busy', text: `another merge into the run's branch is in progress (integration ${merging.id || '?'}: its row says merging and its owner pid was alive when last read; a reused pid is not ruled out by a reader); one merge at a time` };
+  if (red && red.root !== x.id && !(ctx.repairsHead && ctx.repairsHead(x))) return { code: 'branch_red', integration: red.integration.id, failing: FC.failingOf(red.integration.checks), text: `the run's branch is red (integration ${red.integration.id}: checks failed); no other merge goes in until the repair for task ${red.root} lands` };
+  for (const d of arr(x.depends_on)) {
+    const u = ctx.byId.get(d);
+    if (!(u && u.state === 'done' && (u.integration == null || isMerged(u)))) return { code: 'dep_not_landed', task: d, text: `task ${d} it depends on is not on the run's branch yet` };
+  }
+  return null;
+}
+
+// The latest row of every step by key, a reopened skip included: what the plan last did with a step it is waiting to retake.
+function latestMap(steps) {
+  const m = new Map();
+  for (const s of arr(steps)) m.set(keyOf(s.step, { table: s.trigger_table, id: s.trigger_id, seq: Number(s.trigger_seq) || 0 }), s);
+  return m;
+}
+
+module.exports = { isRelease, buildBlock, mergeBlock, depBlock, claimedMap, claimBlock, keyOf, repairsHeadOf, latestMap };

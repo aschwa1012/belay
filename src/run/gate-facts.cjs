@@ -1,0 +1,88 @@
+'use strict';
+// gate-facts.cjs — why a planned task is not being built or merged (`blocked_by`), from the plan executor's own gates. Loaded by row-facts.cjs only
+// when a task of the run carries a plan (it pulls in the executor's modules). The gates and the claim filter are build-gate.cjs's, which
+// policy-exec.cjs `due` and its pass use: a step is offered by `due` when the gate answers null and is taken when its (step, trigger) has no claim; the
+// readers print the same answers, so what a reader says is ready is what the pass takes, and a claimed or halted step is named as such. The facts
+// the pass reads that are not rows (an adapter-local merge in flight) are not known to a reader; none exists on this branch.
+
+const PW = require('./policy-wakes.cjs');
+const RF = require('./policy-rounds.cjs');
+const BG = require('./build-gate.cjs');
+const { due, planOf, MAX_PARALLEL_BUILDS } = require('./policy-exec.cjs');
+
+const isReview = (t) => !!(t && t.acceptance && t.acceptance.verdict === true);
+const clean = (s, n) => String(s == null ? '' : s).replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, n);
+
+// The light snapshot plus what the executor's pass also reads: the plan revisions (an amend lifts a halt), the fix caps, the build cap.
+async function extend(light, call) {
+  const { runId, run, tasks } = light;
+  let revisions;
+  try {
+    const ids = PW.familyIds(runId, tasks); const out = [];
+    for (let i = 0; i < ids.length; i += 50) { const r = await call('policy.revisions', { task_ids: ids.slice(i, i + 50) }); if (!r || r.truncated || !Array.isArray(r.revisions)) { out.length = 0; break; } out.push(...r.revisions); }
+    if (out.length) revisions = out;
+  } catch { revisions = undefined; }
+  return { ...light, rounds: { caps: RF.capsOf(run) }, ...(revisions ? { revisions } : {}), maxBuilds: Number.isInteger(run && run.max_parallel_builds) && run.max_parallel_builds > 0 ? run.max_parallel_builds : MAX_PARALLEL_BUILDS };
+}
+
+// -> Map(task id -> { for: 'build' | 'merge', code, text, ... }) for every task of the run that waits on a gate or on a pass. A task the pass takes next says `ready`.
+function blockedBy(snap, { runAlive = null } = {}) {
+  const out = new Map();
+  const { runId, run } = snap;
+  const all = snap.tasks; const byId = new Map(all.map((t) => [t.id, t]));
+  const tasks = all.filter((t) => t.run_id === runId && t.state !== 'cancelled');
+  const ints = new Map(snap.integrations.map((i) => [i.id, i]));
+  const built = new Map(snap.steps.filter((s) => s.run_id === runId && s.step === 'build' && ['done', 'started', 'superseded'].includes(s.outcome)).map((s) => [s.task_id, s.outcome]));
+  const rf = RF.ctxOf({ runId, now: snap.now, tasks: all, steps: snap.steps, failures: snap.failures, caps: snap.rounds.caps, integrations: snap.integrations });
+  const red = RF.redOf(rf, (t) => planOf(t, byId));
+  const merging = snap.integrations.find((i) => i.run_id === runId && i.state === 'merging' && i.stale !== true) || null; // a row whose owner pid is gone is no merge in flight (the pass also rules out a reused pid; a reader cannot)
+  const ctx = { byId, built, ints, runId, repairsHead: BG.repairsHeadOf({ runId, byId, rf, red, RF }) };
+  const dueNow = due({ ...snap, maxBuilds: snap.maxBuilds });
+  const claimed = BG.claimedMap(snap.steps);
+  const latest = BG.latestMap(snap.steps);
+  const halted = PW.haltedIds(PW.derive(snap), all);
+  const inFlight = tasks.filter((t) => !isReview(t) && t.lease && !t.lease.expired && t.state !== 'done').length;
+  const held = run && run.ended_at != null ? 'the run has ended' : run && run.paused_at != null ? `the run is paused${run.paused_by ? ` (${clean(run.paused_by, 40)})` : ''}; nothing is taken until it resumes` : runAlive === false ? 'the run\'s adapter is not running, so nothing takes the next step' : null;
+  // What the pass does with a task whose gates are open: the filters it applies after `due`, in its order (policy-exec.cjs pass).
+  const pass = (x, step, forWhat) => {
+    const d = dueNow.find((e) => e.task_id === x.id && step.includes(e.step));
+    if (!d) return { for: forWhat, code: 'not_due', text: 'no step is due for it: nothing holds it back and nothing is about to take it; if it should move, the orchestrator assigns or amends it' };
+    const c = BG.claimBlock(d, claimed);
+    if (c) return { for: forWhat, ...c };
+    if (halted.has(x.id)) return { for: forWhat, code: 'halted', text: 'halted by an exception belay raised for it; the orchestrator acts to lift it (re-assign, cancel or amend)' };
+    if (held) return { for: forWhat, code: 'run_held', text: held };
+    if (d.capped) { // the executor gives the run's slots to the due builds in order (policy-exec.cjs due): the tasks ahead of this one take what is left of them this pass
+      const ahead = dueNow.filter((e) => (e.step === 'build' || e.step === 'relaunch') && !e.capped).length;
+      return { for: forWhat, code: 'no_slot', text: `${inFlight} build${inFlight === 1 ? '' : 's'} in flight and ${ahead} task${ahead === 1 ? '' : 's'} ahead of it take the run's ${snap.maxBuilds} build slots this pass (max_parallel_builds); it starts when one frees` };
+    }
+    return { for: forWhat, code: 'ready', text: forWhat === 'merge' ? 'nothing in the rows holds its merge: the plan takes it on its next pass, unless a merge of the plan\'s own adapter is in flight (a reader cannot see that)' : 'nothing holds it: the plan takes it on its next pass' };
+  };
+  for (const x of tasks) {
+    if (isReview(x)) continue;
+    const p = planOf(x, byId);
+    if (x.state === 'open' && !x.lease) {
+      const b = BG.buildBlock(x, p && p.plan, ctx);
+      out.set(x.id, b ? { for: 'build', ...b } : pass(x, ['build', 'relaunch'], 'build'));
+    } else if (x.state === 'done' && p && !x.repairs && x.results && x.results.evaluated_at != null && !BG.isRelease(x) && (p.plan.review || p.plan.integrate) && !x.review && !(x.integration && x.integration.state !== 'not_merged')) {
+      out.set(x.id, { for: 'merge', code: 'outside_plan', text: 'evaluated outside the plan (before any hand-back, or while a worker holds it): review and merge it yourself' });
+    } else if (x.state === 'done' && p && p.plan.integrate === 'on_hold' && !x.repairs) {
+      const b = BG.mergeBlock(x, { ...ctx, rf, mf: RF.mergeFixOf(rf, x.id), merging, red, RF });
+      if (b && b.code !== 'merged') out.set(x.id, { for: 'merge', ...b });
+      else if (!b) out.set(x.id, pass(x, ['integrate'], 'merge'));
+    }
+  }
+  // A step the plan tried and put back (a skip it reopens): the cause is on the step row, e.g. "E_NOT_NOW: waiting for reviewer rv-1, busy with task T (since 40000 ms)", "E_NOT_NOW: b1 is starting and is not up yet".
+  for (const d of dueNow) {
+    const row = latest.get(BG.keyOf(d.step, d.trigger));
+    if (!row || row.outcome !== 'skipped' || !/^E_NOT_NOW/.test(row.error || '')) continue;
+    const cur = out.get(d.task_id);
+    if (cur && cur.code !== 'ready') continue;
+    const ago = row.finished_at || row.at ? ` ${Math.max(0, Math.round((snap.now - Number(row.finished_at || row.at)) / 1000))}s ago` : '';
+    const busy = require('./run-digest.cjs').waitOf(row); // a step that names a busy worker (policy-steps-run.cjs busyOutcome), read as the digest line reads it
+    const what = busy ? `waiting for ${busy.role} ${busy.worker}, busy with task ${busy.busy}, ${Math.max(0, Math.round((snap.now - busy.since) / 60000))} min: the claim is reopened and the step retaken once it is free` : `the plan tried ${d.step}${ago} and put it back: ${clean(row.error, 200)}; it is retaken on a later pass`;
+    out.set(d.task_id, { for: d.step, code: 'waiting_now', text: what });
+  }
+  return out;
+}
+
+module.exports = { extend, blockedBy };

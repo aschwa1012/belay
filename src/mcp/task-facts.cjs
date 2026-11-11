@@ -1,0 +1,21 @@
+'use strict';
+// task-facts.cjs — what the orchestrator's task_list adds to its rows: `blocked_by` (the gate that holds a task that is not started or not
+// merged, in words, from build-gate.cjs: the same function the plan executor takes its steps by), `evaluating` and `merging` (what runs for
+// a task now and for how long), and one `belay` line naming the plan step(s) in flight or what the plan waits for. Reads only; a read that
+// fails leaves the rows as they were and says so in `facts_error`, never a guess.
+
+async function add(answer, ctx) {
+  if (!answer || !Array.isArray(answer.tasks) || !ctx || typeof ctx.call !== 'function') return answer;
+  try {
+    const GF = require('../run/row-facts.cjs');
+    const run = ((await ctx.call('run.get', {})) || {}).run;
+    if (!run) return answer;
+    const f = await GF.facts({ call: ctx.call, runId: ctx.runId, run, dataDir: ctx.dataDir, runAlive: true }); // this adapter is the run's: it is alive
+    if (!f) return { ...answer, facts_error: 'the task rows could not be read for blocked_by' };
+    return { ...answer, tasks: GF.annotate(answer.tasks, f.snap, f.act, f.blocked, { detail: !!ctx.detail }), ...(f.belay.line ? { belay: f.belay.line } : {}) };
+  } catch (e) {
+    return { ...answer, facts_error: `blocked_by, evaluating and merging could not be derived: ${String((e && e.message) || e).slice(0, 120)}` };
+  }
+}
+
+module.exports = { add };

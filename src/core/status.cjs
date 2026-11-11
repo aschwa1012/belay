@@ -110,15 +110,26 @@ async function get(E, caller, args = {}) {
 
   // 6. worker-responsive
   let s6 = Date.now();
+  const liveTask = (id) => { if (!storePresent) return null; const l = rows.leasesHeldBy(E.store, id); return l.length ? l[0].task_id : null; }; // an unreleased, unexpired lease only: a worker that handed back owes nothing
   const respFacts = watched.map(w => {
     const p = path.join(dataDir, 'workers', w.id, 'stream.jsonl');
     let age = null, present = false;
     try { age = Date.now() - fs.statSync(p).mtimeMs; present = true; } catch { /* no stream yet */ }
-    return { id: w.id, stream_present: present, last_event_age_ms: age === null ? null : Math.round(age), responsive: present && age <= RESPONSIVE_WINDOW_MS };
+    // Only a worker that owes work is held to the window. It owes work when belay started its turn (row mid_turn), while it starts, or when its
+    // own stream says a turn is open (a turn Claude Code started itself leaves the row's mid_turn clear). The stream is read only for a worker
+    // whose stream has been quiet longer than the window, which is the only case the answer changes.
+    let owes = !!w.mid_turn || w.state === 'starting', owes_by = owes ? (w.mid_turn ? 'row mid_turn' : 'state starting') : null;
+    if (!owes && present && age > RESPONSIVE_WINDOW_MS) {
+      try { if (require('./stream-doing.cjs').read(p).turn === 'in_turn') { owes = true; owes_by = 'its stream: a turn is open'; } } catch { /* unreadable: not owing */ }
+    }
+    const holds_task = owes ? null : liveTask(w.id);
+    return { id: w.id, stream_present: present, last_event_age_ms: age === null ? null : Math.round(age), owes_work: owes, ...(owes_by ? { owes_work_by: owes_by } : {}), ...(!owes ? { holds_task } : {}), responsive: !owes || (present && age <= RESPONSIVE_WINDOW_MS) };
   });
   const responsive = respFacts.every(w => w.responsive);
-  rung('worker-responsive', responsive, `workers/<id>/stream.jsonl mtime age within ${RESPONSIVE_WINDOW_MS} ms` + (args.deep ? ' (deep substrate probe is out of scope this session)' : ''),
-    { checked: respFacts.length, window_ms: RESPONSIVE_WINDOW_MS, workers: respFacts }, s6);
+  const quiet = respFacts.filter(w => !w.owes_work);
+  const owing = quiet.filter(w => w.holds_task).length;
+  rung('worker-responsive', responsive, `workers/<id>/stream.jsonl mtime age within ${RESPONSIVE_WINDOW_MS} ms, for each worker that owes work (row mid_turn or starting, or its stream shows an open turn)${quiet.length ? `; ${quiet.length} worker${quiet.length === 1 ? ' is' : 's are'} between turns, not working now${owing ? ` (${owing} hold${owing === 1 ? 's' : ''} a task and owe${owing === 1 ? 's' : ''} its hand-back)` : ''}` : ''}` + (args.deep ? ' (deep substrate probe is out of scope this session)' : ''),
+    { checked: respFacts.length, window_ms: RESPONSIVE_WINDOW_MS, idle_between_turns: quiet.length, workers: respFacts }, s6);
 
   const firstFour = configured && storeRung && ownerAlive && runAdapterAlive;
   const verdict = !firstFour ? 'stopped' : (workersAlive && responsive ? 'alive' : 'degraded');
@@ -166,7 +177,7 @@ async function get(E, caller, args = {}) {
       last_event_age_ms: w.last_event_at == null ? null : Date.now() - Number(w.last_event_at),
       turns: w.turns, input_tokens: w.input_tokens, output_tokens: w.output_tokens, cost_usd: w.cost_usd, ...CE.statusFigures(w), ...require('./inflight-cost.cjs').workerFigures(inFlightPub, w),
       // build step 4a: status.get's own projection lacked these two, though worker.list carried both.
-      mid_turn: w.mid_turn, death_established_by: w.death_established_by, stopped_by: w.stopped_by == null ? null : w.stopped_by,
+      mid_turn: w.mid_turn, death_established_by: w.death_established_by, stopped_by: w.stopped_by == null ? null : w.stopped_by, ...(w.silent_since != null && w.state === 'running' ? { silent_since: w.silent_since, silent_kind: w.silent_kind || null } : {}),
       ...(w.model_fallback ? { model_fallback: w.model_fallback } : {}),
     })),
   };

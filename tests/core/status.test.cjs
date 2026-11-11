@@ -90,8 +90,15 @@ test('the ladder climbs and the verdict follows it', async () => {
     assert.strictEqual(st.run.ended_at, null);
     assert.strictEqual(by('run-alive').established, st.run.alive, "the rung and the run block's alive must agree");
 
-    // A worker with a live pid but no event stream is degraded, not stopped.
-    await c.worker.write({ id: 'w1', substrate: 'claude-code', pid: process.pid, state: 'running' });
+    // A worker between turns (not mid_turn) owes nothing: a quiet or absent stream is not a stall, and the verdict stays alive.
+    await c.worker.write({ id: 'w1', substrate: 'claude-code', pid: process.pid, state: 'running', mid_turn: false });
+    st = await c.status.get({});
+    assert.strictEqual(by('worker-responsive').established, true, 'idle between turns is not unresponsive');
+    assert.strictEqual(by('worker-responsive').detail.workers[0].owes_work, false);
+    assert.strictEqual(by('worker-responsive').detail.idle_between_turns, 1);
+    assert.strictEqual(st.verdict, 'alive');
+    // A worker with a live pid, mid-turn, but no event stream is degraded, not stopped.
+    await c.worker.write({ id: 'w1', substrate: 'claude-code', pid: process.pid, state: 'running', mid_turn: true });
     st = await c.status.get({});
     assert.strictEqual(by('worker-alive').established, true);
     assert.strictEqual(by('worker-responsive').established, false);

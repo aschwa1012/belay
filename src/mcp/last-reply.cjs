@@ -45,11 +45,12 @@ function read(dataDir, workerId) {
   }
   const r = lastReply(tailLines(file));
   const mid = MT.read(dataDir, workerId);
+  const doing = require('../core/stream-doing.cjs').read(file); // what it is doing now: its last tool call, any call still open and for how long, the age of its last event (read-only)
   const midField = mid ? { messages_written_mid_turn: mid } : {};
-  if (!r) return { data_notice: NOTICE, worker_id: workerId, found: false, ...midField, established_by: `no finished turn in the last ${TAIL_BYTES} bytes of its stream` };
+  if (!r) return { data_notice: NOTICE, worker_id: workerId, found: false, doing, ...midField, established_by: `no finished turn in the last ${TAIL_BYTES} bytes of its stream` };
   const bytes = Buffer.byteLength(r.text, 'utf8');
   const text = bytes > TEXT_MAX ? Buffer.from(r.text, 'utf8').subarray(0, TEXT_MAX).toString('utf8').replace(/�$/, '') : r.text;
-  return { data_notice: NOTICE, worker_id: workerId, found: true, text, bytes, truncated: bytes > TEXT_MAX, is_error: r.is_error, subtype: r.subtype, ...midField, established_by: `the last ${r.event} event in ${workerId}'s recorded stream` };
+  return { data_notice: NOTICE, worker_id: workerId, found: true, text, bytes, truncated: bytes > TEXT_MAX, is_error: r.is_error, subtype: r.subtype, doing, ...midField, established_by: `the last ${r.event} event in ${workerId}'s recorded stream` };
 }
 
 module.exports = { read, lastReply, TEXT_MAX, TAIL_BYTES };
