@@ -96,6 +96,8 @@ function client(pipe) {
   sock.on('error', () => {});
   return { lines, wakes: () => lines.filter((l) => l.id), close: () => sock.destroy() };
 }
+// Wait for the publisher's own poll counter to move by `n`: a check that nothing more was sent means something only after polls have run.
+const polled = async (pub, n) => { const at = pub.stats().polls + n; assert.ok(await until(() => pub.stats().polls >= at), `${n} more polls ran`); };
 async function until(fn, ms = 4000) { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await sleep(20); } return false; }
 
 test('the interactive publisher delivers one wake for a silence, none for the same silence on later polls, and another for the next silence', async () => {
@@ -107,17 +109,17 @@ test('the interactive publisher delivers one wake for a silence, none for the sa
   const c = client(pipe);
   try {
     assert.ok(await until(() => c.lines.some((l) => l.hb)), 'connected');
-    await sleep(100);
+    await polled(pub, 2); // the baseline is taken
     s.rows = [row({ id: 'w1', task_id: 't1', silent_since: SINCE, silent_kind: 'tool_result' })];
     assert.ok(await until(() => c.wakes().length === 1), 'the silence is told');
-    await sleep(250); // many polls of the same silence
+    await polled(pub, 5); // five more polls of the same silence
     assert.strictEqual(c.wakes().length, 1, 'once');
     const w = c.wakes()[0];
     assert.match(w.text, /^belay: worker w1 \(task t1\) is silent: no stream event for \d+ min/);
     assert.match(w.text, /\(last: tool_result\)/);
     assert.ok(Buffer.byteLength(w.text) <= 221);
     s.rows = [row({ id: 'w1', task_id: 't1' })]; // an event arrived: the mark cleared
-    await sleep(100);
+    await polled(pub, 2); // the cleared row was read
     s.rows = [row({ id: 'w1', task_id: 't1', seq: 42, silent_since: SINCE + 900000, silent_kind: 'ready' })]; // each write of the row (the mark, the clear) is a new seq
     assert.ok(await until(() => c.wakes().length === 2), 'a later, separate silence is told again');
     assert.notStrictEqual(c.wakes()[0].id, c.wakes()[1].id);
