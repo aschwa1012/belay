@@ -21,6 +21,7 @@ const TR = require('./turn-record.cjs'); // 6i-2 fix round (item 3, should-fix):
 const HL = require('./head-lookup.cjs'); // W2-3: base_sha at record creation, head_sha at settle (write-row.cjs)
 const CP = require('./compaction.cjs'); // ADR 0007 decision 3: the compact_at_tokens lever (inert while ctx.compactAt is null)
 const PI = require('./pid-identity.cjs'); // ADR 0039: pid_created, read once at spawn
+const SW = require('./silent-worker.cjs'); // ADR 0074 amendment 17: a worker whose stream went quiet with no tool call open
 
 const DIGEST_KEEP = 20;
 const MEMORY_TEXT_MAX = 1200;
@@ -208,6 +209,7 @@ function rowOf(w, state, { runId, adapterPid }) {
     paused_by: state === 'paused' && w.parkRequested ? w.parkRequested.by : null,
     park_turns: w.parkTurns == null ? null : w.parkTurns,
     ...PI.rowFields(w),
+    ...SW.rowFields(w, state), // ADR 0074 amendment 17: silent_since and silent_kind while the worker is silent, null otherwise
     ...receiptFields(w, state),
   };
 }
@@ -241,6 +243,7 @@ function receiptFields(w, state) {
 function turnStarted(w, ctx, send) {
   const sent = send ? send() : undefined;
   w.turnEnded = false;
+  SW.begin(w); // a message starts a turn the model owes a reply to
   const p = w.queue.then(() => ctx.writeRow(w, 'running')).catch((e) => {
     w.lastError = { where: 'worker.write/turn-started', code: e && e.code, message: e && e.message };
   });
@@ -368,6 +371,7 @@ function attach(w, child, ctx) {
   PI.registerSpawn(w, child, ctx.dataDir); // before anything else is touched: a refusal leaves the record as it was
   w.launchFailed = false; // a new process is a new launch: the last one's failure no longer blocks its `running` row
   w.settledChild = null; // reset per launch; see the exit handler below
+  SW.reset(w); // the old process's open tool calls went with it
   w.ctx = ctx; w.headPromise = null; w.headSha = null; w.headError = null; w.headRequested = false; // W2-3: head_sha belongs to the life that is starting; captured again at its settle
   w.child = child;
   w.pid = child.pid;
@@ -381,6 +385,7 @@ function attach(w, child, ctx) {
     appendStream(w, lines);
     for (const e of events) {
       w.lastEventAt = e.at;
+      SW.note(w, e, ctx);
       CP.note(w, e, ctx);
       if (w.substrate === 'claude-code') MT.onEvent(w, e); // the turn boundaries the stream shows (midturn.cjs)
       MC.onEvent(w, e, ctx.memoryLevers); // ADR 0041 decision 7

@@ -330,6 +330,10 @@ const MIGRATIONS = [
   'ALTER TABLE policy_step ADD COLUMN claimant_created TEXT',
   // ADR 0074 amendment 4: the cap on a plan's builds in flight (null: belay's default, 4).
   'ALTER TABLE run ADD COLUMN max_parallel_builds INTEGER',
+  // ADR 0074 amendment 17: the run's silence threshold in ms (null: belay's default, 300000), and, on a worker row, when its silence began and the last event's kind (null while it is not silent).
+  'ALTER TABLE run ADD COLUMN silent_after_ms INTEGER',
+  'ALTER TABLE worker ADD COLUMN silent_since INTEGER',
+  'ALTER TABLE worker ADD COLUMN silent_kind TEXT',
   // A run that wants Co-Authored-By or "Generated with" lines on its commits: 1 lets task.evaluate pass them; null or 0 refuses them (default).
   'ALTER TABLE run ADD COLUMN allow_commit_attribution INTEGER',
   // The substrate moved the session to another model (model-switch.cjs): JSON text { at, from, to, trigger, scope, category }; null until it does.

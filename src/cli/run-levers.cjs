@@ -210,6 +210,11 @@ function parseLevers(spec, opts = {}) {
     if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1) return { error: 'max_parallel_builds must be a positive integer' };
     out.max_parallel_builds = v;
   }
+  if (spec.silent_after_ms !== undefined) { // ADR 0074 amendment 17: how long a worker's stream may be quiet, with no tool call open, before belay calls it silent; unset, 300000
+    const v = spec.silent_after_ms;
+    if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 180000 || v > 3600000) return { error: 'silent_after_ms must be a whole number of milliseconds from 180000 to 3600000 (a lower value would restart a healthy worker that is writing a large file: its tool input streams no event for about 2 s per KB)' };
+    out.silent_after_ms = v;
+  }
   // ADR 0054 amendment 1: the run close deletes the reviewers' scratch folders; this opt-in keeps them. Absent unless on.
   if (spec.keep_review_scratch !== undefined && typeof spec.keep_review_scratch !== 'boolean') return { error: 'keep_review_scratch must be true or false' };
   if (spec.keep_review_scratch === true) out.keep_review_scratch = true;

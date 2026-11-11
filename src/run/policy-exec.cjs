@@ -30,7 +30,7 @@ const keyOf = (step, t) => `${step}|${t.table}|${t.id}|${t.seq}`;
 const isRelease = (t) => !!(t && t.results && t.results.trigger === 'release');
 const RESTART_GRACE_MS = 150000; // a restart claim younger than this may still be coming up: no other worker is started for its step
 const MAX_PARALLEL_BUILDS = 4; // the default cap on builds in flight when the run states none (the standing four-writers rule)
-const SENDS = new Set(['build', 'review', 'fix', 're_review', 'relaunch', ...RF.SENDING]); // the steps that send a worker work (the budget rule); integrate and follow_up send none
+const SENDS = new Set(['build', 'review', 'fix', 're_review', 'relaunch', 'restart_silent', ...RF.SENDING]); // the steps that send a worker work (the budget rule); integrate and follow_up send none
 const leftOver0 = STEPS.leftOver; // a review a paused step made and did not hand over (never leased, never evaluated: policy-steps-run.cjs)
 const isReviewTask = (t) => !!(t.acceptance && t.acceptance.verdict === true);
 
@@ -93,6 +93,8 @@ function due(snap) {
       const wp = wk && planOf(wk, byId);
       const rr = wp ? require('./policy-relaunch.cjs').due(x, wp.plan, wp.rev, snap, PW.rootOf(wk, byId).id) : null;
       if (rr) out.push(rr);
+      const rs = wp ? require('./policy-silent.cjs').due(x, wp.plan, wp.rev, snap, PW.rootOf(wk, byId).id) : null; // a reviewer the plan gave this review went silent: restarted once (policy-silent.cjs)
+      if (rs) out.push(rs);
       continue;
     }
     const p = planOf(x, byId);
@@ -117,6 +119,8 @@ function due(snap) {
     // relaunch (E4): a builder the plan gave this task died and its row is dead; the plan restarts it once (policy-relaunch.cjs), under the build cap.
     const rl = require('./policy-relaunch.cjs').due(x, plan, rev, snap, root.id);
     if (rl) { const capped = slots <= 0; if (!capped) slots -= 1; out.push(capped ? { ...rl, capped: true } : rl); }
+    const rsl = require('./policy-silent.cjs').due(x, plan, rev, snap, root.id); // a builder the plan gave this task went silent: restarted once (policy-silent.cjs)
+    if (rsl) out.push(rsl);
     // review: the work is done on a release evaluation, nothing reviews it, and the plan names who does (a worker, or a spawn).
     if (!x.repairs && plan.review && x.state === 'done' && isRelease(x) && !(rf && RF.commitHeld(x, rf)) && !(reviewsOf.get(x.id) || []).filter((r) => !leftOver(r)).length && !(x.review && x.review.review_id && !leftOver(byId.get(x.review.review_id)))) { // a review a paused step made and did not hand over does not count: the retake hands it over
       out.push({ step: 'review', task_id: x.id, trigger: tref(x), policy_rev: rev, review: plan.review, worker: plan.review.worker || (plan.review.spawn && plan.review.spawn.worker_id) || null });
@@ -236,7 +240,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     const tasks = await rd(() => read(g.task.list, 'tasks', []), 'task.list');
     seen.tasks = tasks;
     const integrations = c.step === 'integrate' || c.step === 'build' || c.trigger.table === 'integration' ? await rd(async () => staleMarked(await read(g.integration.list, 'integrations', [])), 'integration.list') : [];
-    const rl = c.step === 'relaunch' ? { steps: (await rd(() => read(g.policy.list, 'rows', []), 'policy.list')).filter((r) => !(r.step === 'relaunch' && r.outcome === 'started' && r.trigger_table === c.trigger.table && r.trigger_id === c.trigger.id && Number(r.trigger_seq) === c.trigger.seq)), workers: await rd(() => read(g.worker.list, 'workers', []), 'worker.list') } : {}; // this claim is not a used relaunch
+    const rl = c.step === 'relaunch' || c.step === 'restart_silent' ? { steps: (await rd(() => read(g.policy.list, 'rows', []), 'policy.list')).filter((r) => !(r.step === c.step && r.outcome === 'started' && r.trigger_table === c.trigger.table && r.trigger_id === c.trigger.id && Number(r.trigger_seq) === c.trigger.seq)), workers: await rd(() => read(g.worker.list, 'workers', []), 'worker.list') } : {}; // this claim is not a used relaunch
     const roundSteps = (await rd(() => read(g.policy.list, 'rows', []), 'policy.list')).filter((r) => r.seq !== seq); // the rounds read the step log, without this step's own claim
     const same = due({ runId, tasks, integrations, roundSteps, ...rl, ...(await rd(() => extras(tasks, run), 'run.get or failures')), ...(dataDir ? { isKilled: (w) => KM.isKilled(dataDir, w.id, w.pid, w.pid_created) } : {}) }).find((d) => keyOf(d.step, d.trigger) === keyOf(c.step, c.trigger));
     if (same && (await rd(() => haltedNow(run), 'task.list or policy.list')).has(c.task_id)) return `E_NOT_NOW: ${c.task_id} was halted after the step was claimed; the claim is reopened and the step retaken if the halt is lifted`;
@@ -265,6 +269,12 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     return true;
   }
 
+  // Whether a restart was already started for this step's claim (the `restart` claim restartOnce makes), read-only: the retake of a reopened silent-worker claim asks it.
+  async function restartTried(step) {
+    const t = step.trigger;
+    return (await read(g.policy.list, 'rows', [])).some((r) => r.step === 'restart' && r.trigger_table === 'worker' && r.trigger_id === `${step.worker}|${step.step}|${t.table}:${t.id}:${t.seq}`);
+  }
+
   async function take(c0, taken) {
     // The worker and the turn the step starts, known before the claim: a spawned reviewer's id is made here and its first turn is 1; a named
     // worker's next turn is the one its manager says. A turn the manager cannot say is left off (the log then prints no turn).
@@ -290,7 +300,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
         return `E_NOT_NOW: the facts could not be read after the claim (${errText(e)}); the claim is reopened and the step retaken`;
       });
       const over = why ? null : await budgetRefusal(c, seen);
-      res = why ? { outcome: 'skipped', error: why } : over ? { outcome: c.step === 'relaunch' ? 'skipped' : 'exception', error: over } : await STEPS.run(c, { core: stepCore, runId, assign: assignFor(stepCore), spawn: spawnFor ? spawnFor(stepCore) : null, restart: restartWorker, restartOnce: (step) => restartOnce(step, row.seq), stop: stopWorker, dataDir });
+      res = why ? { outcome: 'skipped', error: why } : over ? { outcome: c.step === 'relaunch' || c.step === 'restart_silent' ? 'skipped' : 'exception', error: over } : await STEPS.run(c, { core: stepCore, runId, assign: assignFor(stepCore), spawn: spawnFor ? spawnFor(stepCore) : null, restart: restartWorker, restartOnce: (step) => restartOnce(step, row.seq), restartTried, stop: stopWorker, dataDir });
     } catch (e) { res = { outcome: 'exception', error: errText(e) }; }
     if (res && res.outcome === 'exception' && !res.row_ref && /^E_PAUSED/.test(res.error || '')) res = { outcome: 'skipped', error: res.error }; // the core refused it for the pause: nothing was written
     if (!res || !res.outcome) res = { outcome: 'exception', error: 'the step returned no outcome' };
@@ -327,7 +337,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     const ex = await extras(tasks, run);
     const halted = PW.haltedIds(PW.derive({ runId, tasks, integrations, steps, revisions, ...ex }), tasks);
     const claimed = new Set(steps.filter((s) => !(s.outcome === 'skipped' && /^E_(PAUSED|NOT_NOW)/.test(s.error || ''))).map((s) => keyOf(s.step, { table: s.trigger_table, id: s.trigger_id, seq: Number(s.trigger_seq) || 0 })));
-    const workers = require('./policy-relaunch.cjs').mayNeed(tasks.filter((t) => t.run_id === runId), steps, runId, (t) => PW.rootOf(t, new Map(tasks.map((r) => [r.id, r])))) && g.worker && g.worker.list ? await read(g.worker.list, 'workers', []) : undefined; // worker rows only while a task a builder may have left open exists
+    const workers = (require('./policy-relaunch.cjs').mayNeed(tasks.filter((t) => t.run_id === runId), steps, runId, (t) => PW.rootOf(t, new Map(tasks.map((r) => [r.id, r])))) || require('./policy-silent.cjs').mayNeed(tasks, runId)) && g.worker && g.worker.list ? await read(g.worker.list, 'workers', []) : undefined; // worker rows only while a task a builder may have left open exists
     const dueNow = due({ runId, tasks, integrations, steps, workers, ...ex, ...(dataDir ? { isKilled: (w) => KM.isKilled(dataDir, w.id, w.pid, w.pid_created) } : {}), maxBuilds: Number.isInteger(run.max_parallel_builds) && run.max_parallel_builds > 0 ? run.max_parallel_builds : MAX_PARALLEL_BUILDS });
     if (readFails.size) { const keys = new Set(dueNow.map((d) => keyOf(d.step, d.trigger))); for (const k of readFails.keys()) if (!keys.has(k)) readFails.delete(k); } // a claim no longer due has no count
     const beside = []; // the integrate step runs beside the rest of the pass: a build, review or fix for another task is not held behind a merge's checks

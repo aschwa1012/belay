@@ -71,6 +71,7 @@ function exceptionOf(ev) {
     case 'death': case 'stale': case 'restart_failed': return 'E4';
     case 'budget_pause': return 'E9';
     case 'time_bound': return 'E11'; // the run's time bound (time-wake.cjs): a cap, with its own code beside the budget's E9
+    case 'silent': return 'E12'; // a live worker whose stream went quiet with no tool call open (silent-worker.cjs, ADR 0074 amendment 17)
     case 'paused': case 'pre_close': case 'note_refuted': case 'scrub_alarm': return 'E10';
     default: return null;
   }

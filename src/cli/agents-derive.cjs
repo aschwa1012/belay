@@ -120,7 +120,7 @@ const ds = (state, by) => ({ display_state: state, display_state_established_by:
 
 // A worker. `stall` is cmd-notices' stallAge result ({ age, source }) or null; `pending` is whether a
 // pending permission row names this worker. A fact the data does not give is `unknown`, never a guess.
-function workerDisplay(w, { pending, stall, stallMs = STALL_MS }) {
+function workerDisplay(w, { pending, stall, stallMs = STALL_MS, now = Date.now() }) {
   const hasPid = w.pid != null;
   const pid = `pid ${hasPid ? w.pid : 'not recorded'}`;
   if (w.state === 'dead') return ds('dead', `worker row state dead${w.death_established_by ? `, death_established_by ${w.death_established_by}` : ''}`);
@@ -133,6 +133,12 @@ function workerDisplay(w, { pending, stall, stallMs = STALL_MS }) {
   if (pending) return ds('permission', `a pending permission row names this worker; row state ${w.state}, ${live}`);
   if (w.state === 'stopping') return ds('stopping', `worker row state stopping, ${live}`);
   if (w.pid_alive !== true) return ds('unknown', `worker row state ${w.state}, ${live}; a state word alone is only a claim`);
+  // ADR 0074 amendment 17: the run manager marked the row silent (a model reply owed, no tool call open, no stream event since). It is shown whatever mid_turn says:
+  // a turn Claude Code started on its own (a background task's notice) leaves mid_turn 0, and a worker silent in one read idle.
+  const sil = Number(w.silent_since);
+  if (w.state === 'running' && w.silent_since != null && Number.isFinite(sil)) {
+    return { ...ds('stalled', `worker row silent_since ${sil}: the run manager's stream shows a model reply owed, no tool call open and no event since; last event ${w.silent_kind || 'unknown'}; row state ${w.state}, ${live}`), silent_since_ms: sil, silent_for_ms: Math.max(0, now - sil) };
+  }
   if (w.state === 'starting' || w.state === 'running') {
     if (!w.mid_turn) return ds('idle', `row state ${w.state}, mid_turn not set, ${live}`);
     const age = stall && stall.age != null ? ` last event ${stall.age} ms ago by ${stall.source}` : ' no last-event age';

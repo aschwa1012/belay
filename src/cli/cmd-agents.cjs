@@ -242,7 +242,7 @@ function workerRow(w, tasksById, dataDir, { now, pending, leaseTaskOf = new Map(
     state: nn(w.state), ...(w.stopped_by ? { stopped_by: w.stopped_by } : {}), context_tokens: ctx.context_tokens, context_window: ctx.context_window, context_pct: ctx.context_pct,
     window_source: ctx.context_window != null ? 'own result line' : null,
     cost_estimated: !!w.cost_source, cost_usd: rowCost, cost_source: rowCost == null ? null : 'worker row cost_usd', ...estimatedCost(w, rowCost), ...require('../core/inflight-cost.cjs').workerFigures(inFlight, w),
-    ...D.workerDisplay(w, { pending: pending.has(w.id), stall: stallAge(w, dataDir, now) }), cache: D.cacheOf(scan, now),
+    ...D.workerDisplay(w, { pending: pending.has(w.id), stall: stallAge(w, dataDir, now), now }), cache: D.cacheOf(scan, now),
     stream_path: streamPath, stream_exists: !!scan.exists, stream_error: scan.error, result_ts_ms: scan.result_ts_ms,
   };
 }
@@ -305,7 +305,7 @@ function renderText(rc) {
   const lines = [];
   for (const a of rc.agents) {
     const task = a.task ? `${P.v(a.task.id, 40)}${a.task.title ? ` ${P.v(a.task.title, 40)}` : ''}` : '-';
-    const head = `${P.v(a.id, 40)}${a.role != null ? `  role ${P.v(a.role, 20)}` : ''}  model ${P.v(a.model, 40)}${a.effort != null ? `  effort ${P.v(a.effort, 10)}` : ''}  state ${P.v(a.state, 12)}${a.role === 'orchestrator' && a.display_state === 'unknown' && a.state === 'alive' ? '' : `  display ${P.v(a.display_state, 12)}`}`; // an interactive orchestrator has no stream to derive a display from: its display is left out, not printed as unknown // a field belay has no value for is left out, not printed as not recorded
+    const head = `${P.v(a.id, 40)}${a.role != null ? `  role ${P.v(a.role, 20)}` : ''}  model ${P.v(a.model, 40)}${a.effort != null ? `  effort ${P.v(a.effort, 10)}` : ''}  state ${P.v(a.state, 12)}${a.role === 'orchestrator' && a.display_state === 'unknown' && a.state === 'alive' ? '' : `  display ${P.v(a.display_state, 12)}`}${a.silent_for_ms != null ? `  silent ${a.silent_for_ms >= 120000 ? `${Math.floor(a.silent_for_ms / 60000)} min` : `${Math.round(a.silent_for_ms / 1000)} s`}` : ''}`; // an interactive orchestrator has no stream to derive a display from: its display is left out, not printed as unknown // a field belay has no value for is left out, not printed as not recorded
     lines.push(...P.wrapLine('', head));
     if (a.model_fallback) lines.push(...P.wrapLine('  ', require('../core/model-switch.cjs').line('', a.model_fallback)));
     lines.push(...P.wrapLine('  ', `task ${task}  cache ${D.cacheText(a.cache)}`));

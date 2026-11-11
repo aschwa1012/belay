@@ -13,7 +13,7 @@
 
 const D = require('./run-digest.cjs');
 
-// The wakes the digest follows: an exception (E1 to E10 by policy-wakes exceptionOf) or the done wake.
+// The wakes the digest follows: an exception (E1 to E12 by policy-wakes exceptionOf) or the done wake.
 const ridesDigest = (ev) => !!(ev && (ev.event === 'policy_done' || require('./policy-wakes.cjs').exceptionOf(ev)));
 
 const HEAD = 'belay: policy steps since the last digest (a record of what belay did, not a request):\n';

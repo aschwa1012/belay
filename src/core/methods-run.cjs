@@ -80,6 +80,10 @@ async function attach(E, caller, args) {
   if (buildsGiven && args.max_parallel_builds !== null && !(Number.isSafeInteger(args.max_parallel_builds) && args.max_parallel_builds > 0)) {
     throw err('E_ARGS', 'run.attach max_parallel_builds must be null or a positive integer', { max_parallel_builds: args.max_parallel_builds });
   }
+  const silentGiven = args.silent_after_ms !== undefined;
+  if (silentGiven && args.silent_after_ms !== null && !(Number.isSafeInteger(args.silent_after_ms) && args.silent_after_ms > 0)) {
+    throw err('E_ARGS', 'run.attach silent_after_ms must be null or a positive integer', { silent_after_ms: args.silent_after_ms });
+  }
   const attribGiven = args.allow_commit_attribution !== undefined;
   if (attribGiven && args.allow_commit_attribution !== null && typeof args.allow_commit_attribution !== 'boolean') throw err('E_ARGS', 'run.attach allow_commit_attribution must be null or a boolean', { allow_commit_attribution: args.allow_commit_attribution });
   const parallelGiven = args.max_parallel_evaluations !== undefined;
@@ -241,6 +245,7 @@ async function attach(E, caller, args) {
     fix_hard_cap_source: hardSrcGiven ? args.fix_hard_cap_source : (carryPause ? prev.fix_hard_cap_source : null),
     fix_hard_cap: hardCapGiven ? args.fix_hard_cap : (carryPause ? prev.fix_hard_cap : null), // same carry rule
     max_parallel_evaluations: parallelGiven ? args.max_parallel_evaluations : (carryPause ? prev.max_parallel_evaluations : null), // same carry rule
+    silent_after_ms: silentGiven ? args.silent_after_ms : (carryPause ? prev.silent_after_ms : null), // same carry rule
     allow_commit_attribution: attribGiven ? (args.allow_commit_attribution === true ? 1 : null) : (carryPause ? prev.allow_commit_attribution : null), // same carry rule
     max_parallel_builds: buildsGiven ? args.max_parallel_builds : (carryPause ? prev.max_parallel_builds : null), // same carry rule
     memory_levers: leversGiven ? (args.memory_levers === null ? null : resolvedLevers) : (carryPause ? prev.memory_levers : null), // same carry rule

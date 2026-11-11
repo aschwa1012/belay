@@ -1,0 +1,16 @@
+{"type":"system","subtype":"task_notification","task_id":"bg1","status":"completed"}
+{"type":"user","timestamp":"2026-11-10T20:25:07.925Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_fixture_1","content":"ok","is_error":false}]}}
+{"type":"system","subtype":"thinking_tokens","estimated_tokens":50,"estimated_tokens_delta":50}
+{"type":"system","subtype":"thinking_tokens","estimated_tokens":50,"estimated_tokens_delta":50}
+{"type":"assistant","timestamp":"2026-11-10T20:25:10.424Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":""}]}}
+{"type":"assistant","timestamp":"2026-11-10T20:25:11.704Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_fixture_2","name":"Bash","input":{"command":"true"}}]}}
+{"type":"user","timestamp":"2026-11-10T20:25:13.887Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_fixture_2","content":"ok","is_error":false}]}}
+{"type":"system","subtype":"thinking_tokens","estimated_tokens":50,"estimated_tokens_delta":50}
+{"type":"system","subtype":"thinking_tokens","estimated_tokens":50,"estimated_tokens_delta":50}
+{"type":"assistant","timestamp":"2026-11-10T20:25:15.908Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":""}]}}
+{"type":"assistant","timestamp":"2026-11-10T20:25:16.075Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_fixture_3","name":"Bash","input":{"command":"true"}}]}}
+{"type":"user","timestamp":"2026-11-10T20:25:16.779Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_fixture_3","content":"ok","is_error":false}]}}
+{"type":"system","subtype":"session_title_changed","title":"fixture"}
+{"type":"system","subtype":"init","session_id":"fixture-session","tools":["Bash"],"model":"claude-sonnet-5-5","permissionMode":"auto","apiKeySource":"none","mcp_servers":[]}
+{"type":"assistant","timestamp":"2026-11-10T20:38:36.046Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":""}]}}
+{"type":"assistant","timestamp":"2026-11-10T20:38:36.610Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_fixture_4","name":"Bash","input":{"command":"true"}}]}}

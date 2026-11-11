@@ -49,6 +49,7 @@ async function resultOf(core, r) {
     if (r.step === 'follow_up') { const id = idOf(r.row_ref, 'task'); return id ? `follow-up task ${id.slice(0, 8)} made` : null; }
     if (r.step === 'build') return r.worker_id ? `given to ${r.worker_id}` : null;
     if (r.step === 'note_flaky') return 'flaky check noted';
+    if (r.step === 'restart_silent') return r.worker_id ? `restarted ${r.worker_id}, running again` : null; // ADR 0074 amendment 17: the worker's row showed a new process, running and no longer silent
   } catch { /* unreadable: the line keeps the outcome */ }
   return null;
 }

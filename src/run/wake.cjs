@@ -27,7 +27,7 @@
 // is held only orphanGraceMs; without adapterAlive every row gets graceMs.
 // sinceAt: the wall-clock ms the baseline began. A first-sight `dead` row whose exited_at is earlier is history (a run id run again,
 // a publisher started late); any other first-sight death is news. Null: every first-sight death of this run is news.
-function diffWorkers({ prev, rows, runId, nowMs, graceMs, orphanGraceMs = graceMs, adapterAlive = null, sinceAt = null }) {
+function diffWorkers({ prev, rows, runId, nowMs, graceMs, orphanGraceMs = graceMs, adapterAlive = null, sinceAt = null, wallNow = Date.now() }) {
   const next = { ...(prev || {}) };
   const events = [];
   const pending_deaths = [];
@@ -91,11 +91,14 @@ function diffWorkers({ prev, rows, runId, nowMs, graceMs, orphanGraceMs = graceM
         ...(Array.isArray(row.leases_released) && row.leases_released.length ? { leases_released: row.leases_released } : {}), // ADR 0026 amendment 1
       });
     }
+    // ADR 0074 amendment 17: a live worker whose row says it went silent (silent-worker.cjs) wakes once for that silence, keyed by when it began.
+    const sil = row.state === 'running' && row.pid_alive !== false ? require('./silent-wake.cjs').sinceOf(row.silent_since) : null;
+    if (sil !== null && base.silent_since !== sil) events.push(require('./silent-wake.cjs').eventOf(row, wallNow));
     // `stopped` (the harness ended it on someone's instruction) produces no event, and every other
     // transition (starting -> running, running -> idle between Codex turns) is silent too: `idle`
     // wakes only through the turns-grew check above, never through a state-transition check of its
     // own.
-    const entry = { turns: settledTurns, state: row.state };
+    const entry = { turns: settledTurns, state: row.state, ...(sil !== null ? { silent_since: sil } : {}) };
     // 5b-4: a non-terminal row whose pid this poll's own check found dead is a pending death until
     // the detector's row lands or the grace elapses. Not for a row that just reached `dead` or
     // `stopped` this very poll (its own event above is the record now, and a terminal row is never
@@ -151,6 +154,7 @@ function wakeText(event) {
 function wakeBody(event) {
   if (event.event === 'note_refuted' || event.event === 'scrub_alarm' || event.event === 'evaluated' || event.event === 'pre_close' || event.event === 'budget_pause' || event.event === 'policy_digest' || event.event === 'policy_done' || event.event === 'time_bound' || event.event === 'stalled') return event.text; // evaluated: release-eval.cjs, facts, and for a review its quoted words (review-wake.cjs) // note-wake.cjs: belay's own record, built from the core's facts
   if (event.event === 'death') return deathText(event);
+  if (event.event === 'silent') return require('./silent-wake.cjs').textOf(event); // ADR 0074 amendment 17
   // build step 6f, decision 3's own words, ids and facts only (ADR 0015 §2): no worker output.
   if (event.event === 'paused') {
     return `belay: worker ${event.worker_id} was paused by ${event.paused_by} during turn ${event.turn}; ` +
