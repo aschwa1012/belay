@@ -71,7 +71,7 @@ async function firstMessage(task, spawnArgs = {}) {
 
 test('a spawn with a task sends its spec after the resume line, then the prompt as added instructions, then the rule; no prompt is fine', async () => {
   const task = { id: 't1', spec: 'rename the frobnicator', acceptance: { commands: [{ argv: ['x'] }] } };
-  const RULE = 'When you are finished, call lease_release with lease_id lease-1 and a result object (branch, head, tests, findings).' + ESC;
+  const RULE = 'belay judges your hand-back by this command, which must exit 0: 1) x.\n\nWhen you are finished, call lease_release with lease_id lease-1 and a result object (branch, head, tests, findings).' + ESC; // the task's own check, then the rule
   assert.strictEqual(await firstMessage(task), `task t1 lease=lease-1.\n\nTask: rename the frobnicator\n\nthe brief${PL}\n\n${RULE}`);
   assert.strictEqual(await firstMessage(task, { prompt: undefined }), `task t1 lease=lease-1.\n\nTask: rename the frobnicator${PL}\n\n${RULE}`);
   const sb = sandbox();
@@ -83,7 +83,7 @@ test('a spawn with a task sends its spec after the resume line, then the prompt 
 
 test('a spawn ends the first message with the rule: the resume line, the prompt, then the hand-back rule', async () => {
   assert.strictEqual(await firstMessage({ id: 't1', acceptance: { commands: [{ argv: ['x'] }] } }),
-    'task t1 lease=lease-1.\n\nthe brief' + PL + '\n\nWhen you are finished, call lease_release with lease_id lease-1 and a result object (branch, head, tests, findings).' + ESC);
+    'task t1 lease=lease-1.\n\nthe brief' + PL + '\n\nbelay judges your hand-back by this command, which must exit 0: 1) x.\n\nWhen you are finished, call lease_release with lease_id lease-1 and a result object (branch, head, tests, findings).' + ESC);
   const own = await firstMessage({ id: 't1', worktree: TREE });
   assert.ok(own.endsWith('When you are finished, commit your work in your worktree, then call lease_release with lease_id lease-1 and a result object (branch, head, tests, findings).' + ESC));
 });

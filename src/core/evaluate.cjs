@@ -276,7 +276,7 @@ function retriesError(acceptance) {
 // any records them as `concurrent`, so a flaky failure can be weighed against load.
 async function runAcceptance(acceptance, worktree, filesOwned, { base, baseSource, cancel = null, budgetMs = ACCEPTANCE_BUDGET_MS, beside = null } = {}) {
   const checks = [];
-  const until = Date.now() + budgetMs;
+  const until = Date.now() + budgetMs; // one clock for the task's commands and the run's merge checks (run_level): the whole evaluation stays inside the client's wait
   const commands = (acceptance && Array.isArray(acceptance.commands)) ? acceptance.commands : [];
   for (const c of commands) {
     if (!c || !Array.isArray(c.argv) || c.argv.length === 0 || c.argv.some(x => typeof x !== 'string')) {
@@ -287,7 +287,7 @@ async function runAcceptance(acceptance, worktree, filesOwned, { base, baseSourc
     const cwd = c.cwd ? path.resolve(worktree, c.cwd) : worktree;
     const left = until - Date.now(), own = Number(c.timeout_ms) > 0 ? Number(c.timeout_ms) : DEFAULT_COMMAND_TIMEOUT_MS;
     if (left <= 0) {
-      checks.push({ kind: 'command', argv: c.argv, executable: false, exit_code: null, ms: 0, passed: false, detail: { cwd, reason: `not run: the evaluation's commands share a budget of ${budgetMs} ms and it was spent`, budget_ms: budgetMs } });
+      checks.push({ kind: 'command', argv: c.argv, ...(c.run_level ? { run_level: true, not_finished: true } : {}), executable: false, exit_code: null, ms: 0, passed: false, detail: { cwd, reason: `not run: the evaluation's commands share a budget of ${budgetMs} ms and it was spent`, budget_ms: budgetMs } });
       continue;
     }
     const once = async (room) => {
@@ -309,7 +309,7 @@ async function runAcceptance(acceptance, worktree, filesOwned, { base, baseSourc
     const flaky = ok(r) && attempts.length > 1;
     const concurrent = beside ? beside(t0, Date.now()) : [];
     checks.push({
-      kind: 'command', argv: c.argv, executable: r.executable, exit_code: r.exit_code, ms: attempts.reduce((s, a) => s + a.ms, 0),
+      kind: 'command', argv: c.argv, ...(c.run_level ? { run_level: true } : {}), ...(c.run_level && r.timed_out && left < own ? { not_finished: true } : {}), executable: r.executable, exit_code: r.exit_code, ms: attempts.reduce((s, a) => s + a.ms, 0),
       passed: ok(r), ...(flaky ? { flaky: true } : {}), ...(concurrent.length ? { concurrent } : {}),
       detail: { cwd, timed_out: r.timed_out, signal: r.signal || null, tree_kill: r.tree_kill || null, pipes_dropped: r.pipes_dropped || null, spawn_error: r.spawn_error || null, ...outputTails(r), stdout_bytes: r.stdout_bytes ?? null, stderr_bytes: r.stderr_bytes ?? null, ...(left < own ? { budget_capped_ms: left } : {}),
         ...(attempts.length > 1 ? { attempts: attempts.map((a) => ({ exit_code: a.exit_code, timed_out: a.timed_out, ms: a.ms, ...(ok(a) ? {} : { stderr_tail: a.stderr.slice(-200) }) })) } : {}) },

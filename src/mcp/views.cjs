@@ -165,7 +165,7 @@ const taskEvaluate = (row) => compactTask(row, { detail: true });
 // fix that differs from the task it repairs), the checks (a passing one by name, a reused one marked with the row that ran it, a failing one whole), `forced` and
 // `not_carried` when set. The repository path, the junctions and the base are the receipt (view debug: the whole row).
 const INTEGRATION_DROP = new Set(['repo', 'junctions', 'created_worktree', 'base_sha', 'written_at', 'written_by', 'run_id', 'owner_pid', 'owner_boot', 'reused_checks']);
-const checkName = (c) => (Array.isArray(c.argv) ? [c.argv[0] ? String(c.argv[0]).split(/[\\/]/).pop() : '', ...c.argv.slice(1, 4)].join(' ').slice(0, 80) : '');
+const checkNames = (list) => require('../core/check-dedup.cjs').labels(list.map((c) => (c && Array.isArray(c.argv) ? c : { argv: [] })), 100); // one label each, the whole command line cut in the middle, repeats numbered
 function mergedEntry(m) {
   const e = { task_id: m.task_id, branch: m.branch, sha: m.sha };
   if (m.empty) e.empty = true;
@@ -191,9 +191,10 @@ function integrate(row) {
     delete out.task_checks_changed;
   }
   if (Array.isArray(row.checks)) {
-    out.checks = row.checks.map(({ cwd, ...c }) => {
-      if (c.passed === true) return { check: checkName(c), passed: true, ...(c.task_ids && c.task_ids.length ? { task_ids: c.task_ids } : {}), ...(c.source ? { source: c.source } : {}), ...(c.reused_from ? { reused_from: c.reused_from } : {}) };
-      const k = { check: checkName(c) };
+    const names = checkNames(row.checks);
+    out.checks = row.checks.map(({ cwd, ...c }, i) => {
+      if (c.passed === true) return { check: names[i], passed: true, ...(c.task_ids && c.task_ids.length ? { task_ids: c.task_ids } : {}), ...(c.source ? { source: c.source } : {}), ...(c.run_level ? { run_level: true } : {}), ...(Array.isArray(c.covered) && c.covered.length ? { also_covers: checkNames(c.covered) } : {}), ...(c.reused_from ? { reused_from: c.reused_from } : {}) };
+      const k = { check: names[i] };
       for (const [f, v] of Object.entries(c)) if (!(v === null && f === 'spawn_error')) k[f] = v;
       return k;
     });

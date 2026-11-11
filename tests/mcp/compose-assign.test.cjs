@@ -33,7 +33,7 @@ test('a first assignment sends only the task and its lease, then the task, then 
   const out = await h.c.assign({ task_id: 't1', worker_id: 'w1' });
   assert.strictEqual(out.delivered.sent, true);
   assert.deepStrictEqual(h.calls.find(([m]) => m === 'continuity.resumeLine')[1], { task_id: 't1', first: true });
-  assert.strictEqual(h.sent[0], 'task t1 lease=L1.\n\nTask: do it\n\nWhen you are finished, call lease_release with lease_id L1 and a result object (branch, head, tests, findings).' + ESC);
+  assert.strictEqual(h.sent[0], 'task t1 lease=L1.\n\nTask: do it\n\nbelay judges your hand-back by this command, which must exit 0: 1) x.\n\nWhen you are finished, call lease_release with lease_id L1 and a result object (branch, head, tests, findings).' + ESC); // the task's own check is shown before the rule
 });
 
 test('a coder in its own tree is told to commit first; the orchestrator\'s prompt is added after the spec', async () => {

@@ -311,7 +311,7 @@ function validateArgs(name, args, { notes = false, role = 'worker' } = {}) {
     if (a[k] === undefined || a[k] === null) bad(`${name} needs ${k}`, { tool: name, missing: k });
   }
   // ADR 0061: an amend keeps the task\'s spec unless it names a new one, so only a create needs it.
-  if (name === 'task_create' && a.amend !== true && a.tasks === undefined && (a.spec === undefined || a.spec === null)) bad('task_create needs spec', { tool: name, missing: 'spec' });
+  if (name === 'task_create' && a.amend !== true && a.tasks === undefined && a.merge_checks === undefined && (a.spec === undefined || a.spec === null)) bad('task_create needs spec', { tool: name, missing: 'spec' });
   if (name === 'memory_retrieve') {
     const hasId = a.id !== undefined && a.id !== null;
     const hasIds = a.ids !== undefined && a.ids !== null;

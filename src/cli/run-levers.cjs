@@ -258,6 +258,8 @@ function parseLevers(spec, opts = {}) {
   if (bud.error) return bud;
   const pol = require('./run-policy-levers.cjs').applyPolicy(out, spec, opts); // the user's default task plan (ADR 0071)
   if (pol.error) return pol;
+  const mc = require('./run-merge-checks-levers.cjs').applyMergeChecks(out, spec, opts); // the commands every integration of the run must pass
+  if (mc.error) return mc;
   return out;
 }
 
@@ -307,7 +309,7 @@ function runPlanLine(levers) {
 
 function substituteLevers(text, levers, timeoutMs = 0, opts = {}) {
   const rule = cutoffRule(levers.fix_cutoff, timeoutMs, (opts && opts.mode) || 'headless', opts && Number.isFinite(opts.startedAt) ? opts.startedAt : null);
-  const a = String(text).split('{{run_plan}}').join(runPlanLine(levers)).split('{{max_fix_rounds}}');
+  const a = String(text).split('{{run_plan}}').join(runPlanLine(levers) + require('./run-merge-checks-levers.cjs').mergeChecksLine(levers)).split('{{max_fix_rounds}}');
   const b = a.join(String(levers.max_fix_rounds)).split('{{fix_cutoff_rule}}');
   const withRule = b.join(rule);
   // ADR 0040 decision 6: the rules text goes in only when memory.rules is on, trailing newline trimmed and

@@ -13,7 +13,7 @@
 const RE = require('./release-eval.cjs');
 
 const parse = (m) => { try { const v = JSON.parse(m); return v && typeof v === 'object' ? v : {}; } catch { return {}; } };
-const checkName = (c) => (Array.isArray(c.argv) ? c.argv.slice(0, 3).join(' ') : c.kind || '?');
+const checkName = (c) => (Array.isArray(c.argv) ? require('../core/check-dedup.cjs').label(c.argv, 80) : c.kind || '?');
 const ids = (a) => (a.length > 3 ? `${a.slice(0, 3).join(', ')} and ${a.length - 3} more` : a.join(', '));
 
 const UNKNOWN_CODES = new Set(['E_TIMEOUT', 'E_OWNER_LOST']);

@@ -135,7 +135,7 @@ async function fixFromReview(E, caller, args) {
   const tree = inheritedTree(judgedNow);
   const row = await T.create(E, caller, {
     spec: typeof args.spec === 'string' && args.spec.trim() ? args.spec : defaultSpec(refs, judged, original),
-    acceptance: args.acceptance !== undefined ? args.acceptance : judged.acceptance,
+    acceptance: args.acceptance !== undefined ? args.acceptance : require('./acceptance-scope.cjs').inherit(E, caller.run_id, judged.acceptance), // the parent's, less what the run's merge checks cover
     files_owned: ownedSet(args.files_owned, judged, tree),
     depends_on: [judged.id],
     repairs,

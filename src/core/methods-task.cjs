@@ -246,7 +246,7 @@ async function evaluate(E, caller, args, queued = null) {
   const env = await require('./check-env.cjs').forTask(E.store, task, at.worktree); // ADR 0080: the environment the commands run in, recorded; nothing reads it to decide
   const J = require('./judged.cjs'), judged = await J.stateOf(task, at.worktree); // ADR 0060 decisions 4 and 6: what integrate may merge
   let commandChecks;
-  try { commandChecks = await runAcceptance(task.acceptance, at.worktree, task.files_owned, { ...at, cancel, budgetMs: Math.max(1, require('./evaluate-cancel.cjs').budgetAfter(queued && queued.waited_ms, ACCEPTANCE_BUDGET_MS, args.trigger) - (Date.now() - envT0)), beside: (a, b) => require('./evaluate-cancel.cjs').during(task.id, a, b) }); } finally { if (cancel) EC.unregister(args.cancel_key, cancel); }
+  try { commandChecks = await runAcceptance(await require('./evaluate-run-checks.cjs').acceptanceFor(E, task, at.worktree), at.worktree, task.files_owned, { ...at, cancel, budgetMs: Math.max(1, require('./evaluate-cancel.cjs').budgetAfter(queued && queued.waited_ms, ACCEPTANCE_BUDGET_MS, args.trigger) - (Date.now() - envT0)), beside: (a, b) => require('./evaluate-cancel.cjs').during(task.id, a, b) }); } finally { if (cancel) EC.unregister(args.cancel_key, cancel); }
   if (cancel && cancel.cancelled) throw EC.cancelled(task, cancel);
   // The commit messages the task added: a Co-Authored-By or "Generated with" line fails the evaluation unless the run allows them. A pass is
   // a fact on the results, never a check, so it cannot make a task with no criteria done; a failure opens it. Not judged: a review (its range
@@ -272,10 +272,12 @@ async function evaluate(E, caller, args, queued = null) {
     if (fresh.acceptance && fresh.acceptance.handoff) checks.push(require('./handoff-check.cjs').handoffCheck(E.store, fresh)); // ADR 0058 decision 6
     // Nothing checked is not the same as everything passed. A task with no acceptance criteria has no
     // executable evidence, so it can never reach `done` through this call.
-    const executable = checks.length > 0 && checks.every(c => c.executable);
-    const passed = checks.length > 0 && checks.every(c => c.passed);
+    // A run-level check that did not finish in the evaluation's budget (not_finished) is not the builder's failure: the merge runs it with its own budget, and the result lists it.
+    const counted = checks.filter(c => !c.not_finished), unfinished = checks.filter(c => c.not_finished);
+    const executable = counted.length > 0 && counted.every(c => c.executable);
+    const passed = counted.length > 0 && counted.every(c => c.passed);
     const results = {
-      evaluated_at: Date.now(), executable, passed, checks, ...(cmFact ? { commit_messages: cmFact } : {}), ...(args.trigger ? { trigger: args.trigger } : {}), ...(queued ? { queued } : {}), ...J.fields(judged), ...(env ? { env } : {}), ...(checks.some(c => c.flaky) ? { flaky: true } : {}), // ADR 0060: what was judged (4, 6); a pass only on a retry is never silent (2)
+      evaluated_at: Date.now(), executable, passed, checks, ...(unfinished.length ? { run_level_unfinished: unfinished.map(c => ({ argv: c.argv })) } : {}), ...(cmFact ? { commit_messages: cmFact } : {}), ...(args.trigger ? { trigger: args.trigger } : {}), ...(queued ? { queued } : {}), ...J.fields(judged), ...(env ? { env } : {}), ...(checks.some(c => c.flaky) ? { flaky: true } : {}), // ADR 0060: what was judged (4, 6); a pass only on a retry is never silent (2)
       ...(checks.length === 0 ? { note: 'the task declares no acceptance criteria, so nothing was executed and nothing is proven' } : {}),
     };
     require('./check-flake.cjs').record(E.store, checks, judged); // 0.4.0: the store-wide flaky-check record, in this write

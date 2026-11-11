@@ -6,6 +6,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const CD = require('../core/check-dedup.cjs');
 
 const STANDARD_FILE = path.join(__dirname, 'prompts', 'review-standard.md');
 let standard = null;
@@ -23,8 +24,21 @@ const isVerdict = (task) => !!(task && task.acceptance && task.acceptance.verdic
 // `getTask(id)` reads a task row; a task that cannot be read, or has no results, adds nothing.
 const SHOWN = 3, NAME_MAX = 60;
 const nameOf = (c) => (c.kind === 'command' && Array.isArray(c.argv) ? c.argv.map((a) => (/\s/.test(a) ? JSON.stringify(a) : a)).join(' ') : String(c.kind || '')).slice(0, NAME_MAX);
-async function facts(getTask, assigned) {
+// S3: a builder in its own tree is also told the run's merge checks, which belay adds to its evaluation when the tree holds the integration head
+// (a conflict, checks or merge-fix round merges it in). `getRun` reads the run row; a failed read, or a run without merge checks, adds nothing.
+async function runChecksLine(getRun, task) {
+  if (typeof getRun !== 'function' || !task || !task.run_id || !(task.worktree && task.worktree.path && !task.worktree.removed_at)) return '';
+  let list = [];
+  try { const run = ((await getRun()) || {}).run; const v = run && run.merge_checks; list = v == null ? [] : (typeof v === 'string' ? JSON.parse(v) : v); } catch { list = []; }
+  list = (Array.isArray(list) ? list : []).filter((c) => c && Array.isArray(c.argv) && c.argv.length);
+  if (!list.length) return '';
+  const names = CD.labels(list, LINE_MAX).map((s, i) => `${s}${list[i].cwd ? ` (cwd ${list[i].cwd})` : ''}`);
+  return `\n\nIf your tree holds the merged integration head (belay/integrate/${task.run_id}), belay also runs the run's merge checks when you hand back, and each must exit 0: ${names.slice(0, CHECKS_SHOWN).map((s, i) => `${i + 1}) ${s}`).join('; ')}${names.length > CHECKS_SHOWN ? `; and ${names.length - CHECKS_SHOWN} more` : ''}.`;
+}
+
+async function facts(getTask, assigned, getRun) {
   const task = assigned && assigned.task;
+  if (task && !isVerdict(task)) return runChecksLine(getRun, task);
   if (!isVerdict(task) || !Array.isArray(task.depends_on) || typeof getTask !== 'function') return '';
   const lines = [];
   const current = assigned.new_lease && assigned.new_lease.tree && assigned.new_lease.tree.head; // the reviewed tree's head when the lease was granted
@@ -47,6 +61,26 @@ function requiredLine(task) {
   return Array.isArray(req) && req.length ? ` The result must carry ${req.join(', ')}, each non-empty; lease_release refuses it otherwise.` : '';
 }
 
+// The checks the task is judged by, as one short true paragraph, or ''. belay runs each command when the worker hands back (in the task's
+// worktree when it has one) and the task is done only when every one exits 0; `files_within_owned` adds the owned-paths check. A command line
+// is shown whole up to LINE_MAX characters (cut in the middle beyond that), at most SHOWN of them, the rest counted. The same text rides a fix task
+// (it carries its work's acceptance), so a fixer is told what its fix is judged by.
+const LINE_MAX = 160, CHECKS_SHOWN = 6;
+function checksLine(task, inTree) {
+  const acc = (task && task.acceptance) || {};
+  const cmds = (Array.isArray(acc.commands) ? acc.commands : []).filter((c) => c && Array.isArray(c.argv) && c.argv.length && c.argv.every((a) => typeof a === 'string'));
+  const owned = acc.files_within_owned === true;
+  if (!cmds.length && !owned) return '';
+  const names = CD.labels(cmds, LINE_MAX).map((s, i) => `${s}${cmds[i].cwd ? ` (cwd ${cmds[i].cwd})` : ''}`);
+  const list = names.slice(0, CHECKS_SHOWN).map((s, i) => `${i + 1}) ${s}`).join('; ') + (names.length > CHECKS_SHOWN ? `; and ${names.length - CHECKS_SHOWN} more` : '');
+  const parts = [];
+  if (cmds.length) parts.push(`${cmds.length === 1 ? 'this command, which must' : 'these commands, each of which must'} exit 0: ${list}`);
+  if (owned) parts.push('every file you change must be within the task\'s owned paths');
+  const back = (Array.isArray(acc.covered_by_run_checks) ? acc.covered_by_run_checks : []).filter((c) => c && Array.isArray(c.argv));
+  if (back.length) parts.push(`these commands are covered by the run's merge checks, and run for you again if those stop covering them: ${CD.labels(back, LINE_MAX).slice(0, CHECKS_SHOWN).join('; ')}${back.length > CHECKS_SHOWN ? `; and ${back.length - CHECKS_SHOWN} more` : ''}`);
+  return `\n\nbelay judges your hand-back${inTree ? ' in your worktree' : ''} by ${parts.join('; and ')}.`;
+}
+
 // The rule for the task in this assign answer, or '' when there is no lease to name. A coder or fixer in the task's own belay
 // worktree commits before it hands back (integrate merges a commit of what was judged); a reviewer never commits in the tree it
 // judges, and hands back a verdict.
@@ -62,8 +96,9 @@ function rule(assigned, fact = '', substrate = null) {
     return `\n\nWhen you are finished, call lease_release with lease_id ${lease} and result: { "verdict": "holds" | "refuted", "summary": "...", "findings": [{ "severity": "blocking|should-fix|note", "title": "...", ... }] }.${ESCALATE_LINE}${requiredLine(task)}${fact}\n\n${reviewStandard()}`;
   }
   const commits = !!(task.worktree && task.worktree.path && !task.worktree.removed_at);
-  if (commits && substrate === 'codex') return `\n\nWhen you are finished, call lease_release with lease_id ${lease} and a result object (summary, tests, findings). Do not run git commit: belay commits your changes in your worktree when you hand back.${ESCALATE_LINE}${requiredLine(task)}`;
-  return `\n\nWhen you are finished, ${commits ? 'commit your work in your worktree, then ' : ''}call lease_release with lease_id ${lease} and a result object (branch, head, tests, findings).${ESCALATE_LINE}${requiredLine(task)}`;
+  const judged = checksLine(task, commits) + (fact || ''); // the work shape's `fact` is the run's merge-check line (facts), '' when none
+  if (commits && substrate === 'codex') return `${judged}\n\nWhen you are finished, call lease_release with lease_id ${lease} and a result object (summary, tests, findings). Do not run git commit: belay commits your changes in your worktree when you hand back.${ESCALATE_LINE}${requiredLine(task)}`;
+  return `${judged}\n\nWhen you are finished, ${commits ? 'commit your work in your worktree, then ' : ''}call lease_release with lease_id ${lease} and a result object (branch, head, tests, findings).${ESCALATE_LINE}${requiredLine(task)}`;
 }
 
 module.exports = { rule, facts, reviewStandard, isVerdict, STANDARD_FILE, ESCALATE_LINE };

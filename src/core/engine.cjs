@@ -139,6 +139,7 @@ const METHODS = {
   'run.setModelFallback': { roles: ['operator'], kind: 'write', fn: run.setModelFallback },
   'run.assertNotPaused': { roles: ORCH_OR_OPERATOR, kind: 'write', fn: lazy('./paused-run.cjs', 'assertNotPaused') },
   'run.setBudget': { roles: ['operator'], kind: 'write', fn: lazy('./run-budget.cjs', 'setBudget') },
+  'run.setMergeChecks': { roles: ORCH_OR_OPERATOR, kind: 'write', fn: lazy('./run-merge-checks.cjs', 'set') }, // the run's merge checks, replaced by the orchestrator or the launcher
   // The run's retrieval routing, resolved once (with the GPU probe) and recorded on its row; the run process calls it after run.attach.
   'run.pinRouting': { roles: ['operator'], kind: 'write', fn: lazy('./retrieval-pin.cjs', 'pinRouting') },
   // `belay memory embed --model <gguf id>` and the run start's wait: one bounded drain of a heavy embedder's backlog.

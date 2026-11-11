@@ -3,7 +3,6 @@
 // never stored on the task (ADR 0053 amendment 2). A task's work state stays `done` (its own checks passed); whether that work
 // landed is this separate fact. No git and no write: task.list and task.get call it on whatever store they read.
 
-const path = require('node:path');
 const rows = require('./rows.cjs');
 const { pidAlive } = require('./lock.cjs');
 
@@ -37,7 +36,7 @@ function newestFirst(store) {
   }
 }
 
-const checkName = (c) => [path.basename(String(c.argv[0])), ...c.argv.slice(1, 4)].join(' ').slice(0, 80);
+const checkName = (c) => require('./check-dedup.cjs').label(c.argv, 100); // the whole command line, cut in the middle when long
 
 // The checks that bear on one task: its own (those naming it), judged apart from the integrate-level `checks` of the call, which
 // get their own pair. `passed` is null when none of the task's own checks ran on that head (`evaluate: false`).

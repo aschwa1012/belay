@@ -22,6 +22,7 @@ const KNOWN_KEYS = new Set([
   'max_fix_rounds', 'max_follow_ups', 'fix_hard_cap', 'fix_cutoff', 'on_embedder_failure', 'compact_at_tokens', 'stop_idle_on_done', 'max_parallel_evaluations', 'max_parallel_builds', 'allow_commit_attribution', 'permission_prompt', 'merge_into', 'cross_run_merge', 'keep_review_scratch', 'memory', 'mode', 'interactive_surface_ms', 'fullscreen',
   'budget_usd', // the run's dollar limit (run-budget-levers.cjs)
   'policy', // the user's default plan for the run's tasks (run-policy-levers.cjs)
+  'merge_checks', // commands every integration of the run must pass on the merged head (run-merge-checks-levers.cjs)
   'budget_counts_in_flight', // true: the budget counts reported cost plus the in-flight estimate (off by default)
   'native_memory', 'handback_question', // eval-only (0.3.2 memory eval); parseLevers folds them into the run's memory levers
 

@@ -38,6 +38,7 @@ async function amend(E, caller, args) {
   if (args.acceptance == null && !planOnly) throw err('E_ARGS', 'task.create amend needs the acceptance that replaces the one it has, or a policy', { task_id: args.id });
   if (args.acceptance != null) checkAcceptance(args.acceptance);
   if (args.spec !== undefined && (typeof args.spec !== 'string' || !args.spec.trim())) throw err('E_ARGS', 'task.create amend: spec, when given, must describe the work');
+  let covered = null; // what the amend did with the task's covered_by_run_checks (acceptance-scope.cjs), told in the answer
   const out = E.store.tx(() => {
     const task = rows.current(E.store, 'task', args.id);
     if (!task) throw err('E_NOT_FOUND', `no task row exists for ${args.id}, so there is nothing to amend; leave amend out to create it`, { task_id: args.id });
@@ -75,10 +76,16 @@ async function amend(E, caller, args) {
     const was = { at: t, by, acceptance: task.acceptance, ...(spec ? { spec: task.spec } : {}) };
     const amended = [...(Array.isArray(task.amended) ? task.amended : []), was];
     const results = task.results && typeof task.results === 'object' ? { ...task.results, stale: 'acceptance amended' } : task.results;
-    return rows.append(E.store, 'task', { ...task, acceptance: args.acceptance, ...(spec ? { spec } : {}), amended, results, ...(plan || {}), acted_by: null, trigger: null }, by, t);
+    // Commands this task dropped as covered by the run's merge checks stay on it through an amend unless the new acceptance names its own list: a replaced acceptance must not make them run nowhere.
+    const had = Array.isArray(task.acceptance && task.acceptance.covered_by_run_checks) ? task.acceptance.covered_by_run_checks : [];
+    const named = args.acceptance && args.acceptance.covered_by_run_checks !== undefined;
+    const label = (list) => require('./check-dedup.cjs').labels(list.filter((c) => c && Array.isArray(c.argv)), 100);
+    if (had.length) covered = named ? { covered_by_run_checks_discarded: label(had) } : { covered_by_run_checks_kept: label(had) };
+    const acceptance = had.length && !named ? { ...args.acceptance, covered_by_run_checks: had } : args.acceptance;
+    return rows.append(E.store, 'task', { ...task, acceptance, ...(spec ? { spec } : {}), amended, results, ...(plan || {}), acted_by: null, trigger: null }, by, t);
   });
   E.noteWrite();
-  return out;
+  return covered ? { ...out, ...covered } : out;
 }
 
 // ADR 0061 section 2: `tree_of` names a task whose recorded tree the new task is worked in, exactly as task.fixFromReview gives

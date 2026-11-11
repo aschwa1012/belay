@@ -17,6 +17,7 @@ const { runCommand, outputTails, DEFAULT_COMMAND_TIMEOUT_MS, ACCEPTANCE_BUDGET_M
 const { notMerged, stale, checkName } = require('./integration-state.cjs');
 const { pidAlive } = require('./lock.cjs');
 const INC = require('./integration-incremental.cjs');
+const CD = require('./check-dedup.cjs');
 const ID = require('./proc-identity.cjs');
 const MUG = require('./merge-user-gate.cjs');
 const PS = require('./policy-stamp.cjs');
@@ -203,15 +204,15 @@ async function rerun(tasks, tree, reuse, head, beside = null, extra = [], until 
   const byKey = new Map();
   for (const e of extra) {
     const cwd = e.cwd ? G.fwd(path.resolve(tree, e.cwd)) : tree;
-    const key = JSON.stringify([e.argv, keyCwd(cwd)]);
+    const key = CD.keyOf(e.argv, keyCwd(cwd));
     const timeout_ms = Number(e.timeout_ms) > 0 ? Number(e.timeout_ms) : DEFAULT_COMMAND_TIMEOUT_MS;
-    if (!byKey.has(key)) byKey.set(key, { argv: e.argv, cwd, timeout_ms, integrate_timeout_ms: timeout_ms, task_ids: [], source: 'integrate' });
+    if (!byKey.has(key)) byKey.set(key, { argv: e.argv, cwd, timeout_ms, integrate_timeout_ms: timeout_ms, task_ids: [], source: 'integrate', ...(e.run_level ? { run_level: true } : {}) });
   }
   for (const t of tasks) {
-    for (const c of (t.acceptance && Array.isArray(t.acceptance.commands) ? t.acceptance.commands : [])) {
+    for (const c of [...(t.acceptance && Array.isArray(t.acceptance.commands) ? t.acceptance.commands : []), ...(t.acceptance && Array.isArray(t.acceptance.covered_by_run_checks) ? t.acceptance.covered_by_run_checks : [])]) { // a command dropped as covered by the run's checks counts again: collapse folds it back in only while they still cover it
       if (!c || !Array.isArray(c.argv) || !c.argv.length || c.argv.some((x) => typeof x !== 'string')) continue;
       const cwd = cwdFor(c, t, tree);
-      const key = JSON.stringify([c.argv, keyCwd(cwd)]);
+      const key = CD.keyOf(c.argv, keyCwd(cwd));
       const timeout_ms = Number(c.timeout_ms) > 0 ? Number(c.timeout_ms) : DEFAULT_COMMAND_TIMEOUT_MS;
       const have = byKey.get(key);
       if (!have) byKey.set(key, { argv: c.argv, cwd, timeout_ms, task_timeout_ms: timeout_ms, task_ids: [t.id] });
@@ -223,9 +224,9 @@ async function rerun(tasks, tree, reuse, head, beside = null, extra = [], until 
     }
   }
   const checks = [];
-  for (const c of byKey.values()) {
+  for (const c of CD.collapse([...byKey.values()])) {
     const declared = c.source && c.task_timeout_ms && c.task_timeout_ms !== c.integrate_timeout_ms ? { declared_timeout_ms: { task: c.task_timeout_ms, integrate: c.integrate_timeout_ms } } : {}; // each source's own limit, whichever ran
-    const mark = { ...(c.source ? { source: c.source } : {}), ...declared };
+    const mark = { ...(c.source ? { source: c.source } : {}), ...(c.run_level ? { run_level: true } : {}), ...declared, ...(c.covered ? { covered: c.covered } : {}) };
     const from = reuse(c.argv, c.cwd, c.timeout_ms);
     if (from) { checks.push({ argv: c.argv, cwd: c.cwd, timeout_ms: c.timeout_ms, task_ids: c.task_ids, ...mark, reused_from: from, head_sha: head, passed: true }); continue; }
     const CE = require('./check-env.cjs'), env = store && until - Date.now() > 0 ? await CE.forCommands(store, [{ argv: c.argv, cwd: c.cwd }]) : null; // ADR 0080: recorded, never read; taken before the budget is measured, so it is charged to it
@@ -268,7 +269,7 @@ async function merge(E, caller, args) {
   await PS.pause('merge.beforeLock', { task_ids: args.task_ids, policy_step: PS.stepOf(caller) }); // fault-injection point (tests only)
   const EC = require('./evaluate-cancel.cjs');
   const t0call = Date.now();
-  const extra = args.checks || []; // shape checked in checkArgs
+  const extra = [...require('./run-merge-checks.cjs').of(E, caller.run_id), ...(args.checks || [])]; // the run's merge checks, then the call's own (shape checked in checkArgs)
   const slot = args.evaluate === false && !extra.length ? null : await EC.acquire(EC.limitFor(E, caller.run_id), { op: 'integrate' });
   try {
   return await W.exclusive(`integrate:${repo}:${fold(into)}`, `an integration into ${into}`, async () => {

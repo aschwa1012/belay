@@ -121,7 +121,7 @@ async function followUp(E, caller, args) {
   try {
     row = await T.create(E, caller, {
       spec,
-      acceptance: args.acceptance !== undefined ? args.acceptance : judged.acceptance,
+      acceptance: args.acceptance !== undefined ? args.acceptance : require('./acceptance-scope.cjs').inherit(E, caller.run_id, judged.acceptance), // the parent's, less what the run's merge checks cover
       files_owned: F.ownedSet(args.files_owned, judged, rec),
       depends_on: [judged.id],
       ...(judged.memory_queries ? { memory_queries: judged.memory_queries } : {}),

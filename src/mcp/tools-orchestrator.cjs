@@ -82,6 +82,7 @@ const ORCHESTRATOR = [
       memory_queries: strs('2 to 4 short search lines (max 160 bytes each): the commands, files, symbols or behaviours the work touches'),
       budget_usd: { type: 'number', description: 'USD limit; needs the ledger' },
       policy: POLICY_PROPERTY,
+      merge_checks: { type: 'array', items: S({ argv: strs(), cwd: str(), timeout_ms: int() }, ['argv']), description: 'Replace the merge checks of the run: commands every integrate runs on the merged head ([] clears). With no spec it sets only this. Answers the stored list' },
       tree_of: str('Work in that task\'s worktree (a conflict fix)'),
       worktree: { type: ['boolean', 'string'], description: 'Own tree: true from HEAD, or a base ref' },
       tasks: { type: 'array', items: { type: 'object' }, description: 'Several, each with these fields; all or nothing' },

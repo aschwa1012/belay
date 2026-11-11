@@ -37,7 +37,7 @@ const ATTACH_SUSPECT = LIFE_CLAIMING_STATES;
 // Fix round for 6f (diff-scope): `rows.cjs` (unowned) lacks paused_at/paused_by in COLUMNS.run, so
 // rows.append would drop both. This local insert (its own shape, via exported bind/parseRow) adds them.
 function appendRun(E, values, writtenBy, at = Date.now()) {
-  const cols = [...rows.COLUMNS.run, 'paused_at', 'paused_by', 'pause_parks', 'memory_levers', 'project', 'project_dir', 'embedder_mode', 'revived_epoch', 'memory_notice', 'merge_into', 'run_mode', 'cross_run_merge', 'budget', 'retrieval_routing', 'harness']; // item 1: 6th local column; ADR 0041 decision 1: the memory levers and the project
+  const cols = [...rows.COLUMNS.run, 'paused_at', 'paused_by', 'pause_parks', 'memory_levers', 'project', 'project_dir', 'embedder_mode', 'revived_epoch', 'memory_notice', 'merge_into', 'run_mode', 'cross_run_merge', 'budget', 'retrieval_routing', 'harness', 'merge_checks']; // item 1: 6th local column; ADR 0041 decision 1: the memory levers and the project
   const all = [...cols, 'written_at', 'written_by'];
   const sql = `INSERT INTO run(${all.join(', ')}) VALUES (${all.map(() => '?').join(', ')})`;
   const params = cols.map(c => rows.bind(values[c]));
@@ -112,6 +112,9 @@ async function attach(E, caller, args) {
   if (policyGiven && caller.role !== 'operator') throw err('E_ROLE', 'run.attach policy_default is stated by the process that launched the run, never by the orchestrator', { role: caller.role });
   const policyDefault = policyGiven && args.policy_default !== null ? JSON.stringify(require('./policy-plan.cjs').check(args.policy_default, 'run.attach policy_default')) : null;
   if ((mergeGiven || modeSet) && caller.role !== 'operator') throw err('E_ROLE', 'run.attach merge_into and run_mode are stated by the process that launched the run, never by the orchestrator', { role: caller.role });
+  const checksGiven = args.merge_checks !== undefined; // the run's merge checks: the launching process's to state (run-merge-checks.cjs)
+  if (checksGiven && caller.role !== 'operator') throw err('E_ROLE', 'run.attach merge_checks is stated by the process that launched the run, never by the orchestrator', { role: caller.role });
+  const mergeChecks = checksGiven ? require('./run-merge-checks.cjs').forAttach(args.merge_checks) : null;
   const crossGiven = args.cross_run_merge !== undefined;
   if (crossGiven && caller.role !== 'operator') throw err('E_ROLE', 'run.attach cross_run_merge is stated by the process that launched the run, never by the orchestrator', { role: caller.role });
   if (crossGiven && args.cross_run_merge !== null && typeof args.cross_run_merge !== 'boolean') throw err('E_ARGS', 'run.attach cross_run_merge must be null or a boolean', { cross_run_merge: args.cross_run_merge });
@@ -242,6 +245,7 @@ async function attach(E, caller, args) {
     revived_epoch: revivedEpoch,
     merge_into: mergeGiven ? args.merge_into : (carryPause ? prev.merge_into : null), run_mode: modeSet ? args.run_mode : (carryPause ? prev.run_mode : null), // same carry rule
     cross_run_merge: crossGiven ? (args.cross_run_merge === null ? null : Number(args.cross_run_merge)) : (carryPause ? prev.cross_run_merge : null), // same carry rule
+    merge_checks: checksGiven ? mergeChecks : (carryPause ? prev.merge_checks : null), // same carry rule
     budget_usd: require('./run-budget.cjs').attachLimit(args, prev, carryPause), // dollar limit; a raised limit survives a re-attach of the same life
     budget: carryPause ? prev.budget : null,
     orch_model_fallback: carryPause && !lapsed ? prev.orch_model_fallback : null, orch_model: carryPause && !lapsed && prev.orch_model_fallback ? prev.orch_model : null, // a live switch survives a re-attach of the same life, never a revived run's fresh session

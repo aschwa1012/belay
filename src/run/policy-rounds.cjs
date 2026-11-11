@@ -30,7 +30,7 @@ const ANSWER_MAX_MS = 2700000; // how long a merge fix may be out before the int
 
 const failing = (r) => ((r && r.checks) || []).filter((c) => c && c.passed === false);
 const beside = (c) => (Array.isArray(c.concurrent) ? c.concurrent.length : 0);
-const checkName = (c) => (c.kind === 'command' ? `command ${Array.isArray(c.argv) ? c.argv.slice(0, 3).join(' ') : '?'}${c.exit_code != null ? ` exit ${c.exit_code}` : ''}` : c.kind || '?');
+const checkName = (c) => (c.kind === 'command' ? `command ${Array.isArray(c.argv) ? require('../core/check-dedup.cjs').label(c.argv, 90) : '?'}${c.exit_code != null ? ` exit ${c.exit_code}` : ''}${c.detail && c.detail.timed_out ? ' timed out' : ''}${c.run_level ? ' (a merge check of the run)' : ''}` : c.kind || '?');
 const cleanRefutation = (r) => r.executable === true && failing(r).length > 0 && failing(r).every((c) => c.kind === 'verdict' && c.executable === true);
 const isReviewTask = (t) => !!(t && t.acceptance && t.acceptance.verdict === true);
 const handBy = (t) => (t && t.handoff && typeof t.handoff.by === 'string' ? t.handoff.by : null);
@@ -108,7 +108,7 @@ function action(x, P, rf) {
     }
     if (P.fix !== 'builder') return null;
     if (failing(r).some((c) => beside(c) > 0) && !since('rerun_alone').length) return othersEvaluating(x, rf, r.evaluated_at) ? { wait: true } : { step: 'rerun_alone', worker: handBy(x) };
-    return round('fix_eval', 'tests red', `belay: your hand-back of task ${x.id} failed belay's own evaluation (${clean(`${names(r)}: ${lastLine(r)}`, 220)}). Fix it in your worktree, commit, and release the task again.`, lastLine(r));
+    return round('fix_eval', 'tests red', `belay: your hand-back of task ${x.id} failed belay's own evaluation (${clean(`${names(r)}: ${lastLine(r)}`, 420)}). Fix it in your worktree, commit, and release the task again.`, lastLine(r));
   }
   // belay could not commit the hand-back (Codex cannot): never re-evaluate it, which would judge uncommitted work. A failing commit hook is the worker's to fix
   // (a round with the hook's output); every other cause (a secret, HEAD, a lock, the time bound, identity, signing) is the orchestrator's: null, which raises E5.
@@ -222,8 +222,8 @@ function mergeSpec(m, runId) {
     const files = i.conflict && Array.isArray(i.conflict.files) ? i.conflict.files.slice(0, 10).join(', ') : '';
     return `Integrate conflict: task ${m.task.id} conflicts with ${branch}${files ? ` in ${files}` : ''}. In your worktree, merge or rebase ${branch} into your branch and resolve the conflicts, run your checks, commit, and release.`;
   }
-  const bad = (Array.isArray(i.checks) ? i.checks : []).filter((c) => c && c.passed === false).map((c) => `${(Array.isArray(c.argv) ? c.argv.slice(0, 3).join(' ') : '?')}${c.exit_code != null ? ` exit ${c.exit_code}` : ''}`);
-  return `Integration checks failed after merging task ${m.task.id} into ${branch}: ${clean(bad.join('; ') || 'no check ran', 300)}. In your worktree, merge ${branch} into your branch, make those checks pass, commit, and release.`;
+  const bad = (Array.isArray(i.checks) ? i.checks : []).filter((c) => c && c.passed === false).map((c) => `${(Array.isArray(c.argv) ? require('../core/check-dedup.cjs').label(c.argv, 120) : '?')}${c.exit_code != null ? ` exit ${c.exit_code}` : ''}`);
+  return `Integration checks failed after merging task ${m.task.id} into ${branch}: ${clean(bad.join('; ') || 'no check ran', 500)}. In your worktree, merge ${branch} into your branch, make those checks pass, commit, and release.`;
 }
 
 // The run's release_failed events (an evaluation that ended with no result), each with the task it was for; [] when there is no ledger read or it fails.

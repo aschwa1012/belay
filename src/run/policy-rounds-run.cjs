@@ -161,7 +161,7 @@ async function mergeFix(c, env) {
   // once: the root's, since a fix of a fix quotes no earlier round. The builder that holds the task already has it in its context.
   const original = b.fresh ? require('../core/methods-task-fix.cjs').inFull(await rootOf(env, w)) : '';
   const made = await env.core.task.create({
-    spec: await wording(env, b.worker, c.spec + original), acceptance: w.acceptance, files_owned: w.files_owned, depends_on: [w.id], repairs: c.task_id, tree_of: w.id, ...(w.base ? { base: w.base } : {}),
+    spec: await wording(env, b.worker, c.spec + original), acceptance: await require('../core/acceptance-scope.cjs').inheritVia(env.core, w.acceptance), files_owned: w.files_owned, depends_on: [w.id], repairs: c.task_id, tree_of: w.id, ...(w.base ? { base: w.base } : {}),
   });
   const ref = `task:${made.id}`;
   if (made.fix_notice) return S.exception(`fix_notice: ${made.fix_notice}`, ref); // past max_fix_rounds since the pass read it: the fix stays unassigned

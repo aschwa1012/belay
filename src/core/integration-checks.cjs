@@ -7,17 +7,18 @@ const { err } = require('./errors.cjs');
 const MAX_CHECKS = 20;
 
 // -> the commands as given, or []; throws E_ARGS before anything is merged or written.
-function checkShape(v) {
+// `who` and `field` name the caller and the argument in the messages (run.attach states the run's merge checks with the same shape).
+function checkShape(v, who = 'integration.merge', field = 'checks') {
   if (v === undefined) return [];
-  if (!Array.isArray(v) || v.length > MAX_CHECKS) throw err('E_ARGS', `integration.merge: checks must be a list of at most ${MAX_CHECKS} commands, each {argv, cwd?, timeout_ms?}`, { field: 'checks' });
+  if (!Array.isArray(v) || v.length > MAX_CHECKS) throw err('E_ARGS', `${who}: ${field} must be a list of at most ${MAX_CHECKS} commands, each {argv, cwd?, timeout_ms?}`, { field });
   v.forEach((c, i) => {
-    const at = { field: 'checks', index: i };
-    if (!c || typeof c !== 'object' || Array.isArray(c)) throw err('E_ARGS', `integration.merge: checks[${i}] must be an object {argv, cwd?, timeout_ms?}`, at);
+    const at = { field, index: i };
+    if (!c || typeof c !== 'object' || Array.isArray(c)) throw err('E_ARGS', `${who}: ${field}[${i}] must be an object {argv, cwd?, timeout_ms?}`, at);
     const extra = Object.keys(c).filter((k) => !['argv', 'cwd', 'timeout_ms'].includes(k));
-    if (extra.length) throw err('E_ARGS', `integration.merge: checks[${i}] has no field ${extra.join(', ')}; it takes argv, cwd and timeout_ms`, at);
-    if (!Array.isArray(c.argv) || !c.argv.length || c.argv.some((x) => typeof x !== 'string') || !c.argv[0]) throw err('E_ARGS', `integration.merge: checks[${i}].argv must be a non-empty array of strings`, at);
-    if (c.cwd !== undefined && (typeof c.cwd !== 'string' || !c.cwd)) throw err('E_ARGS', `integration.merge: checks[${i}].cwd must be a non-empty string`, at);
-    if (c.timeout_ms !== undefined && !(Number.isSafeInteger(c.timeout_ms) && c.timeout_ms > 0)) throw err('E_ARGS', `integration.merge: checks[${i}].timeout_ms must be a positive integer`, at);
+    if (extra.length) throw err('E_ARGS', `${who}: ${field}[${i}] has no field ${extra.join(', ')}; it takes argv, cwd and timeout_ms`, at);
+    if (!Array.isArray(c.argv) || !c.argv.length || c.argv.some((x) => typeof x !== 'string') || !c.argv[0]) throw err('E_ARGS', `${who}: ${field}[${i}].argv must be a non-empty array of strings`, at);
+    if (c.cwd !== undefined && (typeof c.cwd !== 'string' || !c.cwd)) throw err('E_ARGS', `${who}: ${field}[${i}].cwd must be a non-empty string`, at);
+    if (c.timeout_ms !== undefined && !(Number.isSafeInteger(c.timeout_ms) && c.timeout_ms > 0)) throw err('E_ARGS', `${who}: ${field}[${i}].timeout_ms must be a positive integer`, at);
   });
   return v;
 }

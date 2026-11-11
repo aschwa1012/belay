@@ -183,6 +183,8 @@ function derive(snap) {
       else if (ran.length) add('E6', root, tref(x), null, { concurrent: ran.map((c) => ({ name: checkName(c), n: beside(c) })), task: x.id }, evOf(x));
       else add('E5', root, tref(x), null, { executable: r.executable !== false, failing: failing(r).map(checkName), task: x.id }, evOf(x));
     } else if (own && x.state === 'done' && r.flaky && !rf) add('E6', root, tref(x), null, { flaky: true, task: x.id }, evOf(x));
+    // E13: the run's merge checks did not finish inside the evaluation's budget. The task is done on its own checks; the merge runs them with its own budget. Not halting.
+    if (own && x.state === 'done' && Array.isArray(r.run_level_unfinished) && r.run_level_unfinished.length) add('E13', root, tref(x), null, { task: x.id, commands: r.run_level_unfinished.map((c) => require('../core/check-dedup.cjs').label(c.argv, 40)) }, evOf(x));
     // A done hand-back that committed nothing, with no round left (policy-rounds.cjs commitAction).
     if (rf && own && x.state === 'done') { const ca = RF.commitAction(x, P, rf); if (ca && ca.cap) add('E2', root, tref(x), 'fix', { cause: ca.cause, task: x.id, used: ca.used, max: ca.max, last: ca.last }, evOf(x)); }
     // escalation (ADR 0074 amendment 4, not an E-code): a worker's hand-back asks for the orchestrator (`result.escalate: { kind, reason }`).
@@ -315,6 +317,7 @@ function textOf(e) {
     case 'E3': body = ` Integrate conflict on task ${d.task}${d.files != null ? ` (${d.files} file${d.files === 1 ? '' : 's'})` : ''}.`; break;
     case 'E5': body = d.executable === false ? ` Task ${d.task} evaluation could not judge.` : ` Task ${d.task} evaluation failed${d.error ? ` (${d.error})` : ''}${d.failing && d.failing.length ? `: ${d.failing.join(', ')}` : ''}.`; break;
     case 'E6': body = d.flaky ? ` Task ${d.task} passed on a retry (flaky).` : ` Task ${d.task} failed beside other evaluations: ${d.concurrent.map((c) => `${c.name} (with ${c.n})`).join(', ')}.`; break;
+    case 'E13': body = ` Task ${d.task} done; its run merge checks did not finish: ${d.commands.slice(0, 2).join('; ')}${d.commands.length > 2 ? `; +${d.commands.length - 2}` : ''}. The merge runs them; if too slow, narrow them.`; break;
     case 'E7': body = ` Review ${d.review} holds with ${d.n} should-fix.${titles}`; break;
     case 'E9': body = ` Step ${d.step} not taken: ${clean(d.error)}.`; break;
     case 'E8': body = ` Step ${d.step} failed: ${clean(d.error)}.`; break;

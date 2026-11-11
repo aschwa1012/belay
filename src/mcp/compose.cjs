@@ -64,7 +64,7 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
     const sentKey = raw && raw.new_lease ? `${coreArgs.worker_id}|${raw.new_lease.id}` : null;
     if (raw && raw.existing === true && sentKey && DELIVERED.has(sentKey)) return not('the assignment already stands (existing) and the worker was told of it, so nothing was sent again'); // a policy step or an earlier call made it and told the worker (ADR 0072 decision 2); with no record of the delivery it is sent again
     const r = manager();
-    const rule = HB.rule(out, await HB.facts((id) => callCore('task.get', { task_id: id }), out), launchedHere(r, coreArgs.worker_id) ? (r._worker(coreArgs.worker_id) || {}).substrate : null); // the hand-back rule for this task, sent below and kept for the worker
+    const rule = HB.rule(out, await HB.facts((id) => callCore('task.get', { task_id: id }), out, () => callCore('run.get', {})), launchedHere(r, coreArgs.worker_id) ? (r._worker(coreArgs.worker_id) || {}).substrate : null); // the hand-back rule for this task, sent below and kept for the worker
     if (launchedHere(r, coreArgs.worker_id) && typeof r.retask === 'function') r.retask({ worker_id: coreArgs.worker_id, task_id: coreArgs.task_id, spec: out && out.task && out.task.spec, review: out && out.review, rule }); // the worker's current task follows the assignment, delivered or not
     if (deliver === false) return not('deliver was false');
     if (!launchedHere(r, coreArgs.worker_id)) return not(`worker ${coreArgs.worker_id} was not launched by this session, so belay has no channel to it; send the task with worker_message`);
@@ -122,6 +122,19 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
   // task_create (B4): the row as written, with a warning when it declares no check, since such a task can never be done, and
   // (ADR 0059) when it owns paths a task in another tree owns too.
   async function create(args) {
+    // merge_checks (the run's, not the task's): validated first, set after the task is written, and answered from the row it wrote. With no spec it is the whole call.
+    if (args && args.merge_checks !== undefined) {
+      const { merge_checks, ...rest } = args;
+      require('../core/integration-checks.cjs').checkShape(merge_checks, 'task_create', 'merge_checks');
+      if (rest.spec === undefined && rest.tasks === undefined && rest.amend !== true) return callCore('run.setMergeChecks', { merge_checks });
+      const state = ((await callCore('run.get', {})) || {}).run; // the run must be there and open before the task is written
+      if (!state || state.ended_at != null) throw Object.assign(new Error(`task_create: merge_checks cannot be set, the run ${state ? 'has ended' : 'has no row'}; nothing was written`), { code: 'E_ARGS', detail: { field: 'merge_checks' } });
+      const made = await create(rest);
+      try { return { ...made, merge_checks: (await callCore('run.setMergeChecks', { merge_checks })).merge_checks }; } catch (e) {
+        const row = made && Array.isArray(made.tasks) ? made.tasks.map((t) => t.id).join(', ') : made && made.id; // the task is written; the error comes first, naming it
+        throw Object.assign(new Error(`task_create: the task ${row} was written but merge_checks was not set (${e && e.message}); set it with task_create { merge_checks } and no spec`), { code: (e && e.code) || 'E_INTERNAL', detail: { written: row, field: 'merge_checks' } });
+      }
+    }
     const out = await callCore('task.create', args);
     if (onPolicy && args && (args.policy != null || (Array.isArray(args.tasks) && args.tasks.some((t) => t && t.policy != null)))) onPolicy(); // a plan was written: the policy executor reads from now on
     const warn = (row) => withWarnings(row, row && !hasCheck(row.acceptance) && NO_CHECK, row && overlapWarning(row.overlaps));
