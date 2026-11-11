@@ -243,6 +243,16 @@ async function rerun(tasks, tree, reuse, head, beside = null, extra = [], until 
   return checks;
 }
 
+// The live integration branch always equals a head belay recorded: after each task is merged, the open `merging` row takes the tree's head (only head_sha:
+// the row's `merged` stays empty, so nothing reads it as a finished merge). A row from before this, or one that never got here, is as it was.
+async function recordHead(E, treePath, base, by) {
+  const h = await G.run(treePath, ['rev-parse', 'HEAD']);
+  if (!h.ok || h.stdout.trim() === base.head_sha) return;
+  base.head_sha = h.stdout.trim();
+  E.store.tx(() => rows.append(E.store, 'integration', { ...base, state: 'merging' }, by, Date.now()));
+  E.noteWrite();
+}
+
 async function merge(E, caller, args) {
   W.ownBootProbe(E);
   args = W.present(args);
@@ -310,6 +320,7 @@ async function merge(E, caller, args) {
           }
           break;
         }
+        await recordHead(E, tree.path, base, by); // the integration branch has moved: belay's record moves with it, now
         out.merged.push({ task_id: m.task_id, branch: m.branch, sha: m.sha, already: m.already, by_this_call: !m.already, empty: !!m.empty, judged_by: m.judged_by, covers: m.covers, ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.hook_changed_tree ? { hook_changed_tree: m.hook_changed_tree } : {}) });
         trying = null;
         const left = m.hook_changed_tree && m.hook_changed_tree.uncommitted_files;

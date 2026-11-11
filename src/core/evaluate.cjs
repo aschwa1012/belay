@@ -256,7 +256,11 @@ async function filesWithinOwned(worktree, filesOwned, base, baseSource, integrat
   if (d.truncated) return notRun(`git diff listed more than ${LIST_TAIL} characters, so the changed set is not known whole`, { base_ref: refs.ref, base_sha: refs.base_sha, head_sha: refs.head_sha });
   const owned = Array.isArray(filesOwned) ? filesOwned : [];
   let net = parseNameStatusZ(d.stdout), merged_in = [], mergedHead = null;
-  const heads = integration && Array.isArray(integration.heads) ? integration.heads.filter((h) => /^[0-9a-f]{40,64}$/.test(h)) : [];
+  let heads = integration && Array.isArray(integration.heads) ? integration.heads.filter((h) => /^[0-9a-f]{40,64}$/.test(h)) : [];
+  if (heads.length) { // a recorded head that no longer exists (a pruned repository) is left out; --ignore-missing with --no-walk lists the ones that do
+    const have = await runCommand(['git', 'rev-list', '--ignore-missing', '--no-walk=unsorted', ...heads, '--'], worktree, 30000, { tail: LIST_TAIL, register: 'check' });
+    if (have.executable && have.exit_code === 0 && !have.truncated) { const ok = new Set(String(have.stdout).split('\n').map((x) => x.trim()).filter(Boolean)); heads = heads.filter((h) => ok.has(h)); }
+  }
   if (heads.length) { // ONE call for all the recorded heads: what they hold that HEAD does not is listed, so a head not listed is contained; the first such, in the order given
     const CAP = 20000;
     const u = await runCommand(['git', 'rev-list', `--max-count=${CAP}`, ...heads, '--not', 'HEAD', '--'], worktree, 30000, { tail: LIST_TAIL, register: 'check' });

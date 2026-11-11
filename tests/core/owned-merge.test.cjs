@@ -241,3 +241,42 @@ slow('a task that merged a head belay recorded for another branch of the run is 
     assert.ok(k.detail.merged_in.includes('x/x.txt'));
   } finally { await w.close(); }
 });
+
+slow('the open merge records its head at once: the branch equals a recorded head during the checks, and a worker moving the ref then raises the anomaly and hides nothing', async () => {
+  const PS = require('../../src/core/policy-stamp.cjs');
+  const w = await world();
+  let reached, release;
+  const at = new Promise((r) => { reached = r; }), gate = new Promise((r) => { release = r; });
+  try {
+    const c = await w.tree('task c', ['c/'], 'c/c.txt');
+    assert.strictEqual((await w.orch.task.evaluate({ task_id: c.id })).state, 'done');
+    const b = await w.tree('task b', ['b/'], 'b/b.txt');
+    PS.setHooksForTest({ at: async (p) => { if (p === 'merge.beforeRecord') { reached(); await gate; } } });
+    const merging = w.orch.integration.merge({ task_ids: [c.id] });
+    await at;
+    const open = (await w.orch.integration.list({})).integrations.find((r) => r.state === 'merging');
+    assert.ok(open && open.head_sha !== open.base_sha, 'the open row already holds the head the merge reached');
+    assert.strictEqual(open.head_sha, git(w.repo, 'rev-parse', w.branch), 'and it is the live branch');
+    assert.deepStrictEqual(open.merged, [], 'but it lists nothing as merged');
+    git(b.path, 'merge', '-q', '--no-edit', w.branch);
+    write(b.path, 'z.txt', 'out of bounds\n');
+    commit(b.path, 'out of bounds');
+    git(b.path, 'update-ref', `refs/heads/${w.branch}`, 'HEAD'); // the worker moves the shared ref during the open merge
+    const e = await w.orch.task.evaluate({ task_id: b.id });
+    assert.notStrictEqual(e.state, 'done');
+    assert.deepStrictEqual(filesCheck(e).detail.outside, ['z.txt']);
+    assert.match(e.results.integration_anomaly.message, /not where belay left it/);
+    release();
+    await merging.catch(() => {});
+  } finally { release(); PS.setHooksForTest({}); await w.close(); }
+});
+
+test('a recorded head that no longer exists is left out: the one call still answers, and the head that exists is used', async () => {
+  const s = scene();
+  mergeIn(s.repo);
+  const gone = '0000000000000000000000000000000000000001';
+  const c = await judge(s, [gone, s.head]);
+  assert.deepStrictEqual([c.passed, c.detail.merged_head], [true, s.head]);
+  const only = await judge(s, [gone]);
+  assert.strictEqual(only.detail.merged_head, undefined, 'only a missing head: judged from the base, as with none');
+});

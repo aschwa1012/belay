@@ -261,8 +261,8 @@ test('merge, policy first then the orchestrator: one integration, its rows stamp
   assert.deepStrictEqual([first.into_branch, first.state, first.acted_by, first.trigger, first.policy_rev], [`belay/integrate/${RUN}`, 'evaluated', 'policy', trig, 4]);
   assert.deepStrictEqual([second.existing, second.superseded, second.id], [true, undefined, first.id]);
   const rowsOf = integrations().filter((r) => r.id === first.id);
-  assert.deepStrictEqual(rowsOf.map((r) => [r.state, r.acted_by]), [['merging', 'policy'], ['evaluated', 'policy']], 'one merge: its two versions, both the step\'s');
-  assert.strictEqual(integrations().filter((r) => r.repo === repo).length, 2, 'the orchestrator\'s call wrote no row');
+  assert.deepStrictEqual(rowsOf.map((r) => [r.state, r.acted_by]), [['merging', 'policy'], ['merging', 'policy'], ['evaluated', 'policy']], 'one merge: its versions (the second records the head the merge reached), all the step\'s');
+  assert.strictEqual(integrations().filter((r) => r.repo === repo).length, 3, 'the orchestrator\'s call wrote no row');
   assert.strictEqual(git(repo, 'rev-parse', 'main'), git(repo, 'merge-base', 'main', first.head_sha), 'main did not move');
   await h.policy.finish({ seq, outcome: 'done', row_ref: `integration:${first.id}` });
   const removed = await op.integration.remove({ id: first.id });
@@ -282,7 +282,7 @@ test('merge, orchestrator first then the step: the step, stalled until the orche
   PS.setHooksForTest(null);
   assert.deepStrictEqual([second.existing, second.superseded, second.id], [true, true, first.id]);
   assert.strictEqual(first.acted_by, null);
-  assert.strictEqual(integrations().filter((r) => r.repo === repo).length, 2, "only the orchestrator's two versions: the step wrote none");
+  assert.strictEqual(integrations().filter((r) => r.repo === repo).length, 3, "only the orchestrator's versions (merging, merging with the head reached, evaluated): the step wrote none");
   await h.policy.finish({ seq, outcome: 'superseded', row_ref: `integration:${first.id}` });
 });
 
