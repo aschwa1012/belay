@@ -138,11 +138,18 @@ function action(x, P, rf) {
 const flakyDue = (x, rf) => !!(x.state === 'done' && x.results && x.results.trigger === 'release' && x.results.flaky && x.handoff && Number(x.results.evaluated_at) >= Number(x.handoff.at)
   && !rf.steps.some((s) => s.step === 'note_flaky' && s.task_id === x.id && !reopened(s) && Number(s.at) >= Number(x.results.evaluated_at)));
 
+// Whether an integration row changed the run's branch (or is still working on it): a merge that ended `failed` or in a `conflict`, or abandoned, was aborted and the head is where it was; one whose
+// head equals its base added nothing. Such a row says nothing about whether the head is red.
+const moved = (i) => !['failed', 'conflict', 'abandoned'].includes(i.state) && !(i.head_sha && i.base_sha && i.head_sha === i.base_sha);
+// The newest integration into the run's own branch that moved the head: the one whose checks say whether it is red. A later GREEN evaluated merge clears the red; a later row that did not move the head does not.
+function headRow(rf) {
+  const own = `belay/integrate/${rf.runId}`;
+  return rf.integrations.filter((i) => (!i.into_branch || i.into_branch === own) && moved(i)).reduce((a, b) => (!a || Number(b.seq) > Number(a.seq) ? b : a), null);
+}
 // The work the newest evaluated-and-failed integration into the run's own branch blames, WHOEVER started that merge (the plan or the orchestrator by hand): its root work id, else null.
 // The red hold and the plan's merge fix read only the plan's merges (redOf); the repair exemption reads this, so a red merge made by hand is repaired the same way.
 function blamedOf(rf) {
-  const own = `belay/integrate/${rf.runId}`;
-  const newest = rf.integrations.filter((i) => !i.into_branch || i.into_branch === own).reduce((a, b) => (!a || Number(b.seq) > Number(a.seq) ? b : a), null);
+  const newest = headRow(rf);
   if (!newest || newest.state !== 'evaluated' || newest.passed !== false) return null;
   const ids = Array.isArray(newest.task_ids) ? newest.task_ids : [];
   const tid = failedTask(newest, ids);
@@ -162,7 +169,7 @@ function mergeAction(i, rf, planFor) {
   const ids = Array.isArray(i.task_ids) ? i.task_ids : [];
   // Superseded means a later merge of THAT task (task_ids are cumulative: a later row names the earlier tasks it carries). A later red merge that names it does not lift a failure.
   const tid = conflict ? ((i.conflict && i.conflict.task_id) || ids[0]) : failedTask(i, ids);
-  if (rf.integrations.some((o) => o.id !== i.id && Number(o.seq) > Number(i.seq) && (Array.isArray(o.task_ids) ? o.task_ids : []).includes(tid) && (conflict || o.passed !== false))) return null;
+  if (rf.integrations.some((o) => o.id !== i.id && Number(o.seq) > Number(i.seq) && (Array.isArray(o.task_ids) ? o.task_ids : []).includes(tid) && (conflict || (moved(o) && o.passed !== false)))) return null;
   const w = rf.byId.get(tid);
   const P = w && w.state === 'done' ? planFor(w) : null;
   if (!P || P.plan.fix !== 'builder') return null;
@@ -191,8 +198,7 @@ function mergeAction(i, rf, planFor) {
 // orchestrator made, a plan with no fix step, and a fix that was cancelled hold nothing: the E8 wakes as it always did and the other merges go on.
 // -> { integration, root } (`root`: the work whose retry is to be merged) | null. `planFor(task)`: { plan, rev } or null.
 function redOf(rf, planFor) {
-  const own = `belay/integrate/${rf.runId}`;
-  const newest = rf.integrations.filter((i) => !i.into_branch || i.into_branch === own).reduce((a, b) => (!a || Number(b.seq) > Number(a.seq) ? b : a), null);
+  const newest = headRow(rf);
   if (!newest || newest.state !== 'evaluated' || newest.passed !== false) return null;
   const m = planFor ? mergeAction(newest, rf, planFor) : null;
   if (!m) return null;

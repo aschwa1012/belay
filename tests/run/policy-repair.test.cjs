@@ -91,7 +91,7 @@ for (const by of ['orchestrator', 'operator', 'pause', 'restart', 'run_close', '
     try {
       const { b } = await redHead(e);
       await e.tick();
-      await stopRow(e, 'build-b', by);
+      await stopRow(e, 'build-b', by, by === 'restart' ? { exited_at: Date.now() - 600000 } : {}); // a restart's stop that is long past
       const calls = [];
       const out = await e.exec({ dataDir: `${e.dir}/data`, restartWorker: revive(e, calls) }).tick();
       assert.deepStrictEqual(names(out), [['fix_checks', b.t.id, 'exception']]);

@@ -476,7 +476,9 @@ test('rules in the last paragraph of the original spec reach the fix: the whole 
   assert.ok(f.spec.includes(RULES), 'the rules in the last paragraph are in the fix');
   assert.ok(f.spec.endsWith(spec), 'the original ask is whole');
   assert.strictEqual(count(f.spec, RULES), 1);
-  console.log(`original spec ${Buffer.byteLength(spec)} bytes; fix spec was cut to ~300 characters of it (about ${Buffer.byteLength(f.spec) - Buffer.byteLength(spec) + 300} bytes in all), now ${Buffer.byteLength(f.spec)} bytes`);
+  await orch.task.cancel({ task_id: f.id, reason: 'so a new fix is written' }); // an open fix would be returned as it stands (existing)
   const g = await orch.task.fixFromReview({ review_id: r.id, spec: 'my own words' });
-  assert.ok(g.spec === 'my own words' || g.existing, 'an orchestrator-written spec is used as written');
+  assert.notStrictEqual(g.existing, true, 'a new fix was written');
+  assert.notStrictEqual(g.id, f.id);
+  assert.strictEqual(g.spec, 'my own words', 'an orchestrator-written spec is used as written');
 });

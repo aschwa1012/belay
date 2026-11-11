@@ -57,3 +57,11 @@ test('a starting row whose process has died is not coming up: it falls to the de
   assert.deepStrictEqual(calls, ['restart']);
   assert.deepStrictEqual(r, { worker: W });
 });
+
+test('a stopping row left by a restart is retaken for the restart grace only, then it is the normal exception', async () => {
+  const run = (written_at) => RR.readyWorker({ worker: W, build: {}, step: 'fix_checks' }, envOf({ state: 'stopping', stopped_by: 'restart', pid: 99999999, pid_alive: false, written_at }), U);
+  const recent = await run(Date.now() - 1000);
+  assert.match(recent.res.error, /^E_NOT_NOW: bld-60474b72 is being restarted/);
+  const old = await run(Date.now() - 10 * 60 * 1000);
+  assert.strictEqual(old.res.outcome, 'exception', JSON.stringify(old));
+});

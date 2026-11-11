@@ -67,7 +67,7 @@ async function readyWorker(c, env, treeTask, role = 'builder', label = role) { /
   if (av.busy) return { res: S.busyOutcome(c, c.worker, label, av.busy) }; // a live worker on another task is waited for; no other worker takes its place here
   // A restart in progress is not a stop: its old life reads `stopping`/`stopped` with stopped_by `restart` until the new one is up, so the step is taken again shortly (bounded: a row that stays stopped
   // for the restart grace after a restart is one that failed, and is an exception like any other stop).
-  if (w && w.stopped_by === 'restart' && (w.state === 'stopping' || (w.state === 'stopped' && Date.now() - Number(w.exited_at || 0) < require('./policy-exec.cjs').RESTART_GRACE_MS))) return { res: { outcome: 'skipped', error: `E_NOT_NOW: ${c.worker} is being restarted and is not up yet; the step is taken again once it is` } };
+  if (w && w.stopped_by === 'restart' && (w.state === 'stopping' || w.state === 'stopped') && Date.now() - Number(w.exited_at || w.written_at || 0) < require('./policy-exec.cjs').RESTART_GRACE_MS) return { res: { outcome: 'skipped', error: `E_NOT_NOW: ${c.worker} is being restarted and is not up yet; the step is taken again once it is` } };
   // dead: its row says so, or it claims to run and its process is gone (a Codex row between turns is not that: policy-steps-run.cjs unavailable)
   const dead = !!w && (w.state === 'dead' || (w.pid_alive === false && w.substrate !== 'codex' && ['starting', 'running', 'idle'].includes(w.state)));
   // A `stopped` row is brought back only when the row itself says belay made the stop: its stopped_by names the plan's close of merged work (retire) or the idle close. A stop by the
