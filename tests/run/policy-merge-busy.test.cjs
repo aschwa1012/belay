@@ -43,6 +43,7 @@ test('the plan\'s step is merging: a caller\'s integrate is refused, names the r
     assert.strictEqual(err.code, 'E_BUSY');
     assert.match(err.message, new RegExp(`integration ${running} into .* is already running \\(started by the plan's integrate step`));
     assert.deepStrictEqual([err.detail.running_integration, err.detail.started_by], [running, 'policy']);
+    assert.match(err.message, /read its result with task_list, passing those task ids \(that answer carries the integration id/);
     return true;
   });
   s.release();
@@ -100,3 +101,60 @@ test('a merging row whose owner is gone does not hold the plan\'s integrate: the
   assert.deepStrictEqual((await e.tick()).steps.map((x) => [x.task_id, x.step, x.outcome]), [[b.id, 'integrate', 'done']], 'a stale row is no merge in flight');
   assert.strictEqual(e.raw("SELECT state FROM integration WHERE id = 'stale-1' ORDER BY seq DESC LIMIT 1")[0].state, 'abandoned', 'and the row is closed');
 }));
+
+test('a merging row whose pid now names another, live process does not hold the plan\'s integrate either', () => race('busy-reused-pid', async (e) => {
+  const repo = makeRepo(e.dir);
+  const a = await held(e, repo, 'r1');
+  assert.deepStrictEqual((await e.tick()).steps.map((x) => [x.task_id, x.step, x.outcome]), [[a.id, 'integrate', 'done']]);
+  const b = await held(e, repo, 'r2');
+  const last = e.raw('SELECT * FROM integration ORDER BY seq DESC LIMIT 1')[0];
+  // owner_pid is a running process (this one) but the row records another creation time: the pid was reused, so no merge of the row runs
+  require('../../src/core/rows.cjs').append(e.orch.owner.engine.store, 'integration', { id: 'reused-1', run_id: last.run_id, repo: last.repo, into_branch: last.into_branch, worktree: last.worktree, created_worktree: 0, base_sha: last.head_sha, head_sha: last.head_sha, task_ids: ['zz'], merged: [], conflict: null, error: null, checks: null, passed: null, junctions: null, removed_at: null, owner_pid: process.pid, owner_boot: 1, state: 'merging' }, 'test', Date.now());
+  assert.strictEqual((await e.h.integration.list({})).integrations.find((i) => i.id === 'reused-1').stale, false, 'the list cannot tell: the pid runs');
+  assert.deepStrictEqual((await e.tick()).steps.map((x) => [x.task_id, x.step, x.outcome]), [[b.id, 'integrate', 'done']]);
+  assert.strictEqual(e.raw("SELECT state FROM integration WHERE id = 'reused-1' ORDER BY seq DESC LIMIT 1")[0].state, 'abandoned');
+}));
+
+test('markStale marks only a merging row whose pid was created at another time than the row records, and one lookup serves a pid', async () => {
+  const { markStale, clearVerdicts } = require('../../src/run/policy-stale.cjs');
+  clearVerdicts();
+  const calls = [];
+  const createdOf = async (pid) => { calls.push(pid); return pid === 7 ? { created: 100 } : pid === 8 ? null : { created: 5 }; };
+  const rowsIn = [{ id: 'a', state: 'merging', owner_pid: 7, owner_boot: 100 }, { id: 'b', state: 'merging', owner_pid: 7, owner_boot: 100 }, { id: 'c', state: 'merging', owner_pid: 9, owner_boot: 100 },
+    { id: 'd', state: 'merging', owner_pid: 8, owner_boot: 100 }, { id: 'e', state: 'merged', owner_pid: 9, owner_boot: 1 }, { id: 'f', state: 'merging', owner_pid: 9, owner_boot: 100, stale: true }];
+  const out = await markStale(rowsIn, { createdOf });
+  assert.deepStrictEqual(out.map((r) => [r.id, r.stale === true]), [['a', false], ['b', false], ['c', true], ['d', false], ['e', false], ['f', true]]);
+  assert.deepStrictEqual(calls.sort(), [7, 8, 9], 'one lookup per distinct pid');
+  assert.strictEqual(await markStale([{ id: 'x', state: 'merged' }], { createdOf: async () => { throw new Error('no lookup without a merging row'); } }).then((r) => r.length), 1);
+});
+
+test('a live merge of the store owner this client is attached to takes no process snapshot in any number of passes, and its reused pid is still caught', async () => {
+  const { markStale, clearVerdicts } = require('../../src/run/policy-stale.cjs');
+  clearVerdicts();
+  let snapshots = 0;
+  const createdOf = async () => { snapshots += 1; return { created: 1 }; };
+  const live = [{ id: 'm', state: 'merging', owner_pid: process.pid, owner_boot: 4242 }];
+  const own = { ownerInfo: () => ({ pid: process.pid, created: 4242 }), createdOf };
+  for (let n = 0; n < 5; n++) assert.strictEqual((await markStale(live, own))[0].stale, undefined);
+  assert.strictEqual(snapshots, 0, 'the owner\'s own row is judged from its creation time');
+  // this process holds the lock and knows its creation time once: still none
+  const mine = { ownerInfo: () => ({ pid: process.pid }), ownCreated: async () => 4242, createdOf };
+  for (let n = 0; n < 5; n++) assert.strictEqual((await markStale(live, mine))[0].stale, undefined);
+  assert.strictEqual(snapshots, 0);
+  // the same pid with another creation time is a reused pid: caught without a snapshot
+  assert.strictEqual((await markStale([{ ...live[0], owner_boot: 7 }], own))[0].stale, true);
+  assert.strictEqual(snapshots, 0);
+});
+
+test('a row of another process is looked up once for a minute, then again', async () => {
+  const { markStale, clearVerdicts, VERDICT_MS } = require('../../src/run/policy-stale.cjs');
+  clearVerdicts();
+  let snapshots = 0, t = 1000;
+  const createdOf = async () => { snapshots += 1; return { created: 9 }; };
+  const rows = [{ id: 'm', state: 'merging', owner_pid: 123456, owner_boot: 5 }];
+  for (let n = 0; n < 4; n++) assert.strictEqual((await markStale(rows, { createdOf, now: () => t }))[0].stale, true);
+  assert.strictEqual(snapshots, 1, 'one snapshot serves the passes of a minute');
+  t += VERDICT_MS + 1;
+  await markStale(rows, { createdOf, now: () => t });
+  assert.strictEqual(snapshots, 2);
+});

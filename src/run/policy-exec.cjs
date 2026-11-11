@@ -21,6 +21,7 @@ const STEPS = require('./policy-steps-run.cjs');
 const BUD = require('./policy-budget.cjs');
 const KM = require('../core/kill-mark.cjs');
 const RF = require('./policy-rounds.cjs');
+const { markStale } = require('./policy-stale.cjs');
 const crypto = require('node:crypto');
 
 const parse = (v) => { if (v && typeof v === 'object') return v; try { const p = typeof v === 'string' ? JSON.parse(v) : null; return p && typeof p === 'object' ? p : null; } catch { return null; } };
@@ -79,7 +80,7 @@ function due(snap) {
   const red = rf ? RF.redOf(rf, (t) => planOf(t, byId)) : null; // a red branch takes no other merge until the failing work's fix lands (policy-rounds.cjs)
   // A merge in flight holds every other integrate back. A `merging` row whose owner is gone is no merge in flight (integration-state.cjs stale): the plan's integrate then
   // goes on, and the core closes that row `abandoned` before it merges (methods-integration.cjs abandonStale), or refuses naming it when it cannot prove the owner gone.
-  const merging = (snap.integrations || []).some((i) => i.run_id === runId && i.state === 'merging' && !(i.stale === true || require('../core/integration-state.cjs').stale(i) === true));
+  const merging = (snap.integrations || []).some((i) => i.run_id === runId && i.state === 'merging' && i.stale !== true); // `stale` is read from the row: integration.list sets it, and the pass adds a reused pid (policy-stale.cjs)
   const out = [];
   const tref = (t) => ({ table: 'task', id: t.id, seq: Number(t.seq) || 0 });
 
@@ -170,7 +171,7 @@ function due(snap) {
 // `spawnFor(stepCore)`: the run manager's spawn made over a step's view (policy-steps-run.cjs spawnFor); null when the run has none. `turnOf(id)`:
 // the turn a message to that live worker starts (the claim records it, so the step log can join the turn's cost); null when unknown.
 // `stopWorker(id)`: the run manager's graceful stop, for a worker a step spawned once its work needs it no more (null: never stopped).
-function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restartWorker = null, dataDir = null, turnOf = null, closing = () => false, closeWaitMs = 2000, log = () => {}, identity = null, aliveBy = null, stopWorker = null }) {
+function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restartWorker = null, dataDir = null, turnOf = null, closing = () => false, closeWaitMs = 2000, log = () => {}, identity = null, aliveBy = null, stopWorker = null, ownerInfo = null }) {
   const spawnedFor = new Map(); // worker id -> the work task a build or review step spawned it for (this adapter's life)
   const retired = new Set();
   const gate = { aborted: false };
@@ -180,6 +181,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   // life's; one whose claimant is alive, this process's own or another adapter's, is never swept.
   let own = identity ? Promise.resolve(identity) : null;
   const ownId = () => own || (own = PROC.createdOf(process.pid).then((r) => ({ pid: process.pid, created: r && r.created != null ? String(r.created) : null }), () => ({ pid: process.pid, created: null })));
+  const staleMarked = (list) => markStale(list, { ownerInfo, ownCreated: async () => (await ownId()).created }); // a reused pid on a merging row (policy-stale.cjs)
   const alive = aliveBy || (async (pid, created) => { if (created == null) return PROC.pidAlive(pid); const r = await PROC.createdOf(pid).catch(() => null); return !!r && String(r.created) === String(created); });
   const stopped = () => closed || gate.aborted || closing();
   const pending = new Set(); // steps running detached (a re-run of an evaluation, a pass beside a merge): claimed started, settled when they end
@@ -233,7 +235,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     if (run.paused_at != null) return 'E_PAUSED: the run was paused after the step was claimed; the claim is reopened and the step retaken after the resume';
     const tasks = await rd(() => read(g.task.list, 'tasks', []), 'task.list');
     seen.tasks = tasks;
-    const integrations = c.step === 'integrate' || c.step === 'build' || c.trigger.table === 'integration' ? await rd(() => read(g.integration.list, 'integrations', []), 'integration.list') : [];
+    const integrations = c.step === 'integrate' || c.step === 'build' || c.trigger.table === 'integration' ? await rd(async () => staleMarked(await read(g.integration.list, 'integrations', [])), 'integration.list') : [];
     const rl = c.step === 'relaunch' ? { steps: (await rd(() => read(g.policy.list, 'rows', []), 'policy.list')).filter((r) => !(r.step === 'relaunch' && r.outcome === 'started' && r.trigger_table === c.trigger.table && r.trigger_id === c.trigger.id && Number(r.trigger_seq) === c.trigger.seq)), workers: await rd(() => read(g.worker.list, 'workers', []), 'worker.list') } : {}; // this claim is not a used relaunch
     const roundSteps = (await rd(() => read(g.policy.list, 'rows', []), 'policy.list')).filter((r) => r.seq !== seq); // the rounds read the step log, without this step's own claim
     const same = due({ runId, tasks, integrations, roundSteps, ...rl, ...(await rd(() => extras(tasks, run), 'run.get or failures')), ...(dataDir ? { isKilled: (w) => KM.isKilled(dataDir, w.id, w.pid, w.pid_created) } : {}) }).find((d) => keyOf(d.step, d.trigger) === keyOf(c.step, c.trigger));
@@ -320,7 +322,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     const run = (await g.run.get({})).run;
     if (!run || run.ended_at != null) { out.held = 'ended'; return out; }
     if (run.paused_at != null) { out.held = 'paused'; return out; }
-    const integrations = await read(g.integration.list, 'integrations', []);
+    const integrations = await staleMarked(await read(g.integration.list, 'integrations', []));
     const revisions = await PW.readRevisions(g.policy, runId, tasks); // an amend lifts a halt, and the fixes' creation order (policy-wakes derive)
     const ex = await extras(tasks, run);
     const halted = PW.haltedIds(PW.derive({ runId, tasks, integrations, steps, revisions, ...ex }), tasks);

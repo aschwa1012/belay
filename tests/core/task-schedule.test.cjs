@@ -24,7 +24,7 @@ test('a batch says per task what it waits for, and which tasks run side by side'
     { id: 's-a', spec: 'a', acceptance: ACC, files_owned: ['src/x'], policy: PLAN },
     { id: 's-b', spec: 'b', acceptance: ACC, files_owned: ['src/x/y'], policy: PLAN },
     { id: 's-c', spec: 'c', acceptance: ACC, files_owned: ['src/x'], depends_on: ['s-a'], policy: PLAIN },
-    { id: 's-d', spec: 'd', acceptance: ACC, files_owned: ['docs'], depends_on: ['s-a', 's-b'] },
+    { id: 's-d', spec: 'd', acceptance: ACC, files_owned: ['guide'], depends_on: ['s-a', 's-b'] },
   ] });
   const by = Object.fromEntries(out.tasks.map((t) => [t.id, t]));
   assert.strictEqual(by['s-a'].start, 'now');
@@ -55,4 +55,32 @@ test('past the build cap a task that could start now waits for a slot, and a can
   await orch.task.cancel({ task_id: 'k-a' });
   const k = await orch.task.create({ id: 'k-b', spec: 'b', acceptance: ACC, depends_on: ['k-a'] });
   assert.match(k.start, /^never: k-a is cancelled and a cancelled dependency does not open; cancel this task and create it again without that dependency$/);
+});
+
+test('a task created while the run is paused does not say now, and a leased task takes a build slot', async () => {
+  for (const t of (await orch.task.list({})).tasks) if (t.state === 'open') await orch.task.cancel({ task_id: t.id });
+  await orch.run.setPaused({ paused: true, by: 'test' });
+  const p = await orch.task.create({ id: 'pz-a', spec: 'a', acceptance: ACC, files_owned: ['pz'], policy: PLAIN });
+  assert.strictEqual(p.start, 'after the run resumes (it is paused)');
+  await orch.run.setPaused({ paused: false });
+  await orch.task.cancel({ task_id: 'pz-a' });
+  // two leased tasks: each takes a slot, so only two more can start at once
+  for (const id of ['lz-a', 'lz-b']) {
+    await orch.task.create({ id, spec: id, acceptance: ACC });
+    await orch.worker.write({ id: `w-${id}`, substrate: 'claude-code', pid: process.pid, state: 'idle', session_id: `s-${id}`, last_event_at: Date.now(), worktree: dir });
+    await orch.task.assign({ task_id: id, worker_id: `w-${id}` });
+  }
+  const batch = await orch.task.create({ tasks: ['lz-1', 'lz-2', 'lz-3'].map((id) => ({ id, spec: id, acceptance: ACC, files_owned: ['lz'], policy: PLAIN })) });
+  assert.deepStrictEqual(batch.tasks.map((t) => t.start), ['now', 'now', 'after a build slot frees (4 builds at a time; 4 of 4 in use or ahead of it)']);
+});
+
+test('a leased fix task takes a build slot, and a cap of one reads in the singular', async () => {
+  for (const t of (await orch.task.list({})).tasks) if (t.state === 'open') await orch.task.cancel({ task_id: t.id });
+  await orch.run.attach({ adapter_pid: process.pid, max_parallel_builds: 1 });
+  await orch.task.create({ id: 'fx-work', spec: 'w', acceptance: ACC });
+  await orch.task.create({ id: 'fx-fix', spec: 'f', acceptance: ACC, repairs: 'fx-work' });
+  await orch.worker.write({ id: 'w-fx', substrate: 'claude-code', pid: process.pid, state: 'idle', session_id: 's-fx', last_event_at: Date.now(), worktree: dir });
+  await orch.task.assign({ task_id: 'fx-fix', worker_id: 'w-fx' });
+  const t = await orch.task.create({ id: 'fx-new', spec: 'n', acceptance: ACC, files_owned: ['fx'], policy: PLAIN });
+  assert.strictEqual(t.start, 'after a build slot frees (1 build at a time; 1 of 1 in use or ahead of it)');
 });

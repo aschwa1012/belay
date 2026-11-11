@@ -334,3 +334,21 @@ test('nit: a complete turn whose start line is exactly at the window start is no
   const short = IF.tailInFlight(rows, d, { perStream: Buffer.byteLength(turn) - 5, total: 1e9 });
   assert.deepStrictEqual(short.partial, ['a'], 'a window that starts inside the init line has not seen the turn start');
 });
+
+test('orchestratorEstimate: a run-start.json in the folder proves an interactive run only when it names this run and is not from a later epoch', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-est-'));
+  try {
+    const run = { id: 'r1', epoch: 3 };
+    const put = (m) => fs.writeFileSync(path.join(dir, 'run-start.json'), JSON.stringify(m));
+    assert.strictEqual(AC.orchestratorEstimate(dir, run), null, 'no marker: not an interactive run');
+    put({ run_id: 'other', epoch: 3, mode: 'interactive' });
+    assert.strictEqual(AC.orchestratorEstimate(dir, run), null, 'a marker for another run proves nothing');
+    put({ run_id: 'r1', epoch: 4, mode: 'interactive' });
+    assert.strictEqual(AC.orchestratorEstimate(dir, run), null, 'a marker from a later epoch is not this life of the run');
+    put({ run_id: 'r1', epoch: 3, mode: 'headless' });
+    assert.strictEqual(AC.orchestratorEstimate(dir, run), null, 'a headless marker proves nothing');
+    put({ run_id: 'r1', epoch: 3, mode: 'interactive', session_id: 's' });
+    const e = AC.orchestratorEstimate(dir, run);
+    assert.ok(e && e.unavailable, 'this run\'s marker, with no readable transcript, says so: ' + JSON.stringify(e));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

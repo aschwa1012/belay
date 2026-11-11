@@ -45,24 +45,24 @@ test('the three-task batch of a real run is accepted whole and built in order, e
     const repo = makeRepo(e.dir);
     await e.orch.run.attach({ adapter_pid: process.pid, project_dir: repo });
     const made = await e.orch.task.create({ tasks: [
-      { id: 'pause-tools', worktree: true, spec: 'tools', acceptance: PASS, files_owned: FILES, policy: SPAWN },
-      { id: 'message-midturn', spec: 'mid', acceptance: PASS, depends_on: ['pause-tools'], files_owned: FILES, policy: SPAWN },
-      { id: 'pause-docs', spec: 'docs', acceptance: PASS, depends_on: ['pause-tools', 'message-midturn'], files_owned: [...FILES, 'src/run/prompts'], policy: SPAWN },
+      { id: 'tools-a', worktree: true, spec: 'tools', acceptance: PASS, files_owned: FILES, policy: SPAWN },
+      { id: 'tools-b', spec: 'mid', acceptance: PASS, depends_on: ['tools-a'], files_owned: FILES, policy: SPAWN },
+      { id: 'tools-docs', spec: 'guide', acceptance: PASS, depends_on: ['tools-a', 'tools-b'], files_owned: [...FILES, 'src/run/prompts'], policy: SPAWN },
     ] });
-    assert.deepStrictEqual((made.tasks || made).map((t) => t.id), ['pause-tools', 'message-midturn', 'pause-docs'], 'all three exist');
+    assert.deepStrictEqual((made.tasks || made).map((t) => t.id), ['tools-a', 'tools-b', 'tools-docs'], 'all three exist');
     const s = stepEnv(e);
     const order = [];
-    for (const id of ['pause-tools', 'message-midturn', 'pause-docs']) {
+    for (const id of ['tools-a', 'tools-b', 'tools-docs']) {
       const now = await builds(e);
       assert.deepStrictEqual(now.map((c) => c.task_id), [id], `only ${id} is due`);
       assert.strictEqual((await STEPS.run({ ...now[0], worker: `bld-${id}` }, s.env)).outcome, 'done');
       order.push(id);
       await finish(e, id);
     }
-    assert.deepStrictEqual(order, ['pause-tools', 'message-midturn', 'pause-docs']);
+    assert.deepStrictEqual(order, ['tools-a', 'tools-b', 'tools-docs']);
     const trees = s.calls.spawns.map(([, p]) => p);
     assert.strictEqual(new Set(trees).size, 3, 'three different trees');
-    assert.deepStrictEqual(s.calls.trees.map(([id]) => id), ['message-midturn', 'pause-docs'], 'the two dependents were cut their trees when built; the first had one from the batch');
+    assert.deepStrictEqual(s.calls.trees.map(([id]) => id), ['tools-b', 'tools-docs'], 'the two dependents were cut their trees when built; the first had one from the batch');
   } finally { await e.close(); }
 });
 

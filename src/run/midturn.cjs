@@ -2,7 +2,7 @@
 // midturn.cjs — what belay knows about the turn a Claude Code worker is in, from the stream's own boundaries (system/init opens a
 // turn, `result` closes it, tool_use and tool_result bracket a tool call), and what becomes of a message written while a turn runs.
 //
-// Measured on Claude Code 2.1.321 (a recording on 2.1.281 agrees):
+// Measured on Claude Code 2.1.321 (a stream recorded on 2.1.281 agrees):
 // a message written mid-turn while a tool call is open is read INSIDE that turn, at the next tool result (one turn, one `result`, no new
 // init). A message written while the model is generating text, with no tool call left in the turn, waits for the turn to end and then
 // runs as a new turn (a `result`, then a new init). The stream never echoes the user message, so a read is never seen; only two things

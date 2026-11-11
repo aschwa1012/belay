@@ -25,13 +25,13 @@ const ACC = { files_within_owned: true };
 test('the three-task plan is accepted in one call, and the dependents share paths with the task they follow', async () => {
   const files = ['src/mcp', 'src/run', 'tests/mcp', 'tests/run'];
   const out = await orch.task.create({ tasks: [
-    { id: 'pause-tools', worktree: true, spec: 'tools', acceptance: ACC, files_owned: files },
-    { id: 'message-midturn', spec: 'mid', acceptance: ACC, depends_on: ['pause-tools'], files_owned: files },
-    { id: 'pause-docs', spec: 'docs', acceptance: ACC, depends_on: ['pause-tools', 'message-midturn'], files_owned: [...files, 'src/run/prompts'] },
+    { id: 'tools-a', worktree: true, spec: 'tools', acceptance: ACC, files_owned: files },
+    { id: 'tools-b', spec: 'mid', acceptance: ACC, depends_on: ['tools-a'], files_owned: files },
+    { id: 'tools-docs', spec: 'guide', acceptance: ACC, depends_on: ['tools-a', 'tools-b'], files_owned: [...files, 'src/run/prompts'] },
   ] });
   const list = out.tasks || out;
-  assert.deepStrictEqual(list.map((t) => t.id), ['pause-tools', 'message-midturn', 'pause-docs']);
-  for (const id of ['pause-tools', 'message-midturn', 'pause-docs']) assert.strictEqual((await orch.task.get({ task_id: id })).id, id);
+  assert.deepStrictEqual(list.map((t) => t.id), ['tools-a', 'tools-b', 'tools-docs']);
+  for (const id of ['tools-a', 'tools-b', 'tools-docs']) assert.strictEqual((await orch.task.get({ task_id: id })).id, id);
 });
 
 test('a transitive dependent is ordered too; an unordered task and a sibling dependent are still refused', async () => {

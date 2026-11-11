@@ -33,9 +33,10 @@ function slotNote(store, t, all) {
   const run = rows.current(store, 'run', t.run_id);
   const cap = run && Number.isInteger(run.max_parallel_builds) && run.max_parallel_builds > 0 ? run.max_parallel_builds : DEFAULT_BUILDS;
   const mine = all.filter((o) => o.run_id === t.run_id && !isReview(o) && !o.repairs && o.state !== 'cancelled');
-  const inUse = mine.filter((o) => o.state === 'assigned').length;
+  // In flight as the executor counts them: every work task (a fix too) with an unreleased lease that is not done.
+  const inUse = all.filter((o) => o.run_id === t.run_id && !isReview(o) && o.state !== 'done' && o.state !== 'cancelled' && (() => { const l = rows.currentLeaseForTask(store, o.id); return !!(l && !l.released_at && !(Number.isFinite(l.expires_at) && l.expires_at <= Date.now())); })()).length; // an expired lease holds no slot, as the executor reads it
   const ahead = mine.filter((o) => o.state === 'open' && o.policy && o.policy.build && startOf(store, o) === 'now' && Number(o.seq) < Number(t.seq)).length;
-  return inUse + ahead >= cap ? `after a build slot frees (${cap} builds at a time; ${cap} of ${cap} in use or ahead of it)` : null;
+  return inUse + ahead >= cap ? `after a build slot frees (${cap} build${cap === 1 ? '' : 's'} at a time; ${cap} of ${cap} in use or ahead of it)` : null;
 }
 
 function sideBySide(store, t, all) {
@@ -58,7 +59,9 @@ function annotate(E, made) {
     const t = rows.current(E.store, 'task', r.id) || r;
     const side = sideBySide(E.store, t, all);
     const start = startOf(E.store, t);
-    return { ...r, start: start === 'now' ? (slotNote(E.store, t, all) || start) : start, ...(side ? { side_by_side: side } : {}) };
+    const run = rows.current(E.store, 'run', t.run_id);
+    const now = run && run.paused_at != null ? 'after the run resumes (it is paused)' : (slotNote(E.store, t, all) || start);
+    return { ...r, start: start === 'now' ? now : start, ...(side ? { side_by_side: side } : {}) };
   });
   return made && Array.isArray(made.tasks) ? { ...made, tasks: out } : out[0];
 }

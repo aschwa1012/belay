@@ -40,8 +40,10 @@ function inFlightFor(runRow, workerRows, dataDir) {
 // transcript can be read.
 function orchestratorEstimate(orchDir, run) {
   const fs = require('node:fs');
-  if (!fs.existsSync(`${orchDir}/run-start.json`)) return null;
   const TU = require('./transcript-usage.cjs');
+  let marker = null; // a marker in the folder is this run's only when it names this run, says interactive and is not from a later epoch (markerMatches)
+  try { const st = fs.statSync(`${orchDir}/run-start.json`); marker = st.isFile() && st.size <= 1024 * 1024 ? JSON.parse(fs.readFileSync(`${orchDir}/run-start.json`, 'utf8')) : null; } catch { marker = null; }
+  if (!TU.markerMatches(marker, run)) return null;
   const { file, refused } = TU.sessionFileOf(orchDir, run, {});
   if (!file) return { unavailable: refused && refused.length ? `no session transcript could be read (${refused[0]})` : 'no session transcript could be found' };
   const u = TU.readUsage(file, undefined, {});

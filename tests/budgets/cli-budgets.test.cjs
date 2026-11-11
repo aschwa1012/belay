@@ -368,6 +368,28 @@ test('budgets: agents on an interactive run reading a ~10 MB session transcript 
   assertGate(result);
 });
 
+// receipts prices an interactive run with no budget from its session transcript, found through the marker in the default orchestrator folder
+// (<temp>/belay-run/<run id>). The sample first proves the transcript was read, so the gate cannot pass by measuring a refusal.
+test('budgets: receipts on an interactive run reading a ~10 MB session transcript adds under 500 ms to the host floor, interleaved', () => {
+  const tmp = `${dir}/receipts-tmp`;
+  fs.mkdirSync(`${tmp}/belay-run/run-budgets`, { recursive: true });
+  fs.copyFileSync(`${txDir}/run-start.json`, `${tmp}/belay-run/run-budgets/run-start.json`);
+  const env = { CLAUDE_CONFIG_DIR: txCfg, TEMP: tmp, TMP: tmp, TMPDIR: tmp };
+  const args = ['receipts', 'run-budgets', '--data', dataDir, '--json'];
+  const probe = spawnCli(args, { env });
+  assert.strictEqual(probe.status, 0, probe.stderr);
+  const o = JSON.parse(probe.stdout).orchestrator;
+  assert.ok(o && (o.cost_estimated_usd != null || o.cost_estimate_unavailable), `receipts did not look at the transcript: ${JSON.stringify(o)}`);
+  assert.ok(o.cost_estimated_usd != null, `the transcript was not read: ${o.cost_estimate_unavailable}`);
+  const result = interleaved({
+    spawnFloor: makeSpawnFloor({ env }),
+    commands: { receipts_transcript: () => timedCli(args, { env }, 0, dataDir) },
+    n: N,
+  });
+  report('receipts_interactive_transcript', result);
+  assertGate(result);
+});
+
 // build step 6a-2: --run is gone from both verbs (design item 2): a lease belongs to its task's run,
 // read from the task row itself, so there is nothing left for an argument to validate. Against this
 // same dead store (the owner shut down in plant()'s own finally, so there is no owner.lock at all), the
