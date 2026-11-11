@@ -289,3 +289,48 @@ test('S7: the receipt names an interactive orchestrator\'s cost as not reported,
   const st = spawnSync(process.execPath, [CLI, 'status', '--data', dataDir], { cwd: dir, encoding: 'utf8', windowsHide: true }).stdout;
   assert.match(st, /not counted toward the limit \(as of 12:34:56Z\)/);
 });
+
+test('receipts for an interactive run with NO budget show the transcript estimate, or say none could be read and point at belay agents', async (t) => {
+  const { dir, dataDir } = await liveRun(t);
+  const runDir = `${os.tmpdir().split(path.sep).join('/')}/belay-run/run-ifl`;
+  fs.mkdirSync(runDir, { recursive: true });
+  t.after(() => fs.rmSync(runDir, { recursive: true, force: true }));
+  const c = await openCore({ dataDir, caller: { role: 'operator', run_id: 'run-ifl', pid: process.pid } });
+  let epoch;
+  try { epoch = (await c.run.list({})).runs.find((r) => r.id === 'run-ifl').epoch; } finally { await c.shutdownOwner(); await c.close(); }
+  const cfg = `${dir}/claude-config`;
+  const session = `${cfg}/projects/p/s.jsonl`;
+  fs.mkdirSync(path.dirname(session), { recursive: true });
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: cfg };
+  const run = (extra = []) => spawnSync(process.execPath, [CLI, 'receipts', 'run-ifl', '--data', dataDir, ...extra], { cwd: dir, encoding: 'utf8', windowsHide: true, env });
+  // marker, no transcript yet
+  fs.writeFileSync(`${runDir}/run-start.json`, JSON.stringify({ run_id: 'run-ifl', mode: 'interactive', epoch, session_file: session }));
+  const none = run();
+  assert.match(none.stdout, /cost not reported \(interactive\): no session transcript could be found; belay agents shows what it can read/);
+  assert.match(JSON.parse(run(['--json']).stdout).orchestrator.cost_estimate_unavailable, /^no session transcript could be found; belay agents shows what it can read$/);
+  // a priced transcript: 1000 in * 8 + 2000 out * 40 + read + writes = 0.2 (fable-5-2), as the agents row prices it
+  fs.writeFileSync(session, asst('claude-fable-5-2', 'a', TOK));
+  const text = run().stdout;
+  assert.match(text, /cost not reported \(interactive\): estimated \$0\.2(0+)? from its transcript/);
+  const j = JSON.parse(run(['--json']).stdout).orchestrator;
+  near(j.cost_estimated_usd, 0.2);
+  assert.strictEqual(j.cost_estimated_at_ms, null);
+  // a run that left no marker is not an interactive run: nothing is invented
+  fs.rmSync(`${runDir}/run-start.json`);
+  assert.strictEqual(JSON.parse(run(['--json']).stdout).orchestrator.cost_estimated_usd, undefined);
+});
+
+test('nit: a complete turn whose start line is exactly at the window start is not marked partial', (t) => {
+  const IF = require('../../src/core/inflight-cost.cjs');
+  const d = tmp(t);
+  fs.mkdirSync(`${d}/workers/a`, { recursive: true });
+  const m = (id) => JSON.stringify({ type: 'assistant', message: { id, model: 'claude-sonnet-5-5', content: [{ type: 'text', text: 'y'.repeat(9000) }], usage: { input_tokens: 1000000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } });
+  const turn = [JSON.stringify({ type: 'system', subtype: 'init' }), m('n1'), m('n2')].join('\n') + '\n';
+  const old = Array.from({ length: 120 }, (_, k) => m(`o${k}`)).concat([JSON.stringify({ type: 'result', total_cost_usd: 1 })]).join('\n') + '\n';
+  fs.writeFileSync(`${d}/workers/a/stream.jsonl`, old + turn);
+  const rows = [{ id: 'a', substrate: 'claude-code', state: 'running' }];
+  const exact = IF.tailInFlight(rows, d, { perStream: Buffer.byteLength(turn), total: 1e9 });
+  near(exact.by_worker.a, 4); assert.deepStrictEqual(exact.partial, [], 'the init line is the first line of the window: the turn is complete');
+  const short = IF.tailInFlight(rows, d, { perStream: Buffer.byteLength(turn) - 5, total: 1e9 });
+  assert.deepStrictEqual(short.partial, ['a'], 'a window that starts inside the init line has not seen the turn start');
+});

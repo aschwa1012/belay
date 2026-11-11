@@ -35,6 +35,20 @@ function inFlightFor(runRow, workerRows, dataDir) {
   return runRow && runRow.ended_at == null ? localInFlight(workerRows, dataDir) : null;
 }
 
+// The interactive orchestrator's cost for a reader that has no budget record to quote (a run with no limit): the session transcript priced
+// as `belay agents` prices it. null when the run left no launch marker (not an interactive run); { unavailable } when it did and no
+// transcript can be read.
+function orchestratorEstimate(orchDir, run) {
+  const fs = require('node:fs');
+  if (!fs.existsSync(`${orchDir}/run-start.json`)) return null;
+  const TU = require('./transcript-usage.cjs');
+  const { file, refused } = TU.sessionFileOf(orchDir, run, {});
+  if (!file) return { unavailable: refused && refused.length ? `no session transcript could be read (${refused[0]})` : 'no session transcript could be found' };
+  const u = TU.readUsage(file, undefined, {});
+  if (u.refused || !u.exists || !u.messages) return { unavailable: u.refused ? `no session transcript could be read (${u.refused})` : 'the session transcript has no messages yet' };
+  return { usd: u.cost_usd, priced: u.cost_usd != null, partial: (u.unpriced || []).length > 0, unpriced_text: (u.unpriced || []).length ? UP.unpricedText(u.unpriced) : null, file };
+}
+
 // A worker's role: a review task's verdict makes it a reviewer; otherwise the agent type it was spawned with, when it had one.
 function roleFor(w, task) {
   if (task && task.acceptance && task.acceptance.verdict === true) return { role: 'reviewer', role_source: `task ${task.id} acceptance.verdict` };
@@ -42,4 +56,4 @@ function roleFor(w, task) {
   return { role: null, role_source: null };
 }
 
-module.exports = { applyTranscriptCost, localInFlight, inFlightFor, roleFor };
+module.exports = { applyTranscriptCost, localInFlight, inFlightFor, orchestratorEstimate, roleFor };

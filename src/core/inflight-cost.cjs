@@ -181,12 +181,13 @@ function tailInFlight(rows, dataDir, { perStream = TAIL_PER_STREAM, total = TAIL
       const size = fs.fstatSync(fd).size;
       const n = Math.min(size, each);
       if (!n) continue;
-      const buf = Buffer.allocUnsafe(n);
-      let got = 0;
-      while (got < n) { const r = fs.readSync(fd, buf, got, n - got, size - n + got); if (r <= 0) break; got += r; }
-      const lines = buf.subarray(0, got).toString('utf8').split('\n');
       const cut = size > n;
-      if (cut) lines.shift(); // its first line may be cut
+      const want = cut ? n + 1 : n; // one byte before the window says whether its first line starts exactly at the window
+      const buf = Buffer.allocUnsafe(want);
+      let got = 0;
+      while (got < want) { const r = fs.readSync(fd, buf, got, want - got, size - want + got); if (r <= 0) break; got += r; }
+      const lines = buf.subarray(0, got).toString('utf8').split('\n');
+      if (cut) lines.shift(); // the first piece is a cut line, or empty when the window starts on a line boundary
       let start = -1;
       for (let i = lines.length - 1; i >= 0; i -= 1) if (isBoundary(lines[i])) { start = i; break; }
       const acc = createAccumulator();

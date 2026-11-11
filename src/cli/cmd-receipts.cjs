@@ -256,7 +256,7 @@ function renderText(rc) {
     `  belay ${clean(require('../core/run-harness.cjs').line(r.harness), Infinity)}`, // ADR 0082
     ...(r.paused_at != null && r.ended_at == null ? [`  PAUSED${/embedder-failure [(]/.test(r.paused_by || '') ? ' for an embedder failure' : ''} ${iso(r.paused_at)} by ${v(r.paused_by)}`] : []),
     ...retrievalLines(rc.retrieval),
-    `orchestrator  model ${v(o.model)}  turns ${v(o.turns)}  wall ${wallText(o)}  cost ${o.cost_usd == null && o.cost_estimated_usd != null ? `not reported (interactive): estimated ${money(o.cost_estimated_usd)} from its transcript${o.cost_estimated_at_ms != null ? ` as of ${iso(o.cost_estimated_at_ms)}` : ''}` : money(o.cost_usd)}  (orchestrator tool calls: no column)`,
+    `orchestrator  model ${v(o.model)}  turns ${v(o.turns)}  wall ${wallText(o)}  cost ${o.cost_usd == null && o.cost_estimated_usd != null ? `not reported (interactive): estimated ${money(o.cost_estimated_usd)} from its transcript${o.cost_estimated_at_ms != null ? ` as of ${iso(o.cost_estimated_at_ms)}` : ''}${o.cost_estimated_partial ? `; ${o.cost_estimated_partial}` : ''}` : o.cost_estimate_unavailable ? `not reported (interactive): ${o.cost_estimate_unavailable}` : money(o.cost_usd)}  (orchestrator tool calls: no column)`,
     tokensLine(o),
     ...(o.model_fallback ? [`  ${require('../core/model-switch.cjs').line('', o.model_fallback)}`] : []),
   ];
@@ -343,6 +343,12 @@ async function run(ctx) {
     const orchestrator = orchestratorView(chosen);
     const orchRec = (() => { let b = chosen.budget; if (typeof b === 'string') { try { b = JSON.parse(b); } catch { b = null; } } return b && b.orchestrator && b.orchestrator.estimate ? b.orchestrator : null; })();
     if (orchestrator.cost_usd == null && orchRec && orchRec.priced !== false) Object.assign(orchestrator, { cost_estimated_usd: orchRec.usd, cost_estimated_at_ms: Number.isFinite(orchRec.at) ? orchRec.at : null, cost_estimated_source: 'the session transcript (interactive), as the run process last recorded it' }); // the one place a receipt shows an interactive orchestrator's cost
+    if (orchestrator.cost_usd == null && !orchRec && chosen.orch_cost_usd == null) { // a run with no budget has no record to quote: price the transcript as belay agents does
+      const e = require('./agents-cost.cjs').orchestratorEstimate(require('./panel-common.cjs').orchestratorStreamPath(chosen.id, null, ctx.cwd).dir, chosen);
+      if (e && e.unavailable) orchestrator.cost_estimate_unavailable = `${e.unavailable}; belay agents shows what it can read`;
+      else if (e && e.priced) Object.assign(orchestrator, { cost_estimated_usd: e.usd, cost_estimated_at_ms: null, cost_estimated_source: 'the session transcript (interactive), priced when this receipt was read', ...(e.partial ? { cost_estimated_partial: e.unpriced_text } : {}) });
+      else if (e && e.unpriced_text) orchestrator.cost_estimate_unavailable = `no model of it has a rate: ${e.unpriced_text}; belay agents shows it`;
+    }
     const receipt = {
       run_id: chosen.id, run_id_source: source,
       run: { started_at: nn(chosen.started_at), ended_at: nn(chosen.ended_at), exit_reason: nn(chosen.exit_reason), alive: !!chosen.alive, paused_at: nn(chosen.paused_at), paused_by: nn(chosen.paused_by), harness: nn(chosen.harness) },
