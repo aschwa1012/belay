@@ -143,6 +143,13 @@ async function claudeInstead(c, env, w) {
   return { fresh: { tree, agent_type: 'coder', id: `bld-${require('node:crypto').randomUUID().slice(0, 8)}` } };
 }
 
+// The task a chain of fixes started from (the one that repairs nothing), at most 20 steps up; w itself when it is not a fix.
+async function rootOf(env, w) {
+  let t = w;
+  for (let i = 0; i < 20 && t && t.repairs; i++) t = (await env.core.task.get({ task_id: t.repairs })) || t;
+  return t || w;
+}
+
 // A fix task for what the integrate step could not land, worked in the conflicting task's tree by the one who built it.
 async function mergeFix(c, env) {
   const S = steps();
@@ -150,8 +157,11 @@ async function mergeFix(c, env) {
   if (!w || w.state !== 'done') return { outcome: 'skipped', error: `${c.conflict_task} is no longer done` };
   const b = (await claudeInstead(c, env, w)) || await readyWorker(c, env, w.id);
   if (b.res) return b.res;
+  // A fresh coder (a Codex builder's replacement, or one for a builder that is gone) never saw the work's spec, so the original ask goes to it whole,
+  // once: the root's, since a fix of a fix quotes no earlier round. The builder that holds the task already has it in its context.
+  const original = b.fresh ? require('../core/methods-task-fix.cjs').inFull(await rootOf(env, w)) : '';
   const made = await env.core.task.create({
-    spec: await wording(env, b.worker, c.spec), acceptance: w.acceptance, files_owned: w.files_owned, depends_on: [w.id], repairs: c.task_id, tree_of: w.id, ...(w.base ? { base: w.base } : {}),
+    spec: await wording(env, b.worker, c.spec + original), acceptance: w.acceptance, files_owned: w.files_owned, depends_on: [w.id], repairs: c.task_id, tree_of: w.id, ...(w.base ? { base: w.base } : {}),
   });
   const ref = `task:${made.id}`;
   if (made.fix_notice) return S.exception(`fix_notice: ${made.fix_notice}`, ref); // past max_fix_rounds since the pass read it: the fix stays unassigned

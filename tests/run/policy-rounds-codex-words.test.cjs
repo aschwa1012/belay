@@ -88,3 +88,34 @@ test('a conflict fix for a Claude Code builder still goes back to that builder',
   assert.strictEqual(res.outcome, 'done', JSON.stringify(res));
   assert.deepStrictEqual(e.calls.map((x) => Object.keys(x)[0]), ['create', 'assign']);
 });
+
+// A merge-side fix task carries the original ask in full when a FRESH coder takes it (it never saw the work's spec); the builder that holds the work
+// already has it, and is not sent it twice. A fix of a fix quotes the root's spec, once.
+test('a conflict or checks fix: a fresh coder gets the root\'s whole spec once, the original builder gets belay\'s text only', async () => {
+  const RULES = 'RULES: no Co-Authored-By line on any commit.';
+  const spec = `Rework the parser.\n\n${'Background. '.repeat(200)}\n\n${RULES}`;
+  const setup = (substrate, over) => {
+    const e = mergeEnv(substrate);
+    const orig = { id: 'ORIG', state: 'done', spec, acceptance: { commands: [] }, files_owned: [], worktree: { path: 'C:/wt/W' } };
+    const get = e.core.task.get;
+    e.core.task.get = async (a) => (a.task_id === 'ORIG' ? orig : a.task_id === 'W' ? { ...(await get(a)), ...over } : get(a));
+    return e;
+  };
+  // Codex builder -> a fresh Claude Code coder; W is the work itself.
+  const e1 = setup('codex', { spec });
+  assert.strictEqual((await RR.RUNNERS.fix_conflict({ step: 'fix_conflict', task_id: 'W', conflict_task: 'W', worker: 'cx1', spec: SPEC }, e1)).outcome, 'done');
+  const made = e1.calls.find((x) => x.create).create.spec;
+  assert.ok(made.startsWith(SPEC) && made.endsWith(spec) && made.includes(RULES));
+  assert.strictEqual(Buffer.byteLength(made), Buffer.byteLength(SPEC) + Buffer.byteLength(spec) + Buffer.byteLength('\n\nThe original ask, task W, in full:\n'), 'once');
+  // W is itself a fix of ORIG and a fresh coder takes it: the root's spec, not W's own text.
+  const e2 = setup('codex', { spec: 'belay merge text only', repairs: 'ORIG' });
+  await RR.RUNNERS.fix_conflict({ step: 'fix_conflict', task_id: 'W', conflict_task: 'W', worker: 'cx1', spec: SPEC }, e2);
+  const made2 = e2.calls.find((x) => x.create).create.spec;
+  assert.ok(made2.startsWith(SPEC) && made2.endsWith(spec) && !made2.includes('belay merge text only'));
+  // The builder that holds the work: nothing added, for the work and for a fix of a fix.
+  for (const over of [{ spec }, { spec: 'x', repairs: 'ORIG' }]) {
+    const e3 = setup('claude-code', over);
+    await RR.RUNNERS.fix_conflict({ step: 'fix_conflict', task_id: 'W', conflict_task: 'W', worker: 'cx1', spec: SPEC }, e3);
+    assert.strictEqual(e3.calls.find((x) => x.create).create.spec, SPEC);
+  }
+});

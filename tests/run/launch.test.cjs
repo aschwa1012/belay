@@ -233,6 +233,7 @@ test('the worker settings file disables every plugin named in the user settings,
   assert.deepEqual(L.readEnabledPluginNames(userSettings), ['example-plugin@example', 'codex@openai-codex']);
   assert.deepEqual(L.workerSettings(L.readEnabledPluginNames(userSettings)), {
     enabledPlugins: { 'example-plugin@example': false, 'codex@openai-codex': false },
+    attribution: { commit: '', pr: '' }, includeCoAuthoredBy: false,
   });
   // A missing or unreadable user settings file yields no plugins rather than throwing.
   assert.deepEqual(L.readEnabledPluginNames(path.join(dir, 'nope.json')), []);

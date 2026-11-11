@@ -23,7 +23,7 @@ function defaultSpec(F, quoted, judged) {
     return `Review ${review.id}${detail.summary ? ` said: ${detail.summary}` : ''}\nFindings:\n${lines}`;
   });
   const ids = quoted.map((q) => q.review.id).join(', ');
-  return `Follow up on ${quoted.length > 1 ? 'reviews' : 'review'} ${ids} of task ${judged.id}. Task ${judged.id} is done and can be integrated without this task; this one covers the should-fix findings (original ask, task ${judged.id}: ${F.brief(judged.spec)}).\n${said.join('\n')}`;
+  return `Follow up on ${quoted.length > 1 ? 'reviews' : 'review'} ${ids} of task ${judged.id}. Task ${judged.id} is done and can be integrated without this task; this one covers the should-fix findings (original ask, task ${judged.id}, quoted in full below).\n${said.join('\n')}${F.inFull(judged)}`;
 }
 
 // The work a follow-up counts against, resolved through the whole chain: a follow-up's recorded root, else the work a fix repairs

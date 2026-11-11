@@ -356,3 +356,14 @@ test('a follow-up can be written while the run is paused (a row starts no work);
   await assert.rejects(c.orch.task.assign({ task_id: f.id, worker_id: 'nobody' }), /paused/);
   await c.orch.run.setPaused({ paused: false });
 });
+
+test('a follow-up carries the whole original spec, so rules in its last paragraph are not lost', async () => {
+  const c = await ctx({ max_fix_rounds: 2, max_follow_ups: 1 });
+  const RULES = 'RULES: no Co-Authored-By lines; run the full suite.';
+  const spec = `add the retry\n\n${'Background paragraph. '.repeat(100)}\n\n${RULES}`;
+  const w = await c.done(spec, { tree: true, files_owned: ['src/retry.cjs'] });
+  const r = await c.review(w, 'holds', [SHOULD]);
+  const f = await c.orch.task.fixFromReview({ review_id: r.id, follow_up: true });
+  assert.ok(f.spec.includes(RULES) && f.spec.endsWith(spec));
+  assert.match(f.spec, /original ask, task .*, quoted in full below/);
+});

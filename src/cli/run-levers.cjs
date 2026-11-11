@@ -196,6 +196,8 @@ function parseLevers(spec, opts = {}) {
   // Merging another run's tasks, or into another run's integrate branch: off unless the spec says true. Fixed for the run.
   if (spec.cross_run_merge !== undefined && typeof spec.cross_run_merge !== 'boolean') return { error: 'cross_run_merge must be true or false' };
   if (spec.cross_run_merge === true) out.cross_run_merge = true;
+  if (spec.allow_commit_attribution !== undefined && typeof spec.allow_commit_attribution !== 'boolean') return { error: 'allow_commit_attribution must be true or false' };
+  if (spec.allow_commit_attribution === true) out.allow_commit_attribution = true;
   if (spec.max_parallel_builds !== undefined) { // ADR 0074 amendment 4: the cap on a plan's builds in flight; unset, the executor's default (4)
     const v = spec.max_parallel_builds;
     if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1) return { error: 'max_parallel_builds must be a positive integer' };

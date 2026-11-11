@@ -94,6 +94,7 @@ test('spawn returns the row only after ready, and every artefact is on disk', as
     // carries the ancestor-exclude/auto-memory hygiene block, computed the same way here.
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8')), {
       enabledPlugins: { 'example-plugin@example': false, 'example-extra@example': false, 'codex@openai-codex': false },
+      attribution: { commit: '', pr: '' }, includeCoAuthoredBy: false,
       ...require('../../src/run/surface.cjs').hygieneSettings(sb.worktree), hooks: { PreToolUse: [...require('../../src/run/guard.cjs').hooksBlock({ push: true }).PreToolUse] }, // the guard hook
     });
 

@@ -39,6 +39,9 @@ function findingLine(f) {
 
 const ASK_MAX = 300; // characters of the original ask quoted: the fix names the task, the coder in its tree has the whole of it
 const brief = (t) => (typeof t === 'string' && t.length > ASK_MAX ? `${t.slice(0, ASK_MAX - 3)}...` : t);
+// The original ask in full, after the findings: the rules a task's spec states (often in its last paragraph) bind its fix and its follow-up
+// as they bound the work, and a worker's first message carries the whole spec. Once, never nested: a fix's own spec is not quoted.
+const inFull = (task) => (typeof task.spec === 'string' && task.spec.trim() ? `\n\nThe original ask, task ${task.id}, in full:\n${task.spec}` : '');
 
 // The work as first specified (the original task's spec, never a fix's, which would quote an earlier round) and the findings of
 // the refutations this fix answers, all of them current (ADR 0060 decision 5): a fix of a fix carries no earlier round's spec or
@@ -53,9 +56,9 @@ function defaultSpec(refs, judged, original) {
     if (Buffer.byteLength(lines, 'utf8') > room) lines = `${Buffer.from(lines, 'utf8').subarray(0, room).toString('utf8')}...`;
     return `${refs.length > 1 ? `Review ${r.id} said` : 'The reviewer said'}: ${detail.summary || '(no summary)'}${lines ? `${NL}Findings:${NL}${lines}` : ''}`;
   });
-  const ask = `original ask, task ${original.id}: ${brief(original.spec)}`;
+  const ask = `original ask, task ${original.id}, quoted in full below`;
   const work = original.id === judged.id ? `(${ask})` : `(a fix of task ${original.id}; ${ask})`;
-  return `Fix the blocking findings of review ${refs.map((r) => r.id).join(', ')} on task ${judged.id} ${work}.\n${said.join('\n')}`;
+  return `Fix the blocking findings of review ${refs.map((r) => r.id).join(', ')} on task ${judged.id} ${work}.\n${said.join('\n')}${inFull(original)}`;
 }
 
 // ADR 0060 decision 5: the refutations of the judged task that no fix answers yet (a fix not cancelled whose answers name it),
@@ -143,4 +146,4 @@ async function fixFromReview(E, caller, args) {
   return { ...row, from_review: review.id };
 }
 
-module.exports = { fixFromReview, findingLine, verdictDetail, inheritedTree, ownedSet, brief };
+module.exports = { fixFromReview, findingLine, verdictDetail, inheritedTree, ownedSet, brief, inFull };

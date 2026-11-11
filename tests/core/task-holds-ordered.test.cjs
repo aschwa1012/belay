@@ -76,3 +76,17 @@ test('the plan path: a dependent with no tree gets its own once its dependency i
   const got = await orch.task.assign({ task_id: 'p-b', worker_id: 'w-plan' });
   assert.strictEqual(got.task.state, 'assigned');
 });
+
+test('the hint for an idle holder says only what is true: no dependencies, no "waits for its dependencies"', async () => {
+  await orch.task.create({ id: 'n5-h', worktree: true, spec: 'h', acceptance: ACC, files_owned: ['n5/f'] });
+  const e = await rejectsCode(orch.task.create({ id: 'n5-a', tree_of: 'n5-h', spec: 'a', acceptance: ACC, files_owned: ['n5/f'] }), 'E_FILES_OVERLAP');
+  assert.match(e.message, /task n5-h has not started and owns these paths in this tree; give/);
+  assert.doesNotMatch(e.message, /waits for its dependencies/);
+});
+
+test('the long-paths setting is part of the read-only git prefix the citation reader uses', () => {
+  const { PRE } = require('../../src/core/git-safe.cjs');
+  const i = PRE.indexOf('core.longpaths=true');
+  assert.ok(i > 0 && PRE[i - 1] === '-c');
+  assert.match(require('node:fs').readFileSync(require.resolve('../../src/core/memory-citations.cjs'), 'utf8'), /\[\.\.\.PRE, '--literal-pathspecs', 'ls-files'/);
+});

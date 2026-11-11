@@ -145,8 +145,11 @@ function readEnabledPluginNames(settingsPath) {
 function workerSettings(pluginNames, { cwd, nativeMemory = null } = {}) {
   const enabledPlugins = {};
   for (const n of pluginNames || []) enabledPlugins[n] = false;
-  if (!cwd) return { enabledPlugins };
-  return { enabledPlugins, ...S.hygieneSettings(cwd, { nativeMemory }) };
+  // No Co-Authored-By trailer and no "Generated with" line on a commit or a pull request, whatever a model's habit: `attribution`
+  // (commit and pr empty) is the current key and `includeCoAuthoredBy` the deprecated one that Claude Code still reads (2.1.321).
+  const noAttribution = { attribution: { commit: '', pr: '' }, includeCoAuthoredBy: false };
+  if (!cwd) return { enabledPlugins, ...noAttribution };
+  return { enabledPlugins, ...noAttribution, ...S.hygieneSettings(cwd, { nativeMemory }) };
 }
 
 function writeWorkerFiles({ dir, workerId, runId, dataDir, mcpPath, settingsPath, logPath = null, permit = false, permitWaitMs = null, cwd = null, compactAt = null, notes = false, nativeMemory = null, bind = null }) {

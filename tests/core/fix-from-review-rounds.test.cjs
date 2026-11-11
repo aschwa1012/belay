@@ -385,7 +385,7 @@ test('the generated spec is plain text: the ask once with its task id, the summa
   await orch.task.evaluate({ task_id: r.id, worktree: dir });
   const f = await orch.task.fixFromReview({ review_id: r.id });
   const lines = f.spec.split('\n');
-  assert.strictEqual(lines[0], `Fix the blocking findings of review ${r.id} on task ${w.id} (original ask, task ${w.id}: ${SPEC}).`);
+  assert.strictEqual(lines[0], `Fix the blocking findings of review ${r.id} on task ${w.id} (original ask, task ${w.id}, quoted in full below).`);
   assert.strictEqual(lines[1], 'The reviewer said: the expiry is dead code');
   assert.strictEqual(lines[2], 'Findings:');
   assert.deepStrictEqual(lines.slice(3), [
@@ -393,6 +393,9 @@ test('the generated spec is plain text: the ask once with its task id, the summa
     '- [should-fix] rename x',
     '- a bare string finding',
     '- [note] extra: {"deep":1}',
+    '',
+    `The original ask, task ${w.id}, in full:`,
+    SPEC,
   ]);
   assert.ok(!f.spec.includes('\\"') && !f.spec.includes('[{'), 'no escaped JSON in the spec');
   assert.strictEqual(count(f.spec, SPEC), 1);
@@ -406,8 +409,8 @@ test('a long original ask is cut to a brief, and the findings share the byte cap
   await handBack(r.id, 'judge-long', dir, { verdict: 'refuted', summary: 's', findings: Array.from({ length: 40 }, (_, i) => ({ severity: 'blocking', file: `f${i}.js`, what: 'w'.repeat(50) })) });
   await orch.task.evaluate({ task_id: r.id, worktree: dir });
   const f = await orch.task.fixFromReview({ review_id: r.id });
-  assert.ok(!f.spec.includes('END') && f.spec.includes('...'), 'the ask is a brief');
-  assert.ok(Buffer.byteLength(f.spec) < 2000 + 600, `${Buffer.byteLength(f.spec)} bytes`);
+  assert.ok(f.spec.includes('END') && f.spec.endsWith(w.spec), 'the original ask is carried in full, last');
+  assert.ok(Buffer.byteLength(f.spec) < 2000 + 600 + Buffer.byteLength(w.spec), `${Buffer.byteLength(f.spec)} bytes: the findings keep their cap, the ask is added whole`);
 });
 
 test('a finding in the shape reviewers hand back (severity, clause, what, evidence) keeps its evidence on the line', async () => {
@@ -422,7 +425,7 @@ test('a finding in the shape reviewers hand back (severity, clause, what, eviden
   await handBack(r.id, 'judge-evidence', dir, { verdict: 'refuted', summary: 'archived client', findings });
   await orch.task.evaluate({ task_id: r.id, worktree: dir });
   const f = await orch.task.fixFromReview({ review_id: r.id });
-  const lines = f.spec.split('\n').slice(3);
+  const lines = f.spec.split('\n').slice(3, -3);
   assert.deepStrictEqual(lines, [
     '- [blocking, clause a] exit 0 for a project whose client is archived -- evidence: lib/clients.js:88 probe: tock project unarchive p1 exited 0',
     '- [should-fix] help text omits the flag -- where: lib/help.js:40',
@@ -437,7 +440,7 @@ test('a finding with a title reads as its title, with the detail after it', asyn
   await handBack(r.id, 'judge-title', dir, { verdict: 'refuted', summary: 's', findings: [{ severity: 'blocking', title: 'expiry never fires', where: 'src/c.cjs:3' }, { severity: 'should-fix', title: 'rename x', detail: 'the old name is kept' }] });
   await orch.task.evaluate({ task_id: r.id, worktree: dir });
   const f = await orch.task.fixFromReview({ review_id: r.id });
-  assert.deepStrictEqual(f.spec.split('\n').slice(3), ['- [blocking] expiry never fires -- where: src/c.cjs:3', '- [should-fix] rename x -- detail: the old name is kept']);
+  assert.deepStrictEqual(f.spec.split('\n').slice(3, -3), ['- [blocking] expiry never fires -- where: src/c.cjs:3', '- [should-fix] rename x -- detail: the old name is kept']);
 });
 
 test('a fix made from a review after a hand-made fix of a fix repairs the original work, and its answer is matched there', async () => {
@@ -458,4 +461,22 @@ test('a fix made from a review after a hand-made fix of a fix repairs the origin
   assert.match(f.spec, new RegExp(`a fix of task ${w.id}`));
   const again = await orch.task.fixFromReview({ review_id: r.id });
   assert.deepStrictEqual([again.id, again.existing], [f.id, true], 'the same review is answered by that fix, no round spent');
+});
+
+test('rules in the last paragraph of the original spec reach the fix: the whole ask is carried, once, and the size is shown', async () => {
+  const RULES = 'RULES: never put a Co-Authored-By line on a commit; run the full suite before you hand back.';
+  const spec = `Rework the cache.\n\n${'Background paragraph. '.repeat(120)}\n\n${RULES}`;
+  const w = await orch.task.create({ spec, acceptance: PASS });
+  await handBack(w.id, 'plain-coder', dir, { branch: 'b', head: 'h' });
+  await orch.task.evaluate({ task_id: w.id, worktree: dir });
+  const r = await orch.task.create({ spec: 'review it', depends_on: [w.id], acceptance: { verdict: true } });
+  await handBack(r.id, 'judge-rules', dir, { verdict: 'refuted', summary: 's', findings: [{ severity: 'blocking', file: 'a.js', what: 'broken' }] });
+  await orch.task.evaluate({ task_id: r.id, worktree: dir });
+  const f = await orch.task.fixFromReview({ review_id: r.id });
+  assert.ok(f.spec.includes(RULES), 'the rules in the last paragraph are in the fix');
+  assert.ok(f.spec.endsWith(spec), 'the original ask is whole');
+  assert.strictEqual(count(f.spec, RULES), 1);
+  console.log(`original spec ${Buffer.byteLength(spec)} bytes; fix spec was cut to ~300 characters of it (about ${Buffer.byteLength(f.spec) - Buffer.byteLength(spec) + 300} bytes in all), now ${Buffer.byteLength(f.spec)} bytes`);
+  const g = await orch.task.fixFromReview({ review_id: r.id, spec: 'my own words' });
+  assert.ok(g.spec === 'my own words' || g.existing, 'an orchestrator-written spec is used as written');
 });

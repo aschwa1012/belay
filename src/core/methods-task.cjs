@@ -247,6 +247,15 @@ async function evaluate(E, caller, args, queued = null) {
   let commandChecks;
   try { commandChecks = await runAcceptance(task.acceptance, at.worktree, task.files_owned, { ...at, cancel, budgetMs: Math.max(1, require('./evaluate-cancel.cjs').budgetAfter(queued && queued.waited_ms, ACCEPTANCE_BUDGET_MS, args.trigger) - (Date.now() - envT0)), beside: (a, b) => require('./evaluate-cancel.cjs').during(task.id, a, b) }); } finally { if (cancel) EC.unregister(args.cancel_key, cancel); }
   if (cancel && cancel.cancelled) throw EC.cancelled(task, cancel);
+  // The commit messages the task added: a Co-Authored-By or "Generated with" line fails the evaluation unless the run allows them. A pass is
+  // a fact on the results, never a check, so it cannot make a task with no criteria done; a failure opens it. Not judged: a review (its range
+  // is the judged work's tree) and a tree with no recorded or given base (the default base would blame a feature branch's own history).
+  let cmCheck = null, cmFact = null;
+  const runRow = rows.current(E.store, 'run', task.run_id);
+  if (at.base && !(task.acceptance && task.acceptance.verdict === true) && !(runRow && runRow.allow_commit_attribution)) {
+    const cm = await require('./commit-messages.cjs').check(at.worktree, await require('./evaluate.cjs').resolveRefs(at.worktree, at.base), [`refs/heads/belay/integrate/${task.run_id}`, ...rows.currentAll(E.store, 'integration').filter((i) => i.run_id === task.run_id && /^[0-9a-f]{40,64}$/.test(String(i.head_sha || ''))).map((i) => i.head_sha).slice(-50)]);
+    if (cm && cm.check) cmCheck = cm.check; else if (cm) cmFact = cm.fact;
+  }
   // The commands can run for minutes, so the row is read again inside the transaction that writes it: a
   // release that landed meanwhile (its handoff, its state) is what the verdict check reads and what the
   // written row carries forward (ADR 0025 decision 4).
@@ -257,7 +266,7 @@ async function evaluate(E, caller, args, queued = null) {
     if ((fresh.amended || []).length !== (task.amended || []).length) throw err('E_BUSY', `task ${task.id}'s acceptance was amended while it was evaluated; nothing was written. Evaluate it again`, { op: 'evaluate', task_id: task.id, amended: true }); // ADR 0061
     // Assigned again while the commands ran: the evidence is of the earlier hand-back's tree, and `done` would un-earn the new lease.
     if (((rows.currentLeaseForTask(E.store, task.id) || {}).id || null) !== leaseAtStart) throw err('E_BUSY', `task ${task.id} was assigned again while it was evaluated; nothing was written. Evaluate it again after the new hand-back`, { op: 'evaluate', task_id: task.id, reassigned: true });
-    const checks = [...commandChecks];
+    const checks = [...commandChecks, ...(cmCheck ? [cmCheck] : [])];
     if (fresh.acceptance && fresh.acceptance.verdict === true) checks.push(verdictCheck(E.store, fresh));
     if (fresh.acceptance && fresh.acceptance.handoff) checks.push(require('./handoff-check.cjs').handoffCheck(E.store, fresh)); // ADR 0058 decision 6
     // Nothing checked is not the same as everything passed. A task with no acceptance criteria has no
@@ -265,7 +274,7 @@ async function evaluate(E, caller, args, queued = null) {
     const executable = checks.length > 0 && checks.every(c => c.executable);
     const passed = checks.length > 0 && checks.every(c => c.passed);
     const results = {
-      evaluated_at: Date.now(), executable, passed, checks, ...(args.trigger ? { trigger: args.trigger } : {}), ...(queued ? { queued } : {}), ...J.fields(judged), ...(env ? { env } : {}), ...(checks.some(c => c.flaky) ? { flaky: true } : {}), // ADR 0060: what was judged (4, 6); a pass only on a retry is never silent (2)
+      evaluated_at: Date.now(), executable, passed, checks, ...(cmFact ? { commit_messages: cmFact } : {}), ...(args.trigger ? { trigger: args.trigger } : {}), ...(queued ? { queued } : {}), ...J.fields(judged), ...(env ? { env } : {}), ...(checks.some(c => c.flaky) ? { flaky: true } : {}), // ADR 0060: what was judged (4, 6); a pass only on a retry is never silent (2)
       ...(checks.length === 0 ? { note: 'the task declares no acceptance criteria, so nothing was executed and nothing is proven' } : {}),
     };
     require('./check-flake.cjs').record(E.store, checks, judged); // 0.4.0: the store-wide flaky-check record, in this write

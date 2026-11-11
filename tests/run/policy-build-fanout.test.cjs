@@ -102,7 +102,7 @@ test('siblings headed for one real tree are still refused: a named worker builds
     await e.orch.task.create({ id: 'n1', spec: 'n1', acceptance: PASS, depends_on: ['a'], files_owned: ['d1'], policy: { build: { worker: 'w1' } } });
     const e1 = await rejectsCode(e.orch.task.create({ id: 'n2', spec: 'n2', acceptance: PASS, depends_on: ['a'], files_owned: ['d1'], policy: { build: { worker: 'w2' } } }), 'E_FILES_OVERLAP');
     assert.strictEqual(e1.detail.other_task_id, 'n1');
-    assert.match(e1.message, /task n1 has not started and waits in this tree for its dependencies; give the tasks a plan that spawns their builders/, 'a hint that is true for it');
+    assert.match(e1.message, /task n1 has not started and waits for its dependencies and owns these paths in this tree; give the tasks a plan that spawns their builders/, 'a hint that is true for it');
     await e.orch.task.create({ id: 's1', spec: 's1', acceptance: PASS, depends_on: ['a'], files_owned: ['d2'], policy: SPAWN });
     const e2 = await rejectsCode(e.orch.task.create({ id: 'p1', spec: 'p1', acceptance: PASS, depends_on: ['a'], files_owned: ['d2'], policy: null }), 'E_FILES_OVERLAP');
     assert.strictEqual(e2.detail.other_task_id, 's1');
@@ -115,5 +115,38 @@ test('siblings headed for one real tree are still refused: a named worker builds
     const t = await e.orch.task.create({ id: 'x2', spec: 'x2', acceptance: PASS, files_owned: ['d4'], policy: SPAWN });
     assert.strictEqual(t.id, 'x2', 'two spawn plans may share a path');
     await rejectsCode(e.orch.task.assign({ task_id: 'x1', worker_id: 'w-main' }), 'E_FILES_OVERLAP'); // by hand into one real tree, beside x2
+  } finally { await e.close(); }
+});
+
+test('a dependent built after a real merge is cut from the integration branch, holds its dependency\'s file, and owns the same paths', async () => {
+  const fs = require('node:fs');
+  const e = await env('fanout-merged');
+  try {
+    const repo = makeRepo(e.dir);
+    await e.orch.run.attach({ adapter_pid: process.pid, project_dir: repo });
+    await e.orch.task.create({ tasks: [
+      { id: 'a', worktree: true, spec: 'a', acceptance: PASS, files_owned: ['lib'], policy: { ...SPAWN, integrate: 'on_hold' } },
+      { id: 'b', spec: 'b', acceptance: PASS, depends_on: ['a'], files_owned: ['lib'], policy: SPAWN },
+    ] });
+    const s = stepEnv(e);
+    const first = await builds(e);
+    assert.deepStrictEqual(first.map((c) => c.task_id), ['a']);
+    await STEPS.run({ ...first[0], worker: 'bld-a' }, s.env);
+    const at = await e.h.task.get({ task_id: 'a' });
+    write(at.worktree.path, 'lib/from-a.txt', 'a\n'); commit(at.worktree.path, 'task a');
+    const w = await e.worker('bld-a');
+    await w.lease.release({ lease_id: at.lease.id, reason: 'done', result: { branch: 'b', head: 'h' } });
+    assert.strictEqual((await e.h.task.evaluate({ task_id: 'a', trigger: 'release' })).state, 'done');
+    assert.deepStrictEqual(await builds(e), [], 'a is done but not merged: b waits');
+    const m = await e.orch.integration.merge({ task_ids: ['a'], into: `belay/integrate/${RUN}`, evaluate: false });
+    assert.ok(['merged', 'evaluated'].includes(m.state), m.state);
+    const now = await builds(e);
+    assert.deepStrictEqual(now.map((c) => [c.task_id, c.from_run]), [['b', true]], 'b is due, cut from the run branch');
+    assert.strictEqual((await STEPS.run({ ...now[0], worker: 'bld-b' }, s.env)).outcome, 'done');
+    const bt = (await e.h.task.get({ task_id: 'b' })).worktree;
+    assert.strictEqual(bt.base_ref, `belay/integrate/${RUN}`);
+    assert.ok(fs.existsSync(`${bt.path}/lib/from-a.txt`), 'a\'s file is in b\'s tree');
+    assert.notStrictEqual(bt.path, at.worktree.path);
+    assert.strictEqual((await e.h.task.get({ task_id: 'b' })).state, 'assigned');
   } finally { await e.close(); }
 });

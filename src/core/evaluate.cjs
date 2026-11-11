@@ -319,4 +319,4 @@ async function runAcceptance(acceptance, worktree, filesOwned, { base, baseSourc
   return checks;
 }
 
-module.exports = { outputTails, runAcceptance, retriesError, createCancel, runCommand, readOnlyGitEnv, resolveWindowsShim, filesWithinOwned, normalise, within, parsePorcelainZ, parseNameStatusZ, DEFAULT_BASE_REF, DEFAULT_COMMAND_TIMEOUT_MS, ACCEPTANCE_BUDGET_MS };
+module.exports = { resolveRefs, outputTails, runAcceptance, retriesError, createCancel, runCommand, readOnlyGitEnv, resolveWindowsShim, filesWithinOwned, normalise, within, parsePorcelainZ, parseNameStatusZ, DEFAULT_BASE_REF, DEFAULT_COMMAND_TIMEOUT_MS, ACCEPTANCE_BUDGET_MS };

@@ -22,10 +22,11 @@ function canTakeTree(store, t) {
   const l = rows.currentLeaseForTask(store, t.id);
   return !(l && !l.released_at);
 }
+const openDeps = (store, t) => (t.depends_on || []).some((d) => { const x = rows.current(store, 'task', d); return x && x.state !== 'done'; });
 const treeHint = (store, asker) => (holder) => {
   const can = [asker, holder].filter((t) => canTakeTree(store, t)).map((t) => t.id);
   return can.length ? `give task ${can.join(' or ')} its own worktree (task_worktree) first, and the two can own the same paths`
-    : holds.isIdle(store, holder) ? `task ${holder.id} has not started and waits in this tree for its dependencies; give the tasks a plan that spawns their builders (policy.build.spawn, which cuts each its own tree when built), or wait until it is done, or cancel it`
+    : holds.isIdle(store, holder) ? `task ${holder.id} has not started${openDeps(store, holder) ? ' and waits for its dependencies' : ''} and owns these paths in this tree; give the tasks a plan that spawns their builders (policy.build.spawn, which cuts each its own tree when built), or wait until it is done, or cancel it`
       : `task ${holder.id} is worked in this tree, so wait until it is done, or cancel it`;
 };
 
