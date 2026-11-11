@@ -193,10 +193,10 @@ test('both orchestrator prompts name worker_pause and worker_resume and say what
     assert.match(text, /to a mid-turn worker is written at once and needs no interrupt: with a tool call open \(`tool_open: true`\) Claude Code reads it at that call's result, inside the same turn/, `${f} says a mid-turn message is read at the next tool result`);
     assert.match(text, /while the worker is only generating text it is read at a tool result if one follows, else it starts the next turn/, `${f} says the text-only case`);
     assert.doesNotMatch(text, /read when that turn ends/, `${f} no longer promises a mid-turn text waits for the turn's end`);
-    assert.match(text, /Use `interrupt: true` only to stop work that is going the wrong way: it cuts the turn and keeps the process \(`interrupt\.applied`.*`tool_open: false` also occurs between two tool calls/s, `${f} says when an interrupt is worth cutting work for`);
+    assert.match(text, /Use `interrupt: true` only to stop work that is going the wrong way: it cuts the turn and keeps the process \(`interrupt\.applied`/, `${f} says when an interrupt is worth cutting work for`);
     assert.match(text, /`mcp__belay__worker_resume` relaunches a worker you paused.*refused for a worker the operator paused and while the run is paused, an interactive run included, which only the operator lifts; `mcp__belay__worker_stop` is refused for such a worker too/s, `${f} says who may resume`);
     assert.match(text, /interrupts the turn, ends the process and keeps the session/, `${f} says what a pause costs`);
     assert.match(text, /Codex workers take neither interrupt nor pause: `mcp__belay__worker_stop`, then `mcp__belay__worker_restart`/, `${f} names the Codex route`);
-    assert.match(text, /lease is not renewed and runs out at its `expires_at` with no wake: `worker_resume` after that gives it the same lease back if nobody has been given the task since.*The plan neither restarts a paused worker nor raises an exception, and a plan step that must hand it a task ends in an exception: resume it \(a pause that is not yours is lifted by the operator with `belay resume`\)/s, `${f} says what a pause does under a plan`);
+    assert.match(text, /lease is not renewed and runs out at its `expires_at` with no wake: `worker_resume` after that gives it the same lease back if nobody has been given the task since.*The plan neither restarts a paused worker nor raises an exception, and a plan step that must hand it a task ends in an exception: resume it\./s, `${f} says what a pause does under a plan`);
   }
 });

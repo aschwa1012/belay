@@ -228,3 +228,23 @@ test('only this run\'s integration branch hides commits: a branch a worker makes
   const good = await orch.task.evaluate({ task_id: 'ca9' });
   assert.ok(!good.results.checks.some((k) => k.kind === 'commit_messages'), 'the run\'s own integration branch holds them, as merged work');
 });
+
+test('a log past the output limit is not a silent pass: a check that could not judge, which does not pass and does not make the task done', async () => {
+  const { orch, repo } = await run();
+  await work(orch, repo, 'ca10', `a long message\n\n${'filler line of text\n'.repeat(40)}`);
+  const was = [process.env.BELAY_TEST_SEAMS, process.env.BELAY_COMMIT_LOG_TAIL];
+  process.env.BELAY_TEST_SEAMS = '1'; process.env.BELAY_COMMIT_LOG_TAIL = '200';
+  try {
+    const e = await orch.task.evaluate({ task_id: 'ca10' });
+    const c = e.results.checks.find((k) => k.kind === 'commit_messages');
+    assert.ok(c, 'the evaluation shows it');
+    assert.deepStrictEqual([c.executable, c.passed], [false, false], 'as files_within_owned does when it cannot know the set whole');
+    assert.match(c.detail.reason, /^commit messages not judged: git log listed more than 200 bytes of commit messages, so they are not known whole$/);
+    assert.notStrictEqual(e.state, 'done');
+    assert.ok(!('commit_messages' in e.results), 'and no pass fact is left beside it');
+  } finally {
+    for (const [k, v] of [['BELAY_TEST_SEAMS', was[0]], ['BELAY_COMMIT_LOG_TAIL', was[1]]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+  const again = await orch.task.evaluate({ task_id: 'ca10' });
+  assert.strictEqual(again.state, 'done', 'within the limit it is judged and passes');
+});

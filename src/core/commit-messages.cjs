@@ -10,6 +10,8 @@ const { safeGit } = require('./git-safe.cjs');
 
 const LIMIT = 500; // commits read; a longer range is judged on the newest ones and says so
 const LIST_TAIL = 4 * 1024 * 1024;
+// A test seam, honoured only when BELAY_TEST_SEAMS=1: a smaller output limit, so a log past it can be made without 4 MB of messages.
+const tailLimit = () => (process.env.BELAY_TEST_SEAMS === '1' && Number(process.env.BELAY_COMMIT_LOG_TAIL) > 0 ? Number(process.env.BELAY_COMMIT_LOG_TAIL) : LIST_TAIL);
 const TRAILER = /^\s*co-authored-by\s*:/i;
 const GENERATED = /^[^A-Za-z0-9]*generated with \[?claude code\]?/i; // the footer form, with its optional emoji; a subject that mentions it is not one
 
@@ -25,10 +27,11 @@ function linesIn(message) {
 }
 
 // The commits the task added: base..HEAD, but not what the run's own integration branch holds or an integration row of the run recorded (`exclude`: refs
-// and shas, missing ones ignored), so commits it merged in from the run's branch (which it cannot rewrite) are not charged to it. -> null when git cannot say, else { checked, commits, truncated }.
+// and shas, missing ones ignored), so commits it merged in from the run's branch (which it cannot rewrite) are not charged to it. -> { notJudged: reason } when git cannot say (its output passed the limit, or it failed), else { checked, commits, truncated }.
 async function scan(worktree, baseSha, headSha, exclude = []) {
-  const r = await safeGit(['log', '--ignore-missing', `-n${LIMIT + 1}`, '--format=%H%x1f%B%x1e', `${baseSha}..${headSha}`, ...(exclude.length ? ['--not', ...exclude] : [])], worktree, 30000, { tail: LIST_TAIL });
-  if (!r.executable || r.exit_code !== 0 || r.truncated) return null;
+  const r = await safeGit(['log', '--ignore-missing', `-n${LIMIT + 1}`, '--format=%H%x1f%B%x1e', `${baseSha}..${headSha}`, ...(exclude.length ? ['--not', ...exclude] : [])], worktree, 30000, { tail: tailLimit() });
+  if (r.truncated) return { notJudged: `git log listed more than ${tailLimit()} bytes of commit messages, so they are not known whole` };
+  if (!r.executable || r.exit_code !== 0) return { notJudged: `git log failed${r.exit_code != null ? ` (exit ${r.exit_code})` : ''}` };
   const recs = String(r.stdout).split('\x1e').map((x) => x.replace(/^\s+/, '')).filter(Boolean);
   const truncated = recs.length > LIMIT;
   const commits = [];
@@ -52,7 +55,9 @@ async function check(worktree, refs, exclude = []) {
   if (!refs || refs.failed) return null;
   const t0 = Date.now();
   const s = await scan(worktree, refs.base_sha, refs.head_sha, exclude);
-  if (!s) return null;
+  if (s.notJudged) { // as files_within_owned does when it cannot know the changed set whole: a check that could not judge, which does not pass
+    return { check: { kind: 'commit_messages', executable: false, ms: Date.now() - t0, passed: false, detail: { reason: `commit messages not judged: ${s.notJudged}`, base_sha: refs.base_sha, head_sha: refs.head_sha } } };
+  }
   const common = { base_sha: refs.base_sha, head_sha: refs.head_sha, ...(s.truncated ? { truncated: true } : {}) };
   if (!s.commits.length) return { fact: { checked: s.checked, ...common } };
   const first = s.commits[0];

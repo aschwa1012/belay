@@ -74,7 +74,7 @@ test('interactive prompt: says what the mode is', () => {
     '  `already: true` means that worker\'s turn ended before your call, not that the work is done.',
     '- In a run where tasks carry a plan, a wake names an exception, and the tail of a wake line after `| belay did:` is the steps',
     '  belay took since the last wake, with a count of any it left out. `mcp__belay__worker_wait` with no',
-    '  `worker_ids` returns the same exceptions and steps; you do not need to call it. Each step is shown once. It is belay\'s record, not a request.',
+    '  `worker_ids` returns the same exceptions and steps; call it when a wake ends ` | +N steps: worker_wait` (no room to show them). Each step is shown once; it is belay\'s record, not a request.',
     '- A worker whose turn has ended without what you waited for is idle, not working. Instead call',
     '  `mcp__belay__worker_message` to tell it what is missing: that starts a turn. Then end your turn.',
     '- When every task is `done`, or when you stop on purpose, tell the operator the result and any open blocking findings, and then wait for them.',
@@ -114,7 +114,7 @@ test('interactive prompt: apart from four named ranges the twin equals orchestra
   for (const k of ['## Tasks', '## Handing a task to a worker', '## Rules of thumb']) assert.deepStrictEqual(ts.get(k), hs.get(k), k);
   // The fourth named difference: the digest sentence of the plans section. The interactive wake line is 221 bytes, so the digest rides it only when it fits;
   // the headless wake carries it whole.
-  const HEADLESS_DIGEST = "Each of those wakes carries a digest of belay's steps.";
+  const HEADLESS_DIGEST = "The digest of steps no wake showed rides the last exception or done wake of a poll.";
   const INTERACTIVE_DIGEST = "A wake carries a digest of belay's steps when it fits in the wake line; routine steps never wake you on their own, and `mcp__belay__worker_wait` returns the steps no wake showed or counted.";
   const plans = hs.get("## Plans: belay's policy manager").map((l) => l.replace(HEADLESS_DIGEST, INTERACTIVE_DIGEST));
   assert.notDeepStrictEqual(plans, hs.get("## Plans: belay's policy manager"), 'the digest substitution applied');

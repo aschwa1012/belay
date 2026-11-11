@@ -112,5 +112,5 @@ test('the note on an already-paused worker with a task does not advise worker_st
   const theirs = await say('operator:1');
   assert.match(theirs, /not the orchestrator's pause: only the operator resumes or stops this worker \(belay resume w1\)/);
   assert.doesNotMatch(theirs, /worker_stop|worker_resume/);
-  assert.match(await say('orchestrator:1'), /worker_stop frees the task/);
+  assert.match(await say('orchestrator:1'), /task_assign gives the task to another worker \(worker_stop releases no lease\)/);
 });
