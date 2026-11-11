@@ -69,6 +69,16 @@ test('mode: interactive refuses mcp_tool_timeout_ms above 120000 and a prompt wi
   assert.strictEqual(res.json.mode, 'headless');
 }));
 
+test('a claude that exits 0 right after it starts still reached its first message: the exit reason does not depend on a timer', async (t) => withRun(t, async (dir) => {
+  // FAKE_HOLD_MS 20: the fake exits long before the gate's old 100 ms first-message timer would have fired (what a loaded host did by itself).
+  const r = start(dir, { gate: fakeGate(), env: { FAKE_HOLD_MS: '20' } });
+  const res = await r.done;
+  // The session half of this fake gate is still a timer a 20 ms claude outruns, so the run may end as "gate unsettled"; what matters here
+  // is that the first message was reached, so the reason is never "operator quit before the first message".
+  assert.match(res.json.ended_by, /^claude exited \(code 0\)/);
+  assert.doesNotMatch(res.json.ended_by, /operator quit/);
+}));
+
 test('mode: the usage text names --interactive', async () => {
   const res = await cmdRun.run({ argv: [], cwd: ROOT, dataDir: `${os.tmpdir()}/never-created-belay-int`, json: true });
   assert.strictEqual(res.code, 2);

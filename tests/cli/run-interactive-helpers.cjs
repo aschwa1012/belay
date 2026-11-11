@@ -40,9 +40,10 @@ function makeSpec(dir, overrides = {}, promptText = `${MARKER}\nthe interactive 
 function fakeGate({
   debug = { ok: true, facts: { version: '2.1.293' } },
   session = { ok: true, facts: { permission_mode: 'auto', version: '2.1.293', effort: 'high' } },
-  debugMs = 50, sessionMs = 300, firstMs = 100, learned = {}, afterDebug = null, debugWhen = null,
+  debugMs = 50, sessionMs = 300, firstMs, learned = {}, afterDebug = null, debugWhen = null,
 } = {}) {
   const seen = [];
+  const ctl = { recordFile: null };
   const make = (opts) => {
     seen.push(opts);
     const timers = [];
@@ -58,12 +59,22 @@ function fakeGate({
     return {
       debug: later(debug, debugMs, debugWhen ? Object.assign(unsettled(), { waitFor: debugWhen }) : unsettled(), afterDebug),
       session: later(session, sessionMs, unsettled()),
-      firstMessage: later(Date.now(), firstMs, null),
+      // With no firstMs given, the first message is the fake session's first event, not a timer of this gate: once start() has told the gate
+      // where the fake claude writes its record, it is seen as soon as that record exists, and a claude that exits before the timer would have
+      // fired still reached it (a timer cleared by stop() made a fast exit read as "operator quit before the first message").
+      firstMessage: new Promise((r) => {
+        const recordNow = () => { const f = ctl.recordFile; return !!f && fs.existsSync(f); };
+        if (firstMs === undefined && ctl.recordFile) {
+          const poll = setInterval(() => { if (recordNow()) { clearInterval(poll); r(Date.now()); } }, 5);
+          timers.push(poll); stoppers.push(() => { clearInterval(poll); r(recordNow() ? Date.now() : null); });
+        } else if (firstMs === null) stoppers.push(() => r(null)); // never seen unless stopped
+        else timers.push(setTimeout(() => r(Date.now()), firstMs === undefined ? 100 : firstMs));
+      }),
       current: () => ({ debug: unsettled(), session: unsettled() }),
       stop() { timers.forEach(clearTimeout); stoppers.splice(0).forEach((f) => f()); },
     };
   };
-  return { make, seen };
+  return { make, seen, ctl };
 }
 
 // What the launcher hands the argv function, turned into the flags the stub reads (and the real one emits).
@@ -84,6 +95,7 @@ function start(dir, { env = {}, argv = [], gate = fakeGate(), captured = [], spe
   const cfg = `${dir}/claude-config`;
   const dataDir = `${dir}/.belay`;
   const recordFile = `${dir}/stub-record.json`;
+  if (gate.ctl) gate.ctl.recordFile = recordFile; // the fake gate's first message is the fake claude's record, not a timer
   const set = {
     BELAY_CLAUDE_EXE: FAKE, CLAUDE_CONFIG_DIR: cfg, FAKE_RECORD_FILE: recordFile, FAKE_HOLD_MS: '300', ...env,
   };
