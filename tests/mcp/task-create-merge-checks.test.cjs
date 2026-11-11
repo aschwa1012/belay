@@ -1,4 +1,5 @@
 'use strict';
+require('../helpers/tmp.cjs');
 // task-create-merge-checks.test.cjs — `merge_checks` on task_create: the run's merge checks, set by the orchestrator through the tool it plans with.
 // Alone (no spec) it sets only them; with a task it is set after the task is written; a bad shape is refused before anything is written.
 

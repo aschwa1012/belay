@@ -95,7 +95,7 @@ test('a merging row whose owner is gone does not hold the plan\'s integrate: the
   assert.deepStrictEqual((await e.tick()).steps.map((x) => [x.task_id, x.step, x.outcome]), [[a.id, 'integrate', 'done']]);
   const b = await held(e, repo, 's2');
   const last = e.raw('SELECT * FROM integration ORDER BY seq DESC LIMIT 1')[0];
-  const dead = require('node:child_process').spawnSync(process.execPath, ['-e', '0']).pid; // a pid that has exited
+  const dead = require('../helpers/dead-pid.cjs').deadPid(); // a pid nobody holds
   require('../../src/core/rows.cjs').append(e.orch.owner.engine.store, 'integration', { id: 'stale-1', run_id: last.run_id, repo: last.repo, into_branch: last.into_branch, worktree: last.worktree, created_worktree: 0, base_sha: last.head_sha, head_sha: last.head_sha, task_ids: ['zz'], merged: [], conflict: null, error: null, checks: null, passed: null, junctions: null, removed_at: null, owner_pid: dead, owner_boot: 1, state: 'merging' }, 'test', Date.now());
   assert.strictEqual((await e.h.integration.list({})).integrations.find((i) => i.id === 'stale-1').stale, true);
   assert.deepStrictEqual((await e.tick()).steps.map((x) => [x.task_id, x.step, x.outcome]), [[b.id, 'integrate', 'done']], 'a stale row is no merge in flight');
@@ -157,4 +157,23 @@ test('a row of another process is looked up once for a minute, then again', asyn
   t += VERDICT_MS + 1;
   await markStale(rows, { createdOf, now: () => t });
   assert.strictEqual(snapshots, 2);
+});
+
+test('a merging row that records no creation time cannot be judged by its pid: past the bound the integrate reaches the core, which refuses it and raises the exception, instead of waiting for ever', async () => {
+  const { markStale, UNPROVEN_MS } = require('../../src/run/policy-stale.cjs');
+  const row = { id: 'u', state: 'merging', owner_pid: process.ppid, owner_boot: null, written_at: 1000 };
+  assert.strictEqual((await markStale([row], { now: () => 1000 + UNPROVEN_MS }))[0].stale, undefined, 'at the bound it still holds the integrate');
+  assert.strictEqual((await markStale([row], { now: () => 1001 + UNPROVEN_MS }))[0].stale, true, 'past it, the plan goes on');
+  await race('busy-unproven', async (e) => {
+    const repo = makeRepo(e.dir);
+    const a = await held(e, repo, 'q1');
+    assert.deepStrictEqual((await e.tick()).steps.map((x) => [x.task_id, x.step, x.outcome]), [[a.id, 'integrate', 'done']]);
+    const b = await held(e, repo, 'q2');
+    const last = e.raw('SELECT * FROM integration ORDER BY seq DESC LIMIT 1')[0];
+    // a live process that is not this one, and a row that names no creation time: belay cannot tell a merge from a reused pid
+    require('../../src/core/rows.cjs').append(e.orch.owner.engine.store, 'integration', { id: 'unproven-1', run_id: last.run_id, repo: last.repo, into_branch: last.into_branch, worktree: last.worktree, created_worktree: 0, base_sha: last.head_sha, head_sha: last.head_sha, task_ids: ['zz'], merged: [], conflict: null, error: null, checks: null, passed: null, junctions: null, removed_at: null, owner_pid: process.ppid, owner_boot: null, state: 'merging' }, 'test', Date.now() - UNPROVEN_MS - 60000);
+    const out = await e.tick();
+    assert.deepStrictEqual(out.steps.map((x) => [x.task_id, x.step, x.outcome]), [[b.id, 'integrate', 'exception']], 'the core refused a pid it cannot prove gone: the exception is the wake');
+    assert.match(e.raw('SELECT error FROM policy_step WHERE step = ? ORDER BY seq DESC LIMIT 1', 'integrate')[0].error, /not proven to be the merge/);
+  });
 });

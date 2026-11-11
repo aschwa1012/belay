@@ -1,4 +1,5 @@
 'use strict';
+require('../helpers/tmp.cjs');
 // run-merge-checks-levers.test.cjs — `merge_checks` in the run spec (or `run.merge_checks` in belay.config.json): parsed and checked at launch,
 // absent when unset, and named in the orchestrator's run line.
 

@@ -1,4 +1,5 @@
 'use strict';
+require('../helpers/tmp.cjs');
 // handback-checks.test.cjs — the first message and task_assign tell a worker the checks its task is judged by (handback.cjs rule), and a
 // fix round's message names a failing check by its whole command line.
 

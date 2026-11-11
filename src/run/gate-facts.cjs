@@ -41,7 +41,7 @@ function blockedBy(snap, { runAlive = null } = {}) {
   const claimed = BG.claimedMap(snap.steps);
   const latest = BG.latestMap(snap.steps);
   const halted = PW.haltedIds(PW.derive(snap), all);
-  const inFlight = tasks.filter((t) => !isReview(t) && t.lease && !t.lease.expired && t.state !== 'done').length;
+  const inFlight = require('./policy-exec.cjs').buildsInFlight({ runId, tasks: all, steps: snap.steps }).size; // the executor's own count of slots in use (a build being spawned counts)
   const held = run && run.ended_at != null ? 'the run has ended' : run && run.paused_at != null ? `the run is paused${run.paused_by ? ` (${clean(run.paused_by, 40)})` : ''}; nothing is taken until it resumes` : runAlive === false ? 'the run\'s adapter is not running, so nothing takes the next step' : null;
   // What the pass does with a task whose gates are open: the filters it applies after `due`, in its order (policy-exec.cjs pass).
   const pass = (x, step, forWhat) => {

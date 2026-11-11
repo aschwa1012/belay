@@ -47,6 +47,21 @@ const handBy = (t) => (t && t.handoff && typeof t.handoff.by === 'string' ? t.ha
 const merged = (t) => !!(t.integration && t.integration.state === 'merged');
 const mergedOk = PW.mergedOk; // landed, and its integration's checks did not fail (the build gate's test, shared with policy-wakes.cjs)
 
+// The builds in flight, as task ids: a leased work task, or a build or relaunch a pass has claimed (`started`) whose tree or spawn is still under way and holds no lease
+// yet. Counting the second kind keeps two passes (the main one and the one beside a merge) from each filling the same slot. Each task counts once. The one definition
+// of a slot: due() spends it, and gate-facts.cjs (task_list, the status line) reads the same number.
+function buildsInFlight({ runId, tasks, steps }) {
+  const byId = new Map((tasks || []).map((t) => [t.id, t]));
+  const leasedNow = (t) => t.lease && !t.lease.expired;
+  const out = new Set((tasks || []).filter((t) => t.run_id === runId && t.state !== 'cancelled' && !isReviewTask(t) && leasedNow(t) && t.state !== 'done').map((t) => t.id));
+  for (const s of steps || []) {
+    if (s.run_id !== runId || (s.step !== 'build' && s.step !== 'relaunch') || s.outcome !== 'started') continue;
+    const t = byId.get(s.task_id);
+    if (t && !isReviewTask(t) && t.state !== 'done' && t.state !== 'cancelled' && !leasedNow(t)) out.add(t.id);
+  }
+  return out;
+}
+
 // -> the steps due on these rows, in row order (the trigger's seq, then the step's name). `snap`: { runId, tasks (task.list rows),
 // integrations, steps, maxBuilds, rounds ({ caps }: the failures policy-rounds.cjs carries as rounds are read only when it is given), failures }. Pure: no store, no clock. A candidate: { step, task_id, trigger, policy_rev, worker (the named builder or refuter), ... }.
 function due(snap) {
@@ -65,7 +80,7 @@ function due(snap) {
   const ints = new Map((snap.integrations || []).map((i) => [i.id, i]));
   const gateCtx = { byId, built, ints, runId }; // build-gate.cjs: the gates, shared with the readers that say what holds a task
   const rf = snap.rounds ? RF.ctxOf({ runId, now: snap.now, tasks: all, steps: snap.roundSteps || snap.steps, failures: snap.failures, caps: snap.rounds.caps, integrations: snap.integrations }) : null; // failures the plan carries as rounds (policy-rounds.cjs)
-  let slots = Number.isInteger(snap.maxBuilds) ? snap.maxBuilds - tasks.filter((t) => !isReviewTask(t) && t.lease && !t.lease.expired && t.state !== 'done').length : Infinity;
+  let slots = Number.isInteger(snap.maxBuilds) ? snap.maxBuilds - buildsInFlight({ runId, tasks: all, steps: snap.steps }).size : Infinity;
   const reviewsOf = new Map(); // task id -> the reviews (not cancelled) that depend on it
   for (const t of tasks) if (isReviewTask(t)) for (const d of Array.isArray(t.depends_on) ? t.depends_on : []) reviewsOf.set(d, (reviewsOf.get(d) || []).concat(t));
   // A task with no dependencies whose tree was cut from the run's own integration branch is a repair of a red head: it is merged onto it, where other work waits (policy-rounds.cjs redOf).
@@ -435,4 +450,4 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   return { settle: () => Promise.all([...pending]), tick, close, arm: () => { armed = true; }, isArmed: () => armed, pass, due };
 }
 
-module.exports = { RESTART_GRACE_MS, createPolicyExecutor, due, planOf, keyOf, mergedOk, MAX_PARALLEL_BUILDS };
+module.exports = { RESTART_GRACE_MS, createPolicyExecutor, due, buildsInFlight, planOf, keyOf, mergedOk, MAX_PARALLEL_BUILDS };
