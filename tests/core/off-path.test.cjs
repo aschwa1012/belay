@@ -164,13 +164,14 @@ test('tree_of: a conflict fix is worked in the work\'s tree from its own base, s
   assert.strictEqual(judged.state, 'done', JSON.stringify(judged.results.checks));
   assert.deepStrictEqual([files.detail.base_source, judged.handoff_stale], ['task', undefined], 'judged from its own base; the hand-back head is current');
 
-  // Without that base the recorded tree base would count the other task's file (try-2 gap 3, the coupling of section 2).
+  // Without that base the recorded tree base would have counted the other task's file (try-2 gap 3, the coupling of section 2). Judged against the integration head belay
+  // recorded for the run (any branch of the run, here the custom one), the task merged it in and is not charged for it.
   const g = await orch.task.create({ spec: 'same, no base', tree_of: w.id, acceptance: { files_within_owned: true }, files_owned: w.files_owned });
   await handBack(g.id, 'c-off', tree);
   const noBase = await orch.task.evaluate({ task_id: g.id });
-  assert.strictEqual(noBase.state, 'released');
-  assert.ok(noBase.results.checks[0].detail.outside.includes('src/other.cjs'), JSON.stringify(noBase.results.checks[0].detail));
-  await orch.task.cancel({ task_id: g.id });
+  assert.strictEqual(noBase.state, 'done', JSON.stringify(noBase.results.checks));
+  assert.ok(noBase.results.checks[0].detail.merged_in.includes('src/other.cjs'), JSON.stringify(noBase.results.checks[0].detail));
+  assert.deepStrictEqual(noBase.results.checks[0].detail.outside, []);
 
   const landed = await orch.integration.merge({ task_ids: [f.id], into: 'belay/integrate/off' });
   const m = landed.merged.find((x) => x.task_id === f.id);

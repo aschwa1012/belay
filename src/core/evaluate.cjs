@@ -227,7 +227,11 @@ const readOnlyGitEnv = () => ({ ...process.env, GIT_OPTIONAL_LOCKS: '0' });
 const LIST_TAIL = 4 * 1024 * 1024;
 
 // `baseSource` names where `base` came from (ADR 0053 decision 4): 'arg', 'recorded' (the task's worktree) or, with no base, 'default'.
-async function filesWithinOwned(worktree, filesOwned, base, baseSource) {
+// `integration.heads` (integration-exclude.cjs): the heads belay recorded for the run's integration branch, newest first. When the task's HEAD contains one,
+// the task is judged against the newest it contains, not against the base: what it changed is what differs from that merged head, so work it merged in from
+// the other tasks is not its change, and undoing that work (a merge that takes "ours", a revert) is: the file is back at its base content, which the diff
+// from the base would never show, but it differs from the merged head. A task that has merged no recorded head is judged from the base, as before.
+async function filesWithinOwned(worktree, filesOwned, base, baseSource, integration = null) {
   const t0 = Date.now();
   // --untracked-files=all matters: by default git collapses a wholly untracked directory to one entry
   // ("src/"), which sits outside every owned path below it and would fail an ownership check the worker
@@ -251,11 +255,36 @@ async function filesWithinOwned(worktree, filesOwned, base, baseSource) {
   if (!d.executable || d.exit_code !== 0) return notRun('git diff from the base failed', { base_ref: refs.ref, base_sha: refs.base_sha, head_sha: refs.head_sha, exit_code: d.exit_code, stderr: (d.stderr || d.spawn_error || '').trim().slice(0, 400) });
   if (d.truncated) return notRun(`git diff listed more than ${LIST_TAIL} characters, so the changed set is not known whole`, { base_ref: refs.ref, base_sha: refs.base_sha, head_sha: refs.head_sha });
   const owned = Array.isArray(filesOwned) ? filesOwned : [];
-  const changed = [...new Set([...parseNameStatusZ(d.stdout), ...parsePorcelainZ(r.stdout)])].sort();
+  let net = parseNameStatusZ(d.stdout), merged_in = [], mergedHead = null;
+  const heads = integration && Array.isArray(integration.heads) ? integration.heads.filter((h) => /^[0-9a-f]{40,64}$/.test(h)) : [];
+  if (heads.length) { // ONE call for all the recorded heads: what they hold that HEAD does not is listed, so a head not listed is contained; the first such, in the order given
+    const CAP = 20000;
+    const u = await runCommand(['git', 'rev-list', `--max-count=${CAP}`, ...heads, '--not', 'HEAD', '--'], worktree, 30000, { tail: LIST_TAIL, register: 'check' });
+    const listed = u.executable && u.exit_code === 0 && !u.truncated ? new Set(String(u.stdout).split('\n').map((x) => x.trim()).filter(Boolean)) : null;
+    if (listed && listed.size < CAP) {
+      const held = heads.filter((h) => !listed.has(h)); // contained in HEAD; the most advanced of them is the head merged in (heads of other branches of the run may descend from each other)
+      mergedHead = held[0] || null;
+      if (held.length > 1) {
+        const tips = await runCommand(['git', 'merge-base', '--independent', ...held], worktree, 30000, { register: 'check' });
+        if (tips.executable && tips.exit_code === 0) { const t = new Set(String(tips.stdout).split('\n').map((x) => x.trim()).filter(Boolean)); mergedHead = held.find((h) => t.has(h)) || held[0]; }
+      }
+    }
+    else { // the listing is not whole: one head at a time
+      for (const h of heads) {
+        const q = await runCommand(['git', 'merge-base', '--is-ancestor', h, 'HEAD'], worktree, 30000, { register: 'check' });
+        if (q.executable && q.exit_code === 0) { mergedHead = h; break; }
+      }
+    }
+  }
+  if (mergedHead) {
+    const m = await runCommand(['git', 'diff', '--name-status', '-z', '-M', mergedHead, 'HEAD'], worktree, 30000, { tail: LIST_TAIL, env: readOnlyGitEnv(), register: 'check' });
+    if (m.executable && m.exit_code === 0 && !m.truncated) { const own = new Set(parseNameStatusZ(m.stdout)); merged_in = net.filter((p) => !own.has(p)); net = [...own]; } else mergedHead = null; // not known: the whole net diff, as before
+  }
+  const changed = [...new Set([...net, ...parsePorcelainZ(r.stdout)])].sort();
   const outside = changed.filter(p => !within(p, owned));
   return {
     kind: 'files_within_owned', executable: true, ms: Date.now() - t0, passed: outside.length === 0,
-    detail: { base_ref: refs.ref, base_source: source, base_sha: refs.base_sha, head_sha: refs.head_sha, empty_range: refs.base_sha === refs.head_sha, changed_count: changed.length, changed, outside, files_owned: owned },
+    detail: { base_ref: refs.ref, base_source: source, base_sha: refs.base_sha, head_sha: refs.head_sha, empty_range: refs.base_sha === refs.head_sha, changed_count: changed.length, changed, outside, files_owned: owned, ...(mergedHead ? { merged_head: mergedHead, ...(outside.length ? { note: `judged against the integration head ${mergedHead.slice(0, 12)} this task merged in: the outside paths differ from it` } : {}) } : {}), ...(merged_in.length ? { merged_in: [...new Set(merged_in)].sort().slice(0, 50), merged_in_count: new Set(merged_in).size } : {}) },
   };
 }
 
@@ -279,7 +308,7 @@ function retriesError(acceptance) {
 
 // `beside(t0, t1)` (ADR 0061 section 4 (b)): the evaluations that ran beside a command, as [{ task_id, overlap_ms }]; a check with
 // any records them as `concurrent`, so a flaky failure can be weighed against load.
-async function runAcceptance(acceptance, worktree, filesOwned, { base, baseSource, cancel = null, budgetMs = ACCEPTANCE_BUDGET_MS, beside = null } = {}) {
+async function runAcceptance(acceptance, worktree, filesOwned, { base, baseSource, integration = null, cancel = null, budgetMs = ACCEPTANCE_BUDGET_MS, beside = null } = {}) {
   const checks = [];
   const until = Date.now() + budgetMs; // one clock for the task's commands and the run's merge checks (run_level): the whole evaluation stays inside the client's wait
   const commands = (acceptance && Array.isArray(acceptance.commands)) ? acceptance.commands : [];
@@ -320,7 +349,7 @@ async function runAcceptance(acceptance, worktree, filesOwned, { base, baseSourc
         ...(attempts.length > 1 ? { attempts: attempts.map((a) => ({ exit_code: a.exit_code, timed_out: a.timed_out, ms: a.ms, ...(ok(a) ? {} : { stderr_tail: a.stderr.slice(-200) }) })) } : {}) },
     });
   }
-  if (acceptance && acceptance.files_within_owned && !(cancel && cancel.cancelled)) checks.push(await filesWithinOwned(worktree, filesOwned, base, baseSource));
+  if (acceptance && acceptance.files_within_owned && !(cancel && cancel.cancelled)) checks.push(await filesWithinOwned(worktree, filesOwned, base, baseSource, integration));
   return checks;
 }
 

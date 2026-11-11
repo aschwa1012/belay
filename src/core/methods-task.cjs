@@ -245,8 +245,9 @@ async function evaluate(E, caller, args, queued = null) {
   const envT0 = Date.now();
   const env = await require('./check-env.cjs').forTask(E.store, task, at.worktree); // ADR 0080: the environment the commands run in, recorded; nothing reads it to decide
   const J = require('./judged.cjs'), judged = await J.stateOf(task, at.worktree); // ADR 0060 decisions 4 and 6: what integrate may merge
+  const IE = await require('./integration-exclude.cjs').resolve(E, task, at.worktree); // the heads belay recorded for the run's integration branch (never the live ref alone)
   let commandChecks;
-  try { commandChecks = await require('./activity.cjs').within({ dir: E.dataDir, task_ids: [task.id] }, async () => runAcceptance(await require('./evaluate-run-checks.cjs').acceptanceFor(E, task, at.worktree), at.worktree, task.files_owned, { ...at, cancel, budgetMs: Math.max(1, require('./evaluate-cancel.cjs').budgetAfter(queued && queued.waited_ms, ACCEPTANCE_BUDGET_MS, args.trigger) - (Date.now() - envT0)), beside: (a, b) => require('./evaluate-cancel.cjs').during(task.id, a, b) })); } finally { if (cancel) EC.unregister(args.cancel_key, cancel); }
+  try { commandChecks = await require('./activity.cjs').within({ dir: E.dataDir, task_ids: [task.id] }, async () => runAcceptance(await require('./evaluate-run-checks.cjs').acceptanceFor(E, task, at.worktree), at.worktree, task.files_owned, { ...at, integration: IE, cancel, budgetMs: Math.max(1, require('./evaluate-cancel.cjs').budgetAfter(queued && queued.waited_ms, ACCEPTANCE_BUDGET_MS, args.trigger) - (Date.now() - envT0)), beside: (a, b) => require('./evaluate-cancel.cjs').during(task.id, a, b) })); } finally { if (cancel) EC.unregister(args.cancel_key, cancel); }
   if (cancel && cancel.cancelled) throw EC.cancelled(task, cancel);
   // The commit messages the task added: a Co-Authored-By or "Generated with" line fails the evaluation unless the run allows them. A pass is
   // a fact on the results, never a check, so it cannot make a task with no criteria done; a failure opens it. Not judged: a review (its range
@@ -254,7 +255,7 @@ async function evaluate(E, caller, args, queued = null) {
   let cmCheck = null, cmFact = null;
   const runRow = rows.current(E.store, 'run', task.run_id);
   if (at.base && !(task.acceptance && task.acceptance.verdict === true) && !(runRow && runRow.allow_commit_attribution)) {
-    const cm = await require('./commit-messages.cjs').check(at.worktree, await require('./evaluate.cjs').resolveRefs(at.worktree, at.base), [`refs/heads/belay/integrate/${task.run_id}`, ...rows.currentAll(E.store, 'integration').filter((i) => i.run_id === task.run_id && /^[0-9a-f]{40,64}$/.test(String(i.head_sha || ''))).map((i) => i.head_sha).slice(-50)]);
+    const cm = await require('./commit-messages.cjs').check(at.worktree, await require('./evaluate.cjs').resolveRefs(at.worktree, at.base), IE.exclude);
     if (cm && cm.check) cmCheck = cm.check; else if (cm) cmFact = cm.fact;
   }
   // The commands can run for minutes, so the row is read again inside the transaction that writes it: a
@@ -277,7 +278,7 @@ async function evaluate(E, caller, args, queued = null) {
     const executable = counted.length > 0 && counted.every(c => c.executable);
     const passed = counted.length > 0 && counted.every(c => c.passed);
     const results = {
-      evaluated_at: Date.now(), executable, passed, checks, ...(unfinished.length ? { run_level_unfinished: unfinished.map(c => ({ argv: c.argv })) } : {}), ...(cmFact ? { commit_messages: cmFact } : {}), ...(args.trigger ? { trigger: args.trigger } : {}), ...(queued ? { queued } : {}), ...J.fields(judged), ...(env ? { env } : {}), ...(checks.some(c => c.flaky) ? { flaky: true } : {}), // ADR 0060: what was judged (4, 6); a pass only on a retry is never silent (2)
+      evaluated_at: Date.now(), executable, passed, checks, ...(unfinished.length ? { run_level_unfinished: unfinished.map(c => ({ argv: c.argv })) } : {}), ...(cmFact ? { commit_messages: cmFact } : {}), ...(args.trigger ? { trigger: args.trigger } : {}), ...(queued ? { queued } : {}), ...J.fields(judged), ...(IE.anomaly ? { integration_anomaly: IE.anomaly, warning: [J.fields(judged).warning, IE.anomaly.message].filter(Boolean).join('; ') } : {}), ...(env ? { env } : {}), ...(checks.some(c => c.flaky) ? { flaky: true } : {}), // ADR 0060: what was judged (4, 6); a pass only on a retry is never silent (2)
       ...(checks.length === 0 ? { note: 'the task declares no acceptance criteria, so nothing was executed and nothing is proven' } : {}),
     };
     require('./check-flake.cjs').record(E.store, checks, judged); // 0.4.0: the store-wide flaky-check record, in this write

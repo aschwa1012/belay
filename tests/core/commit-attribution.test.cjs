@@ -117,13 +117,13 @@ test('belay\'s own hand-back commit for a Codex worker is the summary\'s first l
 test('commits merged in from an integration branch are not the task\'s: a clean task passes, its own trailer still fails', async () => {
   const { orch, repo } = await run();
   const w = await work(orch, repo, 'ca4', 'clean work');
-  // Another task's commit with a trailer is on the run's integration branch (the lever was off, a hand merge, or an older run put it there).
+  // Another task's commit with a trailer is on the run's integration branch, merged by belay (a forced merge here: its own evaluation was red), so the
+  // integration row records the head. The branch is trusted because it is where belay left it.
   const runId = (await orch.task.get({ task_id: 'ca4' })).run_id, IB = `belay/integrate/${runId}`;
-  const sw = `${repo}.worktrees/side`;
-  assert.strictEqual(git(repo, 'worktree', 'add', '-q', '-b', IB, sw, 'main').status, 0);
-  fs.writeFileSync(`${sw}/other.txt`, 'o\n');
-  git(sw, 'add', '-A');
-  git(sw, 'commit', '-q', '-m', `other work\n\n${TRAILER}`);
+  await work(orch, repo, 'ca4o', `other work\n\n${TRAILER}`);
+  assert.notStrictEqual((await orch.task.evaluate({ task_id: 'ca4o' })).state, 'done');
+  const landed = await orch.integration.merge({ task_ids: ['ca4o'], force: true, reason: 'the trailer is the premise of this test' });
+  assert.strictEqual(landed.state === 'evaluated' || landed.state === 'merged', true, JSON.stringify(landed.state));
   const m = git(w.path, 'merge', '--no-edit', IB);
   assert.strictEqual(m.status, 0, m.stderr);
   const e = await orch.task.evaluate({ task_id: 'ca4' });
@@ -224,9 +224,11 @@ test('only this run\'s integration branch hides commits: a branch a worker makes
   const bad = await orch.task.evaluate({ task_id: 'ca9' });
   assert.ok(bad.results.checks.some((k) => k.kind === 'commit_messages' && k.passed === false), 'a worker-made branch hides nothing');
   const run_id = bad.run_id;
+  // The run's own branch moved over the worker's commits is not where belay left it (no integration row records that head): it hides nothing, and the evaluation says so.
   assert.strictEqual(git(w.path, 'branch', `belay/integrate/${run_id}`, 'HEAD').status, 0);
-  const good = await orch.task.evaluate({ task_id: 'ca9' });
-  assert.ok(!good.results.checks.some((k) => k.kind === 'commit_messages'), 'the run\'s own integration branch holds them, as merged work');
+  const moved = await orch.task.evaluate({ task_id: 'ca9' });
+  assert.ok(moved.results.checks.some((k) => k.kind === 'commit_messages' && k.passed === false), 'a branch moved over its own commits hides nothing');
+  assert.strictEqual(moved.results.integration_anomaly, undefined, 'a run with no integration row has nothing belay left to compare it with (no git call is spent)');
 });
 
 test('a log past the output limit is not a silent pass: a check that could not judge, which does not pass and does not make the task done', async () => {
