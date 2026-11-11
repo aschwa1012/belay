@@ -22,6 +22,7 @@ async function cancel(E, caller, args) {
     if (held && held.holder_role === 'operator' && caller.role !== 'operator') {
       throw err('E_OPERATOR_HOLDS', `the operator holds lease ${held.id} on task ${task.id}, and take-control outranks the orchestrator`, { task_id: task.id, lease_id: held.id });
     }
+    require('./operator-pause-holds.cjs').refuseIfOperatorPaused(E, caller, task, held, null, 'cancel it (cancel and re-create would move the work)'); // a task of a worker the operator paused stays with it
     const t = Date.now(), by = E.writtenBy(caller);
     const released = held ? rows.append(E.store, 'lease', { ...held, released_at: t }, by, t) : null;
     const results = { ...(task.results || {}), cancelled: { at: t, by: caller.role, reason: args.reason || null, released_lease_id: held ? held.id : null } };

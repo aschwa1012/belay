@@ -11,25 +11,42 @@ const LC = require('./lifecycle.cjs');
 const { fail } = require('./errors.cjs');
 const { holdForLaunch, leaseField, leaseNote } = require('./restart.cjs');
 const RG = require('./relaunch-guard.cjs'); // ADR 0026 amendment 2: a death during a relaunch keeps its lease
+const MI = require('./message-interrupt.cjs'); // the interrupt option
+const MT = require('./midturn.cjs'); // what a mid-turn message says, from the stream's turn boundaries
 
 const now = () => Date.now();
 
+// The task lease as the core says now (the interrupt's plan_step line reads it): null when there is none, undefined when it could not be read.
+async function taskLease(w, core) {
+  if (!w.taskId) return null;
+  try { return ((await core.task.get({ task_id: w.taskId })) || {}).lease || null; } catch { return undefined; }
+}
+
 function createMessage({ core, ctx, forWorker, refuseIfPaused, sendStdin, launch, guarded, writeRow }) {
-  return async function message({ worker_id, text: given }) {
+  return async function message({ worker_id, text: given, interrupt }) {
     let text = given;
     const w = await forWorker(worker_id);
+    if (interrupt !== undefined && typeof interrupt !== 'boolean') fail('E_ARGS', 'message interrupt must be true or false', { worker_id });
+    if (interrupt === true && w.substrate !== 'claude-code') fail('E_SUBSTRATE', `interrupt is not built for ${w.substrate} workers: a Codex turn is a process with no interrupt channel. Use worker_stop, then worker_restart; a plain message (no interrupt) starts a new turn once the current one has ended`, { worker_id, substrate: w.substrate, interrupt_supported: false, use: ['worker_stop', 'worker_restart'] });
+    if (interrupt === true) MI.refuseIfInterrupting(w); else await MI.waitForInterrupt(w); // a second interrupt is refused; a plain message waits behind the one in flight
     refuseIfPaused(w); LC.refuseMessageDuringOp(w);
     if (typeof text !== 'string' || !text) fail('E_ARGS', 'message needs text');
     if (w.substrate === 'claude-code') {
       const held = W.assertTakesMessage(w, fail, P.pidAlive, text); // live stdin; queued during a harness /compact (ADR 0058)
-      if (held && held.queued) return { worker_id, channel: 'queued', ...held, pid: w.pid, turn: w.turns + 1 };
+      if (held && held.queued) return { worker_id, channel: 'queued', ...held, pid: w.pid, turn: w.turns + 1, ...(interrupt ? { interrupt: { requested: true, applied: false, reason: 'the worker is compacting its context and an interrupt would cut the compaction; the text is queued and written when it ends' } } : {}) };
       if (held && held.flush) text = [...held.flush, text].join('\n\n'); // left queued behind an expired compaction: written first
+      if (interrupt) { // cut the running turn first; the same refusals run again before the text is written (message-interrupt.cjs)
+        const send = async (t) => { const { sent } = await W.turnStarted(w, ctx, () => sendStdin(w, t)); w.lastEventAt = now(); return sent; };
+        return { worker_id, ...(await MI.interruptMessage({ w, text, send, lease: () => taskLease(w, core), checks: () => { refuseIfPaused(w); LC.refuseMessageDuringOp(w); return W.assertTakesMessage(w, fail, P.pidAlive, text); } })) };
+      }
+      const wasMid = MT.isMid(w); const wasTool = MT.toolOpen(w); // read before the write: a write clears turnEnded
       // A message starts a turn, mid-turn again until the next `result` (`launch` resets this per process).
       // 5b fix round, finding 4: the send runs INSIDE turnStarted, before its own await, so no window is
       // left between the liveness check above and the write for a death to land in.
       const { sent: bytes } = await W.turnStarted(w, ctx, () => sendStdin(w, text));
       w.lastEventAt = now();
-      return { worker_id, channel: 'stdin', bytes, pid: w.pid, turn: w.turns + 1 };
+      if (wasMid) MT.noteWrite(w, w.turns + 1, wasTool); // worker_last_reply reports what became of it
+      return { worker_id, channel: 'stdin', bytes, pid: w.pid, turn: w.turns + 1, ...MT.plainFacts(w, wasMid, wasTool) };
     }
     // Codex: the previous process has exited by design, so a message is a new resume process
     // (ADR 0001 §4, ADR 0008 §6). Returns at once with the new pid; the turn lands later.

@@ -192,7 +192,7 @@ function createRunManager({ core, dataDir, runId, paths }) {
       workers.set(id, row);
       return row;
     }),
-    message: gate(async (a) => ({ worker_id: a.worker_id, channel: 'stdin', bytes: Buffer.byteLength(a.text || '', 'utf8'), pid: 4242, turn: 1 })),
+    message: gate(async (a) => ({ worker_id: a.worker_id, channel: 'stdin', bytes: Buffer.byteLength(a.text || '', 'utf8'), pid: 4242, turn: 1, __interrupt: a.interrupt === undefined ? null : a.interrupt })),
     stop: gate(async (a) => ({ worker_id: a.worker_id, pid: 4242, exit_code: 0, exit_signal: null, ms_to_exit: 21, graceful: a.mode === 'graceful', killed: a.mode === 'kill', session_id: ID('sess') })),
     restart: gate(async (a) => ({
       worker_id: a.worker_id, branch: 'resume', reason: 'session id known and last event 40 s ago, inside the 55 min window',

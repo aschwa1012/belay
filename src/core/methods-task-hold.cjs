@@ -70,6 +70,8 @@ async function ensureHold(E, caller, args) {
     // ADR 0026 amendment 2 (proposed): a worker whose death released its lease here gets it back, or is told it holds none.
     const death = require('./lease-holder-dead.cjs').reclaimForRestart(E, caller, task, args.worker_id, (t) => resolveOwner(E.store, t, caller.run_id, rows.current(E.store, 'worker', args.worker_id)));
     if (death) return { ...base, ...death };
+    const parked = args.after_park === true ? require('./lease-park.cjs').regrantExpired(E, caller, task, args.worker_id, (t) => resolveOwner(E.store, t, caller.run_id, rows.current(E.store, 'worker', args.worker_id))) : null; // a resumed park whose lease ran out (lease-park.cjs)
+    if (parked) return { ...base, ...parked };
     if (task.state === 'done') return { ...base, held: false, reason: 'done' };
     if (!Array.isArray(task.files_owned) || !task.files_owned.length) return { ...base, held: false, reason: 'no_files' };
     const lease = rows.currentLeaseForTask(E.store, task.id);

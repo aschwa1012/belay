@@ -189,7 +189,7 @@ class Parser {
     // build step 6e, ADR 0023 decision 1: the answer to a pause's own interrupt control_request.
     if (j.type === 'control_response') {
       const r = j.response || {};
-      return [this.ev('control_response', { request_id: r.request_id == null ? null : r.request_id, subtype: r.subtype || null, error: r.error || null }, rawType)];
+      return [this.ev('control_response', { request_id: r.request_id == null ? null : r.request_id, subtype: r.subtype || null, error: r.error || null, still_queued: Array.isArray(r.response && r.response.still_queued) ? r.response.still_queued.slice(0, 5) : null }, rawType)];
     }
 
     // build step 6e-3, ADR 0023 amendment 1 decisions 1-2: four background-task subtypes -> bg_task; a

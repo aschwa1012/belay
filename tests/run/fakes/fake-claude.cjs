@@ -188,6 +188,10 @@ let cumCost = Number(process.env.FAKE_COST_BASE || 0);
 // during a running turn: no init and no turn of its own, consumed by the running turn, completed
 // with it (a coalescing defect seen in an earlier probe).
 const FOLD = process.env.FAKE_FOLD === '1';
+// FAKE_QUEUE=1: what the real binary does with a text that arrives while the model is generating and no tool call is left: nothing until
+// the running turn's result, then a new turn of its own (a new init after the result). Without it the fake answers every text at once.
+const QUEUE = process.env.FAKE_QUEUE === '1';
+const queuedTexts = [];
 let inTurn = false;
 let folded = [];
 const lifecycle = (uuid, state) => { if (uuid) say({ type: 'command_lifecycle', command_uuid: uuid, state, session_id: SESSION }); };
@@ -313,6 +317,7 @@ function answer(text, uuid) {
     lifecycle(uuid, 'completed');
     folded = [];
     inTurn = false;
+    if (queuedTexts.length) { const [t2, u2] = queuedTexts.shift(); setImmediate(() => answer(t2, u2)); }
     if (EXTRA_INIT) {
       // An inbound cross-session message: a second init for the same session id and a whole turn the
       // parent never wrote to stdin (ADR 0008 §5). The init itself is immediate; its assistant/result
@@ -330,12 +335,12 @@ function answer(text, uuid) {
   };
   if (ANSWER_GATE_FILE && !require('node:fs').existsSync(ANSWER_GATE_FILE)) {
     const timer = setInterval(() => { if (require('node:fs').existsSync(ANSWER_GATE_FILE)) { clearInterval(timer); finish(); } }, 20);
-    pendingFinish = { uuid, timer }; // an interrupt's clearTimeout clears this interval too
+    pendingFinish = { uuid, timer, finish }; // an interrupt's clearTimeout clears this interval too
   } else if (ANSWER_DELAY_MS > 0) {
     // FAKE_HEARTBEAT_MS: a tool_progress line this often until the turn ends, as the real binary does mid-tool.
     const hb = HEARTBEAT_MS > 0 ? setInterval(() => say({ type: 'tool_progress', session_id: SESSION }), HEARTBEAT_MS) : null;
     const timer = setTimeout(() => { if (hb) clearInterval(hb); finish(); }, ANSWER_DELAY_MS);
-    pendingFinish = { uuid, timer };
+    pendingFinish = { uuid, timer, finish };
   } else finish();
 }
 
@@ -347,6 +352,9 @@ function answer(text, uuid) {
 function interrupt(requestId) {
   process.stderr.write(`FAKE_CONTROL interrupt ${requestId}\n`);
   if (IGNORE_INTERRUPT) return;
+  // FAKE_INTERRUPT_RACE: the turn ends on its own as the interrupt arrives. `before`: its result is on the wire ahead of the control_response
+  // (it was already in the pipe when the interrupt was written); `after`: right behind it. Either way nothing is cut (the result is a success).
+  if (process.env.FAKE_INTERRUPT_RACE === 'before' && pendingFinish) { clearTimeout(pendingFinish.timer); clearInterval(pendingFinish.timer); const f = pendingFinish.finish; pendingFinish = null; f(); }
   say({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response: { still_queued: [] } } });
   // 6e-3: an unsolicited turn (a bg-task completion or EXTRA_INIT) this fake itself started, checked
   // first, since it is not the message-driven turn `pendingFinish` tracks below. Fix round: the
@@ -358,6 +366,8 @@ function interrupt(requestId) {
     say({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: SESSION, num_turns: turn, duration_ms: 1, total_cost_usd: cumCost, usage: { input_tokens: TURN_IN, output_tokens: TURN_OUT } });
     return;
   }
+  if (process.env.FAKE_INTERRUPT_RACE === 'ack-only') return; // acknowledged, and the turn runs on (a cut that never lands)
+  if (pendingFinish && process.env.FAKE_INTERRUPT_RACE === 'after') { clearTimeout(pendingFinish.timer); clearInterval(pendingFinish.timer); const f = pendingFinish.finish; pendingFinish = null; f(); return; }
   if (!pendingFinish) return;
   const { uuid, timer } = pendingFinish;
   clearTimeout(timer);
@@ -422,6 +432,7 @@ process.stdin.on('data', (d) => {
       if (Number(process.env.FAKE_COMPACT_DELAY_MS || 0) > 0) setTimeout(doCompact, Number(process.env.FAKE_COMPACT_DELAY_MS)); else doCompact();
       continue;
     }
+    if (QUEUE && inTurn) { lifecycle(j.uuid, 'queued'); queuedTexts.push([text, j.uuid]); continue; }
     if (FOLD && inTurn) { lifecycle(j.uuid, 'started'); if (j.uuid) folded.push(j.uuid); continue; }
     answer(text, j.uuid); // ANSWER_DELAY_MS is now inside answer(), between its immediate init and the rest
   }

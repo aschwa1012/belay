@@ -180,7 +180,7 @@ async function heldTask(w, core) {
 async function holdForLaunch(w, core) {
   const held = await heldTask(w, core);
   if (held && held.id !== w.taskId) w.taskId = held.id; // the record follows the lease before anything reads it (the first text, the bottle, the hold)
-  return w.taskId ? core.task.ensureHold({ task_id: w.taskId, worker_id: w.id }) : null;
+  return w.taskId ? core.task.ensureHold({ task_id: w.taskId, worker_id: w.id, ...(w.resumingFrom ? { after_park: true } : {}) }) : null; // a parked worker's resume: its lease may have run out under the park (core/lease-park.cjs)
 }
 
 // What the relaunch's receipt says about the lease its death released: granted back, or lost. Empty otherwise.

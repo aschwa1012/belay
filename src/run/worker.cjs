@@ -16,6 +16,7 @@ const LC = require('./lifecycle.cjs'); // 6e-5: readLaunchOptions (design item 5
 const EX = require('./exit.cjs'); // 6f-2 design items 6 and 9: terminalState, noteStoppedWhileSettled, settle
 const MC = require('./memory-capture.cjs'); // ADR 0041 decision 7: the turn's event buffer, lever-gated
 const NC = require('./note-chances.cjs'); // the notes sink record: what a worker was shown, sent to the core at task end
+const MT = require('./midturn.cjs'); // what the stream says about the running turn
 const TR = require('./turn-record.cjs'); // 6i-2 fix round (item 3, should-fix): onTurnEnd's checkpoint/memory write, gated on shutdownFlags
 const HL = require('./head-lookup.cjs'); // W2-3: base_sha at record creation, head_sha at settle (write-row.cjs)
 const CP = require('./compaction.cjs'); // ADR 0007 decision 3: the compact_at_tokens lever (inert while ctx.compactAt is null)
@@ -370,6 +371,7 @@ function attach(w, child, ctx) {
   w.pid = child.pid;
   PI.noteSpawn(w, child);
   CP.onAttach(w, ctx);
+  MT.reset(w);
   // The parser this child's bytes belong to, captured now: a relaunch installs a fresh parser on
   // the record, and a late chunk or a flush from the previous child must not be fed into it.
   const parser = w.parser;
@@ -378,6 +380,7 @@ function attach(w, child, ctx) {
     for (const e of events) {
       w.lastEventAt = e.at;
       CP.note(w, e, ctx);
+      if (w.substrate === 'claude-code') MT.onEvent(w, e); // the turn boundaries the stream shows (midturn.cjs)
       MC.onEvent(w, e, ctx.memoryLevers); // ADR 0041 decision 7
       NC.onEvent(w, e, ctx);
       if (e.kind === 'ready') {

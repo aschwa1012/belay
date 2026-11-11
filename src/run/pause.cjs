@@ -63,7 +63,7 @@ function createPause({ core, forWorker, doStop, doRestart, runOp, adapterPid = p
     const src = w.parkRequested || w.paused;
     if (src) {
       const advice = /embedder-failure [(]/.test(String(src.by)) ? ` ${require('../core/embedder-mode.cjs').pauseAdvice(w.run_id)}` : '';
-      fail('E_PAUSED', `worker ${w.id} is paused (by ${src.by} at ${src.at}); resume it first${advice}`,
+      fail('E_PAUSED', `worker ${w.id} is paused (by ${src.by} at ${src.at}); ${/^orchestrator:/.test(String(src.by)) ? 'resume it first' : `it is not the orchestrator's pause: the operator resumes it first (belay resume ${w.id})`}${advice}`,
         { worker_id: w.id, paused_at: src.at, paused_by: src.by });
     } else if (w.state === 'paused') fail('E_PAUSED', `worker ${w.id} is paused; resume it first`, { worker_id: w.id }); // fix round #2, pause.cjs:81: a stale stop leaves w.state 'paused' after clearing parkRequested/paused
   }
@@ -208,10 +208,8 @@ function createPause({ core, forWorker, doStop, doRestart, runOp, adapterPid = p
       if (w.paused) {
         const row = await core.worker.get({ worker_id }); // 6e-5 item 6: stale defers to the row below
         checkNotStale(w, worker_id, row);
-        return {
-          worker_id, paused: true, already: true, paused_at: w.paused.at, paused_by: w.paused.by,
-          interrupted: w.paused.interrupted, session_id: w.paused.session_id, row,
-        };
+        const took = await require('./pause-takeover.cjs').takeOver(w, by, writeRow); // the operator's pause on the orchestrator's makes it the operator's
+        return { worker_id, paused: true, already: true, paused_at: w.paused.at, paused_by: w.paused.by, interrupted: w.paused.interrupted, session_id: w.paused.session_id, row, ...(took ? { taken_over_from: took } : {}) };
       }
       if (w.substrate === 'codex') {
         fail('E_SUBSTRATE', 'codex has no interrupt channel: a Codex turn is a process with stdin ignored; '

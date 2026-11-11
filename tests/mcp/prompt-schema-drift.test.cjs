@@ -26,7 +26,7 @@ const ALL_NAMES = new Set(ALL_ON.concat(BASE).map((t) => t.name));
 // lease_release), a value (done), a branch name (main).
 const NOT_FIELDS = new Set(['done', 'lease_release', 'main']);
 // Per tool: the prompt names a result or a refusal detail beside the tool, not an input.
-const NOT_FIELDS_OF = { memory_store: new Set(['notes']), worker_message: new Set(['op', 'queued']), worker_spawn: new Set(['coder']), worker_wait: new Set(['already', 'evaluated', 'evaluating', 'evaluation', 'exceptions', 'digest']), task_assign: new Set(['delivered']), task_create: new Set(['flaky']), memory_retrieve: new Set(['memory_ids']) };
+const NOT_FIELDS_OF = { memory_store: new Set(['notes']), worker_message: new Set(['op', 'queued', 'mid_turn', 'turn_state', 'tool_open']), worker_last_reply: new Set(['messages_written_mid_turn', 'interrupt']), worker_resume: new Set(['expires_at']), worker_stop: new Set(['expires_at']), worker_pause: new Set(['paused', 'state']), worker_spawn: new Set(['coder']), worker_wait: new Set(['already', 'evaluated', 'evaluating', 'evaluation', 'exceptions', 'digest']), task_assign: new Set(['delivered']), task_create: new Set(['flaky']), memory_retrieve: new Set(['memory_ids']) };
 
 // Marks: every `mcp__belay__<tool>` (the tool must exist) and every backticked bare name that is a listed tool.
 function marks(text) {
@@ -168,11 +168,11 @@ test('tripwire: invented fields appended to a prompt are caught, in both prompts
 test('A5 the largest orchestrator listing (every lever on) is pinned and inside the 20,480 byte budget', () => {
   const bytes = tools.listingBytes('orchestrator', { notes: true, knowledge: true, queries: true });
   assert.ok(bytes <= tools.BUDGET.orchestrator, `everything-on orchestrator listing is ${bytes} bytes, over ${tools.BUDGET.orchestrator} by ${bytes - tools.BUDGET.orchestrator}`);
-  assert.strictEqual(bytes, 17603, 'the everything-on orchestrator listing size is pinned; change this with the ADR amendment that changes it (last: ADR 0042 amendment, task_create memory_queries)');
+  assert.strictEqual(bytes, 18615, 'the everything-on orchestrator listing size is pinned; change this with the ADR amendment that changes it (last: ADR 0042 amendment, task_create memory_queries)');
 });
 
 test('the everything-on listing with the permission channel is pinned and inside the budget (ADR 0010 amendment 16)', () => {
   const bytes = tools.listingBytes('orchestrator', { notes: true, knowledge: true, queries: true, permissions: true });
   assert.ok(bytes <= tools.BUDGET.orchestrator, `permissions-on orchestrator listing is ${bytes} bytes, over ${tools.BUDGET.orchestrator} by ${bytes - tools.BUDGET.orchestrator}`);
-  assert.strictEqual(bytes, 18368, 'pinned; change this with the ADR amendment that changes it (last: ADR 0042 amendment, task_create memory_queries)');
+  assert.strictEqual(bytes, 19380, 'pinned; change this with the ADR amendment that changes it (last: ADR 0042 amendment, task_create memory_queries)');
 });

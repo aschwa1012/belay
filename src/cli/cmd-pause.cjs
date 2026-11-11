@@ -156,7 +156,9 @@ async function workerForm(core, dataDir, command, id, msgText) {
   }
   const { success, ...rest } = result;
   const receipt = { ...rest, [key]: success };
-  return { code: success ? 0 : 1, text: render(receipt), json: receipt };
+  const pm = command === 'pause' ? require('./pause-means.cjs').means(id, receipt) : null;
+  if (pm) receipt.pause_means = pm;
+  return { code: success ? 0 : 1, text: render(receipt) + (pm ? `${receipt.taken_over_from ? `took over the pause from ${receipt.taken_over_from}\n` : ''}${pm.note}\n` : ''), json: receipt };
 }
 
 // build step 6f design item 7: `belay pause <run-id>`/`belay resume <run-id>` over the owner's pipe.

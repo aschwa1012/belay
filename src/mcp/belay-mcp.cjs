@@ -228,6 +228,7 @@ async function callCore(dotted, args, channel = null) {
   return fn(args);
 }
 
+const PAUSE_TOOLS = require('./pause-tools.cjs').createPauseTools({ manager: () => openRunManagerOnce(), caller: CALLER, callCore });
 const COMPOSE = require('./compose.cjs').createCompose({ callCore, manager: () => runManager, openManager: () => openRunManagerOnce(), dataDir: opts.dataDir, runId: opts.runId, onPolicy: () => { require('./policy-wire.cjs').arm(); if (!closing) openRunManagerOnce().catch((e) => wlog('!!', `policy executor start: ${e && e.message}`)); } });
 // ADR 0053 decision 6: worker_spawn's cwd defaults to the worktree belay made for task_id, and a different one is refused, so a
 // worker is never pointed past its task's own tree by a typo. Without a recorded worktree the call is as it was.
@@ -309,8 +310,10 @@ async function callTool(name, args) {
     return { line, doc };
   }
   if (route.via === 'git') { const G = require('./git-read.cjs'); return G.gitRead(args, { runWorktree: opts.worktree || null, taskWorktree: G.taskWorktreeVia(callCore) }); }
+  if (route.via === 'run' && (name === 'worker_pause' || name === 'worker_resume')) return PAUSE_TOOLS[route.method](args); // pause-tools.cjs: the caller is this adapter's own CALLER
   if (route.via === 'run') {
     const r = await openRunManagerOnce();
+    if (name === 'worker_stop') await PAUSE_TOOLS.guardStop(args.worker_id); // the orchestrator may not stop (and so free) a worker paused by anyone else
     if (typeof r[route.method] !== 'function') throw fail('E_INTERNAL', `the run manager exposes no method ${route.method}`, { method: route.method });
     // ADR 0048: a restart must answer inside MCP_TOOL_TIMEOUT (120 s); it may spend 100 s, then returns early (manager.restart).
     if (name === 'worker_restart') return r[route.method]({ ...args, mcp_budget_ms: RESTART_MCP_BUDGET_MS });

@@ -182,3 +182,21 @@ test('task_evaluate against another tree refuses with the integrate pointer', ()
   assert.throws(() => W.evaluateTarget(task, { worktree: 'C:/r.worktrees/integrate' }), (e) => e.code === 'E_PRECONDITION'
     && /the merged head is checked by integrate, whose checks run on its tree; task_evaluate judges a task against its own base/.test(e.message));
 });
+
+// Pause and message interrupt: both prompts name the two tools, say what a mid-turn message becomes (and the answer's fields), when an interrupt is worth it,
+// what a pause costs, the Codex route and what a pause does to a worker the plan drives.
+test('both orchestrator prompts name worker_pause and worker_resume and say what a mid-turn message becomes', () => {
+  for (const f of ['orchestrator.md', 'orchestrator-interactive.md']) {
+    const text = fs.readFileSync(path.join(ROOT, 'src/run/prompts', f), 'utf8');
+    assert.match(text, /mcp__belay__worker_pause/, `${f} names worker_pause`);
+    assert.match(text, /mcp__belay__worker_resume/, `${f} names worker_resume`);
+    assert.match(text, /to a mid-turn worker is written at once and needs no interrupt: with a tool call open \(`tool_open: true`\) Claude Code reads it at that call's result, inside the same turn/, `${f} says a mid-turn message is read at the next tool result`);
+    assert.match(text, /while the worker is only generating text it is read at a tool result if one follows, else it starts the next turn/, `${f} says the text-only case`);
+    assert.doesNotMatch(text, /read when that turn ends/, `${f} no longer promises a mid-turn text waits for the turn's end`);
+    assert.match(text, /Use `interrupt: true` only to stop work that is going the wrong way: it cuts the turn and keeps the process \(`interrupt\.applied`.*`tool_open: false` also occurs between two tool calls/s, `${f} says when an interrupt is worth cutting work for`);
+    assert.match(text, /`mcp__belay__worker_resume` relaunches a worker you paused.*refused for a worker the operator paused and while the run is paused, an interactive run included, which only the operator lifts; `mcp__belay__worker_stop` is refused for such a worker too/s, `${f} says who may resume`);
+    assert.match(text, /interrupts the turn, ends the process and keeps the session/, `${f} says what a pause costs`);
+    assert.match(text, /Codex workers take neither interrupt nor pause: `mcp__belay__worker_stop`, then `mcp__belay__worker_restart`/, `${f} names the Codex route`);
+    assert.match(text, /lease is not renewed and runs out at its `expires_at` with no wake: `worker_resume` after that gives it the same lease back if nobody has been given the task since.*The plan neither restarts a paused worker nor raises an exception, and a plan step that must hand it a task ends in an exception: resume it \(a pause that is not yours is lifted by the operator with `belay resume`\)/s, `${f} says what a pause does under a plan`);
+  }
+});

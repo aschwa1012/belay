@@ -21,15 +21,15 @@ function sendInterrupt(w, interrupt_timeout_ms) {
   }
   const t0 = now();
   return new Promise((resolve) => {
-    const finish = (subtype) => {
+    const finish = (subtype, stillQueued = null) => {
       clearTimeout(timer);
       w.controlWaiters.delete(requestId);
-      resolve({ sent, request_id: requestId, response_subtype: subtype, response_ms: subtype != null ? Date.now() - t0 : null });
+      resolve({ sent, request_id: requestId, response_subtype: subtype, response_ms: subtype != null ? Date.now() - t0 : null, still_queued: stillQueued });
     };
     const timer = setTimeout(() => finish(null), interrupt_timeout_ms);
     if (timer.unref) timer.unref();
     if (!sent) { finish(null); return; }
-    w.controlWaiters.set(requestId, (ev) => finish(ev.subtype));
+    w.controlWaiters.set(requestId, (ev) => finish(ev.subtype, ev.still_queued === undefined ? null : ev.still_queued));
   });
 }
 

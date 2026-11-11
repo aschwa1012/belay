@@ -99,6 +99,7 @@ async function assign(E, caller, args) {
     if (old && !old.released_at && old.holder_role === 'operator') {
       throw err('E_OPERATOR_HOLDS', `the operator holds lease ${old.id} on task ${args.task_id} and has not released it, and take-control outranks the orchestrator`, { task_id: args.task_id, lease_id: old.id, holder: old.holder });
     }
+    require('./operator-pause-holds.cjs').refuseIfOperatorPaused(E, caller, task, old, args.worker_id); // a task of a worker the operator paused stays with it
     // The dependency gate is a property of the task, so it is checked before the worker is looked at:
     // whichever worker was named, an open dependency is the answer, and the refusal names what would
     // clear it (ADR 0013 §1). Only `done` opens the gate, and `done` is earned by executable evidence

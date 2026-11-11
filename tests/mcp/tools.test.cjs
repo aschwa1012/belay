@@ -323,3 +323,21 @@ test('worker_spawn refuses a caller-chosen id with the knowledge agent prefix, a
     assert.strictEqual(r.structuredContent.detail.field, 'worker_id');
   });
 });
+
+test('worker_message takes interrupt: a boolean in the listing, a non-boolean refused at the boundary, true reaches the manager', async (t) => {
+  const tools = require('../../src/mcp/tools.cjs');
+  const msg = tools.toolsFor('orchestrator').find((x) => x.name === 'worker_message');
+  assert.deepStrictEqual(msg.inputSchema.properties.interrupt, { type: 'boolean' });
+  assert.deepStrictEqual(msg.inputSchema.required, ['worker_id', 'text'], 'interrupt is optional');
+  assert.match(msg.description, /mid_turn/);
+  assert.match(msg.description, /interrupt\.applied/);
+  assert.throws(() => tools.validateArgs('worker_message', { worker_id: 'w', text: 'x', interrupt: 'yes' }), (e) => e.code === 'E_ARGS' && /interrupt must be boolean/.test(e.message));
+  assert.doesNotThrow(() => tools.validateArgs('worker_message', { worker_id: 'w', text: 'x', interrupt: true }));
+  await withRole('orchestrator', t, async (a) => {
+    const bad = await a.call('worker_message', { worker_id: 'w', text: 'x', interrupt: 1 });
+    assert.strictEqual(bad.isError, true);
+    assert.strictEqual(bad.structuredContent.error, 'E_ARGS');
+    assert.strictEqual(assertOk(await a.call('worker_message', { worker_id: 'w', text: 'x', interrupt: true }), 'worker_message').__interrupt, true, 'the manager received interrupt: true');
+    assert.strictEqual(assertOk(await a.call('worker_message', { worker_id: 'w', text: 'x' }), 'worker_message').__interrupt, null);
+  });
+});

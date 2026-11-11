@@ -87,11 +87,11 @@ test('pause: over the adapter pipe a mid-turn worker is parked, the receipt is t
   const dir = sandbox();
   const dataDir = `${dir}/.belay`;
   let core = null, m = null, control = null;
-  process.env.FAKE_ANSWER_DELAY_MS = '4000';
+  process.env.FAKE_ANSWER_GATE_FILE = `${dir}/never-written-gate`; // the turn is held open until the pause cuts it, however slow the CLI process is
   try {
     ({ core, m, control } = await setupOwnerAndManager(dataDir, 'run-c1'));
     await m.spawn({ substrate: 'claude-code', worktree: workerWorktree(dir, 'w1'), prompt: 'hello', worker_id: 'w1' });
-    await sleep(200);
+    assert.strictEqual(m._worker('w1').turnEnded, false, 'mid-turn: the gate holds the first turn');
 
     const r = await cliAsync(['pause', 'w1'], dataDir);
     assert.strictEqual(r.status, 0, `${r.stdout} / ${r.stderr}`);
@@ -107,7 +107,7 @@ test('pause: over the adapter pipe a mid-turn worker is parked, the receipt is t
     assert.strictEqual(stored.state, 'paused');
     assert.match(stored.paused_by, /^operator:\d+$/, 'paused_by must come from the CLI\'s own caller identity');
   } finally {
-    delete process.env.FAKE_ANSWER_DELAY_MS;
+    delete process.env.FAKE_ANSWER_GATE_FILE;
     await teardown({ core, m, control, dir });
   }
 });
@@ -359,4 +359,48 @@ test('pause: E_BUSY from the adapter exits 1 naming the operation in flight', as
     assert.match(r.receipt.reason, /busy with pause/);
     await busyP;
   } finally { await teardown({ core, m, control, dir }); }
+});
+
+// ================================================================ the operator's pause says what it now means
+
+test('pause output states what the operator\'s pause means, in text and JSON, for a fresh pause, an operator pause already in force, and the orchestrator\'s pause taken over; a refusal says nothing of it', async () => {
+  const dir = sandbox();
+  const dataDir = `${dir}/.belay`;
+  let core = null, m = null, control = null;
+  try {
+    ({ core, m, control } = await setupOwnerAndManager(dataDir, 'run-means'));
+    await m.spawn({ substrate: 'claude-code', worktree: workerWorktree(dir, 'w1'), prompt: 'hello', worker_id: 'w1' });
+    await m.spawn({ substrate: 'claude-code', worktree: workerWorktree(dir, 'w2'), prompt: 'hello', worker_id: 'w2' });
+    await m._waitTurn('w1', 8000); await m._waitTurn('w2', 8000);
+
+    const fresh = await cliAsync(['pause', 'w1'], dataDir);
+    assert.strictEqual(fresh.status, 0, `${fresh.stdout} / ${fresh.stderr}`);
+    assert.deepStrictEqual([fresh.receipt.pause_means.held_by, fresh.receipt.pause_means.lifted_by], ['operator', 'belay resume w1']);
+    assert.ok(fresh.receipt.pause_means.orchestrator_cannot.includes('give its task to another worker'));
+    const again = await cliTextAsync(['pause', 'w1'], dataDir);
+    assert.strictEqual(again.status, 0);
+    assert.match(again.stdout, /already paused by operator:\d+/);
+    assert.match(again.stdout, /This is the operator's pause\. Until you run belay resume w1, the orchestrator cannot resume, stop, restart or replace worker w1, or give its task to another worker\. You can still resume, stop or restart it yourself\./);
+
+    await m.pause({ worker_id: 'w2', by: 'orchestrator:4242' });
+    const took = await cliTextAsync(['pause', 'w2'], dataDir);
+    assert.strictEqual(took.status, 0, took.stderr);
+    assert.match(took.stdout, /took over the pause from orchestrator:4242\n/);
+    assert.match(took.stdout, /This is the operator's pause\. Until you run belay resume w2/);
+    const stored = readStoreCopy(dataDir, (db) => db.prepare('SELECT paused_by FROM worker WHERE id = ? ORDER BY seq DESC LIMIT 1').get('w2'));
+    assert.match(stored.paused_by, /^operator:\d+$/, 'the row says the operator holds it now');
+
+    const none = await cliAsync(['pause', 'nope'], dataDir);
+    assert.strictEqual(none.receipt && none.receipt.pause_means, undefined, 'a pause that paused nothing says nothing of what a pause means');
+  } finally {
+    await teardown({ core, m, control, dir });
+  }
+});
+
+test('pause_means for a pause the orchestrator holds says so, that it can resume it, and how to make it the operator\'s', () => {
+  const { means } = require('../../src/cli/pause-means.cjs');
+  const m = means('w1', { paused: true, paused_by: 'orchestrator:4242' });
+  assert.deepStrictEqual([m.held_by, m.make_yours_by], ['orchestrator', 'belay pause w1']);
+  assert.match(m.note, /Paused by the orchestrator, not by you: it can resume this worker itself\. Run belay pause w1 again to make the pause yours\./);
+  assert.strictEqual(means('w1', { paused: true, paused_by: 'operator:5' }).make_yours_by, undefined);
 });

@@ -39,12 +39,12 @@ const ORCHESTRATOR = [
   },
   {
     name: 'worker_message',
-    description: 'Send text to a live worker. Returns the channel used, bytes written, pid and turn; while it compacts, channel queued, sent when that ends.',
-    inputSchema: S({ worker_id: str(), text: str() }, ['worker_id', 'text']),
+    description: 'Send text to a live worker. Returns channel, bytes, pid, turn; Claude Code adds mid_turn, tool_open, note (a mid-turn text is read at a tool result or starts the next turn); while it compacts, channel queued. interrupt: true cuts a Claude Code worker\'s running turn first; interrupt.applied says if one was.',
+    inputSchema: S({ worker_id: str(), text: str(), interrupt: bool() }, ['worker_id', 'text']),
   },
   {
     name: 'worker_last_reply',
-    description: 'The text a worker\'s last finished turn ended with, from the stream belay recorded (max 4 KB), marked as data.',
+    description: 'The text a worker\'s last finished turn ended with, from the stream belay recorded (max 4 KB), marked as data; messages_written_mid_turn: what became of mid-turn texts.',
     inputSchema: S({ worker_id: str() }, ['worker_id']),
   },
   {
@@ -183,6 +183,7 @@ const ORCHESTRATOR = [
       view: DEBUG,
     }, ['op']),
   },
+  ...require('./pause-tools.cjs').TOOLS, // worker_pause, worker_resume
 ];
 
 // ADR 0037 amendment 7: worker_wait is a short check, so a call that names no timeout holds 5 s, not the run manager's own 110 s default.

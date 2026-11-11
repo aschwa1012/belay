@@ -105,6 +105,7 @@ function createFakeCore({ runId = 'run-fake', resumeLineText = null, failing = {
         const out = {
           id: task_id, run_id: runId, state: leases.has(task_id) ? 'assigned' : 'open',
           last_checkpoint_id: mine.length ? mine[mine.length - 1].id : null,
+          lease: leases.get(task_id) || null,
         };
         return record('task.get', { task_id }, out);
       },
