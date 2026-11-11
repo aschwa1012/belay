@@ -17,14 +17,54 @@ const errText = (e) => `${(e && e.code) || 'E_INTERNAL'}: ${String((e && e.messa
 // Code one, and a restart still in flight is waited for (the claim is reopened), never answered with a second worker in the same tree.
 // -> { worker } (ready) | { fresh: { tree, agent_type, id } } (to be started WITH the task: giveTask) | { res } (the step's end).
 // `treeTask`: the task whose tree a fresh worker starts in.
+// The workers that are in `dir` (or inside it, or hold a directory it is inside) and run or can resume: starting, running, idle, paused, stopping. Decided by the worker
+// rows, not by leases: a worker with an expired lease in a long tool call, one a hand spawn started with a prompt only, and a parked one that a resume relaunches there are all in the tree.
+// Two workers never write in one git worktree, so a worker is not started in a tree where one of these is. A reviewer's change to the tree it judges is flagged at its hand-back, but nothing
+// flags one in a tree it only lives in, so it counts too, except a worker whose only unreleased lease is a review of a task whose tree is not `dir`: it is working elsewhere.
+// `except`: a worker being replaced that is idle between turns (a Codex builder), not counted.
+async function writersIn(env, dir, except = null, workId = null, idleKin = null) {
+  const { under } = require('../core/methods-worktree.cjs');
+  const related = (p) => typeof p === 'string' && p && (under(p, dir) || under(dir, p));
+  const ws = ((await env.core.worker.list({})) || {}).workers || [];
+  const tasks = ((await env.core.task.list({})) || {}).tasks || [];
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const elsewhere = (t) => !!(t.acceptance && t.acceptance.verdict === true) && Array.isArray(t.depends_on) && t.depends_on.length > 0
+    && t.depends_on.every((d) => { const j = byId.get(d); return !!(j && j.worktree && j.worktree.path && !j.worktree.removed_at && !related(j.worktree.path)); });
+  // The work's own workers, as the rows record them (the hand-back of the work, its fixes and its reviews): idle with no lease they are between turns, as the builder or
+  // refuter being replaced always has been, and are not counted. Any other worker in the tree, and a family member that is running, paused or stopping, is.
+  const kin = new Set(tasks.filter((t) => workId && (t.id === workId || (t.depends_on || []).includes(workId) || t.repairs === workId)).map((t) => t.handoff && t.handoff.by).filter(Boolean));
+  return ws.filter((x) => {
+    // Idle, no lease, and its directory only contains the tree (a parent folder, the checkout the tree was cut from): between turns and not in the tree.
+    if (x.state === 'idle' && !under(x.worktree, dir) && !tasks.some((t) => t.lease && t.lease.holder === x.id)) return false;
+    if (x.id === except || !['starting', 'running', 'idle', 'paused', 'stopping'].includes(x.state) || !related(x.worktree)) return false;
+    if (x.pid_alive === false && x.substrate !== 'codex' && x.state !== 'paused') return false; // a process that is gone and does not resume
+    if (kin.has(x.id) && x.state === 'idle' && !tasks.some((t) => t.lease && t.lease.holder === x.id)) { if (idleKin && x.id !== except) idleKin.push(x); return false; }
+    const held = tasks.filter((t) => t.lease && t.lease.holder === x.id);
+    return !(held.length > 0 && held.every(elsewhere));
+  });
+}
+
+// Before a fresh worker starts in the tree, the work's own idle workers there (no lease) are stopped gracefully, their sessions kept, as the plan retires them after a merge
+// (stopped_by `retire`): nothing can then message one into writing beside the fresh worker, and a later round can still revive it when the guard allows. A stop that fails ends the step.
+async function settleKin(env, kin, tree) {
+  if (!kin.length) return null;
+  if (typeof env.stop !== 'function') return steps().exception(`${kin.map((x) => x.id).join(', ')} is idle in ${tree} and this run has no way to stop it, so no second worker is started there`);
+  for (const x of kin) {
+    try { await env.stop(x.id); } catch (e) { return steps().exception(`${x.id} is idle in ${tree} and could not be stopped (${errText(e)}), so no second worker is started there`); }
+  }
+  return null;
+}
+
 async function readyWorker(c, env, treeTask, role = 'builder', label = role) { // `label`: what the worker is called in the step's error
   const S = steps();
   const ws = ((await env.core.worker.list({})) || {}).workers || [];
   const w = ws.find((x) => x.id === c.worker);
   // A `starting` row is a launch still coming up (a restart's relaunch holds the worker's slot, so a task assigned now is refused E_BUSY after its lease is written): retaken, nothing written.
   if (w && w.state === 'starting' && w.pid_alive !== false) return { res: { outcome: 'skipped', error: `E_NOT_NOW: ${c.worker} is starting and is not up yet; the step is taken again once it is` } };
-  const why = await S.unavailable(env, c.worker, label);
+  const av = await S.availability(env, c.worker, label);
+  const why = av.text;
   if (!why) return { worker: c.worker };
+  if (av.busy) return { res: S.busyOutcome(c, c.worker, label, av.busy) }; // a live worker on another task is waited for; no other worker takes its place here
   // A restart in progress is not a stop: its old life reads `stopping`/`stopped` with stopped_by `restart` until the new one is up, so the step is taken again shortly (bounded: a row that stays stopped
   // for the restart grace after a restart is one that failed, and is an exception like any other stop).
   if (w && w.stopped_by === 'restart' && (w.state === 'stopping' || (w.state === 'stopped' && Date.now() - Number(w.exited_at || 0) < require('./policy-exec.cjs').RESTART_GRACE_MS))) return { res: { outcome: 'skipped', error: `E_NOT_NOW: ${c.worker} is being restarted and is not up yet; the step is taken again once it is` } };
@@ -43,6 +83,14 @@ async function readyWorker(c, env, treeTask, role = 'builder', label = role) { /
   const tried = [why];
   // One restart per step across reopened claims (a slow launch returns relaunch_in_flight and the step is taken again): the attempt is a claim of its own
   // (policy-exec.cjs restartOnce), so a second pass does not start another while an outage keeps the first from coming up. After it: a fresh worker, or the exception.
+  // The restart brings the worker back into its own directory, so it is behind the same guard as a fresh worker: nobody else is working there.
+  if (env.restart && w && typeof w.worktree === 'string' && w.worktree) {
+    const idleKin = [];
+    const inTree = await writersIn(env, w.worktree, c.worker, treeTask, idleKin);
+    if (inTree.length) return { res: S.exception(`${label} ${c.worker} is ${w.state}, and ${inTree.map((x) => x.id).join(', ')} is in ${w.worktree}, so it is not restarted into the same tree`) };
+    const unsettledKin = await settleKin(env, idleKin, w.worktree); // the work's other idle workers there are stopped first, as before a fresh worker
+    if (unsettledKin) return { res: unsettledKin };
+  }
   const once = env.restart && env.restartOnce ? await env.restartOnce(c) : true;
   if (once === 'recent') return { res: { outcome: 'skipped', error: `E_NOT_NOW: ${c.worker} was restarted a moment ago and may not be up yet; the step is taken again shortly` } };
   const again = !once;
@@ -62,7 +110,12 @@ async function readyWorker(c, env, treeTask, role = 'builder', label = role) { /
   const spec = role === 'refuter' ? c.review : c.build;
   const spawn = spec && spec.spawn ? spec.spawn : null;
   const wt = spawn && env.spawn && w.substrate !== 'codex' ? ((await env.core.task.get({ task_id: treeTask })) || {}).worktree : null;
+  const idleKin = [];
+  const busyIn = wt && wt.path && !wt.removed_at ? await writersIn(env, wt.path, null, treeTask, idleKin) : [];
+  if (busyIn.length) return { res: S.exception(`${label} ${c.worker} is ${w.state === 'dead' || w.state === 'stopped' ? w.state : 'gone'}, and ${busyIn.map((x) => x.id).join(', ')} is in ${wt.path}, so no second worker is started there`) };
   if (!wt || !wt.path || wt.removed_at) return { res: S.exception(`${label} ${c.worker} is ${w.state === 'dead' || w.state === 'stopped' ? w.state : 'gone'}: ${w.substrate === 'codex' ? 'a Codex worker is not replaced by a Claude Code one' : !spawn ? `the plan has no ${role === 'refuter' ? 'review' : 'build'} spawn to start another` : !env.spawn ? 'this run has no spawn path' : `${treeTask} has no belay worktree to start a ${role === 'refuter' ? 'reviewer' : 'coder'} in`}; ${tried.slice(1).join('; ')}`) };
+  const unsettled = await settleKin(env, idleKin, wt.path);
+  if (unsettled) return { res: unsettled };
   return { fresh: { tree: wt.path, agent_type: spawn.agent_type, id: `${role === 'refuter' ? 'rev' : 'bld'}-${require('node:crypto').randomUUID().slice(0, 8)}` } };
 }
 
@@ -152,6 +205,12 @@ async function claudeInstead(c, env, w) {
   if (!cw || cw.substrate !== 'codex') return null;
   const tree = w.worktree && w.worktree.path && !w.worktree.removed_at ? w.worktree.path : null;
   if (!env.spawn || !tree) return { res: steps().exception(`${c.worker} is a Codex worker, whose sandbox cannot merge or rebase, and ${!env.spawn ? 'this run has no spawn path' : `task ${w.id} has no worktree`} to start a Claude Code coder in; the fix was not sent`) };
+  const idleCodex = !(await steps().availability(env, c.worker, 'builder')).busy; // a Codex builder between turns is the worker being replaced; one mid-turn on another task is not
+  const idleKin = [];
+  const busyIn = await writersIn(env, tree, idleCodex ? c.worker : null, w.id, idleKin);
+  if (busyIn.length) return { res: steps().exception(`${c.worker} is a Codex worker, whose sandbox cannot merge or rebase, and ${busyIn.map((x) => x.id).join(', ')} is working in ${tree}, so no Claude Code coder is started there`) };
+  const unsettled = await settleKin(env, idleKin, tree);
+  if (unsettled) return { res: unsettled };
   return { fresh: { tree, agent_type: 'coder', id: `bld-${require('node:crypto').randomUUID().slice(0, 8)}` } };
 }
 

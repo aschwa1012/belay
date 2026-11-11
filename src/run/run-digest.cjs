@@ -25,8 +25,15 @@ const markerFile = (dir, uid) => `${dir}/x-${crypto.createHash('sha1').update(St
 // A skip the executor reopens (E_PAUSED, E_NOT_NOW) is not finished for the digest: the retake reuses its seq, and a covered seq would hide the retake's outcome.
 const finished = (r) => !!r && Number.isInteger(Number(r.seq)) && !!r.outcome && r.outcome !== 'started' && !(r.outcome === 'skipped' && /^E_(PAUSED|NOT_NOW)/.test(r.error || ''));
 
+// A step waiting for a busy named worker (policy-steps-run.cjs busyOutcome): not finished, but the orchestrator should see it once per wait, on a digest that a real wake
+// or a wait carries (never one of its own: a digest with only waits claims nothing). A wait is the row's seq and its start, so a later outcome of the same row is not hidden by it.
+const WAIT_ROW = /^E_NOT_NOW: waiting for (\S+) (\S+), busy with task (\S+) \(since (\d+)\)/;
+const waitOf = (r) => { const m = r && r.outcome === 'skipped' && WAIT_ROW.exec(r.error || ''); return m ? { role: m[1], worker: m[2], busy: m[3], since: Number(m[4]), key: `w${Number(r.seq)}@${m[4]}` } : null; };
+
 // One step as one line: ids, states and counts. The error is belay's own text (an E_ code and its message), cut short.
-function lineOf(r, short = false) {
+function lineOf(r, short = false, now = Date.now()) {
+  const w = waitOf(r);
+  if (w) return `#${r.seq} ${scrub(r.step, 24)} ${scrub(r.task_id || '-', 40)}: waiting for ${scrub(w.role, 12)} ${scrub(w.worker, 40)}, busy with ${scrub(w.busy, 40)}, ${Math.max(0, Math.round((now - w.since) / 60000))} min`;
   // `result` is what the step came to, read from the row it made (digest-result.cjs); a step with none keeps its outcome word
   if (short) return `#${r.seq} ${scrub(r.step, 24)} ${scrub(r.task_id || '-', 40)}${r.result ? `: ${scrub(r.result, 70)}` : ` ${scrub(r.outcome, 12)}`}`;
   if (r.result) return `#${r.seq} ${scrub(r.step, 24)} ${scrub(r.task_id || '-', 40)}: ${scrub(r.result, 160)}${r.row_ref ? ` -> ${scrub(r.row_ref, 60)}` : ''}${r.worker_id && !String(r.result).includes(r.worker_id) ? ` by ${scrub(r.worker_id, 40)}` : ''}`;
@@ -64,7 +71,7 @@ function coverage(dir) {
     top = Math.max(top, Number(m[1]));
     try {
       const d = JSON.parse(fs.readFileSync(`${dir}/${f}`, 'utf8'));
-      for (const l of d.lines || []) covered.add(l.step_seq);
+      for (const l of d.lines || []) covered.add(l.wait || l.step_seq);
       for (const s of (d.dropped && d.dropped.seqs) || []) covered.add(s);
     } catch { /* an unreadable claim covers nothing it can name; the number it holds is still taken */ }
   }
@@ -85,14 +92,15 @@ function claimDigest({ dataDir, runId, rows, cap = CAP_BYTES, form = {}, via = '
   fs.mkdirSync(dir, { recursive: true });
   for (let attempt = 0; attempt < 100; attempt += 1) {
     const { covered, top } = coverage(dir);
-    const fresh = (rows || []).filter((r) => finished(r) && !covered.has(Number(r.seq))).sort((a, b) => a.seq - b.seq);
-    if (!fresh.length) return null;
+    const done = (rows || []).filter((r) => finished(r) && !covered.has(Number(r.seq)));
+    if (!done.length) return null; // waits ride a digest that has a finished step; they never make one
+    const fresh = done.concat((rows || []).filter((r) => { const w = waitOf(r); return w && !covered.has(w.key); })).sort((a, b) => a.seq - b.seq);
     const b = build(fresh, cap, form);
     if (b.shown.length < minShown) return null; // the room shows too little: nothing is claimed, and the steps wait for the next asker
     const rec = {
       n: top + 1, via, at: now(), claimant, bytes: bytes(b.text), text: b.text,
-      lines: b.shown.map((r) => ({ step_seq: Number(r.seq), text: lineOf(r, !!form.short) })),
-      dropped: { count: b.dropped.length, seqs: b.dropped.map((r) => Number(r.seq)) },
+      lines: b.shown.map((r) => ({ step_seq: Number(r.seq), ...(waitOf(r) ? { wait: waitOf(r).key } : {}), text: lineOf(r, !!form.short, now()) })),
+      dropped: { count: b.dropped.length, seqs: b.dropped.filter((r) => !waitOf(r)).map((r) => Number(r.seq)) },
     };
     if (hooks.beforeCreate) hooks.beforeCreate(rec);
     if (createOnce(ownFile(dir, rec.n), `${JSON.stringify(rec)}\n`)) return rec;

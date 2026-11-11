@@ -119,3 +119,116 @@ test('a conflict or checks fix: a fresh coder gets the root\'s whole spec once, 
     assert.strictEqual(e3.calls.find((x) => x.create).create.spec, SPEC);
   }
 });
+
+// Two workers never write in one tree. Who is in the tree is decided by the worker rows (their recorded directory and a state that runs or resumes), not by leases.
+const WT = 'C:/wt/W';
+function crowded(others, tasks = [], codexBusy = false) {
+  const e = mergeEnv('codex');
+  const cx = { id: 'cx1', substrate: 'codex', state: 'idle', pid_alive: false, worktree: WT };
+  e.core.worker.list = async () => ({ workers: [cx, ...others] });
+  e.core.task.list = async () => ({ tasks: codexBusy ? [{ id: 'T0', state: 'assigned', lease: { id: 'L0', holder: 'cx1', expired: false } }, ...tasks] : tasks });
+  return e;
+}
+const w2 = (over) => ({ id: 'w2', substrate: 'claude-code', state: 'running', pid_alive: true, worktree: WT, ...over });
+const run = (e) => RR.RUNNERS.fix_conflict({ step: 'fix_conflict', task_id: 'W', conflict_task: 'W', worker: 'cx1', spec: SPEC }, e);
+
+for (const [name, other, tasks] of [
+  ['a live worker whose lease has expired in a long tool call', w2({}), [{ id: 'T9', state: 'assigned', lease: { id: 'L9', holder: 'w2', expired: true } }]],
+  ['a worker a hand spawn started with a prompt and no lease', w2({ state: 'idle' }), []],
+  ['a parked worker a resume relaunches there', w2({ state: 'paused', pid_alive: false }), []],
+  ['a worker stopping', w2({ state: 'stopping' }), []],
+  ['a reviewer of this work itself', w2({ id: 'r1' }), [{ id: 'RV', state: 'assigned', acceptance: { verdict: true }, depends_on: ['W'], lease: { id: 'LR', holder: 'r1', expired: false } }, { id: 'W', state: 'done', worktree: { path: WT } }]],
+  ['a worker whose directory contains the tree', w2({ worktree: 'C:/wt' }), []],
+]) {
+  test(`no Claude Code coder is started in the tree of ${name}`, async () => {
+    const e = crowded([other], tasks);
+    const res = await run(e);
+    assert.strictEqual(res.outcome, 'exception');
+    assert.match(res.error, new RegExp(`${other.id} is working in C:/wt/W|${other.id} is in C:/wt/W`));
+    assert.deepStrictEqual(e.calls, [], 'nothing was spawned, created or sent');
+  });
+}
+
+test('a reviewer living in the tree whose only lease is a review of a task elsewhere does not block recovery; a Codex builder mid-turn on another task does', async () => {
+  const review = { id: 'RV', state: 'assigned', acceptance: { verdict: true }, depends_on: ['Y'], lease: { id: 'LR', holder: 'r1', expired: false } };
+  const y = { id: 'Y', state: 'done', worktree: { path: 'C:/wt/Y' } };
+  const e = crowded([w2({ id: 'r1' })], [review, y]);
+  const res = await run(e);
+  assert.strictEqual(res.outcome, 'done', JSON.stringify(res));
+  assert.ok(e.calls.some((x) => x.spawn), 'a Claude Code coder was started');
+  const busy = crowded([], [], true);
+  const r2 = await run(busy);
+  assert.strictEqual(r2.outcome, 'exception');
+  assert.match(r2.error, /cx1 is in C:\/wt\/W|cx1 is working in C:\/wt\/W/);
+});
+
+// Repair's revive brings a stopped builder back into its own directory, so it is behind the same guard as a fresh worker.
+test('a retired builder is not restarted into a tree where another worker is running; with nobody there it is', async () => {
+  const mk = (others) => {
+    const e = mergeEnv('claude-code');
+    e.core.worker.list = async () => ({ workers: [{ id: 'cx1', substrate: 'claude-code', state: 'stopped', stopped_by: 'retire', pid_alive: false, worktree: WT }, ...others] });
+    e.core.task.list = async () => ({ tasks: [{ id: 'T3', state: 'assigned', lease: { id: 'L3', holder: 'w2', expired: false } }] });
+    e.restart = async (id) => { e.calls.push({ restart: id }); return {}; };
+    return e;
+  };
+  const blocked = mk([w2({})]);
+  const res = await run(blocked);
+  assert.strictEqual(res.outcome, 'exception');
+  assert.match(res.error, /cx1 is stopped, and w2 is in C:\/wt\/W, so it is not restarted into the same tree/);
+  assert.ok(!blocked.calls.some((x) => x.restart), 'not restarted');
+  const free = mk([]);
+  await run(free);
+  assert.ok(free.calls.some((x) => x.restart === 'cx1'), 'with nobody in the tree it is restarted');
+});
+
+// Before a fresh coder starts, the work's own idle workers in the tree are stopped gracefully (as the plan retires them); a stop that fails ends the step.
+test('the idle worker of the work in the tree is stopped before the fresh coder starts, and a failed stop means no fresh coder', async () => {
+  const mk = (stop) => {
+    const e = crowded([w2({ id: 'kin1', state: 'idle' })]);
+    e.core.task.list = async () => ({ tasks: [{ id: 'K', state: 'done', depends_on: ['W'], handoff: { by: 'kin1' } }] });
+    e.stop = stop;
+    return e;
+  };
+  const stopped = [];
+  const ok = mk(async (id) => { stopped.push(id); });
+  const res = await run(ok);
+  assert.strictEqual(res.outcome, 'done', JSON.stringify(res));
+  assert.deepStrictEqual(stopped, ['kin1'], 'stopped first');
+  assert.ok(ok.calls.findIndex((x) => x.spawn) >= 0, 'then the fresh coder');
+  const bad = mk(async () => { throw new Error('stop refused'); });
+  const r2 = await run(bad);
+  assert.strictEqual(r2.outcome, 'exception');
+  assert.match(r2.error, /kin1 is idle in C:\/wt\/W and could not be stopped/);
+  assert.ok(!bad.calls.some((x) => x.spawn), 'no fresh coder');
+  const none = mk(undefined);
+  assert.match((await run(none)).error, /kin1 is idle in C:\/wt\/W and this run has no way to stop it/);
+});
+
+// The revive path settles the work's idle workers in the tree as the fresh path does, so exactly one worker is live there afterwards.
+test('a retired builder is revived only after the work\'s idle fresh coder in the tree is stopped; a failed stop means no restart; a reviewer of the work working there blocks it', async () => {
+  const mk = (others, tasks, stop) => {
+    const e = mergeEnv('claude-code');
+    e.core.worker.list = async () => ({ workers: [{ id: 'cx1', substrate: 'claude-code', state: 'stopped', stopped_by: 'retire', pid_alive: false, worktree: WT }, ...others] });
+    e.core.task.list = async () => ({ tasks });
+    e.restart = async (id) => { e.calls.push({ restart: id }); return {}; };
+    e.stop = stop;
+    return e;
+  };
+  const fixTask = { id: 'F1', state: 'done', repairs: 'W', handoff: { by: 'c1' } }; // c1 is the fresh coder of an earlier round, idle with no lease
+  const c1 = w2({ id: 'c1', state: 'idle' });
+  const order = [];
+  const ok = mk([c1], [fixTask], async (id) => { order.push(`stop ${id}`); });
+  ok.restart = async (id) => { order.push(`restart ${id}`); return {}; };
+  await run(ok);
+  assert.deepStrictEqual(order, ['stop c1', 'restart cx1'], 'the idle one is stopped, then the retired builder is revived');
+  const bad = mk([c1], [fixTask], async () => { throw new Error('stop refused'); });
+  const res = await run(bad);
+  assert.strictEqual(res.outcome, 'exception');
+  assert.match(res.error, /c1 is idle in C:\/wt\/W and could not be stopped/);
+  assert.ok(!bad.calls.some((x) => x.restart), 'not restarted');
+  const reviewer = mk([w2({ id: 'r1' })], [{ id: 'RV', state: 'assigned', acceptance: { verdict: true }, depends_on: ['W'], lease: { id: 'LR', holder: 'r1', expired: false } }, { id: 'W', state: 'done', worktree: { path: WT } }], async () => {});
+  const r2 = await run(reviewer);
+  assert.strictEqual(r2.outcome, 'exception');
+  assert.match(r2.error, /r1 is in C:\/wt\/W, so it is not restarted into the same tree/);
+  assert.ok(!reviewer.calls.some((x) => x.restart));
+});

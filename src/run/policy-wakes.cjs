@@ -207,8 +207,15 @@ function derive(snap) {
     // E1 build (rc.6): the plan sets `build` to null, so building is the orchestrator's; once an open, unleased task's dependencies have landed (done, and
     // merged when their plan merges) nothing else would tell it the task is ready. A task with no dependencies is not raised: the orchestrator made it knowing it is its own.
     if (P.build === null && !x.repairs && !isReviewRow(x) && x.state === 'open' && !x.lease && Array.isArray(x.depends_on) && x.depends_on.length && x.depends_on.every((d) => { const u = byId.get(d); return !!u && u.state === 'done' && (!(policyOf(u, byId) || {}).integrate || mergedOk(u)); }) && landedAfterCreate(x)) add('E1', root, tref(x), 'build', { task: x.id }, { key: `${x.id}!build`, seq: Number(x.seq) || 0 });
+    // E1, a work `done` outside the plan: no hand-back before its evaluation (the orchestrator evaluated a tree still being worked), so the plan takes no review or merge
+    // step on it and nothing else would say so. One evaluated at or after its latest hand-back is the plan's own (policy-exec.cjs isRelease) and is not this.
+    const unleased = !(x.lease && !x.lease.released_at && x.holder_pid_alive !== false); // a task re-leased for a round is being edited: an evaluation of it is not its hand-back's
+    const planOwn = r.trigger === 'release' || (x.state === 'done' && unleased && x.handoff && Number(r.evaluated_at) >= Number(x.handoff.at));
+    if (x.state === 'done' && r.evaluated_at != null && !planOwn && !x.repairs && !isReviewRow(x) && (P.review || P.integrate) && !x.review && !(x.integration && x.integration.state !== 'not_merged') && !dependents.has(x.id)) {
+      add('E1', root, tref(x), 'outside_plan', { task: x.id }, evOf(x));
+    }
     // E1, work done with no review step in the plan; a fix done with no re_review.
-    if (own && x.state === 'done' && !isReviewRow(x) && !dependents.has(x.id)) {
+    if ((own || (x.state === 'done' && planOwn && r.trigger !== 'release')) && x.state === 'done' && !isReviewRow(x) && !dependents.has(x.id)) {
       if (!x.repairs && !P.review) add('E1', root, tref(x), 'review', { task: x.id }, evOf(x));
       if (x.repairs && !P.re_review) add('E1', root, tref(x), 're_review', { task: x.id }, evOf(x));
     }
@@ -313,7 +320,7 @@ function textOf(e) {
   const titles = Array.isArray(d.titles) && d.titles.length ? ` ${list(d.titles)}.` : '';
   let body;
   switch (e.exception) {
-    case 'E1': body = ` The plan has no ${e.field} step for this.`; break;
+    case 'E1': body = e.field === 'outside_plan' ? ' Evaluated outside the plan, before any hand-back or while a worker holds it: review and merge it yourself.' : ` The plan has no ${e.field} step for this.`; break;
     case 'E2': body = d.cause ? ` ${d.conflict ? 'Conflict bound' : 'Fix cap'} ${d.used}/${d.max}; ${d.cause}${d.last ? `: ${d.last}` : ''}.` : ` Fix cap reached${d.used != null ? ` (${d.used} used${d.max != null ? ` of ${d.max}` : ''})` : ''}; ${d.cause ? `${d.cause}${d.last ? `: ${d.last}` : ''}` : `review ${d.review || 'refuted'}`}.${d.error ? ` ${d.error}` : ''}${titles}`; break;
     case 'E3': body = ` Integrate conflict on task ${d.task}${d.files != null ? ` (${d.files} file${d.files === 1 ? '' : 's'})` : ''}.`; break;
     case 'E5': body = d.executable === false ? ` Task ${d.task} evaluation could not judge.` : ` Task ${d.task} evaluation failed${d.error ? ` (${d.error})` : ''}${d.failing && d.failing.length ? `: ${d.failing.join(', ')}` : ''}.`; break;

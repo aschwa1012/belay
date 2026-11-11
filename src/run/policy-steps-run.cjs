@@ -14,16 +14,55 @@ const LIVE = new Set(['starting', 'running', 'idle']);
 const errText = (e) => `${(e && e.code) || 'E_INTERNAL'}: ${String((e && e.message) || e).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 800)}`;
 const exception = (error, row_ref) => ({ outcome: 'exception', error, ...(row_ref ? { row_ref } : {}) });
 
-// Why the named worker cannot take a task now (null when it can): no id recorded, no live row, or a lease it holds on another task.
-async function unavailable(env, id, role) {
-  if (!id) return `no ${role} is recorded for this task`;
+// Why the named worker cannot take a task now: { text: null } when it can; `busy` is set when the only reason is a lease it holds on another task
+// (a live worker that will free); no id recorded, no live row, or a stopped or dead worker is a reason that does not pass by itself.
+async function availability(env, id, role) {
+  if (!id) return { text: `no ${role} is recorded for this task`, busy: null };
   const ws = ((await env.core.worker.list({})) || {}).workers || [];
   const w = ws.find((x) => x.id === id);
-  if (!w) return `${role} ${id} has no worker row`;
-  if (!LIVE.has(w.state) || (w.pid_alive === false && w.substrate !== 'codex')) return `${role} ${id} is ${w.state}${w.pid_alive === false ? ' and its pid is gone' : ''}`;
+  if (!w) return { text: `${role} ${id} has no worker row`, busy: null };
+  if (!LIVE.has(w.state) || (w.pid_alive === false && w.substrate !== 'codex')) return { text: `${role} ${id} is ${w.state}${w.pid_alive === false ? ' and its pid is gone' : ''}`, busy: null };
   const tasks = ((await env.core.task.list({})) || {}).tasks || [];
   const busy = tasks.find((t) => t.lease && t.lease.holder === id && !t.lease.expired && t.state !== 'done' && t.state !== 'cancelled');
-  return busy ? `${role} ${id} is busy with task ${busy.id}` : null;
+  return busy ? { text: `${role} ${id} is busy with task ${busy.id}`, busy: { task_id: busy.id, dir: typeof w.worktree === 'string' ? w.worktree : null } } : { text: null, busy: null };
+}
+const unavailable = async (env, id, role) => (await availability(env, id, role)).text;
+
+// A named worker that is only busy with another task is waited for, not given up on (a build waits for a slot the same way): the step is skipped
+// E_NOT_NOW, its claim is reopened and the step retaken once the worker is free. The text says what it waits for and since when; past WAIT_BUSY_MAX_MS
+// (longer than the 45 minutes the plan gives a reviewer to answer, so a review in progress ends first) the executor passes waitExceeded and the step is
+// one exception, the orchestrator's wake. A stopped, dead or gone worker is an exception at once.
+const WAIT_BUSY_MAX_MS = 60 * 60 * 1000;
+// A round (a fix, a re-review, a merge fix) whose worker was re-tasked waits this long, not an hour, and then raises one exception that names the busy worker and what
+// to do. No other worker takes its place on this path: a worker's directory is fixed at spawn, so the busy one is working in the work's tree and a second would share it.
+const ROUND_BUSY_WAIT_MS = 5 * 60 * 1000;
+const isRoundStep = (step) => step !== 'build' && step !== 'review';
+const WAIT_RE = /^E_NOT_NOW: waiting for /;
+// The call that gives a round to another worker, by step, with the tool and argument names of the orchestrator's listing (fix_from_review: review_id; task_assign: task_id, worker_id;
+// task_create: repairs, tree_of, depends_on, acceptance.verdict). The fix, re-review and merge-fix steps make their task only after a worker is ready, so none exists yet.
+const mergeFixCall = (c) => `task_create the fix (repairs ${c.task_id}, tree_of ${c.conflict_task || c.task_id}) and task_assign it`;
+const REMEDY = {
+  fix: (c) => `make the fix with fix_from_review (review_id ${c.review_id || 'of the refuted review'}) and task_assign it`,
+  re_review: () => 'create the review (task_create, acceptance verdict true, depends_on the fix) and task_assign it',
+  fix_conflict: (c) => mergeFixCall(c),
+  fix_checks: (c) => mergeFixCall(c),
+  fix_commit: (c) => mergeFixCall(c), // W is done: a new fix task, not W again
+};
+const remedyFor = (c) => (REMEDY[c.step] ? REMEDY[c.step](c) : `task_assign task ${c.task_id}`); // fix_eval, fix_run, fix_commit, reask: the same task is assigned again
+function busyOutcome(c, id, role, busy) {
+  if (c.waitExceeded) {
+    const mins = Math.round((isRoundStep(c.step) ? ROUND_BUSY_WAIT_MS : WAIT_BUSY_MAX_MS) / 60000);
+    // The first words are what the 221-byte wake keeps (cause and worker); the rest is read in the step's row (error) in the step log, and its digest line.
+    return exception(isRoundStep(c.step)
+      ? `${role} ${id} is busy with task ${busy.task_id} for ${mins} min and the ${c.step} for ${c.task_id} waits. ${id} runs in ${busy.dir || 'its own tree'}, and another worker put there while it lives would be a second writer, so belay starts none. Wait, or stop ${id} (worker_stop) and ${remedyFor(c)}`
+      : `${role} ${id} is still busy with task ${busy.task_id} after ${mins} minutes of waiting; the plan stops waiting. Assign task ${c.task_id} to another worker, amend its plan, or wait`);
+  }
+  return { outcome: 'skipped', error: `E_NOT_NOW: waiting for ${role} ${id}, busy with task ${busy.task_id} (since ${c.waitSince || Date.now()}); the claim is reopened and the step retaken once it is free` };
+}
+async function unavailableOutcome(c, env, id, role) {
+  const a = await availability(env, id, role);
+  if (!a.text) return null;
+  return a.busy ? busyOutcome(c, id, role, a.busy) : exception(a.text);
 }
 
 // The assignment and the worker told of it: the outcome the step ends with. A throw keeps the row the step already wrote (invariant 5).
@@ -94,8 +133,8 @@ async function review(c, env) {
     tree = await reviewTree(env, c);
     if (!tree) return exception(`the work ${c.task_id} has no belay worktree to start a reviewer in, so nothing was spawned`);
   } else {
-    const why = await unavailable(env, c.worker, 'reviewer');
-    if (why) return exception(why);
+    const out = await unavailableOutcome(c, env, c.worker, 'reviewer');
+    if (out) return out;
   }
   // The pause gate comes before the first write: a refusal writes nothing, and the claim is reopened at the resume.
   const run = env.core.run ? ((await env.core.run.get({})) || {}).run : null;
@@ -133,8 +172,8 @@ async function build(c, env) {
     }
     if (!tree) return exception(`task ${c.task_id} has no belay worktree to start a builder in, so nothing was spawned: create it with worktree: true, or assign it yourself`);
   } else {
-    const why = await unavailable(env, c.worker, 'builder');
-    if (why) return exception(why);
+    const out = await unavailableOutcome(c, env, c.worker, 'builder');
+    if (out) return out;
   }
   const run = env.core.run ? ((await env.core.run.get({})) || {}).run : null;
   if (run && run.paused_at != null) return paused('the run is paused');
@@ -189,4 +228,4 @@ async function run(c, env) {
   try { return await f(c, env); } catch (e) { return exception(errText(e)); }
 }
 
-module.exports = { run, unavailable, handOver, exception, errText, spawnFor, leftOver, RUNNERS };
+module.exports = { run, unavailable, availability, busyOutcome, WAIT_RE, WAIT_BUSY_MAX_MS, ROUND_BUSY_WAIT_MS, isRoundStep, handOver, exception, errText, spawnFor, leftOver, RUNNERS };

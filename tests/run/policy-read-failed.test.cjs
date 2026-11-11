@@ -35,7 +35,7 @@ test('a reask to a reviewer that died: the same reviewer restarted', async () =>
   const e = await env('reask-dead-restart');
   try {
     const { review } = await noVerdictThenDead(e);
-    const out = await e.exec({ restartWorker: revive(e) }).tick();
+    const out = await e.exec({ restartWorker: revive(e), stopWorker: async () => {} }).tick();
     assert.deepStrictEqual(reasks(out), [['reask', 'done']]);
     assert.strictEqual(holder(e, review.id), 'rv-1');
   } finally { await e.close(); }
@@ -53,7 +53,7 @@ test('a reask to a reviewer that cannot be restarted goes to a fresh reviewer of
       await e.orch.task.assign({ task_id: a.task_id, worker_id: a.worker_id });
       return { id: a.worker_id };
     };
-    const out = await e.exec({ restartWorker: async () => { throw Object.assign(new Error('gone'), { code: 'E_NOT_FOUND' }); }, spawnFor }).tick();
+    const out = await e.exec({ restartWorker: async () => { throw Object.assign(new Error('gone'), { code: 'E_NOT_FOUND' }); }, spawnFor, stopWorker: async () => {} }).tick(); // the work's idle builder in the tree is stopped first
     assert.deepStrictEqual(reasks(out), [['reask', 'done']]);
     assert.match(holder(e, review.id), /^rev-/);
     assert.deepStrictEqual([spawned[0].agent_type, spawned[0].worktree], ['reviewer', tree]);
@@ -118,7 +118,7 @@ test('the fresh reviewer a reask starts is retired with the work, like the one a
     await (await e.worker(fresh)).lease.release({ lease_id: l.id, reason: 'done', result: { verdict: 'holds', summary: 'ok', findings: [] } });
     await e.h.task.evaluate({ task_id: review.id, worktree: tree, trigger: 'release' });
     await x.tick();
-    assert.deepStrictEqual(stopped, [fresh]);
+    assert.deepStrictEqual(stopped.slice(-1), [fresh], 'the fresh reviewer is retired last; an idle worker of the work was stopped before it started');
   } finally { await e.close(); }
 });
 

@@ -119,7 +119,7 @@ test('the fix for a refuted review goes to its builder even when it died: restar
   try {
     const { work, builder } = await refuted(e);
     await die(e, builder);
-    const out = await e.exec({ restartWorker: revive(e) }).tick();
+    const out = await e.exec({ restartWorker: revive(e), stopWorker: async () => {} }).tick();
     assert.deepStrictEqual(stepsOut(out, 'fix'), [['fix', 'done']]);
     const fixId = e.raw('SELECT DISTINCT id FROM task WHERE repairs = ?', work.id)[0].id;
     assert.strictEqual(holder(e, fixId), builder, 'the same builder, restarted');
@@ -133,8 +133,10 @@ test('a fix whose builder cannot be restarted goes to a fresh coder of build.spa
     await die(e, builder);
     const spawned = [];
     const spawnFor = fakeSpawn(e, spawned);
-    const out = await e.exec({ restartWorker: async () => { throw Object.assign(new Error('gone'), { code: 'E_NOT_FOUND' }); }, spawnFor }).tick();
+    const retired = [];
+    const out = await e.exec({ restartWorker: async () => { throw Object.assign(new Error('gone'), { code: 'E_NOT_FOUND' }); }, spawnFor, stopWorker: async (id) => { retired.push(id); } }).tick();
     assert.deepStrictEqual(stepsOut(out, 'fix'), [['fix', 'done']]);
+    assert.ok(retired.length >= 1 && !retired.includes(builder), 'the other idle worker of the work in the tree is stopped before the fresh coder starts');
     const fixId = e.raw('SELECT DISTINCT id FROM task WHERE repairs = ?', work.id)[0].id;
     assert.match(holder(e, fixId), /^bld-/);
     assert.strictEqual(stepRows(e).find((s) => s.step === 'fix').worker_id, holder(e, fixId), 'the claim names the worker that took the fix');
@@ -158,7 +160,7 @@ test('a re_review aimed at a refuter that died: the same reviewer restarted', as
   const e = await env('dead-rereview-restart');
   try {
     const { review, fixId } = await fixedThenRefuterDead(e);
-    const out = await e.exec({ restartWorker: revive(e) }).tick();
+    const out = await e.exec({ restartWorker: revive(e), stopWorker: async () => {} }).tick();
     assert.deepStrictEqual(stepsOut(out, 're_review'), [['re_review', 'done']]);
     const rr = e.raw("SELECT id FROM task WHERE depends_on LIKE ? AND acceptance LIKE '%verdict%'", `%${fixId}%`)[0].id;
     assert.strictEqual(holder(e, rr), 'rv-1');
@@ -172,8 +174,10 @@ test('a re_review whose refuter cannot be restarted goes to a fresh reviewer of 
     const { fixId, tree } = await fixedThenRefuterDead(e);
     const spawned = [];
     const spawnFor = fakeSpawn(e, spawned);
-    const out = await e.exec({ restartWorker: async () => { throw Object.assign(new Error('gone'), { code: 'E_NOT_FOUND' }); }, spawnFor }).tick();
+    const retired = [];
+    const out = await e.exec({ restartWorker: async () => { throw Object.assign(new Error('gone'), { code: 'E_NOT_FOUND' }); }, spawnFor, stopWorker: async (id) => { retired.push(id); } }).tick();
     assert.deepStrictEqual(stepsOut(out, 're_review'), [['re_review', 'done']]);
+    assert.ok(retired.length >= 1, 'the idle builder in the tree is stopped before the fresh reviewer starts');
     const rr = e.raw("SELECT id FROM task WHERE depends_on LIKE ? AND acceptance LIKE '%verdict%'", `%${fixId}%`)[0].id;
     assert.match(holder(e, rr), /^rev-/);
     assert.strictEqual(stepRows(e).find((s) => s.step === 're_review').worker_id, holder(e, rr), 'the claim names the reviewer that took the re_review');

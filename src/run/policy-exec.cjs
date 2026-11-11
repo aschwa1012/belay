@@ -27,7 +27,10 @@ const crypto = require('node:crypto');
 const parse = (v) => { if (v && typeof v === 'object') return v; try { const p = typeof v === 'string' ? JSON.parse(v) : null; return p && typeof p === 'object' ? p : null; } catch { return null; } };
 const errText = (e) => `${(e && e.code) || 'E_INTERNAL'}: ${String((e && e.message) || e).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 800)}`;
 const keyOf = (step, t) => `${step}|${t.table}|${t.id}|${t.seq}`;
-const isRelease = (t) => !!(t && t.results && t.results.trigger === 'release');
+// The plan's own trigger: belay's evaluation of a hand-back (`trigger: 'release'`), or a `done` whose evaluation is at or after the task's latest hand-back, such as
+// the orchestrator's own task_evaluate of a released task. The tree it judged is the one the hand-back left, so review and merge follow. A done with no hand-back
+// before its evaluation is not the plan's (policy-wakes.cjs raises E1 for it).
+const isRelease = (t) => !!(t && t.results && (t.results.trigger === 'release' || (t.state === 'done' && !(t.lease && !t.lease.released_at && t.holder_pid_alive !== false) && t.handoff && Number(t.results.evaluated_at) >= Number(t.handoff.at))));
 const RESTART_GRACE_MS = 150000; // a restart claim younger than this may still be coming up: no other worker is started for its step
 const MAX_PARALLEL_BUILDS = 4; // the default cap on builds in flight when the run states none (the standing four-writers rule)
 const SENDS = new Set(['build', 'review', 'fix', 're_review', 'relaunch', 'restart_silent', ...RF.SENDING]); // the steps that send a worker work (the budget rule); integrate and follow_up send none
@@ -269,6 +272,23 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     return true;
   }
 
+  // A step that names a live worker busy with another task waits (policy-steps-run.cjs busyOutcome): once the wait is recorded for the reason it stands on, the pass
+  // does not claim the step again until the worker is free or the bound passes. -> null (take the step), { skip: true }, or the wait's { since, exceeded }.
+  // The step's own wait row is looked up in the whole step log, paged (policy.list alone returns the oldest 500 rows, and a long run's newer rows are past them).
+  // A round (a fix, a re-review, a merge fix) waits only ROUND_BUSY_WAIT_MS for its busy worker, then is one exception (busyOutcome); a named review or build waits the hour.
+  async function busyGate(c, allRows, tasks) {
+    const spawns = (c.step === 'build' && c.build && c.build.spawn) || (c.step === 'review' && c.review && c.review.spawn);
+    if (!c.worker || spawns || !SENDS.has(c.step) || c.step === 'relaunch') return null;
+    const a = await STEPS.availability({ core: { worker: g.worker, task: { list: async () => ({ tasks }) } } }, c.worker, 'worker'); // the pass's own task rows: no extra read
+    if (!a.busy) return null;
+    const t = c.trigger;
+    const prev = (await allRows()).find((s) => s.step === c.step && s.trigger_table === t.table && s.trigger_id === t.id && (Number(s.trigger_seq) || 0) === (Number(t.seq) || 0) && s.outcome === 'skipped' && STEPS.WAIT_RE.test(s.error || ''));
+    const m = prev && /\(since (\d+)\)/.exec(prev.error);
+    const since = m ? Number(m[1]) : Date.now();
+    const exceeded = Date.now() - since > (STEPS.isRoundStep(c.step) ? STEPS.ROUND_BUSY_WAIT_MS : STEPS.WAIT_BUSY_MAX_MS);
+    return { since, exceeded, skip: !!prev && !exceeded && prev.error.includes(`busy with task ${a.busy.task_id} `) };
+  }
+
   // Whether a restart was already started for this step's claim (the `restart` claim restartOnce makes), read-only: the retake of a reopened silent-worker claim asks it.
   async function restartTried(step) {
     const t = step.trigger;
@@ -336,6 +356,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     const revisions = await PW.readRevisions(g.policy, runId, tasks); // an amend lifts a halt, and the fixes' creation order (policy-wakes derive)
     const ex = await extras(tasks, run);
     const halted = PW.haltedIds(PW.derive({ runId, tasks, integrations, steps, revisions, ...ex }), tasks);
+    let paged = null; const allSteps = async () => (paged = paged || await require('./run-digest.cjs').listSteps(g, runId)); // read in full only when a step has a busy worker to wait for
     const claimed = new Set(steps.filter((s) => !(s.outcome === 'skipped' && /^E_(PAUSED|NOT_NOW)/.test(s.error || ''))).map((s) => keyOf(s.step, { table: s.trigger_table, id: s.trigger_id, seq: Number(s.trigger_seq) || 0 })));
     const workers = (require('./policy-relaunch.cjs').mayNeed(tasks.filter((t) => t.run_id === runId), steps, runId, (t) => PW.rootOf(t, new Map(tasks.map((r) => [r.id, r])))) || require('./policy-silent.cjs').mayNeed(tasks, runId)) && g.worker && g.worker.list ? await read(g.worker.list, 'workers', []) : undefined; // worker rows only while a task a builder may have left open exists
     const dueNow = due({ runId, tasks, integrations, steps, workers, ...ex, ...(dataDir ? { isKilled: (w) => KM.isKilled(dataDir, w.id, w.pid, w.pid_created) } : {}), maxBuilds: Number.isInteger(run.max_parallel_builds) && run.max_parallel_builds > 0 ? run.max_parallel_builds : MAX_PARALLEL_BUILDS });
@@ -352,6 +373,9 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
       if (halted.has(c.task_id)) continue;
       if (c.step === 'integrate' && merging && !beside.length) continue; // checked again with no await before the set: a side pass and this one cannot both start a chain
       const settled = (res) => { if (res && res.outcome === 'exception' && !/^E_BUDGET/.test(res.error || '')) for (const id of PW.haltScope(c.task_id, tasks)) halted.add(id); };
+      const wait = c.step === 'integrate' ? null : await busyGate(c, allSteps, tasks); // integrate names no worker
+      if (wait && wait.skip) continue; // already waiting for this worker, on this task: nothing to claim until it frees
+      const cw = wait ? { ...c, waitSince: wait.since, ...(wait.exceeded ? { waitExceeded: true } : {}) } : c;
       claimed.add(keyOf(c.step, c.trigger));
       if (c.step === 'integrate') {
         merging = true; // this pass's merges are chained, each after the one before it; the rest of the pass does not wait for them
@@ -366,7 +390,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
         }));
         continue;
       }
-      settled(await take(c, out.steps));
+      settled(await take(cw, out.steps));
     } } finally { await Promise.allSettled(beside); if (beside.length) merging = false; } // the pass ends when its merges have, so a caller of tick() reads every step the pass took
     await Promise.all(beside);
     if (stopWorker && !stopped()) await retire(tasks);
