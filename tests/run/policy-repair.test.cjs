@@ -320,8 +320,8 @@ test('an ordinary dependent (depends only on a, tree cut from the integration br
   } finally { await e.close(); }
 });
 
-test('the fix_checks spec names a node --test check by its test file, not by its first three arguments', () => {
+test('the fix_checks spec names a node --test check by its whole line, so the builder can run it', () => {
   const RF = require('../../src/run/policy-rounds.cjs');
   const spec = RF.mergeSpec({ kind: 'checks', integration: { checks: [{ passed: false, exit_code: 1, argv: ['node', '--test', '--require', './tests/helpers/tmp.cjs', 'tests/run/widget.test.cjs'] }] }, task: { id: 'T1' } }, 'r1');
-  assert.match(spec, /node --test widget\.test\.cjs exit 1/, spec);
+  assert.match(spec, /node --test --require \.\/tests\/helpers\/tmp\.cjs tests\/run\/widget\.test\.cjs exit 1/, spec);
 });

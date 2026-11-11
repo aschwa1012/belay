@@ -241,7 +241,7 @@ function mergeSpec(m, runId) {
     const files = i.conflict && Array.isArray(i.conflict.files) ? i.conflict.files.slice(0, 10).join(', ') : '';
     return `Integrate conflict: task ${m.task.id} conflicts with ${branch}${files ? ` in ${files}` : ''}. In your worktree, merge or rebase ${branch} into your branch and resolve the conflicts, run your checks, commit, and release.`;
   }
-  const bad = (Array.isArray(i.checks) ? i.checks : []).filter((c) => c && c.passed === false).map((c) => require('./digest-result.cjs').cmdOf(c)); // the digest's naming: a `node --test` check names its test files
+  const bad = (Array.isArray(i.checks) ? i.checks : []).filter((c) => c && c.passed === false).map((c) => `${Array.isArray(c.argv) ? require('../core/check-dedup.cjs').label(c.argv, 120) : '?'}${c.exit_code != null ? ` exit ${c.exit_code}` : ''}`); // a worker must be able to RUN the command: the whole line, cut in the middle past its limit (the short form is for wakes and the digest)
   return `Integration checks failed on the merged head (${branch}, with task ${m.task.id} and the other merged work in it), not necessarily in your own tree: ${clean(bad.join('; ') || 'no check ran', 500)}. In your worktree, first merge ${branch} into your branch (that reproduces the failure), make those checks pass, commit, and release.`;
 }
 
