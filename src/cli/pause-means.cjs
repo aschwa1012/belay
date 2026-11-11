@@ -14,7 +14,7 @@ function means(workerId, receipt) {
       held_by: 'operator', paused_by: by,
       orchestrator_cannot: ['resume', 'stop', 'restart', 'replace this worker', 'give its task to another worker'],
       lifted_by: `belay resume ${workerId}`,
-      note: `This is the operator's pause. Until you run belay resume ${workerId}, the orchestrator cannot resume, stop, restart or replace worker ${workerId}, or give its task to another worker. You can still resume, stop or restart it yourself.`,
+      note: `This is the operator's pause. Until you run belay resume ${workerId}, the orchestrator cannot resume, stop, restart or replace worker ${workerId}, or give its task to another worker. You can resume it yourself (belay resume ${workerId}) or stop it; a restart of a paused worker is refused for you too, so resume it first.`,
     };
   }
   if (by.startsWith('orchestrator:')) {

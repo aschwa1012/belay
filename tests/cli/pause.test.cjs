@@ -380,7 +380,7 @@ test('pause output states what the operator\'s pause means, in text and JSON, fo
     const again = await cliTextAsync(['pause', 'w1'], dataDir);
     assert.strictEqual(again.status, 0);
     assert.match(again.stdout, /already paused by operator:\d+/);
-    assert.match(again.stdout, /This is the operator's pause\. Until you run belay resume w1, the orchestrator cannot resume, stop, restart or replace worker w1, or give its task to another worker\. You can still resume, stop or restart it yourself\./);
+    assert.match(again.stdout, /This is the operator's pause\. Until you run belay resume w1, the orchestrator cannot resume, stop, restart or replace worker w1, or give its task to another worker\. You can resume it yourself \(belay resume w1\) or stop it; a restart of a paused worker is refused for you too, so resume it first\./);
 
     await m.pause({ worker_id: 'w2', by: 'orchestrator:4242' });
     const took = await cliTextAsync(['pause', 'w2'], dataDir);

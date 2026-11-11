@@ -3,7 +3,7 @@
 // only its OWN pauses. A worker the operator parked, or that a run pause parked (the operator's, a budget's, an embedder failure's), comes
 // back only by the operator's `belay resume`. worker_resume refuses it (mcp/pause-tools.cjs); so does worker_stop, because a stop frees the
 // worker's pause record and a worker_restart of the stopped worker would bring the same session back, running (the lifted pause by another
-// route). The operator's CLI stops, restarts and resumes anything.
+// route). The operator's CLI resumes and stops anything; a restart of a paused worker is refused for it too (resume first).
 
 const { fail } = require('./errors.cjs');
 
