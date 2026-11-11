@@ -124,7 +124,7 @@ async function createWithTrees(E, caller, args, own) {
     const src = typeof it.args.tree_of === 'string' ? rows.current(E.store, 'task', it.args.tree_of) : null;
     if (src) await W.assertTreeListed(src);
   }
-  const shape = (written) => (single ? written[0] : { tasks: written });
+  const shape = (written) => require('./task-schedule.cjs').annotate(E, single ? written[0] : { tasks: written }); // with when each can start and what runs beside it (F43)
 
   if (!wanted.length) { // nothing to make: one transaction, all or nothing
     const out = E.store.tx(() => { E.assertRunOpen(caller, 'task.create'); return writeAll(E, caller, list, list.map(() => null), top, own); });

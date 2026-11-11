@@ -66,7 +66,9 @@ function due(snap) {
   const reviewsOf = new Map(); // task id -> the reviews (not cancelled) that depend on it
   for (const t of tasks) if (isReviewTask(t)) for (const d of Array.isArray(t.depends_on) ? t.depends_on : []) reviewsOf.set(d, (reviewsOf.get(d) || []).concat(t));
   const red = rf ? RF.redOf(rf, (t) => planOf(t, byId)) : null; // a red branch takes no other merge until the failing work's fix lands (policy-rounds.cjs)
-  const merging = (snap.integrations || []).some((i) => i.run_id === runId && i.state === 'merging');
+  // A merge in flight holds every other integrate back. A `merging` row whose owner is gone is no merge in flight (integration-state.cjs stale): the plan's integrate then
+  // goes on, and the core closes that row `abandoned` before it merges (methods-integration.cjs abandonStale), or refuses naming it when it cannot prove the owner gone.
+  const merging = (snap.integrations || []).some((i) => i.run_id === runId && i.state === 'merging' && !(i.stale === true || require('../core/integration-state.cjs').stale(i) === true));
   const out = [];
   const tref = (t) => ({ table: 'task', id: t.id, seq: Number(t.seq) || 0 });
 
@@ -169,7 +171,9 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   const ownId = () => own || (own = PROC.createdOf(process.pid).then((r) => ({ pid: process.pid, created: r && r.created != null ? String(r.created) : null }), () => ({ pid: process.pid, created: null })));
   const alive = aliveBy || (async (pid, created) => { if (created == null) return PROC.pidAlive(pid); const r = await PROC.createdOf(pid).catch(() => null); return !!r && String(r.created) === String(created); });
   const stopped = () => closed || gate.aborted || closing();
-  const pending = new Set(); // steps running detached (a re-run of an evaluation): claimed started, settled when the evaluation ends
+  const pending = new Set(); // steps running detached (a re-run of an evaluation, a pass beside a merge): claimed started, settled when they end
+  let merging = false; // an integrate step of this adapter is in flight: merges into the run's branch are one at a time, and the rest of the plan goes on beside it
+  let side = null; // the pass a tick starts while a merge and its checks run
 
   const read = async (fn, field, fallback) => { const r = await fn({}); return (r && r[field]) || fallback; };
   // What policy-rounds.cjs needs beside the rows: the run's fix caps, and the evaluations that ended with no result (read only when a hand-back waits on one).
@@ -205,13 +209,13 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
 
   // After the claim and just before the step's first write: the run is not paused or ended, and the step is still due on fresh rows at the plan
   // revision it was claimed at (the pass's snapshot can be minutes old after an integrate). -> a reason to skip, or null.
-  const seen = { run: null, tasks: [] }; // the run row and the task rows stillDue read, for the budget rule
+  // `seen` is the run row and the task rows this step's stillDue read, for the budget rule: one per step, since steps now run side by side.
   // A store read that threw is marked, so the pass retakes the step; any other throw in here is a bug and stays an exception.
   const rd = async (f, name) => { try { return await f(); } catch (e) { if (e && typeof e === 'object') e.stillDueRead = name; throw e; } };
   // A read that keeps failing reopens the same claim each pass: after this many in a row it is one exception (E8) that names the read.
   const readFails = new Map(); // keyOf(step, trigger) -> consecutive failures
   const READ_FAIL_MAX = 5;
-  async function stillDue(c, seq) {
+  async function stillDue(c, seq, seen) {
     const run = (await rd(() => g.run.get({}), 'run.get')).run;
     seen.run = run;
     if (!run || run.ended_at != null) return 'the run has ended after the step was claimed';
@@ -229,7 +233,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   }
 
   // The budget rule (ADR 0075 decision 1): a step that sends work to a worker is not taken at the soft threshold. -> the refusal text or null.
-  const budgetRefusal = (c) => {
+  const budgetRefusal = (c, seen) => {
     if (!SENDS.has(c.step)) return null;
     const row = seen.tasks.find((t) => t.id === c.task_id); // the task row's own limit, read as the guard reads it (budget-guard.cjs loadAttach)
     return BUD.refusal(seen.run, { spend: (taskId) => g.usage.spend(taskId ? { task_id: taskId } : {}) }, c.task_id, row ? row.budget_usd : null);
@@ -264,13 +268,14 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     let res;
     try {
       const rk = keyOf(c.step, c.trigger);
-      const why = await stillDue(c, row.seq).then((w) => { readFails.delete(rk); return w; }, (e) => {
+      const seen = { run: null, tasks: [] };
+      const why = await stillDue(c, row.seq, seen).then((w) => { readFails.delete(rk); return w; }, (e) => {
         if (!(e && e.stillDueRead)) throw e;
         const n = (readFails.get(rk) || 0) + 1; readFails.set(rk, n);
         if (n >= READ_FAIL_MAX) { readFails.delete(rk); throw Object.assign(new Error(`the ${e.stillDueRead} read failed ${n} times in a row after the claim: ${errText(e)}`), { code: 'E_READ_FAILED' }); }
         return `E_NOT_NOW: the facts could not be read after the claim (${errText(e)}); the claim is reopened and the step retaken`;
       });
-      const over = why ? null : await budgetRefusal(c);
+      const over = why ? null : await budgetRefusal(c, seen);
       res = why ? { outcome: 'skipped', error: why } : over ? { outcome: c.step === 'relaunch' ? 'skipped' : 'exception', error: over } : await STEPS.run(c, { core: stepCore, runId, assign: assignFor(stepCore), spawn: spawnFor ? spawnFor(stepCore) : null, restart: restartWorker, restartOnce: (step) => restartOnce(step, row.seq), stop: stopWorker, dataDir });
     } catch (e) { res = { outcome: 'exception', error: errText(e) }; }
     if (res && res.outcome === 'exception' && !res.row_ref && /^E_PAUSED/.test(res.error || '')) res = { outcome: 'skipped', error: res.error }; // the core refused it for the pause: nothing was written
@@ -311,18 +316,35 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     const workers = require('./policy-relaunch.cjs').mayNeed(tasks.filter((t) => t.run_id === runId), steps, runId, (t) => PW.rootOf(t, new Map(tasks.map((r) => [r.id, r])))) && g.worker && g.worker.list ? await read(g.worker.list, 'workers', []) : undefined; // worker rows only while a task a builder may have left open exists
     const dueNow = due({ runId, tasks, integrations, steps, workers, ...ex, ...(dataDir ? { isKilled: (w) => KM.isKilled(dataDir, w.id, w.pid, w.pid_created) } : {}), maxBuilds: Number.isInteger(run.max_parallel_builds) && run.max_parallel_builds > 0 ? run.max_parallel_builds : MAX_PARALLEL_BUILDS });
     if (readFails.size) { const keys = new Set(dueNow.map((d) => keyOf(d.step, d.trigger))); for (const k of readFails.keys()) if (!keys.has(k)) readFails.delete(k); } // a claim no longer due has no count
-    for (const c of dueNow) {
+    const beside = []; // the integrate step runs beside the rest of the pass: a build, review or fix for another task is not held behind a merge's checks
+    try { for (const c of dueNow) {
       if (stopped()) break;
+      if (c.step === 'integrate' && merging && !beside.length) continue; // another pass's merge is in flight: one merge at a time, and a later pass takes this one
       if (c.capped) continue; // max_parallel_builds: the task waits for a slot, no exception (ADR 0074 amendment 4)
       if (halted.has(c.task_id) || claimed.has(keyOf(c.step, c.trigger))) continue;
       const now = (await g.run.get({})).run; // a pause that began during this pass stops the next claim
       if (!now || now.ended_at != null || now.paused_at != null) { out.held = now && now.ended_at == null ? 'paused' : 'ended'; break; }
       try { for (const id of await haltedNow(run)) halted.add(id); } catch (e) { log(`policy halt re-read: ${errText(e)}`); } // a read that fails leaves the halts the pass already has
       if (halted.has(c.task_id)) continue;
-      const res = await take(c, out.steps);
+      if (c.step === 'integrate' && merging && !beside.length) continue; // checked again with no await before the set: a side pass and this one cannot both start a chain
+      const settled = (res) => { if (res && res.outcome === 'exception' && !/^E_BUDGET/.test(res.error || '')) for (const id of PW.haltScope(c.task_id, tasks)) halted.add(id); };
       claimed.add(keyOf(c.step, c.trigger));
-      if (res && res.outcome === 'exception' && !/^E_BUDGET/.test(res.error || '')) for (const id of PW.haltScope(c.task_id, tasks)) halted.add(id);
-    }
+      if (c.step === 'integrate') {
+        merging = true; // this pass's merges are chained, each after the one before it; the rest of the pass does not wait for them
+        const prev = beside.length ? beside[beside.length - 1] : Promise.resolve();
+        // Every link ends fulfilled, so none is ever an unhandled rejection and a failed one does not skip the merges after it: a claim the store refused is
+        // that step's exception (nothing was written, so the next pass retakes it), exactly as the failure of an awaited step halts its task.
+        beside.push(prev.then(async () => {
+          if (stopped() || halted.has(c.task_id)) return null;
+          let res;
+          try { res = await take(c, out.steps); } catch (e) { log(`policy ${c.step} ${c.task_id}: ${errText(e)}`); res = { outcome: 'exception', error: errText(e) }; }
+          settled(res); return res;
+        }));
+        continue;
+      }
+      settled(await take(c, out.steps));
+    } } finally { await Promise.allSettled(beside); if (beside.length) merging = false; } // the pass ends when its merges have, so a caller of tick() reads every step the pass took
+    await Promise.all(beside);
     if (stopWorker && !stopped()) await retire(tasks);
     return out;
   }
@@ -348,7 +370,14 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   // Run a pass, or ask the one in flight for another when it ends. Does nothing until armed (a run with no plan reads nothing).
   function tick() {
     if (!armed || closed) return Promise.resolve(null);
-    if (running) { again = true; return running; }
+    if (running) {
+      again = true; // the merge's end may make more due (a dependent, a retried merge): the pass in flight goes round once more
+      if (merging && !side) { // a merge and its checks run for minutes: a pass beside it takes what is due now (never a second merge)
+        side = pass().catch((e) => log(`policy pass: ${errText(e)}`)).then(() => { side = null; pending.delete(sideP); });
+        const sideP = side; pending.add(sideP);
+      }
+      return running;
+    }
     running = (async () => {
       try { let res; do { again = false; res = await pass(); } while (again && !stopped()); return res; } finally { running = null; }
     })();

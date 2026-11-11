@@ -167,9 +167,9 @@ test('the carried predicate is one module: the stall wake uses it, and a genuine
   assert.deepStrictEqual(untaken({ runId: RUN, tasks, integrations: [], steps }), ['t-stuck']);
 });
 
-test('plan-first: a stale merging row is no merge in flight, so the safety net still names what waits behind it', () => {
+test('plan-first: a stale merging row is no merge in flight, so the plan integrates and carries what waits behind it', () => {
   const snap = { runId: RUN, tasks: mergeTasks(), integrations: [{ run_id: RUN, state: 'merging', stale: true }], steps: [] };
-  assert.deepStrictEqual(untaken(snap), ['t-next'], 'a dead merge carries nothing');
+  assert.deepStrictEqual(untaken(snap), [], 'a dead merge no longer holds the integrate: it is due, and carries what waits behind it (the core closes the row abandoned when the step merges)');
 });
 
 test('plan-first: a review whose reviewer stood down never gets an evaluation, so it carries nothing and the work behind it is named', () => {

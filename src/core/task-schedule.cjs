@@ -1,0 +1,66 @@
+'use strict';
+// task-schedule.cjs — what task.create says about when a new task can run (F43). Derived from the rows after the write, never stored:
+// `start` is "now" or the dependencies it waits for and for what (a dependency whose plan merges it is waited for until its merge is in and its
+// checks are green, any other until it is done: the build gate of src/run/policy-exec.cjs depReady); `side_by_side` names the open tasks of the
+// run whose owned files overlap and that have no dependency path to or from this one, so nothing makes either wait for the other.
+
+const rows = require('./rows.cjs');
+const holds = require('./task-holds.cjs');
+
+const OPEN = new Set(['open', 'assigned', 'released']);
+const isReview = (t) => !!(t.acceptance && t.acceptance.verdict === true);
+const merges = (t) => !!(t.policy && t.policy.integrate);
+const DEFAULT_BUILDS = 4; // the executor's cap on builds in flight when the run states none (policy-exec.cjs MAX_PARALLEL_BUILDS)
+
+function startOf(store, t) {
+  const waits = [];
+  for (const id of Array.isArray(t.depends_on) ? t.depends_on : []) {
+    const d = rows.current(store, 'task', id);
+    if (d && d.state === 'cancelled') return `never: ${id} is cancelled and a cancelled dependency does not open; cancel this task and create it again without that dependency`;
+  }
+  for (const id of Array.isArray(t.depends_on) ? t.depends_on : []) {
+    const d = rows.current(store, 'task', id);
+    if (!d) continue;
+    if (merges(d)) { if (!(d.state === 'done' && d.integration && d.integration.state === 'merged' && d.integration.passed !== false && d.integration.checks_passed !== false)) waits.push(`${id} (merged, checks green)`); }
+    else if (d.state !== 'done') waits.push(`${id} (done)`);
+  }
+  return waits.length ? `after ${waits.join(', ')}` : 'now';
+}
+
+// The builds the plan may run at once: the run's max_parallel_builds, else 4. A task that could start now but is past the cap waits for a slot.
+function slotNote(store, t, all) {
+  if (!(t.policy && t.policy.build) || t.state !== 'open' || t.repairs) return null;
+  const run = rows.current(store, 'run', t.run_id);
+  const cap = run && Number.isInteger(run.max_parallel_builds) && run.max_parallel_builds > 0 ? run.max_parallel_builds : DEFAULT_BUILDS;
+  const mine = all.filter((o) => o.run_id === t.run_id && !isReview(o) && !o.repairs && o.state !== 'cancelled');
+  const inUse = mine.filter((o) => o.state === 'assigned').length;
+  const ahead = mine.filter((o) => o.state === 'open' && o.policy && o.policy.build && startOf(store, o) === 'now' && Number(o.seq) < Number(t.seq)).length;
+  return inUse + ahead >= cap ? `after a build slot frees (${cap} builds at a time; ${cap} of ${cap} in use or ahead of it)` : null;
+}
+
+function sideBySide(store, t, all) {
+  if (!Array.isArray(t.files_owned) || !t.files_owned.length) return null;
+  const mine = holds.dependencyClosure(store, t.depends_on);
+  const peers = all.filter((o) => o.id !== t.id && o.run_id === t.run_id && OPEN.has(o.state) && !isReview(o) && !o.repairs && Array.isArray(o.files_owned)
+    && !mine.has(o.id) && !holds.dependencyClosure(store, o.depends_on).has(t.id)
+    && o.files_owned.some((f) => t.files_owned.some((g) => holds.overlaps(f, g)))).map((o) => o.id);
+  if (!peers.length) return null;
+  const tail = merges(t) && t.policy.fix === 'builder' ? '; a merge conflict goes back to the builder of the later one as a fix task' : '';
+  return `${peers.slice(0, 4).join(', ')}${peers.length > 4 ? ` and ${peers.length - 4} more` : ''}: owned files overlap, no dependency between them, so none waits for another's work${tail}`;
+}
+
+// `made`: the answer of task.create, a row or { tasks: [row] }. Rows that are not new tasks (a standing review, an amend) are returned as they are.
+function annotate(E, made) {
+  const list = made && Array.isArray(made.tasks) ? made.tasks : [made];
+  const all = rows.currentAll(E.store, 'task');
+  const out = list.map((r) => {
+    if (!r || typeof r !== 'object' || r.existing === true || r.amended || isReview(r) || r.repairs || r.follows_up) return r;
+    const t = rows.current(E.store, 'task', r.id) || r;
+    const side = sideBySide(E.store, t, all);
+    const start = startOf(E.store, t);
+    return { ...r, start: start === 'now' ? (slotNote(E.store, t, all) || start) : start, ...(side ? { side_by_side: side } : {}) };
+  });
+  return made && Array.isArray(made.tasks) ? { ...made, tasks: out } : out[0];
+}
+
+module.exports = { annotate, startOf, sideBySide };

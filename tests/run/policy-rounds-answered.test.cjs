@@ -37,7 +37,7 @@ test('one review fix and one fix_conflict at max_fix_rounds 2: the conflict fix 
     const poll = async () => { wakes.push(...(await e.poll())); };
     const a = await work('a', 'from a\n'); await M.reviewed(e, a.t, 'a', 'holds');
     const b = await work('b', 'from b\n'); await M.reviewed(e, b.t, 'b', 'refuted', { judge: 'jb' });
-    assert.deepStrictEqual(names(await e.tick()).map((s) => [s[0], s[2]]), [['integrate', 'done'], ['fix', 'done']], 'a merges; the refuted b gets its review fix (round 1)');
+    assert.deepStrictEqual(names(await e.tick()).map((s) => [s[0], s[2]]).sort(), [['fix', 'done'], ['integrate', 'done']], 'a merges; the refuted b gets its review fix (round 1), in either order: the merge runs beside the rest of the pass');
     const [f1] = M.fixesOf(e, b.t.id);
     write(b.wt, 'a.txt', 'from b2\n'); commit(b.wt, 'fix 1');
     assert.strictEqual((await handBackFix(e, f1.id)).state, 'done');

@@ -154,7 +154,12 @@ const spawnFor = (manager) => (stepCore) => (args) => manager.spawn({ ...args, a
 async function integrate(c, env) {
   const cur = await env.core.task.get({ task_id: c.task_id });
   if (cur.state !== 'done' || !cur.review || cur.review.state !== 'holds' || (cur.integration && cur.integration.state === 'merged' && !c.retry)) return { outcome: 'skipped', error: `${c.task_id} is no longer a done, held, unmerged task` };
-  const row = await env.core.integration.merge({ task_ids: c.task_ids });
+  let row;
+  try { row = await env.core.integration.merge({ task_ids: c.task_ids }); } catch (e) {
+    // A merge into the run's branch is running (a caller's integrate, or a step of another pass): never a second one. The claim is reopened and the step retaken.
+    if (e && e.code === 'E_BUSY' && e.detail && (e.detail.running_integration || /^integrate:/.test(String(e.detail.key || '')))) return { outcome: 'skipped', error: `E_NOT_NOW: integration ${(e.detail && e.detail.running_integration) || 'into the run branch'} is already running; the claim is reopened and the step retaken once it ends` };
+    throw e;
+  }
   const ref = `integration:${row.id}`;
   if (row.existing === true) return { outcome: row.superseded === true ? 'superseded' : 'done', row_ref: ref };
   if (row.state === 'failed') return exception(`integration ${row.id} failed${row.error ? `: ${String(row.error.message || row.error).slice(0, 200)}` : ''}`, ref);

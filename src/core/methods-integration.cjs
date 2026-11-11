@@ -360,7 +360,7 @@ async function merge(E, caller, args) {
     E.noteWrite();
     return { ...require('./integration-task-checks.cjs').withTaskChecks(E, view(row)), ...(carried.notCarried.length ? { not_carried: carried.notCarried } : {}) }; // answered, not stored: a task left out is on no row
   });
-  } finally { if (slot) slot.release(); }
+  } catch (e) { throw require('./integrate-busy.cjs').named(E, e, repo, into); } finally { if (slot) slot.release(); }
 }
 
 async function list(E, caller, args) {
