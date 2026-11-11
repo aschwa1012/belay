@@ -35,7 +35,7 @@ test('shipped rates: opus 5.5, hand-computed', (t) => { // 4000 + 40000 + 2000 +
   near(u.cost_usd, 0.101);
   assert.strictEqual(u.cache_write_assumed_5m, 0);
 });
-test('shipped rates: sonnet 5.5, hand-computed', (t) => { near(usdOf(t, 'claude-sonnet-5-5', TOK).cost_usd, 0.0515); }); // 2000 + 20000 + 2000 + 7500 + 20000
+test('shipped rates: sonnet 5.5, hand-computed', (t) => { near(usdOf(t, 'claude-sonnet-5-5', TOK).cost_usd, 0.0505); }); // 2000 + 20000 + 1000 + 7500 + 20000 (read $0.10 per million, as the model table says)
 test('shipped rates: fable 5.1, hand-computed', (t) => { near(usdOf(t, 'claude-fable-5-1', TOK).cost_usd, 0.25); }); // 10000 + 100000 + 2500 + 37500 + 100000
 test('shipped rates: haiku 5.5 small prompt (19000 tokens)', (t) => { near(usdOf(t, 'claude-haiku-5-5', TOK).cost_usd, 0.002575); }); // 100 + 1000 + 100 + 375 + 1000
 test('shipped rates: haiku 5.5 large prompt (159000 tokens), the higher tier', (t) => { // 500 + 5000 + 7500 + 1875 + 5000
@@ -99,12 +99,14 @@ test('a missing file reads as nothing, throws nothing and creates nothing', (t) 
   assert.deepStrictEqual(fs.readdirSync(d), []);
 });
 
-test('a transcript mixing a priced and an unpriced model has no dollar figure', (t) => {
+test('a transcript mixing a priced and an unpriced model prices what has a rate and names the rest by model, never blanking the total', (t) => {
   const f = path.join(tmp(t), 's.jsonl');
   fs.writeFileSync(f, one('claude-opus-5-5', TOK) + one('opus', TOK));
   const u = RU(f);
-  assert.strictEqual(u.cost_usd, null);
+  near(u.cost_usd, usdOf(t, 'claude-opus-5-5', TOK).cost_usd);
+  assert.strictEqual(u.cost_partial, true);
   assert.deepStrictEqual(u.unpriced_models, ['opus']);
+  assert.deepStrictEqual(u.unpriced, [{ model: 'opus', messages: 1, tokens: { input: TOK[0], output: TOK[1], cache_read: TOK[2], cache_creation: TOK[3] + TOK[4] } }]);
   assert.strictEqual(u.messages, 2);
 });
 

@@ -15,6 +15,7 @@ const { SOFT_THRESHOLD } = require('../core/run-budget.cjs');
 const { createAccumulator, createTracker } = require('../core/inflight-cost.cjs');
 
 const BUDGET_PAUSE = /\[budget [(]/;
+const EST_GAP_MS = 5000; // the least gap between two reads of an interactive orchestrator's transcript
 const TICK_MS = 2000; // the least gap between two reads of the live workers' streams and two in-flight checks
 const PUBLISH_STEP_USD = 0.05; // the least move of the published in-flight figure that is written, or this fraction of it if larger
 const PUBLISH_STEP_FRACTION = 0.05;
@@ -41,7 +42,7 @@ function wakeTextOf({ runId, scope, taskId, spent, limit, unknown, interactive =
   return forms.find((t) => Buffer.byteLength(t, 'utf8') <= max) || forms[forms.length - 1];
 }
 
-function createBudgetGuard({ core, runId, runLimit = null, source = null, pauseRun, interactive = false, record = null, warn = null, countInFlight = false, tickMs = TICK_MS, dataDir = null }) {
+function createBudgetGuard({ core, runId, runLimit = null, source = null, pauseRun, interactive = false, record = null, warn = null, countInFlight = false, tickMs = TICK_MS, dataDir = null, orchestratorEstimate = null }) {
   let limit = runLimit;
   const taskLimits = new Map();
   const overrides = { run: false, tasks: new Set() };
@@ -58,13 +59,28 @@ function createBudgetGuard({ core, runId, runLimit = null, source = null, pauseR
   const wakes = [];
   let wakeSeq = 0;
 
-  const orchSpend = () => (interactive ? 0 : orch.base + orch.last);
+  // An interactive orchestrator writes no result lines: its spend is an estimate priced from its session transcript (run-orch-cost.cjs),
+  // read when the guard checks the budget (at most every EST_GAP_MS) and recorded, labelled, for the readers. It is never added to what
+  // the guard compares with the limit and never triggers or contributes to a pause (operator ruling).
+  const est = { usd: 0, partial: false, priced: true, unpriced: [], at: 0, read: false, text: null };
+  const orchSpend = () => (interactive ? 0 : orch.base + orch.last); // an interactive orchestrator's estimate is shown and never counted: nobody knows how accurate it is
   // What the run row's budget record says about the orchestrator's part, so status shows the figure the guard pauses on.
-  const orchRecord = () => (interactive ? { counted: false, why: 'an interactive session is not counted; belay agents prices its transcript' } : { counted: true, usd: orchSpend(), base: orch.base, last: orch.last, in_flight_usd: orch.inFlight });
+  const orchRecord = () => (interactive ? (est.read ? { counted: false, estimate: true, at: est.at, usd: est.usd, partial: est.partial, priced: est.priced, unpriced_text: est.text, why: 'an estimate priced from its session transcript at API rates; it never counts toward the limit' } : { counted: false, why: orchestratorEstimate ? 'its session transcript could not be read' : 'an interactive session is not counted' }) : { counted: true, usd: orchSpend(), base: orch.base, last: orch.last, in_flight_usd: orch.inFlight });
   const active = () => limit != null || taskLimits.size > 0;
   rec.counts_in_flight = countInFlight; // status reads it from the run row's record
   // The run's spend as the guard counts it: the ledger and the orchestrator's reported cost, plus the in-flight estimate when the lever is on.
+  async function refreshEstimate() {
+    if (!interactive || typeof orchestratorEstimate !== 'function' || Date.now() - est.at < EST_GAP_MS) return;
+    est.at = Date.now();
+    let e = null;
+    try { e = await orchestratorEstimate(); } catch { e = null; }
+    if (!e) { if (!est.noted) { est.noted = true; rec.orchestrator = orchRecord(); Promise.resolve().then(flush).catch(() => {}); } return; } // nothing to read yet: the record says it is not counted
+    const moved = !est.read || Math.abs(e.usd - est.usd) >= Math.max(PUBLISH_STEP_USD, PUBLISH_STEP_FRACTION * est.usd) || e.partial !== est.partial;
+    Object.assign(est, { usd: e.usd, partial: e.partial, priced: e.priced !== false, unpriced: e.unpriced, read: true, text: e.partial ? require('../core/usage-price.cjs').unpricedText(e.unpriced) : null });
+    if (moved) { rec.orchestrator = orchRecord(); Promise.resolve().then(flush).catch(() => {}); }
+  }
   async function runSpent() {
+    await refreshEstimate();
     const s = await core.usage.spend({});
     const fl = countInFlight && !interactive ? orch.inFlight + workers.figures().usd : 0;
     return { s, total: s.usd + orchSpend() + fl, inFlight: fl };

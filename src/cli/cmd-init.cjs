@@ -86,6 +86,7 @@ async function run(ctx) {
   const spec = F.starterSpec(writeDir, mine.spec);
   const ignore = F.gitignore(writeDir, dataDir, mine.gitignore);
 
+  const embedderMode = require('./embedder-required.cjs').effectiveMode(found);
   const payload = {
     path: configPath,
     bytes,
@@ -99,8 +100,8 @@ async function run(ctx) {
     embedder: model,
     spec,
     gitignore: ignore,
-    next_command: F.nextSteps(model)[0],
-    next_commands: F.nextSteps(model),
+    next_command: F.nextSteps(model, embedderMode)[0],
+    next_commands: F.nextSteps(model, embedderMode),
   };
   // What was asked for and did not happen is a failure (exit 1), with the receipt of what did happen intact.
   const code = model.action === 'fetch_failed' || ignore.action === 'failed' || spec.action === 'failed' ? 1 : 0;
@@ -118,7 +119,7 @@ async function run(ctx) {
   if (outsideNote) lines.push(`note: ${outsideNote}`);
   if (model.line) lines.push(model.line);
   const rel = path.relative(writeDir, dataDir).split(path.sep).join('/');
-  lines.push(...F.lines({ spec, ignore, model, dataRel: rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : null }));
+  lines.push(...F.lines({ spec, ignore, model, mode: embedderMode, dataRel: rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : null }));
   lines.push('');
   return { code, text: lines.join('\n'), json: payload };
 }

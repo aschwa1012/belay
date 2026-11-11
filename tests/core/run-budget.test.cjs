@@ -79,7 +79,7 @@ test('the run hook sees each row; the sums count dollars and keep Codex turns as
   assert.strictEqual(d.per_task.ta, 1.5);
   const st = (await call('status.get', operator, {})).run.budget;
   assert.strictEqual(st.unknown_turns, 1);
-  assert.match(RB.textOf(st), /^at least \$1\.50 of \$10\.00 reported \(under\); 1 turn report no dollars$/);
+  assert.match(RB.textOf(st), /^at least \$1\.50 of \$10\.00 reported \(under\); 1 turn report no dollars; the orchestrator's spend is not counted \(no figure for it has been published yet\)$/);
 });
 
 test('a turn is charged to the task whose lease the worker held when it ended, one task per turn', async () => {

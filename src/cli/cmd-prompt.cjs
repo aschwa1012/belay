@@ -40,7 +40,9 @@ async function run(ctx) {
   try {
     fs.writeFileSync(target, t.text, { encoding: 'utf8', flag: o.force ? 'w' : 'wx' });
   } catch (e) {
-    const message = e.code === 'EEXIST'
+    let isDir = false;
+    try { isDir = fs.statSync(target).isDirectory(); } catch { /* not there */ }
+    const message = isDir ? `${target} is a folder: give a file name, for example ${target}/prompt.md` : e.code === 'EEXIST'
       ? `${target} already exists and was not touched; choose another name, or add --force to replace it`
       : `could not write ${target}: ${e.message}`;
     return { code: 1, text: `belay prompt: ${message}\n`, json: { error: message, written: false, path: target } };

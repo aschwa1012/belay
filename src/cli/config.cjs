@@ -129,7 +129,9 @@ function read(file, dir, searched) {
   };
   let raw;
   try {
-    raw = fs.readFileSync(file, 'utf8'); // kept exactly as on disk: the settings writer compares it with a fresh read
+    const buf = fs.readFileSync(file);
+    // kept exactly as on disk (a UTF-8 BOM too): the settings writer compares it with a fresh read; only a UTF-16 file, which UTF-8 cannot read, is decoded
+    raw = buf[0] === 0xff || buf[0] === 0xfe ? require('./text-read.cjs').decode(buf) : buf.toString('utf8');
   } catch (e) {
     return { ...base, raw: null, config: {}, parse_error: `could not read ${file}: ${e.message}` };
   }

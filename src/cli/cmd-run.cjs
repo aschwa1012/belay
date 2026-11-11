@@ -64,6 +64,8 @@ async function run(ctx) {
   if (eff.error) return usageError(eff.error);
   const fl = RI.takeFlag(eff.rest);
   const found = C.discover(ctx.cwd);
+  const priced = require('./prices-config.cjs').apply(found); // the project's own rates over the built-in table, for every estimate this run makes
+  if (priced.error) return usageError(priced.error);
   const chosen = require('./run-default-spec.cjs').resolveSpec(fl.rest, fl.interactive, ctx.cwd, found);
   if (chosen.error) return usageError(chosen.error);
   const specPath = chosen.specPath;
@@ -184,7 +186,7 @@ async function run(ctx) {
     mode: parsed.levers.on_embedder_failure, stopRun, interactive: !!ce, // an interactive run is never ended by an embedder failure: it pauses (ADR 0034 amendment 2)
     pauseRun: (why) => runPauseControl.pause({ run_id: parsed.runId, caller: opCaller }, why),
   });
-  budget = require('../run/budget-guard.cjs').createBudgetGuard({ dataDir, core, runId: parsed.runId, runLimit: parsed.levers.budget_usd || null, source: parsed.levers.budget_source || null, countInFlight: parsed.levers.budget_counts_in_flight === true, interactive: !!ce, warn: ctx.json ? null : (m) => process.stderr.write(m), pauseRun: (why) => runPauseControl.pause({ run_id: parsed.runId, caller: opCaller }, why) });
+  budget = require('../run/budget-guard.cjs').createBudgetGuard({ dataDir, core, runId: parsed.runId, runLimit: parsed.levers.budget_usd || null, source: parsed.levers.budget_source || null, countInFlight: parsed.levers.budget_counts_in_flight === true, interactive: !!ce, orchestratorEstimate: ce ? require('./run-orch-cost.cjs').createEstimator({ core, runId: parsed.runId, orchestratorDir }) : null, warn: ctx.json ? null : (m) => process.stderr.write(m), pauseRun: (why) => runPauseControl.pause({ run_id: parsed.runId, caller: opCaller }, why) });
   if (ce && ctx.interactiveDeps && ctx.interactiveDeps.onGuard) ctx.interactiveDeps.onGuard(guard); // test seam
   const attachHook = { attach: (h) => { stopControl.attach(h); runWire.attach(h); } };
 

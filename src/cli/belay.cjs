@@ -89,7 +89,7 @@ function usage() {
     '',
     'Every command declares one mode. Three are mixed: memory reads (R) and its write verbs',
     '(verify, import, embed, restore, report, held settle, resolve, promote, archive, scrub,',
-    'review) are W; doctor --fix and settings <key> <value> write. A read-only command starts',
+    'review) are W; doctor --fix, prompt --out and settings <key> <value> write. A read-only command starts',
     'no process and creates no file.',
     '',
   ].join('\n');

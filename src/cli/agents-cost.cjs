@@ -1,0 +1,45 @@
+'use strict';
+// agents-cost.cjs — the cost and field pieces of `belay agents` that moved out of cmd-agents.cjs (its line budget): what a partial
+// total says, the in-flight estimate a read computes when the run process published none, and a worker's role from its spawn.
+
+const UP = require('../core/usage-price.cjs');
+
+// A transcript read's dollar figure on the orchestrator row. `u` is transcript-usage's readUsage result. A model with no rate is
+// left out of the figure and named beside it (usd null only when nothing was priced).
+function applyTranscriptCost(orch, u) {
+  if (u.unpriced && u.unpriced.length) { orch.cost_unpriced = u.unpriced; orch.cost_unpriced_text = UP.unpricedText(u.unpriced); }
+  if (u.cost_usd != null) {
+    orch.cost_usd = u.cost_usd;
+    orch.cost_source = 'estimate from the session transcript belay launched; /clear starts a new one that is not followed';
+    orch.cost_basis = 'transcript, API rates';
+    if (u.cost_partial) orch.cost_partial = true;
+    if (u.cache_write_assumed_5m) orch.cost_note = `${u.cache_write_assumed_5m} message(s) gave no 5m/1h cache-write split: all priced at the 5m rate`;
+  } else {
+    orch.cost_note = `no rate for ${(u.unpriced_models || []).join(', ') || 'this model'}: tokens only (from the session belay launched; /clear starts a new one that is not followed)`;
+  }
+}
+
+// The estimate of the turns in flight of a run's live workers, read from their streams now. A run process that has a limit publishes the
+// same figures on the run row (run-budget.cjs publishedInFlight); with none published (no limit, or an interactive run, which has no tick)
+// a read computes them from the END of each live worker's stream (inflight-cost.cjs tailInFlight, a fixed total of bytes), marked at least
+// when the turn began before what was read. Shown labelled as an estimate; counted against nothing.
+function localInFlight(workerRows, dataDir) {
+  return require('../core/inflight-cost.cjs').tailInFlight(workerRows, dataDir); // bounded: the end of each stream, 2 MB in all
+}
+
+// The in-flight figures a reader shows for a run's live workers: what the run process published, else read from the streams now (an
+// interactive run, or one with no limit, publishes none). null for an ended run. Shared by agents, receipts and status.
+function inFlightFor(runRow, workerRows, dataDir) {
+  const published = require('../core/run-budget.cjs').publishedInFlight(runRow);
+  if (published && Object.keys(published.by_worker || {}).length) return published;
+  return runRow && runRow.ended_at == null ? localInFlight(workerRows, dataDir) : null;
+}
+
+// A worker's role: a review task's verdict makes it a reviewer; otherwise the agent type it was spawned with, when it had one.
+function roleFor(w, task) {
+  if (task && task.acceptance && task.acceptance.verdict === true) return { role: 'reviewer', role_source: `task ${task.id} acceptance.verdict` };
+  if (w && typeof w.agent_type === 'string' && w.agent_type) return { role: w.agent_type, role_source: 'worker row agent_type (worker_spawn)' };
+  return { role: null, role_source: null };
+}
+
+module.exports = { applyTranscriptCost, localInFlight, inFlightFor, roleFor };

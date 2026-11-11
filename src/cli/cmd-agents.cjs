@@ -196,10 +196,7 @@ function fillFromTranscript(orch, orchDir, run, opts = {}) {
     : `no assistant line of the session transcript ${file} has a non-zero message.usage.cache_creation split; the lifetime is not assumed`;
   orch.context_tokens = u.context_tokens;
   if (u.model_seen) { orch.model_seen = u.model_seen; if (orch.model == null) orch.model = u.model_seen; }
-  if (u.cost_usd != null) {
-    orch.cost_usd = u.cost_usd; orch.cost_source = 'estimate from the session transcript belay launched; /clear starts a new one that is not followed'; orch.cost_basis = 'transcript, API rates';
-    if (u.cache_write_assumed_5m) orch.cost_note = `${u.cache_write_assumed_5m} message(s) gave no 5m/1h cache-write split: all priced at the 5m rate`;
-  } else orch.cost_note = `no rate for ${u.unpriced_models.join(', ') || 'this model'}: tokens only (from the session belay launched; /clear starts a new one that is not followed)`;
+  require('./agents-cost.cjs').applyTranscriptCost(orch, u);
 }
 
 // An orchestrator with tokens and no result line of its own (the run is live: one turn, no result yet)
@@ -237,7 +234,7 @@ function workerRow(w, tasksById, dataDir, { now, pending, leaseTaskOf = new Map(
   const ctx = contextOf(scan);
   const rowCost = w.cost_usd != null ? Number(w.cost_usd) : null;
   return {
-    id: w.id, ...roleOf(w.task_id ? tasksById.get(w.task_id) : null), substrate: nn(w.substrate),
+    id: w.id, ...require('./agents-cost.cjs').roleFor(w, w.task_id ? tasksById.get(w.task_id) : null), substrate: nn(w.substrate),
     task: D.currentTask(w, tasksById, leaseTaskOf),
     pid: nn(w.pid), started_at_ms: nn(w.started_at), exited_at_ms: nn(w.exited_at), permission_mode: nn(w.permission_mode_effective), permission_mode_is: 'effective', claude_code_version: nn(w.claude_code_version),
     model: w.model != null ? w.model : ctx.model_seen, model_seen: ctx.model_seen, effort: nn(w.effort_requested), effort_is: 'requested',
@@ -268,6 +265,7 @@ function estimatedCost(w, rowCost) {
   const est = e && typeof e.usd === 'number' ? e.usd : null;
   return {
     cost_estimated_usd: est, cost_estimated_source: w.cost_source ? 'estimated from the worker stream: messages no result line reported' : null,
+    cost_estimated_unpriced_models: e && Array.isArray(e.unpriced_models) ? e.unpriced_models : [],
     cost_estimate_truncated: !!(e && e.truncated), cost_estimate_empty: !!(e && e.truncated && !e.messages),
     cost_combined_usd: rowCost == null && est == null ? null : (rowCost || 0) + (est || 0),
   };
@@ -280,6 +278,9 @@ function footerOf(agents) {
     agents: agents.length,
     total_cost_usd: costed.length ? costed.reduce((s, a) => s + a.cost_usd, 0) : null,
     cost_not_recorded: agents.length - costed.length,
+    cost_partial: agents.some((a) => a.cost_partial || (a.cost_unpriced_text && a.cost_usd != null)),
+    unpriced_text: agents.map((a) => a.cost_unpriced_text).filter(Boolean).join('; ') || null,
+    total_in_flight_usd: agents.some((a) => a.cost_in_flight_usd != null) ? agents.reduce((n, a) => n + (a.cost_in_flight_usd || 0), 0) : null,
     cost_estimated_agents: agents.filter((a) => a.cost_estimated).length,
     total_cost_estimated_usd: agents.some((a) => a.cost_estimated_usd != null) ? agents.reduce((s, a) => s + (a.cost_estimated_usd || 0), 0) : null,
     total_cost_combined_usd: agents.some((a) => a.cost_combined_usd != null) ? agents.reduce((s, a) => s + (a.cost_combined_usd || 0), 0) : null,
@@ -296,7 +297,7 @@ const grouped = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 function contextText(a) {
   if (a.stream_error) return `context not recorded (stream error ${P.v(a.stream_error, 40)})`;
   if (a.context_tokens == null) return 'context not recorded';
-  if (a.context_window == null) return `context ${grouped(a.context_tokens)} tokens (window unknown)`;
+  if (a.context_window == null) return `context ${grouped(a.context_tokens)} tokens`; // no window to show: none was reported, and belay keeps no table of them
   return `context ${grouped(a.context_tokens)} of ${grouped(a.context_window)} tokens (${a.context_pct}%${a.window_source && a.window_source !== 'own result line' ? `, window from ${P.v(a.window_source, 60)}` : ''})`;
 }
 
@@ -304,20 +305,21 @@ function renderText(rc) {
   const lines = [];
   for (const a of rc.agents) {
     const task = a.task ? `${P.v(a.task.id, 40)}${a.task.title ? ` ${P.v(a.task.title, 40)}` : ''}` : '-';
-    const head = `${P.v(a.id, 40)}  role ${P.v(a.role, 20)}  model ${P.v(a.model, 40)}  effort ${P.v(a.effort, 10)}  state ${P.v(a.state, 12)}  display ${P.v(a.display_state, 12)}`;
+    const head = `${P.v(a.id, 40)}${a.role != null ? `  role ${P.v(a.role, 20)}` : ''}  model ${P.v(a.model, 40)}${a.effort != null ? `  effort ${P.v(a.effort, 10)}` : ''}  state ${P.v(a.state, 12)}${a.role === 'orchestrator' && a.display_state === 'unknown' && a.state === 'alive' ? '' : `  display ${P.v(a.display_state, 12)}`}`; // an interactive orchestrator has no stream to derive a display from: its display is left out, not printed as unknown // a field belay has no value for is left out, not printed as not recorded
     lines.push(...P.wrapLine('', head));
     if (a.model_fallback) lines.push(...P.wrapLine('  ', require('../core/model-switch.cjs').line('', a.model_fallback)));
     lines.push(...P.wrapLine('  ', `task ${task}  cache ${D.cacheText(a.cache)}`));
-    const cost = a.cost_usd == null ? (a.cost_note ? `cost not priced (${P.v(a.cost_note, 80)})` : 'cost not recorded') : `cost ${P.money(a.cost_usd)} (${a.cost_source})`;
-    const estNote = a.cost_estimate_empty ? ' (not estimated: stream tail over 16 MB)' : a.cost_estimated ? ` + ${a.cost_estimated_usd == null ? 'not priced' : P.money(a.cost_estimated_usd)} estimated (${a.cost_estimated_source}${a.cost_estimate_truncated ? ', truncated' : ''}) = ${P.money(a.cost_combined_usd)}` : '';
-    const flNote = a.cost_in_flight_usd != null ? ` + ${P.money(a.cost_in_flight_usd)} ${a.cost_in_flight_source}${a.cost_in_flight_partial ? ' (partial: stream not yet read to its end)' : ''}` : '';
+    const cost = a.cost_usd == null ? (a.cost_unpriced_text ? `cost not priced (${a.cost_unpriced_text})` : a.cost_note ? `cost not priced (${P.v(a.cost_note, 80)})` : 'cost not recorded') : `cost ${P.money(a.cost_usd)} (${a.cost_source})${a.cost_unpriced_text ? ` partial: ${a.cost_unpriced_text}` : ''}`;
+    const estNote = a.cost_estimate_empty ? ' (not estimated: stream tail over 16 MB)' : a.cost_estimated ? ` + ${a.cost_estimated_usd == null ? 'not priced' : P.money(a.cost_estimated_usd)} estimated (${a.cost_estimated_source}${a.cost_estimate_truncated ? ', truncated' : ''}${a.cost_estimated_unpriced_models && a.cost_estimated_unpriced_models.length ? `, partial: no rate for ${a.cost_estimated_unpriced_models.join(', ')}` : ''}) = ${P.money(a.cost_combined_usd)}` : '';
+    const flNote = a.cost_in_flight_usd != null ? ` + ${P.money(a.cost_in_flight_usd)} ${a.cost_in_flight_source}${a.cost_in_flight_partial ? ` (partial: ${a.cost_in_flight_partial_why || 'stream not yet read to its end'})` : ''}` : '';
     lines.push(...P.wrapLine('  ', `${contextText(a)}  ${cost}${estNote}${flNote}`));
   }
   if (!rc.agents.length) return '(no agents)\n';
   const f = rc.footer;
   const total = f.total_cost_usd == null ? 'not recorded' : P.money(f.total_cost_usd);
-  lines.push(`run cost ${total}${f.cost_estimated_agents ? ' reported' : ''} over ${f.agents} agents, ${f.cost_not_recorded} with cost not recorded${f.cost_estimated_agents ? `, ${f.cost_estimated_agents} with an estimate from the stream (${f.total_cost_estimated_usd == null ? 'not priced' : P.money(f.total_cost_estimated_usd)}; combined ${P.money(f.total_cost_combined_usd)})` : ''}, as of ${P.iso(f.as_of_ms)}`);
+  lines.push(`run cost ${total}${f.unpriced_text ? ` (partial: ${f.unpriced_text})` : ''}${f.total_in_flight_usd != null ? ` + ${P.money(f.total_in_flight_usd)} in flight (estimate)` : ''}${f.cost_estimated_agents ? ' reported' : ''} over ${f.agents} agents, ${f.cost_not_recorded} with cost not recorded${f.cost_estimated_agents ? `, ${f.cost_estimated_agents} with an estimate from the stream (${f.total_cost_estimated_usd == null ? 'not priced' : P.money(f.total_cost_estimated_usd)}; combined ${P.money(f.total_cost_combined_usd)})` : ''}${f.as_of_ms != null ? `, as of ${P.iso(f.as_of_ms)}` : ''}`);
   if (rc.budget) lines.push(`budget ${require('../core/run-budget.cjs').textOf(rc.budget)}`);
+  if (rc.prices_warning) lines.push(`warning: ${rc.prices_warning}`);
   lines.push('');
   return lines.join('\n');
 }
@@ -330,6 +332,7 @@ async function run(ctx) {
   if (parsed.error) return usageError(parsed.error);
 
   const found = C.discover(ctx.cwd);
+  const pricesApplied = require('./prices-config.cjs').apply(found); // the project's own rates, over the built-in table; a bad block leaves the built-in table
   const dataDir = C.dataDirOf(found, ctx);
 
   const core = await openCore({ dataDir, caller: { role: 'operator', run_id: parsed.runId || 'cli', pid: process.pid } });
@@ -351,7 +354,9 @@ async function run(ctx) {
       const tasksById = new Map(everyTask.filter((t) => t.run_id === chosen.id).map((t) => [t.id, t]));
       const leaseTaskOf = leaseTasksOf([...tasksById.values()]);
       const { dir: orchDir, stream_path: orchStream } = P.orchestratorStreamPath(chosen.id, parsed.dir, ctx.cwd);
-      const workers = everyWorker.filter((w) => w.run_id === chosen.id).map((w) => workerRow(w, tasksById, dataDir, { now, pending, leaseTaskOf, inFlight: require('../core/run-budget.cjs').publishedInFlight(chosen) }));
+      const runWorkers = everyWorker.filter((w) => w.run_id === chosen.id);
+      const inFlight = require('./agents-cost.cjs').inFlightFor(chosen, runWorkers, dataDir); // published figures, else read from the live streams
+      const workers = runWorkers.map((w) => workerRow(w, tasksById, dataDir, { now, pending, leaseTaskOf, inFlight }));
       const orchestrator = orchestratorRow(chosen, orchStream, now);
       fillFromTranscript(orchestrator, orchDir, chosen, { now });
       borrowWindow(orchestrator, workers);
@@ -367,7 +372,8 @@ async function run(ctx) {
         memory_notice: require('../core/memory-notice.cjs').noticeForRun(chosen, null), // this run's own notice (or null): the panel shows it, never the config's
         retrieval_models: require('../core/retrieval-view.cjs').models(require('../core/retrieval-view.cjs').describe(chosen, core.ownerInfo())), // the pinned embedder and reranker with their state, from the run row
         agents, footer: footerOf(agents), owner: core.ownerInfo(),
-        ...(chosen.budget_usd != null ? { budget: require('../core/run-budget.cjs').blockOf(chosen, spend) } : {}), // reported spend beside its limit; no query for a run without one
+        ...(pricesApplied.error ? { prices_warning: `${pricesApplied.error}; the built-in price table is in use` } : {}),
+        ...(chosen.budget_usd != null ? { budget: require('../core/run-budget.cjs').blockOf(chosen, spend, orchestrator.cost_basis === 'transcript, API rates' || orchestrator.cost_unpriced ? { orchestrator: { counted: false, estimate: true, usd: orchestrator.cost_usd || 0, partial: !!orchestrator.cost_unpriced, priced: orchestrator.cost_usd != null, unpriced_text: orchestrator.cost_unpriced_text || null, why: 'an estimate priced from its session transcript at API rates; it never counts toward the limit' } } : null) } : {}), // reported spend beside its limit; no query for a run without one
       };
       return { code: 0, text: renderText(receipt), json: receipt };
     });

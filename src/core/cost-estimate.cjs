@@ -125,13 +125,14 @@ function priceMessages(msgs, prices = PRICES) {
   if (!msgs.length) return null;
   const tokens = { input: 0, output: 0, cache_read: 0, cache_creation: 0 };
   const unpriced = new Set();
-  let usd = 0;
+  let usd = 0; let pricedAny = false;
   for (const m of msgs) {
     tokens.input += m.u.input; tokens.output += m.u.output; tokens.cache_read += m.u.cache_read; tokens.cache_creation += m.u.cache_creation;
     const d = messageUsd(prices, m.model, m.u);
-    if (d === null) unpriced.add(m.model); else usd += d;
+    if (d === null) unpriced.add(m.model); else { usd += d; pricedAny = true; }
   }
-  return { messages: msgs.length, usd: unpriced.size ? null : usd, tokens, unpriced_models: [...unpriced] };
+  // A message whose model has no rate is left out of the dollars and named in unpriced_models: it never blanks what was priced.
+  return { messages: msgs.length, usd: pricedAny ? usd : null, tokens, unpriced_models: [...unpriced] };
 }
 
 // Per life: the assistant messages after the life's last result are unreported. When the NEXT life resumed the same session, its
@@ -140,7 +141,7 @@ function priceMessages(msgs, prices = PRICES) {
 // counted (an under-estimate, since that total includes the resumed life's own first turn). A fresh session starts at zero, so
 // its predecessor's tail counts whole.
 function combine(scan, prices) {
-  const sum = { messages: 0, usd: 0, priced: true, tokens: { input: 0, output: 0, cache_read: 0, cache_creation: 0 }, unpriced: new Set(), lives: 0, partial: 0 };
+  const sum = { messages: 0, usd: 0, priced: false, tokens: { input: 0, output: 0, cache_read: 0, cache_creation: 0 }, unpriced: new Set(), lives: 0, partial: 0 };
   let carried = 0; let session = null;
   scan.lives.forEach((life, i) => {
     if (life.session !== session) { session = life.session; carried = 0; }
@@ -156,7 +157,7 @@ function combine(scan, prices) {
         sum.lives += 1; if (frac < 1) sum.partial += 1;
         sum.messages += est.messages;
         for (const mdl of est.unpriced_models) sum.unpriced.add(mdl);
-        if (est.usd === null) sum.priced = false; else sum.usd += frac * est.usd;
+        if (est.usd !== null) { sum.priced = true; sum.usd += frac * est.usd; }
         for (const k of Object.keys(sum.tokens)) sum.tokens[k] += Math.round(frac * est.tokens[k]);
       }
     }
@@ -171,7 +172,7 @@ function combine(scan, prices) {
     return null;
   }
   return {
-    messages: sum.messages, usd: sum.priced && !sum.unpriced.size ? sum.usd : null, tokens: sum.tokens,
+    messages: sum.messages, usd: sum.priced ? sum.usd : null, tokens: sum.tokens,
     unpriced_models: [...sum.unpriced], lives: sum.lives, partial_lives: sum.partial, truncated: scan.truncated,
   };
 }

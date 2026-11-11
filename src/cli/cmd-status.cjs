@@ -53,7 +53,7 @@ function renderText(receipt) {
   lines.push(...require('../core/status-plans.cjs').lines(receipt)); // ADR 0071 decision 5
   lines.push(...require('../core/policy-log.cjs').statusLines(receipt)); // 0.4.0: the newest policy steps, facts only
   for (const w of receipt.workers || []) { // a turn that has not ended: an estimate from the worker's stream, apart from the reported cost
-    if (w.cost_in_flight_usd != null) lines.push(`worker ${w.id}: $${w.cost_in_flight_usd.toFixed(2)} ${w.cost_in_flight_source}${w.cost_in_flight_partial ? ' (partial: stream not yet read to its end)' : ''}, not in its reported cost ${w.cost_usd == null ? 'not recorded' : `$${Number(w.cost_usd).toFixed(2)}`}`);
+    if (w.cost_in_flight_usd != null) lines.push(`worker ${w.id}: $${w.cost_in_flight_usd.toFixed(2)} ${w.cost_in_flight_source}${w.cost_in_flight_partial ? ` (partial: ${w.cost_in_flight_partial_why || 'stream not yet read to its end'})` : ''}, not in its reported cost ${w.cost_usd == null ? 'not recorded' : `$${Number(w.cost_usd).toFixed(2)}`}`);
   }
   if (receipt.store) {
     const st = receipt.store;
@@ -102,6 +102,12 @@ async function run(ctx) {
       } else runIdSource = 'none';
     }
     const st = await core.status.get(runId ? { run_id: runId } : {});
+    const runRow = runs.find(r => r.id === runId) || null;
+    if (runRow && runRow.ended_at == null && Array.isArray(st.workers) && st.workers.some(w => w.substrate === 'claude-code' && w.cost_in_flight_usd == null)) { // an interactive run publishes no in-flight figure: read it from the live streams, labelled
+      const AC = require('./agents-cost.cjs');
+      const fig = AC.inFlightFor(runRow, st.workers, dataDir);
+      st.workers = st.workers.map(w => (w.cost_in_flight_usd == null ? { ...w, ...require('../core/inflight-cost.cjs').workerFigures(fig, w) } : w));
+    }
     const flaked = await core.check.flake({ limit: 10 }); const flakes = flaked.keys; // 0.4.0: the newest ten flipped keys through a partial index, and how many there are
     const notice = require('../core/memory-notice.cjs').noticeForRun(runs.find(r => r.id === runId) || null, found); // a live run's own levers win over the config file
     const retrieval = require('../core/retrieval-view.cjs').describe(runs.find(r => r.id === runId) || null, core.ownerInfo()); // the pinned routing and any fallback in force, from the run row

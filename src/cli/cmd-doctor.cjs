@@ -199,12 +199,14 @@ function markExpected(checks, found, dataDir) {
   }
   if (noConfig) return { state: 'not_set_up', blocking: [] };
   // A row that stops a run from starting and needs action is named before anything says the project is ready.
-  const blocking = checks.filter((c) => c.verdict !== OK && !c.expected && BLOCKS_RUN.has(c.check)).map((c) => c.check);
+  // The embedder blocks a run only where the project's effective on_embedder_failure is `required`; keyword and off start without it.
+  const needsModel = require('./embedder-required.cjs').effectiveMode(found) === 'required';
+  const blocking = checks.filter((c) => c.verdict !== OK && !c.expected && BLOCKS_RUN.has(c.check) && (c.check !== 'embedder' || needsModel)).map((c) => c.check);
   if (blocking.length) return { state: 'needs_action', blocking };
   return { state: noStore ? 'ready' : 'in_use', blocking: [] };
 }
 
-const BLOCKS_RUN = new Set(['config-parses', 'config-data-dir', 'claude-binary', 'mcp-adapter', 'embedder']);
+const BLOCKS_RUN = new Set(['config-parses', 'config-data-dir', 'claude-binary', 'mcp-adapter', 'embedder', 'prices']);
 
 const STATE_LINE = {
   not_set_up: () => 'not set up here yet: run `belay init`',
@@ -212,6 +214,13 @@ const STATE_LINE = {
   ready: () => 'ready to run: there is no store here yet; the first run creates it',
   in_use: () => null,
 };
+
+// The `prices` block of belay.config.json, checked as `belay run` checks it: a bad block refuses the run.
+function pricesChecks(found) {
+  if (!found.found || found.parse_error || !found.config || found.config.prices === undefined) return [];
+  const r = require('./prices-config.cjs').apply(found);
+  return [r.error ? row('prices', ERROR, `${r.error}; belay run refuses to start until it is fixed (belay settings shows the table in force)`, { path: found.path, fix: 'edit the prices block of belay.config.json' }) : row('prices', OK, `${r.models.length} model${r.models.length === 1 ? '' : 's'} priced in belay.config.json, merged over the built-in table`, { path: found.path })];
+}
 
 async function run(ctx) {
   if (ctx.argv.length) {
@@ -227,7 +236,7 @@ async function run(ctx) {
   // A data_dir the config may not name is a failed check, and the store is looked at where --data or the default puts it.
   const refused = C.effective(found, 'data_dir', { dataDirOverride: C.overrideOf(ctx) }).refused;
   const dataDir = refused ? C.dataDirOf(found, { ...ctx, dataDir: `${found.dir}/${C.KEYS.data_dir.default}`, dataDirGiven: true }) : C.dataDirOf(found, ctx);
-  const checks = [...configChecks(found), ...(refused ? [row('config-data-dir', ERROR, refused, { path: found.path })] : []), ...storeChecks(dataDir), ...substrateChecks(found), ...embedderChecks(), await memoryIndexCheck(dataDir), memoryProjectCheck(found), spawnRegisterCheck()];
+  const checks = [...configChecks(found), ...pricesChecks(found), ...(refused ? [row('config-data-dir', ERROR, refused, { path: found.path })] : []), ...storeChecks(dataDir), ...substrateChecks(found), ...embedderChecks(), await memoryIndexCheck(dataDir), memoryProjectCheck(found), spawnRegisterCheck()];
 
   const { state, blocking } = markExpected(checks, found, dataDir);
   const fixed = ctx.fix ? applyFix(checks) : [];

@@ -173,7 +173,7 @@ const wallText = (a) => (a.live ? 'live' : (a.wall_ms === null ? 'not recorded' 
 
 // A worker with messages no result line reported shows reported, estimated and the sum, each labelled.
 function costNote(w) {
-  const live = w.cost_in_flight_usd == null ? '' : ` + ${money(w.cost_in_flight_usd)} ${w.cost_in_flight_source}${w.cost_in_flight_partial ? ' (partial: stream not yet read to its end)' : ''}`; // a turn that has not ended: not in the reported figure
+  const live = w.cost_in_flight_usd == null ? '' : ` + ${money(w.cost_in_flight_usd)} ${w.cost_in_flight_source}${w.cost_in_flight_partial ? ` (partial: ${w.cost_in_flight_partial_why || 'stream not yet read to its end'})` : ''}`; // a turn that has not ended: not in the reported figure
   if (!w.cost_source) return live;
   const e = w.cost_estimate;
   const n = e && typeof e.messages === 'number' ? e.messages : 0;
@@ -256,7 +256,7 @@ function renderText(rc) {
     `  belay ${clean(require('../core/run-harness.cjs').line(r.harness), Infinity)}`, // ADR 0082
     ...(r.paused_at != null && r.ended_at == null ? [`  PAUSED${/embedder-failure [(]/.test(r.paused_by || '') ? ' for an embedder failure' : ''} ${iso(r.paused_at)} by ${v(r.paused_by)}`] : []),
     ...retrievalLines(rc.retrieval),
-    `orchestrator  model ${v(o.model)}  turns ${v(o.turns)}  wall ${wallText(o)}  cost ${money(o.cost_usd)}  (orchestrator tool calls: no column)`,
+    `orchestrator  model ${v(o.model)}  turns ${v(o.turns)}  wall ${wallText(o)}  cost ${o.cost_usd == null && o.cost_estimated_usd != null ? `not reported (interactive): estimated ${money(o.cost_estimated_usd)} from its transcript${o.cost_estimated_at_ms != null ? ` as of ${iso(o.cost_estimated_at_ms)}` : ''}` : money(o.cost_usd)}  (orchestrator tool calls: no column)`,
     tokensLine(o),
     ...(o.model_fallback ? [`  ${require('../core/model-switch.cjs').line('', o.model_fallback)}`] : []),
   ];
@@ -292,6 +292,7 @@ function renderText(rc) {
   const t = rc.totals;
   const miss = SUM_FIELDS.filter(f => t.not_recorded[f] > 0).map(f => `${f} ${t.not_recorded[f]}`).join(', ');
   lines.push(`totals over ${t.agents} agents  cost ${money(t.cost_usd)}${t.cost_estimated_workers ? ' reported' : ''}${t.cost_estimated_workers ? `, ${money(t.cost_estimated_usd)} estimated from the streams of ${t.cost_estimated_workers} worker${t.cost_estimated_workers === 1 ? '' : 's'} (messages no result line reported), ${money(t.cost_combined_usd)} combined` : ''}  tools ${v(t.tool_calls)}`);
+  if (rc.budget) lines.push(`budget ${require('../core/run-budget.cjs').textOf(rc.budget)}`);
   lines.push(`  in ${v(t.input_tokens)}  out ${v(t.output_tokens)}  cache-read ${v(t.cache_read_tokens)}  cache-create ${v(t.cache_creation_tokens)}`);
   if (miss) lines.push(`  not recorded: ${miss}`);
   lines.push('');
@@ -335,9 +336,13 @@ async function run(ctx) {
     const { tasks: everyTask } = await core.task.list({});
     const tasks = everyTask.filter(t => t.run_id === chosen.id);
     const tasksById = new Map(tasks.map(t => [t.id, t]));
-    const workers = everyWorker.filter(w => w.run_id === chosen.id).map(w => workerView(w, tasksById, dataDir, chosen.started_at, require('../core/run-budget.cjs').publishedInFlight(chosen)));
+    const runWorkers = everyWorker.filter(w => w.run_id === chosen.id);
+    const inFlight = require('./agents-cost.cjs').inFlightFor(chosen, runWorkers, dataDir); // published, else read from the live streams (an interactive run publishes none)
+    const workers = runWorkers.map(w => workerView(w, tasksById, dataDir, chosen.started_at, inFlight));
     const assigned = new Set(workers.filter(w => w.task).map(w => w.task.id));
     const orchestrator = orchestratorView(chosen);
+    const orchRec = (() => { let b = chosen.budget; if (typeof b === 'string') { try { b = JSON.parse(b); } catch { b = null; } } return b && b.orchestrator && b.orchestrator.estimate ? b.orchestrator : null; })();
+    if (orchestrator.cost_usd == null && orchRec && orchRec.priced !== false) Object.assign(orchestrator, { cost_estimated_usd: orchRec.usd, cost_estimated_at_ms: Number.isFinite(orchRec.at) ? orchRec.at : null, cost_estimated_source: 'the session transcript (interactive), as the run process last recorded it' }); // the one place a receipt shows an interactive orchestrator's cost
     const receipt = {
       run_id: chosen.id, run_id_source: source,
       run: { started_at: nn(chosen.started_at), ended_at: nn(chosen.ended_at), exit_reason: nn(chosen.exit_reason), alive: !!chosen.alive, paused_at: nn(chosen.paused_at), paused_by: nn(chosen.paused_by), harness: nn(chosen.harness) },
@@ -347,6 +352,8 @@ async function run(ctx) {
       ...(await core.check.flake({ limit: 10 }).then((f) => ({ flaky_checks: f.keys, flaky_checks_total: f.total }))),
       ...(await core.policy.log({ run_id: chosen.id, limit: 200 }).then((l) => (l.total ? { policy_log: l } : {}))), // 0.4.0: the step log with each turn's cost; no key for a run with none
       totals: totalsOf(orchestrator, workers), owner,
+      // the run's budget as the run process recorded it, with what it could not see of the orchestrator's spend (a limit set: no query otherwise)
+      ...(chosen.budget_usd != null ? { budget: require('../core/run-budget.cjs').blockOf(chosen, await core.usage.spend({ run_id: chosen.id })) } : {}),
     };
     return { code: 0, text: renderText(receipt), json: receipt };
   } catch (e) {

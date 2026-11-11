@@ -70,7 +70,8 @@ function listResult(found, json) {
   const rows = SETTING_NAMES.map((k) => row(found, k));
   const memoryError = K.memoryBlockError(found);
   const notice = MN.noticeForConfig(found); // the panel reads this; null once a project is set
-  const payload = { found: found.found, path: found.path, parse_error: found.parse_error || null, ...(memoryError ? { memory_error: memoryError } : {}), memory_notice: notice, memory_heavy: K.heavyConfigured(found), settings: rows };
+  const prices = require('./prices-config.cjs').rows(found); // the price table in force: built-in rows and the config's `prices` block
+  const payload = { prices, found: found.found, path: found.path, parse_error: found.parse_error || null, ...(memoryError ? { memory_error: memoryError } : {}), memory_notice: notice, memory_heavy: K.heavyConfigured(found), settings: rows };
   if (json) return { code: 0, text: '', json: payload };
   const width = Math.max(...SETTING_NAMES.map((k) => k.length));
   const lines = [found.found ? `config: ${found.path}` : 'config: none found (settings <key> <value> writes one)'];
@@ -84,6 +85,7 @@ function listResult(found, json) {
     if (r.invalid) lines.push(`  ${''.padEnd(width)}  invalid in file: ${r.invalid.reason}`);
   }
   lines.push('');
+  lines.push(...require('./prices-config.cjs').lines(prices), '');
   return { code: 0, text: lines.join('\n'), json: payload };
 }
 

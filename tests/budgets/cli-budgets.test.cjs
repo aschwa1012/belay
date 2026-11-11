@@ -151,6 +151,7 @@ let projDir = null;
 let noStoreDir = null;
 let orchDir = null;
 let txDir = null; // an interactive run's orchestrator dir: a launch marker and no stream
+let unpubDir = null; // the same 10 workers and 9 MB turns in a run with no limit and nothing published (an interactive run, or any run without a budget)
 let liveDir = null; // a budgeted run with 10 live workers in long turns (9 MB streams, no result line)
 let policyDir = null; // a live run holding 500 policy steps and 1000 usage rows
 let txCfg = null; // the sandbox CLAUDE_CONFIG_DIR holding the ~10 MB transcript the marker names
@@ -199,6 +200,18 @@ before(async () => {
     }
     await lo.run.setBudget({ budget: { counts_in_flight: false, orchestrator: { counted: true, usd: 0, in_flight_usd: 0 }, in_flight_workers: { usd: 10, by_worker: by, partial: [], unpriced: [] } } });
   } finally { await lo.close(); await lc.shutdownOwner(); await lc.close(); }
+  // The same streams, but the run process published nothing: status, agents and receipts must read the in-flight estimate themselves, bounded.
+  unpubDir = `${dir}/.belay-unpub`;
+  const uc = await openCore({ dataDir: unpubDir, caller: { role: 'orchestrator', run_id: 'run-unpub', pid: process.pid } });
+  try {
+    await uc.run.attach({ adapter_pid: process.pid });
+    for (let i = 0; i < 10; i++) {
+      const id = `lw${i}`;
+      fs.mkdirSync(`${unpubDir}/workers/${id}`, { recursive: true });
+      fs.copyFileSync(`${liveDir}/workers/${id}/stream.jsonl`, `${unpubDir}/workers/${id}/stream.jsonl`);
+      await uc.worker.write({ id, substrate: 'claude-code', pid: process.pid, pid_image: 'node.exe', state: 'running', turns: 1, mid_turn: 1, cost_usd: 0.1, started_at: Date.now() });
+    }
+  } finally { await uc.shutdownOwner(); await uc.close(); }
   policyDir = `${dir}/.belay-policy`;
   await require('../helpers/policy-plant.cjs').plantPolicyRun(policyDir, 'run-policy', 500);
 });
@@ -283,6 +296,22 @@ test('budgets: status, agents and receipts over 10 live workers in 9 MB turns ea
   assertGate(result);
   const out = spawnCli(['status', 'run-live', '--data', liveDir]).stdout;
   assert.match(out, /worker lw0: \$1\.00 in flight \(estimate\)/);
+});
+
+test('budgets: status, agents and receipts over 10 live workers in 9 MB turns with NOTHING published add under 500 ms to the host floor, interleaved, and show a bounded in-flight estimate', () => {
+  const result = interleaved({
+    spawnFloor: makeSpawnFloor(),
+    commands: {
+      status: () => timedCli(['status', 'run-unpub', '--data', unpubDir], {}, 0, unpubDir),
+      agents: () => timedCli(['agents', 'run-unpub', '--data', unpubDir], {}, 0, unpubDir),
+      receipts: () => timedCli(['receipts', 'run-unpub', '--data', unpubDir], {}, 0, unpubDir),
+    },
+    n: N,
+  });
+  report('reads_unpublished_streams', result);
+  assertGate(result);
+  const out = spawnCli(['status', 'run-unpub', '--data', unpubDir]).stdout;
+  assert.match(out, /worker lw0: \$[0-9.]+ in flight \(estimate\) \(partial: only the last \d+ KB of its stream was read, so the figure is at least this much\)/);
 });
 
 test('budgets: status and receipts over a live run holding 500 policy steps and 1000 usage rows each add under 500 ms to the host floor, interleaved, and show the log', () => {

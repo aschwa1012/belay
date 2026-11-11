@@ -32,8 +32,8 @@ const typeOf = (line, type) => { try { const j = JSON.parse(line); return !!j &&
 function createAccumulator(prices = PRICES) {
   let byId = new Map(); // message id -> its usd (null when the model has no price)
   let anon = 0;
-  let usd = 0; let unpriced = new Set();
-  const reset = () => { byId = new Map(); anon = 0; usd = 0; unpriced = new Set(); };
+  let usd = 0; let unpriced = new Set(); let unpricedCount = 0;
+  const reset = () => { byId = new Map(); anon = 0; usd = 0; unpriced = new Set(); unpricedCount = 0; };
   return {
     feed(line) {
       if (typeof line !== 'string') return;
@@ -43,11 +43,11 @@ function createAccumulator(prices = PRICES) {
         const d = messageUsd(prices, m.model, m.u);
         if (m.id) {
           const prev = byId.get(m.id);
-          if (prev) usd -= prev.d || 0; // the same API message streamed again: counted once, at its last count
+          if (prev) { usd -= prev.d || 0; if (prev.d === null) unpricedCount -= 1; } // the same API message streamed again: counted once, at its last count
           byId.set(m.id, { d });
         } else anon += 1;
         usd += d || 0;
-        if (d === null) unpriced.add(m.model);
+        if (d === null) { unpriced.add(m.model); unpricedCount += 1; }
         return;
       }
       if (line.includes(RESULT_MARK)) { if (typeOf(line, 'result')) reset(); return; }
@@ -56,7 +56,8 @@ function createAccumulator(prices = PRICES) {
     snapshot() {
       const messages = byId.size + anon;
       if (!messages) return null;
-      return { messages, usd: unpriced.size ? null : usd, unpriced_models: [...unpriced] };
+      // The priced messages still count; a model with no rate is named in unpriced_models (usd is null only when nothing was priced).
+      return { messages, usd: unpriced.size && usd === 0 && byId.size + anon === unpricedCount ? null : usd, unpriced_models: [...unpriced] };
     },
   };
 }
@@ -154,7 +155,8 @@ function createTracker({ dataDir, prices = PRICES, chunk = CHUNK, steps = STEPS 
         if (f.scan) { partial.push(id); continue; } // still looking for its turn: counts for nothing yet
         const s = f.acc.snapshot();
         if (!s) continue;
-        if (typeof s.usd === 'number') { by_worker[id] = s.usd; usd += s.usd; } else unpriced.push(id);
+        if (typeof s.usd === 'number') { by_worker[id] = s.usd; usd += s.usd; }
+        if (typeof s.usd !== 'number' || (s.unpriced_models && s.unpriced_models.length)) unpriced.push(id); // some of its messages ran on a model with no rate: its figure is partial
         if (!f.caughtUp || f.truncated) partial.push(id);
       }
       return { usd, by_worker, partial, unpriced };
@@ -162,11 +164,51 @@ function createTracker({ dataDir, prices = PRICES, chunk = CHUNK, steps = STEPS 
   };
 }
 
+// A bounded read for the commands that parse no stream of their own work (status, receipts, agents) when the run process published
+// nothing (an interactive run, or one with no limit): at most TAIL_TOTAL bytes in all, TAIL_PER_STREAM from the END of each live
+// claude-code worker's stream, where the open turn's messages are. A turn that began before the window is priced from the part read and
+// marked partial (the figure is at least that much); one whose start is in the window is complete.
+const TAIL_PER_STREAM = 256 * 1024;
+const TAIL_TOTAL = 2 * 1024 * 1024;
+function tailInFlight(rows, dataDir, { perStream = TAIL_PER_STREAM, total = TAIL_TOTAL } = {}) {
+  const live = (rows || []).filter((w) => w && w.substrate === 'claude-code' && LIVE.has(w.state) && typeof w.id === 'string' && SAFE_ID.test(w.id));
+  const each = Math.max(16 * 1024, Math.min(perStream, Math.floor(total / Math.max(1, live.length))));
+  const out = { usd: 0, by_worker: {}, partial: [], unpriced: [], tail: {} };
+  for (const w of live) {
+    let fd;
+    try { fd = fs.openSync(path.join(dataDir, 'workers', w.id, 'stream.jsonl'), 'r'); } catch { continue; } // no stream yet: nothing in flight
+    try {
+      const size = fs.fstatSync(fd).size;
+      const n = Math.min(size, each);
+      if (!n) continue;
+      const buf = Buffer.allocUnsafe(n);
+      let got = 0;
+      while (got < n) { const r = fs.readSync(fd, buf, got, n - got, size - n + got); if (r <= 0) break; got += r; }
+      const lines = buf.subarray(0, got).toString('utf8').split('\n');
+      const cut = size > n;
+      if (cut) lines.shift(); // its first line may be cut
+      let start = -1;
+      for (let i = lines.length - 1; i >= 0; i -= 1) if (isBoundary(lines[i])) { start = i; break; }
+      const acc = createAccumulator();
+      for (let i = start + 1; i < lines.length; i += 1) acc.feed(lines[i]);
+      const snap = acc.snapshot();
+      if (!snap) continue;
+      if (typeof snap.usd === 'number') { out.by_worker[w.id] = snap.usd; out.usd += snap.usd; }
+      const atLeast = start < 0 && cut;
+      if (atLeast) { out.partial.push(w.id); out.tail[w.id] = n; }
+      if (typeof snap.usd !== 'number' || (snap.unpriced_models && snap.unpriced_models.length)) out.unpriced.push(w.id);
+    } catch { /* an unreadable stream adds nothing this time */ } finally { try { fs.closeSync(fd); } catch { /* closed */ } }
+  }
+  return out;
+}
+
 // The fields a reader shows beside a worker's reported cost, from the figures the run process published (run-budget.cjs).
 function workerFigures(pub, w) {
   const usd = pub && pub.by_worker && w && typeof pub.by_worker[w.id] === 'number' ? pub.by_worker[w.id] : null;
   const part = !!(pub && w && Array.isArray(pub.partial) && pub.partial.includes(w.id));
-  return { cost_in_flight_usd: usd, cost_in_flight_source: usd == null ? null : 'in flight (estimate)', cost_in_flight_partial: usd == null ? null : part };
+  const tailBytes = pub && pub.tail && w ? pub.tail[w.id] : null;
+  const why = usd == null || !part ? null : (tailBytes ? `only the last ${Math.round(tailBytes / 1024)} KB of its stream was read, so the figure is at least this much` : 'stream not yet read to its end');
+  return { cost_in_flight_usd: usd, cost_in_flight_source: usd == null ? null : 'in flight (estimate)', cost_in_flight_partial: usd == null ? null : part, cost_in_flight_partial_why: why };
 }
 
-module.exports = { createAccumulator, createTracker, workerFigures, LIVE };
+module.exports = { createAccumulator, createTracker, tailInFlight, workerFigures, LIVE, TAIL_PER_STREAM, TAIL_TOTAL };

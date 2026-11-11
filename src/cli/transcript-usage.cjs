@@ -12,7 +12,8 @@
 // message.id (one API message spans several jsonl lines; the last line of an id has its final output
 // count, and each id is counted once), priced per message with PRICES. Workers take total_cost_usd from
 // their stream; this table exists only for the transcript. A model with no entry in PRICES (an alias such as
-// "opus", or an unlisted id) shows its tokens and no dollars. The figures are API-rate estimates: a
+// "opus", or an unlisted id) is left out of the dollar figure and shown beside it as tokens by model (`unpriced`): the figure is then
+// `cost_partial`, never blanked, so what was priced still counts. The figures are API-rate estimates: a
 // subscription user pays nothing per token.
 //
 // Reading never writes (invariant 6): the file is opened 'r' and nothing is created beside it. The whole file
@@ -155,7 +156,7 @@ function refusal(file, root) {
 // know; the figures stay those of the session belay launched. Not in the transcript: compaction summaries and title
 // calls, so the estimate undercounts slightly.
 function readUsage(file, prices = PRICES, opts = {}) {
-  const none = { exists: false, refused: null, error: null, bytes_read: 0, messages: 0, model_seen: null, context_tokens: null, tokens: null, cost_usd: null, unpriced_models: [], cache_write_assumed_5m: 0 };
+  const none = { exists: false, refused: null, error: null, bytes_read: 0, messages: 0, model_seen: null, context_tokens: null, tokens: null, cost_usd: null, cost_partial: false, unpriced_models: [], unpriced: [], cache_write_assumed_5m: 0 };
   const root = opts.projectsRoot || projectsRootOf();
   const why = refusal(file, root);
   if (why) return { ...none, refused: why };
@@ -173,10 +174,12 @@ function readUsage(file, prices = PRICES, opts = {}) {
     const tokens = { input: 0, output: 0, cache_read: 0, cache_creation: 0 };
     for (const t of st.byModel.values()) { tokens.input += t.input; tokens.output += t.output; tokens.cache_read += t.cache_read; tokens.cache_creation += t.cache_creation; }
     const unpriced = [...st.unpriced.keys()];
+    const unpricedDetail = unpriced.map((model) => ({ model, messages: st.unpriced.get(model), tokens: { ...(st.byModel.get(model) || {}) } }));
+    const pricedMessages = st.messages - [...st.unpriced.values()].reduce((a, b) => a + b, 0);
     return {
       exists: true, refused: null, error: null, bytes_read, messages: st.messages,
       model_seen: st.last ? st.last.model : null, context_tokens: st.last ? st.last.context : null,
-      tokens: st.messages ? tokens : null, cost_usd: st.messages && !unpriced.length ? st.usd : null, unpriced_models: unpriced, last_first_line: st.last ? st.last.first : null, split: st.split, cache_write_assumed_5m: st.assumed5m,
+      tokens: st.messages ? tokens : null, cost_usd: pricedMessages > 0 ? st.usd : null, cost_partial: pricedMessages > 0 && unpriced.length > 0, unpriced_models: unpriced, unpriced: unpricedDetail, last_first_line: st.last ? st.last.first : null, split: st.split, cache_write_assumed_5m: st.assumed5m,
     };
   } catch (e) {
     return { ...none, error: e.code || 'unreadable' };

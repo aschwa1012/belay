@@ -22,11 +22,11 @@ before(async () => {
 });
 after(async () => { await c.shutdownOwner(); await c.close(); cleanup(dir); });
 
-// Sonnet 5.5 at 2 / 10 / 0.20 per million: 1,000,000 in, 100,000 out and 1,000,000 cache read cost 2 + 1 + 0.2.
+// Sonnet 5.5 at 2 / 10 / 0.10 per million: 1,000,000 in, 100,000 out and 1,000,000 cache read cost 2 + 1 + 0.1.
 const msg = (id, u = {}) => JSON.stringify({ type: 'assistant', message: { id, model: 'claude-sonnet-5-5', role: 'assistant', content: [], usage: { input_tokens: 1000000, output_tokens: 100000, cache_read_input_tokens: 1000000, cache_creation_input_tokens: 0, ...u } } });
 const result = (total) => JSON.stringify({ type: 'result', subtype: 'success', total_cost_usd: total, usage: {} });
 const init = (session) => JSON.stringify({ type: 'system', subtype: 'init', session_id: session });
-const MSG_USD = 3.2;
+const MSG_USD = 3.1;
 
 function stream(id, lines) {
   const d = path.join(dir, 'workers', id);
@@ -56,7 +56,7 @@ test('only the messages after the last result line are estimated; the reported c
   stream('k2', [init('s1'), msg('a1'), result(7.5), msg('a2'), 'not json', msg('a3', { output_tokens: 0 })]);
   await c.worker.write(live('k2', { cost_usd: 7.5, turns: 1 }));
   const row = await c.worker.write({ id: 'k2', state: 'stopped', pid: deadPid(), exit_code: 0, death_established_by: 'exit-event', cost_usd: 7.5, turns: 1 });
-  near(row.cost_estimate.usd, MSG_USD + 2.2);
+  near(row.cost_estimate.usd, MSG_USD + 2.1);
   assert.strictEqual(row.cost_usd, 7.5);
   assert.strictEqual(row.cost_source, 'transcript_estimate');
 });
@@ -127,11 +127,11 @@ test('lives: a graceful resume (the new life carries the session total) double c
 });
 
 test('lives: a hard-killed life resumed in the same session counts only what the resumed life\'s total does not reach (unmeasured)', () => {
-  // Resumed life's first total 6.4: it reaches the killed life's 3.2, so the tail is covered.
-  assert.strictEqual(estimate('l2', [init('s1'), msg('y1'), init('s1'), msg('y2'), result(6.4)]), null);
-  // First total 1.0 is below the 3.2 the killed life spent: 2.2 of it is not carried.
+  // Resumed life's first total 6.2: it reaches the killed life's 3.1, so the tail is covered.
+  assert.strictEqual(estimate('l2', [init('s1'), msg('y1'), init('s1'), msg('y2'), result(6.2)]), null);
+  // First total 1.0 is below the 3.1 the killed life spent: 2.1 of it is not carried.
   const e = estimate('l2b', [init('s1'), msg('y1'), init('s1'), msg('y2'), result(1.0)]);
-  near(e.usd, 2.2); assert.deepStrictEqual([e.lives, e.partial_lives], [1, 1]);
+  near(e.usd, 2.1); assert.deepStrictEqual([e.lives, e.partial_lives], [1, 1]);
 });
 
 test('lives: a fresh session starts at zero, so the killed life before it counts whole', () => {
