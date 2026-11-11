@@ -19,10 +19,14 @@ function verdictOf(r) {
 
 // Built once per read: each task's creation (its first row's seq and time), the reviews by the task they judge, the fixes by the work
 // they repair, and each run's fix cap.
-function index(store, tasks) {
+function index(store, tasks, integrations) {
   // SQLite takes the bare written_at from the row MIN(seq) chose: the first row's.
   const born = new Map(store.p('SELECT id, MIN(seq) AS s, written_at AS at FROM task GROUP BY id').all().map((r) => [r.id, { s: r.s, at: Number(r.at) }]));
   const reviewsOf = new Map(), fixesOf = new Map(), followsOf = new Map();
+  // A fix the plan made for a merge conflict is counted apart from the fix rounds (conflict-fix.cjs).
+  const CF = require('./conflict-fix.cjs');
+  const intState = new Map((integrations || require('./integration-state.cjs').newestFirst(store)).map((r) => [r.id, r.state]));
+  const conflictIds = CF.conflictIds(store, (iid) => intState.get(iid));
   const byId = new Map(tasks.map((t) => [t.id, t]));
   // The work a chain of fixes began from: a fix of a fix counts its round on the original work, as the review reads it.
   const rootOf = (t) => { for (let n = 0; t.repairs && byId.has(t.repairs) && n < 100; n++) t = byId.get(t.repairs); return t.id; };
@@ -39,7 +43,8 @@ function index(store, tasks) {
   const capSource = new Map(runs.map((r) => [r.id, r.fix_hard_cap == null ? null : (r.fix_hard_cap_source || null)]));
   const notice = new Map(rows.currentAll(store, 'run').map((r) => [r.id, r.max_fix_rounds == null ? null : Number(r.max_fix_rounds)]));
   const followCaps = new Map(runs.map((r) => [r.id, r.max_follow_ups == null ? null : Number(r.max_follow_ups)]));
-  return { born, rootOf, reviewsOf, fixesOf, followsOf, caps, capSource, notice, followCaps, byId };
+  const conflictCaps = new Map(runs.map((r) => [r.id, CF.maxOf(r)]));
+  return { born, rootOf, reviewsOf, fixesOf, followsOf, caps, capSource, notice, followCaps, byId, conflictIds, conflictCaps };
 }
 
 const decidedAt = (r) => Number(r.results && r.results.evaluated_at) || 0;
@@ -96,8 +101,11 @@ function ofTask(task, ix) {
   const last = deciding(reviews, fixes, ix);
   const runId = fixes.length ? fixes[fixes.length - 1].run_id : task.run_id;
   const cap = ix.caps.has(runId) ? ix.caps.get(runId) : null;
-  const used = fixes.filter((f) => f.run_id === runId).length;
-  const out = { state: verdictOf(last), review_id: last.id, rounds: fixes.length, rounds_left: cap == null ? null : Math.max(0, cap - used), fix_rounds_used: used, max_fix_rounds: ix.notice.has(runId) ? ix.notice.get(runId) : null, fix_hard_cap: cap, fix_hard_cap_source: ix.capSource ? ix.capSource.get(runId) || null : null };
+  const isCf = (id) => !!ix.conflictIds && ix.conflictIds.has(id);
+  const used = fixes.filter((f) => f.run_id === runId && !isCf(f.id)).length; // fix rounds: a conflict fix is not one
+  const conflictUsed = fixes.filter((f) => f.run_id === runId && isCf(f.id)).length;
+  const conflictCap = ix.conflictCaps && ix.conflictCaps.has(runId) ? ix.conflictCaps.get(runId) : null;
+  const out = { state: verdictOf(last), review_id: last.id, rounds: fixes.filter((f) => !isCf(f.id)).length, rounds_left: cap == null ? null : Math.max(0, cap - used), fix_hard_cap_left: cap == null ? null : Math.max(0, cap - used), fix_rounds_used: used, conflict_rounds_used: conflictUsed, max_conflict_rounds: conflictCap, conflict_rounds_left: conflictCap == null ? null : Math.max(0, conflictCap - conflictUsed), max_fix_rounds: ix.notice.has(runId) ? ix.notice.get(runId) : null, fix_hard_cap: cap, fix_hard_cap_source: ix.capSource ? ix.capSource.get(runId) || null : null };
   // ADR 0064 decision 6: follow-ups sit beside the fix rounds, never in them. They count against the root work's cap, so a follow-up's
   // own view (and a fix of it) reads the same allowance as the work's.
   const fRoot = capRoot(task, ix);

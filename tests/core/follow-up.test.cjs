@@ -75,7 +75,7 @@ test('a hold gives a follow-up in a tree of its own that is no fix round: no rep
   assert.doesNotMatch(f.spec, /would break the build|naming nit|bare string/, 'only the should-fix findings are quoted');
   // The work: still done, still holds, its fix rounds untouched; the follow-up is listed beside them.
   assert.strictEqual((await c.orch.task.get({ task_id: w.id })).state, 'done');
-  assert.deepStrictEqual(await c.reviewOf(w.id), { state: 'holds', review_id: r.id, rounds: 0, rounds_left: 2, fix_rounds_used: 0, max_fix_rounds: 2, fix_hard_cap: 2, fix_hard_cap_source: null, follow_ups: [{ id: f.id, state: 'open' }], follow_ups_left: 0 });
+  assert.deepStrictEqual(await c.reviewOf(w.id), { state: 'holds', review_id: r.id, rounds: 0, rounds_left: 2, fix_hard_cap_left: 2, fix_rounds_used: 0, conflict_rounds_used: 0, max_conflict_rounds: 3, conflict_rounds_left: 3, max_fix_rounds: 2, fix_hard_cap: 2, fix_hard_cap_source: null, follow_ups: [{ id: f.id, state: 'open' }], follow_ups_left: 0 });
   assert.strictEqual(await c.reviewOf(f.id), null, 'the follow-up has no review of its own yet');
   // The compact listing keeps both.
   const row = require('../../src/mcp/views.cjs').taskList(await c.orch.task.list({})).tasks;
@@ -166,7 +166,7 @@ test('a follow-up does not spend a fix round: with max_fix_rounds used up one is
     judged = fix;
   }
   const r3 = await c.review(judged, 'holds', [SHOULD]);
-  assert.deepStrictEqual(await c.reviewOf(w.id), { state: 'holds', review_id: r3.id, rounds: 2, rounds_left: 0, fix_rounds_used: 2, max_fix_rounds: 2, fix_hard_cap: 2, fix_hard_cap_source: null, follow_ups_left: 1 });
+  assert.deepStrictEqual(await c.reviewOf(w.id), { state: 'holds', review_id: r3.id, rounds: 2, rounds_left: 0, fix_hard_cap_left: 0, fix_rounds_used: 2, conflict_rounds_used: 0, max_conflict_rounds: 3, conflict_rounds_left: 3, max_fix_rounds: 2, fix_hard_cap: 2, fix_hard_cap_source: null, follow_ups_left: 1 });
   const f = await c.orch.task.fixFromReview({ review_id: r3.id, follow_up: true });
   assert.deepStrictEqual(f.follows_up, { review_id: r3.id, review_ids: [r3.id], task_id: judged.id, root: w.id });
   const after = await c.reviewOf(w.id);

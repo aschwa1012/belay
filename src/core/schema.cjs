@@ -264,6 +264,8 @@ const MIGRATIONS = [
   // text, nullable), written only by task.fixFromReview in follow-up mode; and the run lever max_follow_ups beside max_fix_rounds.
   'ALTER TABLE task ADD COLUMN follows_up TEXT',
   'ALTER TABLE run ADD COLUMN max_follow_ups INTEGER',
+  // 0.4.1: the run's bound on merge-conflict fix rounds per work task (conflict-fix.cjs); null reads as the default.
+  'ALTER TABLE run ADD COLUMN max_conflict_rounds INTEGER',
   // ADR 0053 amendment 2: the process that runs an integration (its pid and start time), so a row a crash left `merging` reads stale.
   'ALTER TABLE integration ADD COLUMN owner_pid INTEGER',
   'ALTER TABLE integration ADD COLUMN owner_boot INTEGER',
@@ -306,6 +308,8 @@ const MIGRATIONS = [
   'ALTER TABLE worker ADD COLUMN cost_base REAL',
   // The session total Claude Code saved at the worker's last graceful exit, which a --resume starts from (src/run/cost-carry.cjs); null before it.
   'ALTER TABLE worker ADD COLUMN cost_saved REAL',
+  // 0.4.1: who stopped the worker (retire, idle_stop, orchestrator, operator, run_close, restart, pause, unattributed), written by the harness in the row of the stop; null on rows from before it.
+  'ALTER TABLE worker ADD COLUMN stopped_by TEXT',
   // 0.4.0 (ADR 0072 decision 3): who took a row's step and why. `acted_by` ('policy' or null), `trigger` (JSON text {table, id, seq} of the
   // fact the step acted on) and `policy_rev` are written by the core from the harness caller only, never from arguments; all nullable, null on
   // every row written before them. `policy` is a task's resolved plan (JSON text, nullable), carried forward by every later task row.

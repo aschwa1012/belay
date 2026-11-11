@@ -48,7 +48,7 @@ async function judge(task, verdict, by = orch) {
   return r;
 }
 
-const facts = ({ fix_rounds_used, max_fix_rounds, fix_hard_cap, fix_hard_cap_source, ...rest }) => rest; // the two fix-round facts are pinned in their own test
+const facts = ({ fix_rounds_used, max_fix_rounds, fix_hard_cap, fix_hard_cap_source, conflict_rounds_used, max_conflict_rounds, conflict_rounds_left, fix_hard_cap_left, ...rest }) => rest; // the two fix-round facts are pinned in their own test
 const reviewOf = async (id) => { const r = (await orch.task.get({ task_id: id })).review; return r && facts(r); };
 const reviewFull = async (id) => (await orch.task.get({ task_id: id })).review;
 const listed = async (id, states) => facts((await orch.task.list(states ? { states } : {})).tasks.find((t) => t.id === id).review);

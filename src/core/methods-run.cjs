@@ -64,6 +64,10 @@ async function attach(E, caller, args) {
   if (followGiven && args.max_follow_ups !== null && !(Number.isSafeInteger(args.max_follow_ups) && args.max_follow_ups >= 0)) {
     throw err('E_ARGS', 'run.attach max_follow_ups must be null or a non-negative integer', { max_follow_ups: args.max_follow_ups });
   }
+  const conflictGiven = args.max_conflict_rounds !== undefined;
+  if (conflictGiven && args.max_conflict_rounds !== null && !(Number.isSafeInteger(args.max_conflict_rounds) && args.max_conflict_rounds >= 0)) {
+    throw err('E_ARGS', 'run.attach max_conflict_rounds must be null or a non-negative integer', { max_conflict_rounds: args.max_conflict_rounds });
+  }
   const hardCapGiven = args.fix_hard_cap !== undefined;
   if (hardCapGiven && args.fix_hard_cap !== null && !(Number.isSafeInteger(args.fix_hard_cap) && args.fix_hard_cap >= 0)) {
     throw err('E_ARGS', 'run.attach fix_hard_cap must be null or a non-negative integer', { fix_hard_cap: args.fix_hard_cap });
@@ -233,6 +237,7 @@ async function attach(E, caller, args) {
     // ADR 0031 decision 6: the fix-round cap `belay run` launched with, same carry rule as the effort.
     max_fix_rounds: fixCapGiven ? args.max_fix_rounds : (carryPause ? prev.max_fix_rounds : null),
     max_follow_ups: followGiven ? args.max_follow_ups : (carryPause ? prev.max_follow_ups : null), // same carry rule
+    max_conflict_rounds: conflictGiven ? args.max_conflict_rounds : (carryPause ? prev.max_conflict_rounds : null), // same carry rule
     fix_hard_cap_source: hardSrcGiven ? args.fix_hard_cap_source : (carryPause ? prev.fix_hard_cap_source : null),
     fix_hard_cap: hardCapGiven ? args.fix_hard_cap : (carryPause ? prev.fix_hard_cap : null), // same carry rule
     max_parallel_evaluations: parallelGiven ? args.max_parallel_evaluations : (carryPause ? prev.max_parallel_evaluations : null), // same carry rule

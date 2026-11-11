@@ -40,9 +40,10 @@ const clean = (s, n) => String(s == null ? '' : s).replace(/[\x00-\x1f\x7f]+/g, 
 
 // A run that states neither lever gets the documented max_fix_rounds default (2): the rounds are never unbounded.
 const DEFAULT_MAX = 2;
+const CF = require('../core/conflict-fix.cjs');
 const capsOf = (run) => {
   const hard = run && run.fix_hard_cap != null ? Number(run.fix_hard_cap) : null;
-  return { max: run && run.max_fix_rounds != null ? Number(run.max_fix_rounds) : (hard == null ? DEFAULT_MAX : null), hard };
+  return { max: run && run.max_fix_rounds != null ? Number(run.max_fix_rounds) : (hard == null ? DEFAULT_MAX : null), hard, conflict: CF.maxOf(run) };
 };
 const WAIT_MAX_MS = 120000; // how long a failure waits for the run's other evaluations before it is run (or sent back) anyway
 
@@ -61,11 +62,18 @@ function ctxOf(snap) {
 const rootIdOf = (rf, id) => { const t = rf.byId.get(id); return t ? rootOf(t, rf.byId).id : id; };
 // The round steps taken for the work a chain began from (started ones count: the round is spent when it is claimed).
 const stepRounds = (rf, rootId) => rf.steps.filter((s) => ROUND_STEPS.has(s.step) && COUNTED.has(s.outcome) && s.task_id && rootIdOf(rf, s.task_id) === rootId).length;
-const fixTasks = (rf, rootId) => rf.tasks.filter((t) => t.repairs && !(t.follows_up && t.follows_up.root) && rootOf(t, rf.byId).id === rootId).length;
+// The fix tasks of the chain, a merge-conflict fix apart from the rest (conflict-fix.cjs): it is not a fix round, and has the run's max_conflict_rounds of its own.
+const chainTasks = (rf, rootId) => rf.tasks.filter((t) => t.repairs && !(t.follows_up && t.follows_up.root) && rootOf(t, rf.byId).id === rootId);
+const isConflictFix = (rf, t) => t.conflict_fix === true; // derived by the core on the task view (conflict-fix.cjs)
+const conflictTasks = (rf, rootId) => chainTasks(rf, rootId).filter((t) => isConflictFix(rf, t)).length;
+const fixTasks = (rf, rootId) => chainTasks(rf, rootId).filter((t) => !isConflictFix(rf, t)).length;
+const conflictLeft = (rf, rootId) => conflictTasks(rf, rootId) < (rf.caps.conflict != null ? rf.caps.conflict : CF.DEFAULT_MAX_CONFLICT_ROUNDS);
 const used = (rf, rootId) => fixTasks(rf, rootId) + stepRounds(rf, rootId);
 const left = (rf, rootId) => { const u = used(rf, rootId); const { max, hard } = rf.caps; return (max == null || u < max) && (hard == null || u < hard); };
 // `cause` is the kind of the round that was wanted and `last` a short cut of why (the last error text), both for the E2 wake: the orchestrator reads why before it retries.
 const capFact = (rf, rootId, cause, last) => ({ cap: true, used: used(rf, rootId), max: rf.caps.max != null ? rf.caps.max : rf.caps.hard, cause, last: clean(last, 80) });
+// The conflict bound reached: the E2 wake says it is that bound, not the fix cap.
+const conflictCap = (rf, rootId, cause, last) => ({ cap: true, conflict: true, used: conflictTasks(rf, rootId), max: rf.caps.conflict != null ? rf.caps.conflict : CF.DEFAULT_MAX_CONFLICT_ROUNDS, cause, last: clean(last, 80) });
 const lastLine = (r) => { const c = failing(r).find((k) => k.detail && (k.detail.stderr_tail || k.detail.stdout_tail)); const t = c ? String(c.detail.stderr_tail || c.detail.stdout_tail).split('\n').map((l) => l.trim()).filter(Boolean).pop() : ''; return t || names(r); };
 
 // Whether another evaluation of the run is running or queued: a hand-back not yet evaluated (not a stand-down, which is never evaluated, and not known lost),
@@ -130,6 +138,16 @@ function action(x, P, rf) {
 const flakyDue = (x, rf) => !!(x.state === 'done' && x.results && x.results.trigger === 'release' && x.results.flaky && x.handoff && Number(x.results.evaluated_at) >= Number(x.handoff.at)
   && !rf.steps.some((s) => s.step === 'note_flaky' && s.task_id === x.id && !reopened(s) && Number(s.at) >= Number(x.results.evaluated_at)));
 
+// The work the newest evaluated-and-failed integration into the run's own branch blames, WHOEVER started that merge (the plan or the orchestrator by hand): its root work id, else null.
+// The red hold and the plan's merge fix read only the plan's merges (redOf); the repair exemption reads this, so a red merge made by hand is repaired the same way.
+function blamedOf(rf) {
+  const own = `belay/integrate/${rf.runId}`;
+  const newest = rf.integrations.filter((i) => !i.into_branch || i.into_branch === own).reduce((a, b) => (!a || Number(b.seq) > Number(a.seq) ? b : a), null);
+  if (!newest || newest.state !== 'evaluated' || newest.passed !== false) return null;
+  const ids = Array.isArray(newest.task_ids) ? newest.task_ids : [];
+  const tid = failedTask(newest, ids);
+  return tid ? rootIdOf(rf, tid) : null;
+}
 const failedTask = (i, ids) => {
   const c = (Array.isArray(i.checks) ? i.checks : []).find((k) => k && k.passed === false && Array.isArray(k.task_ids) && k.task_ids.length && ids.includes(k.task_ids[0]));
   return c ? c.task_ids[0] : ids[ids.length - 1];
@@ -163,7 +181,8 @@ function mergeAction(i, rf, planFor) {
     const out = claim.outcome === 'started' ? rf.now - Number(claim.at || 0) <= ANSWER_MAX_MS : !!fix && fix.state !== 'cancelled' && (fix.state === 'done' || rf.now - Number(claim.at || 0) <= ANSWER_MAX_MS);
     if (out) return { ...base, answered: true };
   }
-  if (!left(rf, root.id)) return { ...base, ...capFact(rf, root.id, base.cause, conflict ? ((i.conflict && i.conflict.files) || []).slice(0, 3).join(', ') : (Array.isArray(i.checks) ? i.checks.filter((c) => c && c.passed === false).map((c) => `${(Array.isArray(c.argv) ? c.argv.slice(0, 3).join(' ') : '?')}${c.exit_code != null ? ` exit ${c.exit_code}` : ''}`).join('; ') : '')) };
+  const cap = conflict ? conflictCap : capFact;
+  if (conflict ? !conflictLeft(rf, root.id) : !left(rf, root.id)) return { ...base, ...cap(rf, root.id, base.cause, conflict ? ((i.conflict && i.conflict.files) || []).slice(0, 3).join(', ') : (Array.isArray(i.checks) ? i.checks.filter((c) => c && c.passed === false).map((c) => require('./digest-result.cjs').cmdOf(c)).join('; ') : '')) }; // the digest's naming: a node --test check names its test files
   return { ...base, step: conflict ? 'fix_conflict' : 'fix_checks', worker: handBy(w) };
 }
 
@@ -222,8 +241,8 @@ function mergeSpec(m, runId) {
     const files = i.conflict && Array.isArray(i.conflict.files) ? i.conflict.files.slice(0, 10).join(', ') : '';
     return `Integrate conflict: task ${m.task.id} conflicts with ${branch}${files ? ` in ${files}` : ''}. In your worktree, merge or rebase ${branch} into your branch and resolve the conflicts, run your checks, commit, and release.`;
   }
-  const bad = (Array.isArray(i.checks) ? i.checks : []).filter((c) => c && c.passed === false).map((c) => `${(Array.isArray(c.argv) ? require('../core/check-dedup.cjs').label(c.argv, 120) : '?')}${c.exit_code != null ? ` exit ${c.exit_code}` : ''}`);
-  return `Integration checks failed after merging task ${m.task.id} into ${branch}: ${clean(bad.join('; ') || 'no check ran', 500)}. In your worktree, merge ${branch} into your branch, make those checks pass, commit, and release.`;
+  const bad = (Array.isArray(i.checks) ? i.checks : []).filter((c) => c && c.passed === false).map((c) => require('./digest-result.cjs').cmdOf(c)); // the digest's naming: a `node --test` check names its test files
+  return `Integration checks failed on the merged head (${branch}, with task ${m.task.id} and the other merged work in it), not necessarily in your own tree: ${clean(bad.join('; ') || 'no check ran', 500)}. In your worktree, first merge ${branch} into your branch (that reproduces the failure), make those checks pass, commit, and release.`;
 }
 
 // The run's release_failed events (an evaluation that ended with no result), each with the task it was for; [] when there is no ledger read or it fails.
@@ -232,4 +251,4 @@ async function readFailures(core, runId) {
   try { return (((await core.memory.events({ run_id: runId, kinds: ['release_failed'] })) || {}).events || []).map((e) => ({ ...e, task_id: e.task_id || (Array.isArray(e.row_ids) ? e.row_ids[0] : null) })); } catch { return []; }
 }
 
-module.exports = { waitingIds, redOf, RERUN_STEPS, commitAction, commitHeld, noCommit, readFailures, ctxOf, capsOf, action, flakyDue, mergeAction, mergeFixOf, isMergeFix, mergeSpec, stepRounds, used, left, failing, checkName, ROUND_STEPS, MERGE_FIX_STEPS, SENDING, STEP_NAMES, REASK_MAX };
+module.exports = { blamedOf, conflictTasks, waitingIds, redOf, RERUN_STEPS, commitAction, commitHeld, noCommit, readFailures, ctxOf, capsOf, action, flakyDue, mergeAction, mergeFixOf, isMergeFix, mergeSpec, stepRounds, used, left, failing, checkName, ROUND_STEPS, MERGE_FIX_STEPS, SENDING, STEP_NAMES, REASK_MAX };

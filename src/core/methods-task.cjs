@@ -196,9 +196,9 @@ function view(E, task, liveness, ctx) {
   }
   const ck = rows.lastCheckpoint(E.store, task.id);
   const h = holds.holdOf(task, liveness || holds.runLiveness(E.store));
-  const { integration, review } = derived.of(task, ctx || derived.context(E)); // beside `state`, derived on every read (task-derived.cjs)
+  const { integration, review, conflict_fix } = derived.of(task, ctx || derived.context(E)); // beside `state`, derived on every read (task-derived.cjs)
   const stale = derived.handoffStale(task) ? { handoff_stale: true } : {}; // ADR 0061 section 3
-  return { ...task, holds_files: h.holds, holds_reason: h.reason, lease, holder_pid_alive: holderPidAlive, last_checkpoint_id: ck ? ck.id : null, last_checkpoint_at: ck ? ck.written_at : null, integration, review, ...stale };
+  return { ...task, holds_files: h.holds, holds_reason: h.reason, lease, holder_pid_alive: holderPidAlive, last_checkpoint_id: ck ? ck.id : null, last_checkpoint_at: ck ? ck.written_at : null, integration, review, ...(conflict_fix ? { conflict_fix: true } : {}), ...stale };
 }
 
 async function list(E, caller, args) {

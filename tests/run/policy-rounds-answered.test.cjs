@@ -80,10 +80,10 @@ const T = (id, over = {}) => ({ id, seq: 100, run_id: 'r1', state: 'open', polic
 const PLAN = { review: { worker: 'rv' }, fix: 'builder', re_review: 'refuter', integrate: 'on_hold' };
 function rows(fixState, now, claimAt = 1000, outcome = 'done') {
   const W = T('W', { state: 'done', policy: PLAN, policy_rev: 1, handoff: { by: 'b1', at: 1 } });
-  const F = T('F', { repairs: 'W', depends_on: ['W'], state: fixState });
+  const F = T('F', { repairs: 'W', depends_on: ['W'], state: fixState, conflict_fix: true });
   const i = { id: 'I', run_id: 'r1', seq: 30, state: 'conflict', acted_by: 'policy', conflict: { task_id: 'W', files: ['a.txt'] }, task_ids: ['W'] };
   const step = { seq: 5, run_id: 'r1', step: 'fix_conflict', task_id: 'W', trigger_table: 'integration', trigger_id: 'I', trigger_seq: 30, outcome, row_ref: outcome === 'started' ? null : 'task:F', at: claimAt };
-  return RF.ctxOf({ runId: 'r1', now, tasks: [W, F], steps: [step], failures: [], caps: { max: 1, hard: null }, integrations: [i] });
+  return RF.ctxOf({ runId: 'r1', now, tasks: [W, F], steps: [step], failures: [], caps: { max: 1, hard: null, conflict: 1 }, integrations: [i] });
 }
 const m = (rf) => RF.mergeAction(rf.integrations[0], rf, () => ({ plan: PLAN, rev: 1 }));
 
@@ -103,7 +103,7 @@ test('a superseded merge-fix claim still answers its integration: the fix is fou
     rf.steps[0] = { ...rf.steps[0], outcome: 'superseded', row_ref: ref };
     return m(rf);
   };
-  const out = T('F', { repairs: 'W', depends_on: ['W'], state: 'assigned', lease: { id: 'L1', holder: 'bx' } });
+  const out = T('F', { repairs: 'W', depends_on: ['W'], state: 'assigned', conflict_fix: true, lease: { id: 'L1', holder: 'bx' } });
   assert.strictEqual(sup(out, 'lease:L1').answered, true, 'by the lease');
   assert.strictEqual(sup({ ...out, lease: null, acted_by: 'policy', trigger: { table: 'integration', id: 'I', seq: 30 } }, 'lease:GONE').answered, true, 'by the stamped trigger');
   assert.strictEqual(sup({ ...out, lease: { id: 'OTHER' } }, 'lease:L1').cap, true, 'a lease no fix of this work holds answers nothing');

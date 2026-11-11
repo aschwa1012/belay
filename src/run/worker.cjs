@@ -138,6 +138,7 @@ async function adopt({ core, workerId, dataDir, runId }) {
   w.outputTokens = row.output_tokens || 0;
   w.costUsd = row.cost_usd || 0;
   w.adoptedLedger = { cost: w.costUsd, turns: w.turns }; // what the usage ledger already holds for this worker
+  w.stoppedBy = row.stopped_by || null;
   w.costSaved = row.cost_saved || 0; // the session total the substrate saved at the last graceful exit (cost-carry.cjs)
   w.costBase = row.cost_base || 0; // reported cost of the lives before this session (a fresh session's total starts at zero)
   w.exitedAt = row.exited_at || null;
@@ -200,6 +201,7 @@ function rowOf(w, state, { runId, adapterPid }) {
     // 6e-5 item 3: `paused` dropped — a parked worker has no process, so it is never mid-turn.
     mid_turn: (state === 'starting' || state === 'running') && !w.turnEnded ? 1 : 0,
     death_established_by: (state === 'stopped' || state === 'dead') ? w.deathEstablishedBy : null,
+    stopped_by: state === 'stopping' || state === 'stopped' ? (w.stoppedBy || null) : null, // who asked for this stop (do-stop.cjs): written in the row of the stop itself, never from a worker's words
     // build step 6e-4: read from `w.parkRequested`, set synchronously at the very start of a park — the
     // settled `w.paused` this row's own write can be racing ahead of is not populated until afterward.
     paused_at: state === 'paused' && w.parkRequested ? w.parkRequested.at : null,

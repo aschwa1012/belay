@@ -166,7 +166,7 @@ async function get(E, caller, args = {}) {
       last_event_age_ms: w.last_event_at == null ? null : Date.now() - Number(w.last_event_at),
       turns: w.turns, input_tokens: w.input_tokens, output_tokens: w.output_tokens, cost_usd: w.cost_usd, ...CE.statusFigures(w), ...require('./inflight-cost.cjs').workerFigures(inFlightPub, w),
       // build step 4a: status.get's own projection lacked these two, though worker.list carried both.
-      mid_turn: w.mid_turn, death_established_by: w.death_established_by,
+      mid_turn: w.mid_turn, death_established_by: w.death_established_by, stopped_by: w.stopped_by == null ? null : w.stopped_by,
       ...(w.model_fallback ? { model_fallback: w.model_fallback } : {}),
     })),
   };

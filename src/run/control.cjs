@@ -71,6 +71,7 @@ function createWorkerControl({ dataDir, manager, pid = process.pid, redeem }) {
     }
     const fnName = req.method.slice('worker.'.length);
     const { caller, ticket, ...params } = req.params || {};
+    if (fnName === 'stop') params.by = 'operator'; // the pipe is the operator's: a `by` in the arguments is overwritten
     if (fnName === 'pause' || fnName === 'resume') {
       params.by = `${caller.role}:${caller.pid}${fnName === 'pause' && typeof params.reason === 'string' && params.reason ? ` [${params.reason}]` : ''}`; // ADR 0034: the run pause's cause
       delete params.reason;

@@ -239,7 +239,7 @@ function workerRow(w, tasksById, dataDir, { now, pending, leaseTaskOf = new Map(
     pid: nn(w.pid), started_at_ms: nn(w.started_at), exited_at_ms: nn(w.exited_at), permission_mode: nn(w.permission_mode_effective), permission_mode_is: 'effective', claude_code_version: nn(w.claude_code_version),
     model: w.model != null ? w.model : ctx.model_seen, model_seen: ctx.model_seen, effort: nn(w.effort_requested), effort_is: 'requested',
     ...(w.model_fallback ? { model_fallback: w.model_fallback } : {}),
-    state: nn(w.state), context_tokens: ctx.context_tokens, context_window: ctx.context_window, context_pct: ctx.context_pct,
+    state: nn(w.state), ...(w.stopped_by ? { stopped_by: w.stopped_by } : {}), context_tokens: ctx.context_tokens, context_window: ctx.context_window, context_pct: ctx.context_pct,
     window_source: ctx.context_window != null ? 'own result line' : null,
     cost_estimated: !!w.cost_source, cost_usd: rowCost, cost_source: rowCost == null ? null : 'worker row cost_usd', ...estimatedCost(w, rowCost), ...require('../core/inflight-cost.cjs').workerFigures(inFlight, w),
     ...D.workerDisplay(w, { pending: pending.has(w.id), stall: stallAge(w, dataDir, now) }), cache: D.cacheOf(scan, now),
@@ -367,7 +367,7 @@ async function run(ctx) {
         run_id: chosen.id, run_id_source: source, ...D.modeOf(orchDir, chosen, orchestrator.stream_exists ? D.streamStart(orchStream) : null),
         started_at_ms: nn(chosen.started_at), paused_at_ms: nn(chosen.paused_at), ended_at_ms: nn(chosen.ended_at),
         tasks: { done: runTasks.filter((t) => t.state === 'done').length, total: runTasks.length },
-        max_fix_rounds: nn(chosen.max_fix_rounds), // the run row records the limit, not the rounds used
+        max_fix_rounds: nn(chosen.max_fix_rounds), max_conflict_rounds: nn(chosen.max_conflict_rounds), // the run row records the limit, not the rounds used
         fix_hard_cap: nn(chosen.fix_hard_cap), fix_hard_cap_source: nn(chosen.fix_hard_cap_source),
         memory_notice: require('../core/memory-notice.cjs').noticeForRun(chosen, null), // this run's own notice (or null): the panel shows it, never the config's
         retrieval_models: require('../core/retrieval-view.cjs').models(require('../core/retrieval-view.cjs').describe(chosen, core.ownerInfo())), // the pinned embedder and reranker with their state, from the run row

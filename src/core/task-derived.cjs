@@ -13,14 +13,15 @@ function context(E) {
   const all = rows.currentAll(E.store, 'task');
   const byBranch = new Map();
   for (const t of all) { const k = branchKey(t); if (k) (byBranch.get(k) || byBranch.set(k, []).get(k)).push(t); }
-  return { integrations: integrationState.newestFirst(E.store), reviews: reviewState.index(E.store, all), byBranch, all };
+  const integrations = integrationState.newestFirst(E.store);
+  return { integrations, reviews: reviewState.index(E.store, all, integrations), byBranch, all };
 }
 
 // The other tasks on the task's branch in its repository (a fix and the work it fixes share one, task.fixFromReview).
 const peersOf = (ctx, task) => { const k = branchKey(task); return k ? (ctx.byBranch.get(k) || []).filter((t) => t.id !== task.id) : []; };
 
 function of(task, ctx) {
-  return { integration: integrationState.ofTask(task, ctx.integrations, peersOf(ctx, task)), review: reviewState.ofTask(task, ctx.reviews) };
+  return { integration: integrationState.ofTask(task, ctx.integrations, peersOf(ctx, task)), review: reviewState.ofTask(task, ctx.reviews), ...(ctx.reviews.conflictIds && ctx.reviews.conflictIds.has(task.id) ? { conflict_fix: true } : {}) }; // conflict_fix: a fix the plan made for a merge conflict, which is no fix round (conflict-fix.cjs)
 }
 
 // ADR 0061 section 3: the hand-back names a `head` that is not the head the last results were judged at (a follow-up the

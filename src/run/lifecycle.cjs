@@ -168,7 +168,7 @@ async function shutdown(workers, { stop, core, clearPoll, markClosed, markOwnerG
       if (parked(w)) { left_parked.push(w.id); return; }
     }
     try {
-      await stop({ worker_id: w.id, mode: 'graceful', timeout_ms: 10000 });
+      await stop({ worker_id: w.id, mode: 'graceful', timeout_ms: 10000, by: 'run_close' });
       stopped.push(w.id);
     } catch (e) {
       w.lastError = { where: 'shutdown', code: e && e.code, message: e && e.message };

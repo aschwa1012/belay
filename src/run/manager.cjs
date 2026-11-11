@@ -292,12 +292,12 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
 
   // ADR 0023 amendment 2 decision 3: stop always wins, waiting out a pause, resume or restart in flight.
   // 6e-5/6e-6 (pause.cjs `clearParkForStop`): a stale park record is caught before any write, never overwritten.
-  async function stop({ worker_id, mode = 'graceful', timeout_ms = 10000, guard = null }) {
+  async function stop({ worker_id, mode = 'graceful', timeout_ms = 10000, guard = null, by = null }) {
     const w = await forWorker(worker_id); return LC.runOp(w, guard ? 'idle-stop' : 'stop', async () => {
       if (guard && await guard()) return null; // stop_idle_on_done re-decides here, after a pause, resume or restart was waited out (idle-stop.cjs)
       const { stale, wasParked } = await PZ.clearParkForStop(w, worker_id); // wasParked: fix round #2, manager.cjs:351
       if (!stale) W.noteStoppedWhileSettled(w); // item 2 (wait.cjs:32): fixes the settled state too
-      return doStop(w, mode, timeout_ms, { skipRowWrite: stale, treatPidAsDead: wasParked });
+      return doStop(w, mode, timeout_ms, { skipRowWrite: stale, treatPidAsDead: wasParked, by: by || (guard ? 'idle_stop' : 'unattributed') });
     }, { waitFor: guard ? LC.IDLE_STOP_WAIT : LC.STOP_WAIT });
   }
 
@@ -338,7 +338,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
       await w.queue; // the life before's rows land first (a death meanwhile keeps the lease: relaunch-guard.cjs)
       const d = decideBranch(w, forceReplace); const hold = await holdForLaunch(w, core); // the task's files are held for this run, or nothing is touched; a death-released lease is granted back or reported
       W.settleHeld(w, ctx, 'pid-check-on-restart'); await w.queue; // a held death gets its dead row, and every row of the life before lands, before the relaunch
-      if (w.child && P.pidAlive(w.pid)) await doStop(w, 'graceful', 10000);
+      if (w.child && P.pidAlive(w.pid)) await doStop(w, 'graceful', 10000, { by: 'restart' });
       // Fix round, should-fix finding: `skipDeadPidKill` (resume, pause.cjs) skips this branch — a park's own
       // pid is dead by construction, so treating it as a still-alive orphan risks killing a bystander that reused it.
       else if (!skipDeadPidKill && !w.child && PI.pidLive(w)) { // a record with no process by construction is never killed by its pid number

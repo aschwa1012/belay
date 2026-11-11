@@ -11,6 +11,7 @@ const MN = require('../core/memory-notice.cjs'); // pure; the shared wording of 
 
 const FIX_CUTOFFS = ['orchestrator', 'cap-only'];
 const DEFAULT_MAX_FIX_ROUNDS = 2;
+const CONFLICT = require('../core/conflict-fix.cjs');
 const DEFAULT_MAX_FOLLOW_UPS = 1; // ADR 0064 decision 5; 0 refuses every follow-up
 const DEFAULT_FIX_HARD_CAP = 5; // ADR 0031 amendment 3: the safety net of a run with no time bound; a run with a timeout is notice-only
 const HARD_CAP_DEFAULT_SOURCE = 'default, no run timeout';
@@ -143,6 +144,12 @@ function parseLevers(spec, opts = {}) {
     if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) return { error: 'max_follow_ups must be a non-negative integer' };
     maxFollowUps = v;
   }
+  let maxConflictRounds = CONFLICT.DEFAULT_MAX_CONFLICT_ROUNDS;
+  if (spec.max_conflict_rounds !== undefined) {
+    const v = spec.max_conflict_rounds;
+    if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) return { error: 'max_conflict_rounds must be a non-negative integer' };
+    maxConflictRounds = v;
+  }
   // ADR 0031 amendment 3: the user's fix_hard_cap wins (null says no cap); unset, a run with no time bound (timeout_ms 0, the default) gets
   // DEFAULT_FIX_HARD_CAP and a run with a timeout gets none. The source is recorded beside the cap.
   // The time bound is run-spec.cjs's parsed number when it is given (a numeric string counts), else the raw key, 0 when absent.
@@ -173,7 +180,7 @@ function parseLevers(spec, opts = {}) {
   } else if (spec.memory !== null && opts.config && opts.config.memory && opts.config.memory.on_embedder_failure !== undefined) { // an explicit `memory: null` inherits nothing from the config
     onEmbedderFailure = EM.normalize(opts.config.memory.on_embedder_failure) || DEFAULT_ON_EMBEDDER_FAILURE; // a bad config value is refused by parseMemoryBlock below
   }
-  const out = { max_fix_rounds: maxFixRounds, max_follow_ups: maxFollowUps, fix_cutoff: fixCutoff, on_embedder_failure: onEmbedderFailure };
+  const out = { max_fix_rounds: maxFixRounds, max_follow_ups: maxFollowUps, max_conflict_rounds: maxConflictRounds, fix_cutoff: fixCutoff, on_embedder_failure: onEmbedderFailure };
   out.fix_hard_cap = fixHardCap; out.fix_hard_cap_source = fixHardCapSource; // null: no cap
   const ca = CP.parseCompactAt(spec.compact_at_tokens);
   if (ca.error) return { error: ca.error };
@@ -311,7 +318,7 @@ function substituteLevers(text, levers, timeoutMs = 0, opts = {}) {
   const rule = cutoffRule(levers.fix_cutoff, timeoutMs, (opts && opts.mode) || 'headless', opts && Number.isFinite(opts.startedAt) ? opts.startedAt : null);
   const a = String(text).split('{{run_plan}}').join(runPlanLine(levers) + require('./run-merge-checks-levers.cjs').mergeChecksLine(levers)).split('{{max_fix_rounds}}');
   const b = a.join(String(levers.max_fix_rounds)).split('{{fix_cutoff_rule}}');
-  const withRule = b.join(rule);
+  const withRule = b.join(rule).split('{{max_conflict_rounds}}').join(String(levers.max_conflict_rounds != null ? levers.max_conflict_rounds : CONFLICT.DEFAULT_MAX_CONFLICT_ROUNDS));
   // ADR 0040 decision 6: the rules text goes in only when memory.rules is on, trailing newline trimmed and
   // line endings matched to the prompt's; off, the placeholder becomes '' and the prompt is the base prompt.
   const on = !!(levers.memory_levers && levers.memory_levers.rules && levers.rules_text != null);

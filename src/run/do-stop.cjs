@@ -13,11 +13,16 @@ const BG_STOP_MS = 3000; // the most a graceful stop spends asking Claude Code t
 const now = () => Date.now();
 
 function createDoStop({ ctx, writeRow }) {
-  return async function doStop(w, mode, timeout_ms, { skipRowWrite = false, treatPidAsDead = false } = {}) {
+  return async function doStop(w, mode, timeout_ms, { skipRowWrite = false, treatPidAsDead = false, by = 'unattributed' } = {}) {
     const worker_id = w.id;
     const t0 = now();
     const pid = w.pid;
     w.stopRequested = true;
+    // named by the caller's code, never by an argument a model sent (manager.stop; belay-mcp.cjs and control.cjs set it). A stop on a row that is already stopped keeps the earlier stopper, except that
+    // a deliberate one (the operator's or the orchestrator's) replaces belay's own close (retire, idle_stop) and writes the row, so it is not lost; belay's own never replaces a human's.
+    const ownClose = w.state === 'stopped' && (w.stoppedBy === 'retire' || w.stoppedBy === 'idle_stop');
+    const rewrite = ownClose && (by === 'operator' || by === 'orchestrator');
+    if (rewrite || (w.state !== 'stopped' && w.state !== 'dead')) w.stoppedBy = by;
     w.stopCalls = (w.stopCalls || 0) + 1; // launchBound compares this across its bind await: a launch a stop overtook is abandoned
     // Already gone, or a parked worker's dead-by-construction pid, never re-checked (fix round #2, :351). A record with no process
     // by construction (a settled death, an adopted terminal row) is gone whatever its pid number answers now: that pid may be reused.
@@ -26,7 +31,7 @@ function createDoStop({ ctx, writeRow }) {
       W.settleHeld(w, ctx, 'pid-check-on-stop'); await w.queue; // a death the poll still holds settles now
       const state = W.terminalState(w);
       // Fix round: `paused` dropped here. 6e-5: `skipRowWrite` (a stale record) writes nothing over it.
-      if (!skipRowWrite && !['stopped', 'dead', 'idle'].includes(w.state)) await writeRow(w, state);
+      if (!skipRowWrite && (rewrite || !['stopped', 'dead', 'idle'].includes(w.state))) await writeRow(w, state);
       return { worker_id, pid, exit_code: w.exitCode, exit_signal: w.exitSignal, ms_to_exit: 0, graceful: false, killed: false, session_id: w.sessionId, stale: skipRowWrite || undefined,
         // B9: nothing was stopped, because the process was already gone (a parked worker has no process by design, so it is not this).
         ...(treatPidAsDead ? {} : { already_exited: true, state_before: stateBefore, ...(w.launching ? { launch_abandoned: true } : {}), note: `worker ${worker_id} ${w.launching && !pid ? 'had no process yet: its launch in flight is abandoned, and no process will start' : `had already exited${!pid ? ' (it has no process)' : P.pidAlive(pid) ? ` (its process ended; pid ${pid} now belongs to another process)` : ` (pid ${pid} is not running)`}; nothing was stopped`}` }) };

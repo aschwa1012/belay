@@ -162,7 +162,7 @@ function createPause({ core, forWorker, doStop, doRestart, runOp, adapterPid = p
 
     // Step 4: the existing graceful stop, its own exact-pid kill fallback. Direct, not the slot: this
     // call already holds it as 'pause' (no self-deadlock).
-    const stopReceipt = await doStop(w, 'graceful', exit_timeout_ms);
+    const stopReceipt = await doStop(w, 'graceful', exit_timeout_ms, { by: 'pause' });
 
     // Step 5: any snapshot descendant still alive after the exit, killed by exact pid.
     const afterExit = await P.killMany(descendantTargets).catch(() => []);

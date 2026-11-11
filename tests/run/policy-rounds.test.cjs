@@ -238,12 +238,12 @@ test('C3: a conflict at integrate is a fix task for the builder; when it is done
   } finally { await e.close(); }
 });
 
-test('C3: a conflict at the cap is an E2 wake naming the conflict, not an E3', async () => {
-  const e = await M.env({ label: 'round-conflict-cap', attach: { max_fix_rounds: 0 } });
+test('C3: a conflict at the conflict bound is an E2 wake naming the conflict, not an E3', async () => {
+  const e = await M.env({ label: 'round-conflict-cap', attach: { max_conflict_rounds: 0 } });
   try {
     const { b } = await conflicting(e, { project: false });
     const w = M.expectOne((await e.poll()).filter((x) => x.exception !== 'E7'), { exception: 'E2', field: 'fix', task_id: b.id, trigger: { table: 'integration', id: e.raw("SELECT id FROM integration WHERE state = 'conflict'")[0].id }, key: e.raw("SELECT id FROM integration WHERE state = 'conflict'")[0].id });
-    assert.match(w.text, /Fix cap 0\/0; integrate conflict: a\.txt/, w.text);
+    assert.match(w.text, /Conflict bound 0\/0; integrate conflict: a\.txt/, w.text);
     assert.deepStrictEqual(await e.tick().then(names), []);
   } finally { await e.close(); }
 });
@@ -429,9 +429,9 @@ test('C1: a reviewer with no verdict is asked again only under a plan with a fix
 });
 
 test('the rounds are never unbounded: a run that states neither lever gets the default of 2', () => {
-  assert.deepStrictEqual(RF.capsOf({}), { max: 2, hard: null });
-  assert.deepStrictEqual(RF.capsOf({ max_fix_rounds: 5 }), { max: 5, hard: null });
-  assert.deepStrictEqual(RF.capsOf({ fix_hard_cap: 3 }), { max: null, hard: 3 });
+  assert.deepStrictEqual(RF.capsOf({}), { max: 2, hard: null, conflict: 3 });
+  assert.deepStrictEqual(RF.capsOf({ max_fix_rounds: 5 }), { max: 5, hard: null, conflict: 3 });
+  assert.deepStrictEqual(RF.capsOf({ fix_hard_cap: 3 }), { max: null, hard: 3, conflict: 3 });
 });
 
 test('C1: a queue refusal on the re-run reopens the claim: it is taken again, and is not a round that tells the builder to commit', async () => {

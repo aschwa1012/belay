@@ -6,6 +6,7 @@
 
 const RF = require('./policy-rounds.cjs');
 const KM = require('../core/kill-mark.cjs');
+const BELAY_STOPS = new Set(['retire', 'idle_stop']); // the stopped_by values that are belay's own close of a worker whose work is done
 const steps = () => require('./policy-steps-run.cjs'); // required when a step runs: policy-steps-run.cjs requires this file back
 const errText = (e) => `${(e && e.code) || 'E_INTERNAL'}: ${String((e && e.message) || e).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 200)}`;
 
@@ -18,14 +19,25 @@ const errText = (e) => `${(e && e.code) || 'E_INTERNAL'}: ${String((e && e.messa
 // `treeTask`: the task whose tree a fresh worker starts in.
 async function readyWorker(c, env, treeTask, role = 'builder', label = role) { // `label`: what the worker is called in the step's error
   const S = steps();
-  const why = await S.unavailable(env, c.worker, label);
-  if (!why) return { worker: c.worker };
   const ws = ((await env.core.worker.list({})) || {}).workers || [];
   const w = ws.find((x) => x.id === c.worker);
+  // A `starting` row is a launch still coming up (a restart's relaunch holds the worker's slot, so a task assigned now is refused E_BUSY after its lease is written): retaken, nothing written.
+  if (w && w.state === 'starting' && w.pid_alive !== false) return { res: { outcome: 'skipped', error: `E_NOT_NOW: ${c.worker} is starting and is not up yet; the step is taken again once it is` } };
+  const why = await S.unavailable(env, c.worker, label);
+  if (!why) return { worker: c.worker };
+  // A restart in progress is not a stop: its old life reads `stopping`/`stopped` with stopped_by `restart` until the new one is up, so the step is taken again shortly (bounded: a row that stays stopped
+  // for the restart grace after a restart is one that failed, and is an exception like any other stop).
+  if (w && w.stopped_by === 'restart' && (w.state === 'stopping' || (w.state === 'stopped' && Date.now() - Number(w.exited_at || 0) < require('./policy-exec.cjs').RESTART_GRACE_MS))) return { res: { outcome: 'skipped', error: `E_NOT_NOW: ${c.worker} is being restarted and is not up yet; the step is taken again once it is` } };
   // dead: its row says so, or it claims to run and its process is gone (a Codex row between turns is not that: policy-steps-run.cjs unavailable)
   const dead = !!w && (w.state === 'dead' || (w.pid_alive === false && w.substrate !== 'codex' && ['starting', 'running', 'idle'].includes(w.state)));
-  if (!dead) return { res: S.exception(why) };
-  if (KM.isKilled(env.dataDir, c.worker, w.pid, w.pid_created)) return { res: S.exception(`${why}; it was killed by an operator's command, and belay does not undo it`) };
+  // A `stopped` row is brought back only when the row itself says belay made the stop: its stopped_by names the plan's close of merged work (retire) or the idle close. A stop by the
+  // orchestrator or the operator, a pause, a restart, the run's close, a row from before the column and an unattributed stop are not undone.
+  const belayStopped = !!w && w.state === 'stopped' && BELAY_STOPS.has(w.stopped_by);
+  if (!dead && !belayStopped) {
+    if (w && w.state === 'stopped') return { res: S.exception(`${label} ${c.worker} stopped by ${w.stopped_by ? w.stopped_by : 'an unrecorded stopper'}; worker_restart it or task_assign; belay does not undo that`) };
+    return { res: S.exception(why) };
+  }
+  if (KM.isKilled(env.dataDir, c.worker, w.pid, w.pid_created)) return { res: S.exception(`${label} ${c.worker} killed by an operator's command; worker_restart it or task_assign; belay does not undo a kill`) };
   const run = env.core.run ? ((await env.core.run.get({})) || {}).run : null;
   if (run && run.paused_at != null) return { res: { outcome: 'skipped', error: 'E_PAUSED: the run is paused; the claim is reopened and the step retaken after the resume' } };
   const tried = [why];
@@ -50,7 +62,7 @@ async function readyWorker(c, env, treeTask, role = 'builder', label = role) { /
   const spec = role === 'refuter' ? c.review : c.build;
   const spawn = spec && spec.spawn ? spec.spawn : null;
   const wt = spawn && env.spawn && w.substrate !== 'codex' ? ((await env.core.task.get({ task_id: treeTask })) || {}).worktree : null;
-  if (!wt || !wt.path || wt.removed_at) return { res: S.exception(`${tried.join('; ')}; and ${w.substrate === 'codex' ? 'a Codex worker is not replaced by a Claude Code one' : !spawn ? `the plan has no ${role === 'refuter' ? 'review' : 'build'} spawn to start another` : !env.spawn ? 'this run has no spawn path' : `${treeTask} has no belay worktree to start a ${role === 'refuter' ? 'reviewer' : 'coder'} in`}`) };
+  if (!wt || !wt.path || wt.removed_at) return { res: S.exception(`${label} ${c.worker} is ${w.state === 'dead' || w.state === 'stopped' ? w.state : 'gone'}: ${w.substrate === 'codex' ? 'a Codex worker is not replaced by a Claude Code one' : !spawn ? `the plan has no ${role === 'refuter' ? 'review' : 'build'} spawn to start another` : !env.spawn ? 'this run has no spawn path' : `${treeTask} has no belay worktree to start a ${role === 'refuter' ? 'reviewer' : 'coder'} in`}; ${tried.slice(1).join('; ')}`) };
   return { fresh: { tree: wt.path, agent_type: spawn.agent_type, id: `${role === 'refuter' ? 'rev' : 'bld'}-${require('node:crypto').randomUUID().slice(0, 8)}` } };
 }
 

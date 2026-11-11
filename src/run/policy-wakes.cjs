@@ -241,7 +241,7 @@ function derive(snap) {
     if (ints.some((o) => o.id !== i.id && Number(o.seq) > Number(i.seq) && (Array.isArray(o.task_ids) ? o.task_ids : []).includes(at))) continue;
     const m = rf ? RF.mergeAction(i, rf, planFor) : null;
     if (m && (m.step || m.answered)) continue; // the plan takes it: a fix task for the builder, or one is already out for this conflict and the merge is retried after it
-    if (m && m.cap) { add('E2', m.root, { table: 'integration', id: i.id, seq: Number(i.seq) || 0 }, 'fix', { cause: m.cause, task: m.task.id, used: m.used, max: m.max, last: m.last }, { key: i.id, seq: Number(i.seq) || 0 }); continue; }
+    if (m && m.cap) { add('E2', m.root, { table: 'integration', id: i.id, seq: Number(i.seq) || 0 }, 'fix', { cause: m.cause, task: m.task.id, used: m.used, max: m.max, last: m.last, ...(m.conflict ? { conflict: true } : {}) }, { key: i.id, seq: Number(i.seq) || 0 }); continue; }
     const tid = (i.conflict && i.conflict.task_id) || ids[0];
     const t = byId.get(tid) || { id: tid };
     add('E3', byId.get(tid) ? rootOf(t, byId) : t, { table: 'integration', id: i.id, seq: Number(i.seq) || 0 }, 'integrate', { files: i.conflict && Array.isArray(i.conflict.files) ? i.conflict.files.length : null, task: tid }, { key: i.id, seq: Number(i.seq) || 0 });
@@ -313,14 +313,14 @@ function textOf(e) {
   let body;
   switch (e.exception) {
     case 'E1': body = ` The plan has no ${e.field} step for this.`; break;
-    case 'E2': body = d.cause ? ` Fix cap ${d.used}/${d.max}; ${d.cause}${d.last ? `: ${d.last}` : ''}.` : ` Fix cap reached${d.used != null ? ` (${d.used} used${d.max != null ? ` of ${d.max}` : ''})` : ''}; ${d.cause ? `${d.cause}${d.last ? `: ${d.last}` : ''}` : `review ${d.review || 'refuted'}`}.${d.error ? ` ${d.error}` : ''}${titles}`; break;
+    case 'E2': body = d.cause ? ` ${d.conflict ? 'Conflict bound' : 'Fix cap'} ${d.used}/${d.max}; ${d.cause}${d.last ? `: ${d.last}` : ''}.` : ` Fix cap reached${d.used != null ? ` (${d.used} used${d.max != null ? ` of ${d.max}` : ''})` : ''}; ${d.cause ? `${d.cause}${d.last ? `: ${d.last}` : ''}` : `review ${d.review || 'refuted'}`}.${d.error ? ` ${d.error}` : ''}${titles}`; break;
     case 'E3': body = ` Integrate conflict on task ${d.task}${d.files != null ? ` (${d.files} file${d.files === 1 ? '' : 's'})` : ''}.`; break;
     case 'E5': body = d.executable === false ? ` Task ${d.task} evaluation could not judge.` : ` Task ${d.task} evaluation failed${d.error ? ` (${d.error})` : ''}${d.failing && d.failing.length ? `: ${d.failing.join(', ')}` : ''}.`; break;
     case 'E6': body = d.flaky ? ` Task ${d.task} passed on a retry (flaky).` : ` Task ${d.task} failed beside other evaluations: ${d.concurrent.map((c) => `${c.name} (with ${c.n})`).join(', ')}.`; break;
     case 'E13': body = ` Task ${d.task} done; its run merge checks did not finish: ${d.commands.slice(0, 2).join('; ')}${d.commands.length > 2 ? `; +${d.commands.length - 2}` : ''}. The merge runs them; if too slow, narrow them.`; break;
     case 'E7': body = ` Review ${d.review} holds with ${d.n} should-fix.${titles}`; break;
     case 'E9': body = ` Step ${d.step} not taken: ${clean(d.error)}.`; break;
-    case 'E8': body = ` Step ${d.step} failed: ${clean(d.error)}.`; break;
+    case 'E8': body = d.step === 'fix_checks' ? ` ${d.step}: ${clean(d.error)}.` : ` Step ${d.step} failed: ${clean(d.error)}.`; break; // fix_checks drops "Step ... failed" so the cause fits the cap; the repair recipe is in the prompt
     default: body = '';
   }
   const room = WAKE_TEXT_MAX - bytes(head);

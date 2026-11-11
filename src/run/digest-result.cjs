@@ -64,4 +64,4 @@ async function withResults(core, rows, want) {
   return out;
 }
 
-module.exports = { resultOf, withResults };
+module.exports = { resultOf, withResults, cmdOf };

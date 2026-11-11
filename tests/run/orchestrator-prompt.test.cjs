@@ -145,7 +145,7 @@ test('notes render: the memory bullet is the four points, a run outcome is a sum
 test('notes off: the render is the template with only its markers dropped, byte for byte, with or without the rules', () => {
   for (const f of ['orchestrator.md', 'orchestrator-interactive.md']) {
     const raw = fs.readFileSync(path.join(ROOT, 'src/run/prompts', f), 'utf8').replace(/\r\n/g, '\n');
-    const plain = raw.replace(MARKERS, '').split('{{max_fix_rounds}}').join('2');
+    const plain = raw.replace(MARKERS, '').split('{{max_fix_rounds}}').join('2').split('{{max_conflict_rounds}}').join('3');
     for (const lv of [undefined, { notes: false }, { notes: false, project: 'acme' }]) {
       const off = LV.substituteLevers(raw, { max_fix_rounds: 2, fix_cutoff: 'cap-only', memory_levers: lv }, 0).text;
       assert.strictEqual(off.includes('{{'), false, f);
