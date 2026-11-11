@@ -119,6 +119,19 @@ function advance(st, fd, size, prices) {
   return bytes;
 }
 
+// The offset of the first whole line at or after `from` (the line a window that starts mid-line cannot use), or `size` when none follows.
+function alignToLine(fd, from, size) {
+  const buf = Buffer.allocUnsafe(64 * 1024);
+  for (let pos = from; pos < size;) {
+    const n = fs.readSync(fd, buf, 0, Math.min(buf.length, size - pos), pos);
+    if (n <= 0) break;
+    const nl = buf.subarray(0, n).indexOf(10);
+    if (nl >= 0) return pos + nl + 1;
+    pos += n;
+  }
+  return size;
+}
+
 // Where a session transcript may live: <CLAUDE_CONFIG_DIR or ~/.claude>/projects/. The path comes from a marker
 // file in a directory anyone may write, so it is checked before anything touches it: a name ending .jsonl,
 // lexically and then really (symlinks and junctions resolved) under the projects directory, and a regular file.
@@ -170,6 +183,10 @@ function readUsage(file, prices = PRICES, opts = {}) {
     const fsb = fs.fstatSync(fd, { bigint: true });
     if (same.ino !== fsb.ino || same.dev !== fsb.dev) return { ...none, refused: `the session file changed between the check and the open (checked ${root})` };
     const st = newState();
+    // opts.maxBytes: price only the last maxBytes of a larger file (from the first whole line in them). The figure is then a lower bound:
+    // what was said before the window is not in it, and `tail_only` says so.
+    if (opts.maxBytes && fst.size > opts.maxBytes) st.offset = alignToLine(fd, fst.size - opts.maxBytes, fst.size);
+    const bytes_skipped = st.offset;
     const bytes_read = advance(st, fd, fst.size, prices);
     const tokens = { input: 0, output: 0, cache_read: 0, cache_creation: 0 };
     for (const t of st.byModel.values()) { tokens.input += t.input; tokens.output += t.output; tokens.cache_read += t.cache_read; tokens.cache_creation += t.cache_creation; }
@@ -177,7 +194,7 @@ function readUsage(file, prices = PRICES, opts = {}) {
     const unpricedDetail = unpriced.map((model) => ({ model, messages: st.unpriced.get(model), tokens: { ...(st.byModel.get(model) || {}) } }));
     const pricedMessages = st.messages - [...st.unpriced.values()].reduce((a, b) => a + b, 0);
     return {
-      exists: true, refused: null, error: null, bytes_read, messages: st.messages,
+      exists: true, refused: null, error: null, bytes_read, tail_only: bytes_skipped > 0, bytes_skipped, messages: st.messages,
       model_seen: st.last ? st.last.model : null, context_tokens: st.last ? st.last.context : null,
       tokens: st.messages ? tokens : null, cost_usd: pricedMessages > 0 ? st.usd : null, cost_partial: pricedMessages > 0 && unpriced.length > 0, unpriced_models: unpriced, unpriced: unpricedDetail, last_first_line: st.last ? st.last.first : null, split: st.split, cache_write_assumed_5m: st.assumed5m,
     };

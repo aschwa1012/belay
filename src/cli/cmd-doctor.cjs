@@ -206,7 +206,7 @@ function markExpected(checks, found, dataDir) {
   return { state: noStore ? 'ready' : 'in_use', blocking: [] };
 }
 
-const BLOCKS_RUN = new Set(['config-parses', 'config-data-dir', 'claude-binary', 'mcp-adapter', 'embedder', 'prices']);
+const BLOCKS_RUN = new Set(['config-parses', 'config-data-dir', 'claude-binary', 'mcp-adapter', 'embedder', 'prices', 'repository']);
 
 const STATE_LINE = {
   not_set_up: () => 'not set up here yet: run `belay init`',
@@ -220,6 +220,16 @@ function pricesChecks(found) {
   if (!found.found || found.parse_error || !found.config || found.config.prices === undefined) return [];
   const r = require('./prices-config.cjs').apply(found);
   return [r.error ? row('prices', ERROR, `${r.error}; belay run refuses to start until it is fixed (belay settings shows the table in force)`, { path: found.path, fix: 'edit the prices block of belay.config.json' }) : row('prices', OK, `${r.models.length} model${r.models.length === 1 ? '' : 's'} priced in belay.config.json, merged over the built-in table`, { path: found.path })];
+}
+
+// belay cuts each worker's tree from a commit: a repository with none fails at the first tree. Read from .git's files; no git process.
+function repositoryCheck(found, cwd) {
+  const R = require('./repo-state.cjs');
+  const dir = found.found ? found.dir : C.writeDirOf(cwd);
+  const r = R.repoState(dir);
+  if (r.state === 'no_commit') return row('repository', ERROR, `${R.NO_COMMIT_MESSAGE}`, { path: dir, fix: R.FIRST_COMMIT.join(' && '), state: r.state });
+  const what = { no_git: 'not a git repository: a run works, with no worker trees', detached: `HEAD is detached at ${(r.sha || '').slice(0, 12)}: trees are cut from that commit`, branch: `on ${r.ref}, which has a commit`, unknown: 'the repository layout is not one doctor reads; belay will find out when it cuts a tree' }[r.state];
+  return row('repository', OK, what, { path: dir, state: r.state });
 }
 
 async function run(ctx) {
@@ -236,7 +246,7 @@ async function run(ctx) {
   // A data_dir the config may not name is a failed check, and the store is looked at where --data or the default puts it.
   const refused = C.effective(found, 'data_dir', { dataDirOverride: C.overrideOf(ctx) }).refused;
   const dataDir = refused ? C.dataDirOf(found, { ...ctx, dataDir: `${found.dir}/${C.KEYS.data_dir.default}`, dataDirGiven: true }) : C.dataDirOf(found, ctx);
-  const checks = [...configChecks(found), ...pricesChecks(found), ...(refused ? [row('config-data-dir', ERROR, refused, { path: found.path })] : []), ...storeChecks(dataDir), ...substrateChecks(found), ...embedderChecks(), await memoryIndexCheck(dataDir), memoryProjectCheck(found), spawnRegisterCheck()];
+  const checks = [...configChecks(found), ...pricesChecks(found), repositoryCheck(found, ctx.cwd), ...(refused ? [row('config-data-dir', ERROR, refused, { path: found.path })] : []), ...storeChecks(dataDir), ...substrateChecks(found), ...embedderChecks(), await memoryIndexCheck(dataDir), memoryProjectCheck(found), spawnRegisterCheck()];
 
   const { state, blocking } = markExpected(checks, found, dataDir);
   const fixed = ctx.fix ? applyFix(checks) : [];

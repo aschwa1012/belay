@@ -38,6 +38,7 @@ function inFlightFor(runRow, workerRows, dataDir) {
 // The interactive orchestrator's cost for a reader that has no budget record to quote (a run with no limit): the session transcript priced
 // as `belay agents` prices it. null when the run left no launch marker (not an interactive run); { unavailable } when it did and no
 // transcript can be read.
+const RECEIPT_TRANSCRIPT_BYTES = 32 * 1024 * 1024;
 function orchestratorEstimate(orchDir, run) {
   const fs = require('node:fs');
   const TU = require('./transcript-usage.cjs');
@@ -46,9 +47,9 @@ function orchestratorEstimate(orchDir, run) {
   if (!TU.markerMatches(marker, run)) return null;
   const { file, refused } = TU.sessionFileOf(orchDir, run, {});
   if (!file) return { unavailable: refused && refused.length ? `no session transcript could be read (${refused[0]})` : 'no session transcript could be found' };
-  const u = TU.readUsage(file, undefined, {});
+  const u = TU.readUsage(file, undefined, { maxBytes: RECEIPT_TRANSCRIPT_BYTES }); // bounded: a receipt reads the end of a very large transcript
   if (u.refused || !u.exists || !u.messages) return { unavailable: u.refused ? `no session transcript could be read (${u.refused})` : 'the session transcript has no messages yet' };
-  return { usd: u.cost_usd, priced: u.cost_usd != null, partial: (u.unpriced || []).length > 0, unpriced_text: (u.unpriced || []).length ? UP.unpricedText(u.unpriced) : null, file };
+  return { usd: u.cost_usd, priced: u.cost_usd != null, partial: (u.unpriced || []).length > 0, unpriced_text: (u.unpriced || []).length ? UP.unpricedText(u.unpriced) : null, tail_only: !!u.tail_only, file };
 }
 
 // A worker's role: a review task's verdict makes it a reviewer; otherwise the agent type it was spawned with, when it had one.

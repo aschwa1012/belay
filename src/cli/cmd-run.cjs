@@ -83,6 +83,8 @@ async function run(ctx) {
   }
   const modeRefusal = RI.refusal(mode, parsed);
   if (modeRefusal) return usageError(modeRefusal);
+  const repo = require('./repo-state.cjs').repoState(parsed.worktree); // a repository with no commit fails at the first worker tree: refuse before anything is created
+  if (repo.state === 'no_commit') return usageError(`${require('./repo-state.cjs').NO_COMMIT_MESSAGE} (${parsed.worktree})`);
   // ADR 0031: the counts say what the orchestrator was actually told; the receipt never claims a cap it was not.
   // An interactive run has no timeout (refused above), so its prompt is told none (L3).
   parsed.promptWarnings = shipped ? [] : require('./run-prompt-check.cjs').checkPrompt({ promptText: parsed.promptText, promptFile: parsed.promptFile, mode, levers: parsed.levers, timeoutMs: parsed.timeout_ms }); // a stale copy of the template: a warning, never a refusal

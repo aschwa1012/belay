@@ -74,13 +74,14 @@ function starterSpec(writeDir, want) {
 }
 
 // What to run next, in order: the model fetch first when the model is not in the cache (a run does not start without it).
-function nextSteps(model, mode = 'required') {
+function nextSteps(model, mode = 'required', repo = null) {
   const missing = model && model.present === false && mode === 'required'; // keyword and off start without the model
-  return missing ? [FETCH_COMMAND, RUN_COMMAND] : [RUN_COMMAND];
+  const commit = repo && repo.state === 'no_commit' ? require('./repo-state.cjs').FIRST_COMMIT : []; // a worker's tree is cut from a commit
+  return [...commit, ...(missing ? [FETCH_COMMAND] : []), RUN_COMMAND];
 }
 
 // The text lines for the receipt: the spec, the .gitignore, what to commit, and the next command.
-function lines({ spec, ignore, dataRel, model, mode = 'required' }) {
+function lines({ spec, ignore, dataRel, model, mode = 'required', repo = null }) {
   const out = [];
   if (spec.action === 'created') out.push(`wrote ${spec.path} (${spec.bytes} bytes): the interactive defaults, which \`${RUN_COMMAND}\` also uses when this file is absent`);
   if (spec.action === 'kept') out.push(`kept ${spec.path} (${spec.bytes} bytes); it already existed and was not touched`);
@@ -92,12 +93,13 @@ function lines({ spec, ignore, dataRel, model, mode = 'required' }) {
   if (ignore.action === 'failed') out.push(`${ignore.path} was not changed: ${ignore.error}; add this line to it by hand: ${ignore.line}`);
   out.push(`commit belay.config.json (and ${SPEC_NAME} if you made one); do not commit ${dataRel ? `${dataRel}/` : 'the data directory'}, which holds the run store`);
   out.push('');
-  const steps = nextSteps(model, mode);
-  if (steps.length === 2) {
-    const size = model && model.bytes ? `, about ${mb(model.bytes)} MB, one time` : '';
-    out.push(`next: ${steps[0]}   (the embedding model is not downloaded yet${size}; a run does not start without it)`);
-    out.push(`then: ${steps[1]}`);
-  } else out.push(`next: ${steps[0]}`);
+  const steps = nextSteps(model, mode, repo);
+  const note = (c) => {
+    if (c === FETCH_COMMAND) return `   (the embedding model is not downloaded yet${model && model.bytes ? `, about ${mb(model.bytes)} MB, one time` : ''}; a run does not start without it)`;
+    if (c === steps[0] && repo && repo.state === 'no_commit') return "   (the repository has no commit yet: belay cuts each worker's tree from a commit)";
+    return '';
+  };
+  steps.forEach((c, i) => out.push(`${i === 0 ? 'next' : 'then'}: ${c}${note(c)}`));
   if (model && model.present === false && mode !== 'required') out.push(`  the embedding model is not downloaded; memory.on_embedder_failure is ${mode}, so a run starts without it (${mode === 'keyword' ? 'notes ranked by keywords only' : 'memory off'}); belay embedder fetch downloads it`);
   out.push(`  ${RUN_COMMAND} starts an interactive session here with belay's own orchestrator instructions; they ship with belay and refresh on upgrade, so nothing is copied.`);
   out.push('  to edit them: belay prompt --interactive --out prompt.md, then name it as "prompt_file" in a belay-spec.json');
