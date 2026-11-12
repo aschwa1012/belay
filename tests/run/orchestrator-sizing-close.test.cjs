@@ -32,14 +32,18 @@ test('the plan levers are what belay carries out; reviews made by hand are the o
     const t = read(f);
     has(t, /In a plan, belay carries out the split you choose: tasks whose plans carry one review `share` label/, `${f}: the share label is a plan lever`);
     has(t, /a plan step can name an existing worker \(`build: \{ worker \}`, `review: \{ worker \}`\): the step waits while that worker is busy or paused/, `${f}: a named worker`);
-    has(t, /a second task it builds merges only if made with `tree_of` the first, and the two merge as one unit \(merging the first while the second is open is an exception; the second's merge carries both\)/, `${f}: the named builder's tree limit`);
+    has(t, /a second task it builds merges only if made with `tree_of` the first\. Work in another task's tree \(`tree_of`\) is on that task's branch, so a merge of either takes both \(merging the first while the second is open is an exception; the second's merge carries both\) and needs every other done task on the branch held/, `${f}: the named builder's tree limit`);
+    has(t, /\(every review of it holds, or it has none and its plan neither reviews nor merges it\): one that is not stops the merge, with the remedy, until its review is made and holds \(a refuted one: fixed and re-reviewed\), then integrate again, or you name it in `task_ids`, which merges it as it stands, refuted or unreviewed, on your word/, `${f}: a shared tree's held rule`);
     assert.doesNotMatch(t, /goes in one task/, `${f}: the limit is stated as a limit, not advice`);
     has(t, /A review you create yourself can judge several tasks \(a verdict for each\) or be a further review of a work that has one/, `${f}: hand-made reviews`);
     has(t, /only when every review of its current head holds; `review_notice` says how many/, `${f}: several reviews of one work`);
-    has(t, /belay does not assign such a review or wake you when it can start, and a plan makes no review of a work that already has one/, `${f}: what belay does not do for them`);
-    has(t, /never make one over a task that waits for another's merge/, `${f}: the deadlock is named`);
+    has(t, /A review task you create can carry `policy: \{ review: \{ worker \} \}` or `\{ review: \{ spawn, share\? \} \}` with no other step in it, and belay then hands it out once every task it judges is done \(a spawn needs a belay tree among them\); without it belay does not assign the review or wake you when it can start, so assign it yourself \(under a plan, `task_list` shows when it waits; a covered task cancelled later leaves it waiting, with no wake\)/, `${f}: what belay does for a made review and what it does not`);
+    has(t, /A plan with one review step makes no review of a work that already has one/, `${f}: a plan adds no second review`);
+    has(t, /A review over tasks where one, not yet done, is built by its plan only after another's merge, or a policy amend of a covered task or of one they depend on that would make that, is refused/, `${f}: the deadlock is refused`);
+    has(t, /A work's `review` can also be a list of 2 to 4 steps, each making its own review by its own reviewer \(each is another reviewer's context and turn\)/, `${f}: a review list is an option with its cost`);
+    has(t, /counting only reviews its steps made or by a worker the list names\. A review you make by a listed worker stands for that worker's step; by anyone else it is an additional review that must also hold and counts for none/, `${f}: an unlisted reviewer's review`);
     assert.doesNotMatch(t, /belay carries out the split you choose: a review/, `${f}: hand-made reviews are not listed as carried out`);
-    assert.doesNotMatch(t, /review: \[/, `${f}: a plan's review step takes no list yet`);
+    assert.doesNotMatch(t, /review: \[/, `${f}: the list is described in words, once, not as syntax`);
     assert.strictEqual(t.split('share: "<label>"').length - 1, 1, `${f}: the share syntax is given once`);
   }
 });
