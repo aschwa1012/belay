@@ -9,6 +9,7 @@
 //   worker_dead         a worker row in `dead`, with death_established_by
 //   worker_stopped      a worker row in `stopped`
 //   worker_stalled      a worker mid-turn whose last event is older than the stall threshold, with its pid check
+//   merge               a merge the run made, from its integration rows (src/cli/notices-merges.cjs): one per task landed (branch, judged commit, merged head, whether the re-check of the head passed), and a conflict, failure, abandoned or running merge with its reason
 //   review_verdict      a verdict check on a review task's results (ADR 0025)
 //   step_queued         a worker that plan steps have waited behind for longer than 30 minutes (ADR 0074 amendment 21): the worker, what it is busy with, how many steps wait; derived
 //                       from the steps' wait rows, so it is one per queue and is gone when the steps are taken. Not a wake, and nothing is halted
@@ -314,6 +315,8 @@ function summaryOf(e) {
       return `${id('worker', e.worker_id)} exit ${P.v(e.exit_code)}${e.exit_signal ? ` signal ${P.v(e.exit_signal, 20)}` : ''} established by ${P.v(e.death_established_by, 220)}`;
     case 'worker_stalled':
       return `${id('worker', e.worker_id)} ${P.v(e.state, 12)} mid-turn, last event ${e.last_event_age_ms}ms ago by ${P.v(e.last_event_age_source, 20)} (over ${e.stall_ms}ms), pid ${P.v(e.pid)} pid_alive ${P.v(e.pid_alive)}`;
+    case 'merge':
+      return require('./notices-merges.cjs').summaryOf(e);
     case 'review_verdict':
       return `${id('task', e.task_id)} verdict ${P.v(e.verdict, 20)} passed ${P.v(e.passed)} executable ${P.v(e.executable)} judged by ${P.v(e.judged_by, 60)}${e.reason ? ` reason ${P.v(e.reason, 120)}` : ''}`;
     case 'memory_wrapup':
@@ -386,6 +389,7 @@ async function run(ctx) {
     const { requests } = await core.permission.list({ run_id: chosen.id, states: ['pending'] });
     const { workers } = await core.worker.list({});
     const { tasks } = await core.task.list({});
+    const { integrations } = await core.integration.list({ run_id: chosen.id }).catch((e) => { if (/no such table/i.test(String(e && e.message))) return { integrations: [] }; throw e; }); // a store from before the table has none; any other failure is the command's
     const { events: ledger } = await core.memory.events({ run_id: chosen.id, kinds: ['wrapup', ...STAGE_KINDS] });
     const { events: searchRows } = await core.memory.events({ run_id: chosen.id, kinds: ['search'], search_failures: true });
     const retro = retrievalEvents(chosen);
@@ -395,6 +399,7 @@ async function run(ctx) {
       ...permissionEvents(requests, chosen.id),
       ...workerEvents(workers.filter((w) => w.run_id === chosen.id), chosen.id, parsed.stallMs, dataDir),
       ...verdictEvents(tasks.filter((t) => t.run_id === chosen.id), chosen.id),
+      ...require('./notices-merges.cjs').mergeEvents(integrations, chosen.id),
       ...wrapupEvents(ledger, chosen.id),
       ...stageEvents(ledger, chosen.id),
       ...unembeddedEvents(unembedded, chosen.id),

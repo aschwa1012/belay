@@ -42,7 +42,7 @@ const COMMANDS = {
   tasks:   { mode: 'R', module: './cmd-tasks.cjs',   summary: 'list a run\'s task rows: state, lease, holder liveness, checkpoint, dependencies' },
   receipts: { mode: 'R', module: './cmd-receipts.cjs', summary: "per-agent receipts for a run: model, turns, tokens, cost, tool calls, wall clock, checks, handoff" },
   transcript: { mode: 'R', module: './cmd-transcript.cjs', summary: "the orchestrator's stream.jsonl as panel entries: its text, one line per tool call, turn ends; -f follows, bounded" },
-  notices: { mode: 'R', module: './cmd-notices.cjs', summary: "a run's events from store rows: pending requests, dead or stopped workers, stalls, review verdicts, pause and end" },
+  notices: { mode: 'R', module: './cmd-notices.cjs', summary: "a run's events from store rows: pending requests, dead or stopped workers, stalls, review verdicts, the merges the run made, pause and end" },
   agents:  { mode: 'R', module: './cmd-agents.cjs',  summary: "the orchestrator and each worker: role, model, effort, state, context size, cost; the run cost meter" },
   'panel-read': { mode: 'R', module: './cmd-panel-read.cjs', summary: "panel-read [run-id] [--dir <dir>] [--tail <n>] [--fixed] [--prev-mode <mode>] [--prev-run <id>] [--settings]: the panel's reads (agents, notices, awaiting list, transcript, settings) in one process, as one JSON document" },
   'wake-stream': { mode: 'R', module: './cmd-wake-stream.cjs', summary: "wake-stream --run <id> --nonce <n>: print the interactive run's wake lines from its harness-owned pipe; exits on close or after 15 s of silence" },
