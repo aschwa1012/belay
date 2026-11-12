@@ -53,6 +53,11 @@ function busyOutcome(c, id, role, busy) {
   return { outcome: 'skipped', error: `E_NOT_NOW: waiting for ${role} ${id}, busy with task ${busy.task_id}${busy.paused_by ? ` (paused by ${busy.paused_by})` : ''}, waiting since ${c.waitSince || Date.now()}; the claim is reopened and the step retaken once it is ${busy.paused_by ? 'resumed and free' : 'free'}` };
 }
 
+// A fix waits for a review no worker holds: only the orchestrator assigning or cancelling it frees the fix, so the row says so, and the queue notice (which reads busy workers) does not group it.
+const UNHELD_ROW = /^E_NOT_NOW: waiting for review (\S+), which no worker holds, waiting since (\d+)/;
+const parseUnheld = (error) => { const m = UNHELD_ROW.exec(error || ''); return m ? { busy: m[1], since: Number(m[2]), worker: null, paused_by: null } : null; };
+const unheldOutcome = (c, id) => ({ outcome: 'skipped', error: `E_NOT_NOW: waiting for review ${id}, which no worker holds, waiting since ${c.waitSince || Date.now()}; assign it or cancel it, and the fix is made once it answers` });
+
 async function unavailableOutcome(c, env, id, role) {
   const a = await availability(env, id, role);
   if (!a.text) return null;
@@ -99,6 +104,7 @@ async function handOver(env, args, ref, pausedOk = false) {
   return { outcome: 'done', row_ref: ref };
 }
 async function fix(c, env) {
+  if (c.peers && c.peers.length) { const p = c.peers[0]; return p.holder ? busyOutcome(c, p.holder, 'reviewer', { task_id: p.id }) : unheldOutcome(c, p.id); } // another review of the work has not answered: the fix waits for it (api.md), and the long-wait notice names the wait
   const cur = await env.core.task.get({ task_id: c.task_id });
   if (!cur.review || cur.review.state !== 'refuted' || cur.review.review_id !== c.review_id) return { outcome: 'skipped', error: `the review of ${c.task_id} is no longer ${c.review_id} refuted` };
   const b = await require('./policy-rounds-run.cjs').readyWorker(c, env, c.task_id, 'builder'); // a builder already dead is brought back (policy-rounds-run.cjs)
@@ -119,7 +125,7 @@ async function fix(c, env) {
 async function reReview(c, env) {
   const tasks = ((await env.core.task.list({})) || {}).tasks || [];
   const fixRow = tasks.find((t) => t.id === c.fix_id);
-  const there = tasks.find((t) => t.state !== 'cancelled' && t.acceptance && t.acceptance.verdict === true && (t.depends_on || []).includes(c.fix_id));
+  const there = tasks.find((t) => t.state !== 'cancelled' && t.acceptance && t.acceptance.verdict === true && (t.depends_on || []).includes(c.fix_id) && (!c.panel || require('./review-panel.cjs').byWorker(t, c.worker))); // a fix with several refuters: each one's own review
   if (there) return { outcome: 'superseded', row_ref: `task:${there.id}` }; // the orchestrator made the review first
   if (!fixRow || fixRow.state !== 'done') return { outcome: 'skipped', error: `fix ${c.fix_id} is no longer done` };
   const b = await require('./policy-rounds-run.cjs').readyWorker(c, env, c.task_id, 'refuter'); // a refuter already dead is brought back, or a fresh reviewer of review.spawn
@@ -256,7 +262,7 @@ async function integrate(c, env) {
 // the work's plan. A refusal (the cap reached since the claim) is an exception that halts the work.
 async function followUp(c, env) {
   const cur = await env.core.task.get({ task_id: c.task_id });
-  if (!cur.review || cur.review.state !== 'holds' || cur.review.review_id !== c.review_id) return { outcome: 'skipped', error: `the review of ${c.task_id} is no longer ${c.review_id} holding` };
+  if (!cur.review || cur.review.state !== 'holds' || (cur.review.review_id !== c.review_id && !c.other)) return { outcome: 'skipped', error: `the review of ${c.task_id} is no longer ${c.review_id} holding` };
   const RR = require('./policy-rounds-run.cjs');
   let b = null; // the builder to give it to; null: the follow-up is made in a tree of its own
   if (c.worker) { // c.worker is named only where belay merges the work first (the plan has an integrate step); otherwise the follow-up is made in a tree of its own
@@ -284,4 +290,4 @@ async function run(c, env) {
   try { return await f(c, env); } catch (e) { return exception(errText(e)); }
 }
 
-module.exports = { run, namedReady, unavailable, availability, busyOutcome, WAIT_RE, parseWait, handOver, exception, errText, spawnFor, leftOver, RUNNERS };
+module.exports = { run, namedReady, unavailable, availability, busyOutcome, WAIT_RE, parseWait, parseUnheld, handOver, exception, errText, spawnFor, leftOver, RUNNERS };

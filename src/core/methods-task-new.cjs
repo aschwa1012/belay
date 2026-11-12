@@ -8,19 +8,20 @@ const rows = require('./rows.cjs');
 const holds = require('./task-holds.cjs');
 const { filesOverlap, treeHint } = require('./methods-task-hold.cjs');
 
-// ADR 0072 decision 2: a verdict review of a task, where a policy step and the orchestrator both make one, leaves a single review in
-// either order. The new row is a verdict review depending on exactly one task, and a review of that task already stands: not cancelled,
-// not done, and not yet evaluated (an evaluated review that did not pass is a refuted verdict, a finished round, not a standing review, so
-// a second opinion on it is a new review), made by a policy step or being made now by one. It is answered with the standing row,
-// `existing: true` and a `reason` saying nothing of this call was written (a policy step after the orchestrator's is PS.duplicate's
-// tie-break). This runs in the same synchronous turn as the append.
+// ADR 0072 decision 2, as amended for a work with several reviews: a policy step's verdict review of a task is not made twice. The new row is a
+// verdict review depending on exactly one task, and a review of that task already stands: not cancelled, not done, and not yet evaluated (an evaluated
+// review that did not pass is a refuted verdict, a finished round, not a standing review, so a second opinion on it is a new review). The step is
+// answered with the standing row when the orchestrator made it (its review takes the step's place: PS.duplicate's tie-break), or when an earlier try
+// of this very step, or of the same step for the same worker, made it; `existing: true` and a `reason` say nothing of this call was written. A review made by another step is another
+// review of the task, and so is every review the orchestrator makes: none of them is swallowed. This runs in the same synchronous turn as the append.
 function standingReview(E, caller, acceptance, deps) {
   if (!acceptance || acceptance.verdict !== true || !deps || deps.length !== 1) return null;
   const PS = require('./policy-stamp.cjs');
-  const policyCaller = PS.stepOf(caller) !== null;
+  if (PS.stepOf(caller) === null) return null;
+  const claim = PS.openClaim(E, caller);
   const there = rows.currentAll(E.store, 'task').find((t) => t.run_id === caller.run_id && t.state !== 'cancelled' && t.state !== 'done' && t.results == null
     && t.acceptance && t.acceptance.verdict === true && Array.isArray(t.depends_on) && t.depends_on.length === 1 && t.depends_on[0] === deps[0]
-    && (policyCaller || PS.byPolicy(E.store, 'task', t.id)));
+    && (!PS.byPolicy(E.store, 'task', t.id) || PS.madeUnder(E.store, 'task', t.id, claim) || PS.madeForSame(E.store, 'task', t.id, claim)));
   return there ? PS.duplicate(E, caller, 'task', there.id, { ...there, existing: true, reason: `a verdict review of ${deps[0]} already stands as ${there.id}; the spec, files and budget of this call were not written. To get another opinion, cancel it or wait for its verdict` }) : null;
 }
 
@@ -67,6 +68,12 @@ function one(E, caller, args, own, runTop) {
 
   const standing = standingReview(E, caller, acceptance, deps);
   if (standing) return standing;
+  // A second review of a task that already has one open or holding: the task is held only when every one of them holds (review-state.cjs), and the caller is told.
+  let reviewNotice = null;
+  if (acceptance && acceptance.verdict === true && deps && deps.length === 1) {
+    const others = rows.currentAll(E.store, 'task').filter((t) => t.run_id === caller.run_id && t.state !== 'cancelled' && t.acceptance && t.acceptance.verdict === true && Array.isArray(t.depends_on) && t.depends_on.length === 1 && t.depends_on[0] === deps[0] && (t.state === 'done' || t.results == null));
+    if (others.length) reviewNotice = `task ${deps[0]} now has ${others.length + 1} reviews that must all hold before it is held or merged (${others.map((t) => t.id).join(', ')} and this one)`;
+  }
 
   // ADR 0031 amendment 3: a fix task names its work; core refuses one only past the user's fix_hard_cap (none by default), and past max_fix_rounds the row carries a fix_notice.
   let fixNotice = null;
@@ -130,7 +137,7 @@ function one(E, caller, args, own, runTop) {
     results: null, depends_on: deps, repairs, ...(lines && lines.length ? { memory_queries: lines } : {}), ...plan, ...(tree ? { worktree: tree } : {}), ...(own.answers ? { answers: own.answers } : {}), ...(own.follows_up ? { follows_up: own.follows_up } : {}), ...(args.base != null ? { base: require('./methods-worktree.cjs').baseArg(args.base) } : {}),
   }, E.writtenBy(caller), t);
   E.noteWrite();
-  return overlaps.length || fixNotice || planNotice ? { ...row, ...(overlaps.length ? { overlaps } : {}), ...(fixNotice ? { fix_notice: fixNotice } : {}), ...(planNotice ? { plan_notice: planNotice } : {}) } : row;
+  return overlaps.length || fixNotice || planNotice || reviewNotice ? { ...row, ...(overlaps.length ? { overlaps } : {}), ...(fixNotice ? { fix_notice: fixNotice } : {}), ...(planNotice ? { plan_notice: planNotice } : {}), ...(reviewNotice ? { review_notice: reviewNotice } : {}) } : row;
 }
 
 module.exports = { one };

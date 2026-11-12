@@ -48,7 +48,7 @@ async function judge(task, verdict, by = orch) {
   return r;
 }
 
-const facts = ({ fix_rounds_used, max_fix_rounds, fix_hard_cap, fix_hard_cap_source, conflict_rounds_used, max_conflict_rounds, conflict_rounds_left, fix_hard_cap_left, ...rest }) => rest; // the two fix-round facts are pinned in their own test
+const facts = ({ fix_rounds_used, max_fix_rounds, fix_hard_cap, fix_hard_cap_source, conflict_rounds_used, max_conflict_rounds, conflict_rounds_left, fix_hard_cap_left, panel, ...rest }) => rest; // the two fix-round facts are pinned in their own test
 const reviewOf = async (id) => { const r = (await orch.task.get({ task_id: id })).review; return r && facts(r); };
 const reviewFull = async (id) => (await orch.task.get({ task_id: id })).review;
 const listed = async (id, states) => facts((await orch.task.list(states ? { states } : {})).tasks.find((t) => t.id === id).review);
@@ -108,12 +108,13 @@ async function verdict(r, v) {
 }
 
 test('two reviewers: the decision made last decides, not the review made last, and a refutation no fix answers beats a holds', async () => {
-  // The later-created review holds first; the earlier one refutes after it: refuted.
+  // The later-created review holds first while the earlier one has not answered: not held (every review of the head must hold). Then it refutes: refuted.
   const w = await orch.task.create({ spec: 'work d', acceptance: PASS });
   await doneWork(w);
   const r1 = await judge(w, null), r2 = await judge(w, null);
   await verdict(r2, 'holds');
-  assert.deepStrictEqual(await reviewOf(w.id), { state: 'holds', review_id: r2.id, rounds: 0, rounds_left: 2 });
+  assert.deepStrictEqual(await reviewOf(w.id), { state: 'pending', review_id: r1.id, rounds: 0, rounds_left: 2 }, 'a holds beside a review that has not answered is not a hold');
+  assert.deepStrictEqual((await reviewFull(w.id)).panel, { of: 2, holds: 1, pending: [r1.id] });
   await verdict(r1, 'refuted');
   assert.deepStrictEqual(await reviewOf(w.id), { state: 'refuted', review_id: r1.id, rounds: 0, rounds_left: 2 });
   // A fix answers r1, and nothing has judged the fix yet: the last decision, r1's refutation, still reads, never r2's older holds.
@@ -208,7 +209,11 @@ test('two refuters: one fix takes in both, either review returns it, and a refut
   await doneWork(f);
   const fr = await judge(f, null);
   await verdict(fr, 'holds');
-  assert.deepStrictEqual(await reviewOf(w.id), { state: 'holds', review_id: fr.id, rounds: 2, rounds_left: 0 });
+  // f answers two refutations: one review of it answers one of them (each refuter's own when there is one). The other stands until f is reviewed again.
+  assert.deepStrictEqual(await reviewOf(w.id), { state: 'refuted', review_id: r2.id, rounds: 2, rounds_left: 0 }, 'one review of f answers one of its two refutations');
+  const fr2 = await judge(f, null);
+  await verdict(fr2, 'holds');
+  assert.deepStrictEqual(await reviewOf(w.id), { state: 'holds', review_id: fr2.id, rounds: 2, rounds_left: 0 });
 });
 
 test('a refutation decided in the same millisecond a fix was made is not answered by it (a fix row from before answers)', () => {
@@ -220,7 +225,7 @@ test('a refutation decided in the same millisecond a fix was made is not answere
     const r = refuted('rv', 'w', 100);
     const f = { id: 'f', state: 'done', repairs: 'w', depends_on: ['w'], run_id: 'r' }; // no answers: a row from before the field
     const fr = { id: 'fr', ...done, acceptance: { verdict: true }, depends_on: ['f'], results: { evaluated_at: 200, checks: [] } };
-    const ix = { born: new Map([['w', { s: 1, at: 1 }], ['rv', { s: 2, at: 2 }], ['f', { s: 3, at: fixBorn }], ['fr', { s: 4, at: 150 }]]),
+    const ix = { byId: new Map([w, f, fr].map((t) => [t.id, t])), born: new Map([['w', { s: 1, at: 1 }], ['rv', { s: 2, at: 2 }], ['f', { s: 3, at: fixBorn }], ['fr', { s: 4, at: 150 }]]),
       rootOf: (t) => t.repairs || t.id, reviewsOf: new Map([['w', [r]], ['f', [fr]]]), fixesOf: new Map([['w', [f]]]), caps: new Map(), notice: new Map() };
     return RS.ofTask(w, ix).state;
   };

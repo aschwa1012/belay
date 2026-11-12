@@ -1,0 +1,130 @@
+'use strict';
+// review-state.cjs — where a piece of work stands with its reviewers, derived from the task rows and never stored (ADR 0060).
+// A work task is `done` when its own checks pass; whether its review held is this separate fact. The work is the chain of the
+// original task and its fix tasks (`repairs`), and its reviews' decisions, by when each was made, decide. No git and no write:
+// task.list and task.get call it on whatever store they read.
+
+const rows = require('../../src/core/rows.cjs');
+const RV = require('../../src/core/review-verdicts.cjs');
+
+const isReview = (t) => !!(t && t.acceptance && t.acceptance.verdict === true);
+const verdictCheck = (t) => (t.results && Array.isArray(t.results.checks) ? t.results.checks : []).find((c) => c && c.kind === 'verdict');
+
+// What a review's last evaluation said: `holds` (it is done), `refuted` (an executable verdict that failed), else `pending`.
+function verdictOf(r) {
+  if (r.state === 'done') return 'holds';
+  if (r.results && r.results.stale) return 'pending'; // ADR 0061: judged under an acceptance since amended, so not a verdict
+  const v = verdictCheck(r);
+  return v && v.executable === true && v.passed === false ? 'refuted' : 'pending';
+}
+
+// Built once per read: each task's creation (its first row's seq and time), the reviews by the task they judge, the fixes by the work
+// they repair, and each run's fix cap.
+function index(store, tasks, integrations) {
+  // SQLite takes the bare written_at from the row MIN(seq) chose: the first row's.
+  const born = new Map(store.p('SELECT id, MIN(seq) AS s, written_at AS at FROM task GROUP BY id').all().map((r) => [r.id, { s: r.s, at: Number(r.at) }]));
+  const reviewsOf = new Map(), fixesOf = new Map(), followsOf = new Map();
+  // A fix the plan made for a merge conflict is counted apart from the fix rounds (conflict-fix.cjs).
+  const CF = require('../../src/core/conflict-fix.cjs');
+  const intState = new Map((integrations || require('../../src/core/integration-state.cjs').newestFirst(store)).map((r) => [r.id, r.state]));
+  const conflictIds = CF.conflictIds(store, (iid) => intState.get(iid));
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  // The work a chain of fixes began from: a fix of a fix counts its round on the original work, as the review reads it.
+  const rootOf = (t) => { for (let n = 0; t.repairs && byId.has(t.repairs) && n < 100; n++) t = byId.get(t.repairs); return t.id; };
+  // A cancelled review judged nothing; a cancelled fix still spent its round, as task.create counts it.
+  for (const t of tasks) {
+    if (isReview(t)) {
+      if (t.state === 'cancelled') continue;
+      for (const d of t.depends_on || []) (reviewsOf.get(d) || reviewsOf.set(d, []).get(d)).push(RV.viewFor(t, d, byId)); // a review that handed back a verdict for each task reads, for each, as that task's own
+    } else if (t.follows_up && t.follows_up.root) (followsOf.get(t.follows_up.root) || followsOf.set(t.follows_up.root, []).get(t.follows_up.root)).push(t); // ADR 0064: counted by its own cap, never a fix
+    else if (t.repairs) { const r = rootOf(t); (fixesOf.get(r) || fixesOf.set(r, []).get(r)).push(t); }
+  }
+  const runs = rows.currentAll(store, 'run');
+  const caps = new Map(runs.map((r) => [r.id, r.fix_hard_cap == null ? null : Number(r.fix_hard_cap)]));
+  const capSource = new Map(runs.map((r) => [r.id, r.fix_hard_cap == null ? null : (r.fix_hard_cap_source || null)]));
+  const notice = new Map(rows.currentAll(store, 'run').map((r) => [r.id, r.max_fix_rounds == null ? null : Number(r.max_fix_rounds)]));
+  const followCaps = new Map(runs.map((r) => [r.id, r.max_follow_ups == null ? null : Number(r.max_follow_ups)]));
+  const conflictCaps = new Map(runs.map((r) => [r.id, CF.maxOf(r)]));
+  return { born, rootOf, reviewsOf, fixesOf, followsOf, caps, capSource, notice, followCaps, byId, conflictIds, conflictCaps };
+}
+
+const decidedAt = (r) => Number(r.results && r.results.evaluated_at) || 0;
+const latest = (xs, at) => xs.reduce((a, b) => (at(b) > at(a) ? b : a));
+
+// The refutations a fix answers: the review ids task.fixFromReview recorded on it (`answers`), else, for a fix written before
+// the field, the refutations of the task it depends on decided strictly before it was made (a tie in milliseconds is not an
+// answer, the conservative side). A cancelled fix answers nothing.
+function answersOf(fix, ix) {
+  if (fix.state === 'cancelled') return [];
+  if (Array.isArray(fix.answers)) return fix.answers;
+  const born = ix.born.get(fix.id).at;
+  return (fix.depends_on || []).flatMap((d) => ix.reviewsOf.get(d) || []).filter((r) => verdictOf(r) === 'refuted' && decidedAt(r) < born).map((r) => r.id);
+}
+
+// A refutation is answered only by a decision (holds or refuted) on a review of a fix, not cancelled, that answers it. A later
+// holds on the same work never answers it: with a panel, a refutation stands until a fix for it has been reviewed.
+const answered = (r, fixes, ix) => fixes.some((f) => answersOf(f, ix).includes(r.id) && (ix.reviewsOf.get(f.id) || []).some((x) => verdictOf(x) !== 'pending'));
+
+// Which review decides:
+// 1. a refutation not answered (above) wins, the latest decided such one, over any holds;
+// 2. else a review created after the latest decision and not decided yet: pending, a newer judgement is under way;
+// 3. else the latest decision (by when it was made, not when the review was created); else (no review decided) pending.
+// Before all three (ADR 0061): a review whose results went stale under an amend is being judged again, so it decides, pending,
+// and an older holds does not.
+function deciding(reviews, fixes, ix) {
+  const stale = reviews.filter((r) => r.state !== 'done' && r.results && r.results.stale);
+  if (stale.length) return latest(stale, (r) => ix.born.get(r.id).s);
+  const decided = reviews.filter((r) => verdictOf(r) !== 'pending');
+  const open = decided.filter((r) => verdictOf(r) === 'refuted' && !answered(r, fixes, ix));
+  if (open.length) return latest(open, decidedAt);
+  const last = decided.length ? latest(decided, decidedAt) : null;
+  const newer = reviews.filter((r) => verdictOf(r) === 'pending' && (!last || ix.born.get(r.id).at > decidedAt(last)));
+  if (newer.length) return latest(newer, (r) => ix.born.get(r.id).s);
+  return last || latest(reviews, (r) => ix.born.get(r.id).s);
+}
+
+// `{ state: holds|refuted|pending, review_id, rounds, rounds_left, fix_rounds_used, max_fix_rounds, fix_hard_cap, fix_hard_cap_left, ... }` for a work task or one of its fixes, from the review
+// over the chain that decides (deciding); null for work no review has named (a review task, unless something reviews it).
+//   rounds           the fix tasks made for the work (every run)
+//   fix_rounds_used  the fix tasks this run made for it (a merge-conflict fix is not one)
+//   max_fix_rounds   the limit that stops the plan and wakes the orchestrator: the run's lever held to the hard cap; 2 when the run states neither; else the hard cap
+//   rounds_left      max_fix_rounds minus fix_rounds_used, never a number from the hard cap: `refuted` with 0 left is work whose review failed with no planned fix round to spend
+//   fix_hard_cap     (null for none) the separate refusal past which no fix task can be made at all; fix_hard_cap_left is what remains of it
+// The work a follow-up count belongs to: a follow-up's recorded root, reached through the repairs chain of a fix of it; else the task itself.
+function capRoot(task, ix) {
+  let t = task;
+  for (let n = 0; t.repairs && n < 100; n++) { const next = ix.byId.get(t.repairs); if (!next) break; t = next; }
+  return t.follows_up && t.follows_up.root ? t.follows_up.root : t.id;
+}
+
+const DEFAULT_MAX_FIX_ROUNDS = 2; // as policy-rounds.cjs: a run that states neither lever is bounded at 2
+
+function ofTask(task, ix) {
+  const root = ix.rootOf(task);
+  const fixes = (ix.fixesOf.get(root) || []).slice().sort((a, b) => ix.born.get(a.id).s - ix.born.get(b.id).s);
+  const reviews = [root, ...fixes.map((f) => f.id)].flatMap((id) => ix.reviewsOf.get(id) || []);
+  if (!reviews.length) return null;
+  const last = deciding(reviews, fixes, ix);
+  const runId = fixes.length ? fixes[fixes.length - 1].run_id : task.run_id;
+  const cap = ix.caps.has(runId) ? ix.caps.get(runId) : null;
+  const isCf = (id) => !!ix.conflictIds && ix.conflictIds.has(id);
+  const used = fixes.filter((f) => f.run_id === runId && !isCf(f.id)).length; // fix rounds: a conflict fix is not one
+  const conflictUsed = fixes.filter((f) => f.run_id === runId && isCf(f.id)).length;
+  const conflictCap = ix.conflictCaps && ix.conflictCaps.has(runId) ? ix.conflictCaps.get(runId) : null;
+  const stated = ix.notice.has(runId) ? ix.notice.get(runId) : null;
+  const limit = stated != null ? (cap != null ? Math.min(stated, cap) : stated) : (cap == null ? DEFAULT_MAX_FIX_ROUNDS : cap); // what stops the plan: the run's max_fix_rounds (no more than the hard cap), else 2 when there is no hard cap, else the hard cap
+  const out = { state: verdictOf(last), review_id: last.id, rounds: fixes.filter((f) => !isCf(f.id)).length, rounds_left: Math.max(0, limit - used), fix_hard_cap_left: cap == null ? null : Math.max(0, cap - used), fix_rounds_used: used, conflict_rounds_used: conflictUsed, max_conflict_rounds: conflictCap, conflict_rounds_left: conflictCap == null ? null : Math.max(0, conflictCap - conflictUsed), max_fix_rounds: limit, fix_hard_cap: cap, fix_hard_cap_source: ix.capSource ? ix.capSource.get(runId) || null : null };
+  // ADR 0064 decision 6: follow-ups sit beside the fix rounds, never in them. They count against the root work's cap, so a follow-up's
+  // own view (and a fix of it) reads the same allowance as the work's.
+  const fRoot = capRoot(task, ix);
+  const follows = ((ix.followsOf && ix.followsOf.get(fRoot)) || []).slice().sort((a, b) => ix.born.get(a.id).s - ix.born.get(b.id).s);
+  const fRun = follows.length ? follows[follows.length - 1].run_id : runId;
+  const fCap = ix.followCaps && ix.followCaps.has(fRun) ? ix.followCaps.get(fRun) : null;
+  if (follows.length) out.follow_ups = follows.map((f) => ({ id: f.id, state: f.state }));
+  if (follows.length || (fCap != null && out.state === 'holds')) out.follow_ups_left = fCap == null ? null : Math.max(0, fCap - follows.filter((f) => f.run_id === fRun).length);
+  if (fRoot !== root) out.follow_ups_count_against = fRoot;
+
+  return out;
+}
+
+module.exports = { index, ofTask, verdictOf, answersOf, isReview };

@@ -13,11 +13,13 @@
 const REVIEW_KNOWN = new Set(['state', 'review_id', 'rounds', 'rounds_left', 'fix_hard_cap_left', 'fix_rounds_used', 'conflict_rounds_used', 'max_conflict_rounds', 'conflict_rounds_left', 'max_fix_rounds', 'fix_hard_cap', 'fix_hard_cap_source']);
 const pair = (used, max) => `${used == null ? 0 : used}/${max == null ? '-' : max}`;
 
+const panelCounts = (p) => ({ of: p.of, holds: p.holds, ...(p.pending ? { pending: p.pending.length } : {}), ...(p.refuted ? { refuted: p.refuted.length } : {}) });
+
 function review(r) {
   if (!r || typeof r !== 'object' || Array.isArray(r)) return r;
   const cap = r.fix_hard_cap == null ? '' : `, hard cap ${r.fix_hard_cap} (${r.fix_hard_cap_left == null ? 0 : r.fix_hard_cap_left} left under it)`; // the hard cap is a cap, not rounds left before the plan stops
   const block = { state: r.state, id: r.review_id, fix: `${pair(r.fix_rounds_used, r.max_fix_rounds)}${cap}`, conflict: pair(r.conflict_rounds_used, r.max_conflict_rounds) };
-  for (const [k, v] of Object.entries(r)) if (!REVIEW_KNOWN.has(k)) block[k] = v;
+  for (const [k, v] of Object.entries(r)) if (!REVIEW_KNOWN.has(k)) block[k] = k === 'panel' && v && typeof v === 'object' ? panelCounts(v) : v; // the ids are in view debug; the row carries counts
   return block;
 }
 

@@ -117,7 +117,8 @@ async function followUp(E, caller, args) {
   if (open) return reply(open, { existing: true });
   // Every held review of this work that no follow-up covers yet is quoted, so another reviewer's findings are not dropped.
   const covered = new Set(all.filter((t) => t.follows_up && t.state !== 'cancelled' && t.follows_up.task_id === judged.id).flatMap(reviewIdsOf));
-  const others = (ix.reviewsOf.get(judged.id) || []).filter((r) => r.id !== review.id && RS.verdictOf(r) === 'holds' && !covered.has(r.id));
+  const chain = [ix.rootOf(judged), ...(ix.fixesOf.get(ix.rootOf(judged)) || []).map((f) => f.id)]; // a panel: the reviews of the work and of its fixes
+  const others = chain.flatMap((id) => ix.reviewsOf.get(id) || []).filter((r) => r.id !== review.id && RS.verdictOf(r) === 'holds' && !covered.has(r.id));
   const findingsOf = (r) => (Array.isArray(F.verdictDetail(r).findings) ? F.verdictDetail(r).findings : []).filter(shouldFix);
   const quoted = [view, ...others].map((r) => ({ review: r, findings: findingsOf(r) })).filter((q) => q.findings.length);
   let spec = typeof args.spec === 'string' && args.spec.trim() ? args.spec : null;

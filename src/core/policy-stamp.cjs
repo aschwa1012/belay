@@ -67,6 +67,23 @@ function byPolicy(store, table, id) {
   return !!first && first.acted_by === 'policy';
 }
 
+// Whether the row `table:id` was first written under the claim `c` (a policy_step row): its first version carries the claim's trigger.
+function madeUnder(store, table, id, c) {
+  const first = store.p(`SELECT acted_by, "trigger" AS trig FROM ${table} WHERE id = ? ORDER BY seq LIMIT 1`).get(id);
+  let t = null;
+  try { t = first && first.trig ? JSON.parse(first.trig) : null; } catch { t = null; }
+  return !!first && first.acted_by === 'policy' && !!t && t.table === c.trigger_table && t.id === c.trigger_id && Number(t.seq) === Number(c.trigger_seq);
+}
+
+// Whether the row `table:id` was first written by a claim of the same step for the same worker as `c` (another trigger, the same refuter's re-review of a fix that moved).
+function madeForSame(store, table, id, c) {
+  const first = store.p(`SELECT acted_by, "trigger" AS trig FROM ${table} WHERE id = ? ORDER BY seq LIMIT 1`).get(id);
+  let t = null;
+  try { t = first && first.trig ? JSON.parse(first.trig) : null; } catch { t = null; }
+  if (!first || first.acted_by !== 'policy' || !t || !c.worker_id) return false;
+  return store.p('SELECT step, worker_id FROM policy_step WHERE run_id = ? AND trigger_table = ? AND trigger_id = ? AND trigger_seq = ?').all(c.run_id, t.table, t.id, Number(t.seq) || 0).some((s) => s.step === c.step && s.worker_id === c.worker_id);
+}
+
 // The ids of every task whose first version a policy step wrote, in one pass (task.list's `policy_made`).
 function policyMadeIds(store) {
   return new Set(store.p("SELECT t.id FROM task t JOIN (SELECT id, MIN(seq) AS m FROM task GROUP BY id) x ON t.seq = x.m WHERE t.acted_by = 'policy'").all().map((r) => r.id));
@@ -83,4 +100,4 @@ function duplicate(E, caller, table, id, answer) {
 // A fault-injection point (tests only): awaited between a method's last read and its write.
 async function pause(point, info) { if (hooks.at) await hooks.at(point, info); }
 
-module.exports = { stepOf, openClaim, overrides, duplicate, byPolicy, policyMadeIds, pause, syncPoint, orchestratorWins, setHooksForTest };
+module.exports = { stepOf, openClaim, overrides, duplicate, byPolicy, madeUnder, madeForSame, policyMadeIds, pause, syncPoint, orchestratorWins, setHooksForTest };

@@ -35,15 +35,27 @@ async function policyReview(target, step = 're_review') {
   return { seq, made: await h.policyAs(seq).task.create({ spec: 'policy review', acceptance: VERDICT, depends_on: [target.id] }) };
 }
 
-test('the orchestrator\'s review after the policy step\'s is the policy step\'s row, with a reason', async () => {
+test('the orchestrator\'s review after the policy step\'s is another review of the task, not the policy step\'s row', async () => {
   const fix = await fixOf('after');
   const { made } = await policyReview(fix);
   assert.strictEqual(made.acted_by, 'policy');
   const o = await orch.task.create({ spec: 'orchestrator review', acceptance: VERDICT, depends_on: [fix.id] });
-  assert.strictEqual(o.id, made.id);
-  assert.strictEqual(o.existing, true);
-  assert.match(o.reason, /not written/, 'the answer says the spec, files and budget of the call were not written');
-  assert.strictEqual(reviewsOf(fix.id).length, 1);
+  assert.notStrictEqual(o.id, made.id);
+  assert.notStrictEqual(o.existing, true);
+  assert.deepStrictEqual(reviewsOf(fix.id).map((r) => r.acted_by).sort(), [null, 'policy']);
+});
+
+test('a second policy step\'s review of a task is another review; the same step asking twice is answered with its own', async () => {
+  const fix = await fixOf('two steps');
+  const first = await policyReview(fix);
+  const task = await orch.task.get({ task_id: fix.id });
+  const seq = (await h.policy.claim({ step: 're_review', trigger: { table: 'task', id: fix.id, seq: task.seq + 1000 } })).row.seq; // another trigger: another reviewer of the task
+  const second = await h.policyAs(seq).task.create({ spec: 'policy review 2', acceptance: VERDICT, depends_on: [fix.id] });
+  assert.notStrictEqual(second.id, first.made.id);
+  assert.notStrictEqual(second.existing, true);
+  const again = await h.policyAs(seq).task.create({ spec: 'policy review 2 again', acceptance: VERDICT, depends_on: [fix.id] });
+  assert.deepStrictEqual([again.id, again.existing], [second.id, true], 'a retake of the step that made it');
+  assert.strictEqual(reviewsOf(fix.id).length, 2);
 });
 
 test('the policy step\'s review after the orchestrator\'s answers the orchestrator\'s row, superseded', async () => {
@@ -57,12 +69,12 @@ test('the policy step\'s review after the orchestrator\'s answers the orchestrat
   assert.strictEqual(reviewsOf(fix.id).length, 1);
 });
 
-test('plain work: the review step and the orchestrator leave one review, in either order', async () => {
+test('plain work: a review the orchestrator made first takes the step\'s place; one made after the step\'s is a second review', async () => {
   const w1 = await orch.task.create({ spec: 'plain policy first' });
   const p1 = await policyReview(w1, 'review');
   const o1 = await orch.task.create({ spec: 'orchestrator review', acceptance: VERDICT, depends_on: [w1.id] });
-  assert.deepStrictEqual([o1.id, o1.existing], [p1.made.id, true]);
-  assert.strictEqual(reviewsOf(w1.id).length, 1);
+  assert.notStrictEqual(o1.id, p1.made.id, 'the orchestrator\'s later review is not swallowed: it joins the plan\'s');
+  assert.strictEqual(reviewsOf(w1.id).length, 2);
   const w2 = await orch.task.create({ spec: 'plain orchestrator first' });
   const o2 = await orch.task.create({ spec: 'orchestrator review', acceptance: VERDICT, depends_on: [w2.id] });
   const p2 = await policyReview(w2, 'review');
@@ -92,12 +104,14 @@ test('a policy review judged refuted does not stand: the orchestrator gets a sec
 test('a create that collapses into a standing review makes no worktree and no branch, alone or in a batch', async () => {
   const branches = () => git(repo, 'branch', '--list', 'belay/*').split('\n').map((x) => x.replace(/^[*+ ]+/, '').trim()).filter(Boolean);
   const fix = await fixOf('tree');
-  const { made } = await policyReview(fix);
+  const standing = await orch.task.create({ spec: 'orchestrator review', acceptance: VERDICT, depends_on: [fix.id] }); // the orchestrator\'s review stands: the policy step\'s takes no tree
+  const task = await orch.task.get({ task_id: fix.id });
+  const seq = (await h.policy.claim({ step: 're_review', trigger: { table: 'task', id: fix.id, seq: task.seq } })).row.seq;
   const before = branches();
-  const o = await orch.task.create({ id: 'rv-tree-single', spec: 'orchestrator review', acceptance: VERDICT, depends_on: [fix.id], worktree: true });
-  assert.deepStrictEqual([o.id, o.existing], [made.id, true]);
-  const b = await orch.task.create({ tasks: [{ id: 'rv-tree-batch', spec: 'orchestrator review', acceptance: VERDICT, depends_on: [fix.id], worktree: true }, { id: 'plain-in-batch', spec: 'p', worktree: true }] });
-  assert.strictEqual(b.tasks[0].id, made.id);
+  const o = await h.policyAs(seq).task.create({ id: 'rv-tree-single', spec: 'policy review', acceptance: VERDICT, depends_on: [fix.id], worktree: true });
+  assert.deepStrictEqual([o.id, o.existing, o.superseded], [standing.id, true, true]);
+  const b = await h.policyAs(seq).task.create({ tasks: [{ id: 'rv-tree-batch', spec: 'policy review', acceptance: VERDICT, depends_on: [fix.id], worktree: true }, { id: 'plain-in-batch', spec: 'p', worktree: true }] });
+  assert.strictEqual(b.tasks[0].id, standing.id);
   assert.deepStrictEqual(branches().filter((x) => !before.includes(x)), ['belay/plain-in-batch'], 'only the item that wrote a row got a tree');
   assert.deepStrictEqual(raw("SELECT id FROM task WHERE id IN ('rv-tree-single', 'rv-tree-batch')"), []);
 });

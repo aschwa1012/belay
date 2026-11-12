@@ -26,6 +26,7 @@ const RF = require('./policy-rounds.cjs');
 const { markStale } = require('./policy-stale.cjs');
 const FUP = require('./policy-follow-up.cjs'); // when a follow-up is due, and who works and re-checks it
 const RS = require('../core/review-share.cjs'); // tasks whose review steps carry one `share` label use one plan-spawned reviewer
+const PP = require('./review-panel.cjs'); // a work several reviewers judge at once: who a fix waits for, who re-reviews it, whose should-fix a follow-up carries
 const RT = require('./review-trigger.cjs'); // the claim key of a step on one work through a review (one per covered work when the review judged several)
 const crypto = require('node:crypto');
 
@@ -156,17 +157,16 @@ function due(snap) {
     const handFix = !x.repairs && x.review && x.review.state === 'refuted' ? tasks.find((t) => t.repairs && t.run_id === runId && t.state === 'open' && !t.lease && Array.isArray(t.answers) && t.answers.includes(x.review.review_id) && PW.rootOf(t, byId).id === x.id) : null;
     if (!x.repairs && plan.fix === 'builder' && x.review && x.review.state === 'refuted' && (handFix || PW.fixRoundsLeft(x.review, rf ? RF.stepRounds(rf, root.id) : 0))) {
       const R = byId.get(x.review.review_id);
+      const peers = R && !handFix ? PP.pendingPeers(R, RT.judgedOf(R, x, byId, PW.rootOf), reviewsOf, tasks.filter((t) => t.repairs && PW.rootOf(t, byId).id === x.id)) : []; // another reviewer has not answered: the fix waits (a wait row, like a busy worker's), so it carries every refuter's findings and is made once
       if (R && R.run_id === runId && isRelease(R) && !(RT.many(R) && merged(x))) { // a review over several tasks judged again does not send merged work back for a fix: its verdict is in the review's detail.verdicts
         const judgedId = RT.judgedOf(R, x, byId, PW.rootOf); // the member of the review that judged this work: its builder takes the fix (a review over several tasks has one per work)
         const judged = byId.get(judgedId);
-        out.push({ step: 'fix', task_id: x.id, trigger: RT.trigger(R, x), policy_rev: rev, worker: handBy(judged) || handBy(x), ...(plan.build ? { build: plan.build } : {}), review_id: R.id, ...(RT.many(R) ? { judged: judgedId } : {}) });
+        out.push({ step: 'fix', task_id: x.id, trigger: RT.trigger(R, x), policy_rev: rev, worker: handBy(judged) || handBy(x), ...(plan.build ? { build: plan.build } : {}), review_id: R.id, ...(RT.many(R) ? { judged: judgedId } : {}), ...(peers.length ? { peers } : {}) });
       }
     }
     // re_review: a fix task is done on belay's own evaluation and nothing reviews it yet; the review goes to the one who refuted.
-    if (x.repairs && x.state === 'done' && plan.re_review === 'refuter' && isRelease(x) && !(reviewsOf.get(x.id) || []).length && !(rf && RF.isMergeFix(rf, x))) { // a fix that resolved a merge is checked by the retried merge, not re-reviewed
-      const answered = (Array.isArray(x.answers) ? x.answers : []).slice().reverse().map((id) => byId.get(id)).find((r) => r && handBy(r));
-      const R = answered || (root.review && byId.get(root.review.review_id)) || null;
-      out.push({ step: 're_review', task_id: root.id, trigger: tref(x), policy_rev: rev, worker: handBy(R), ...(plan.review ? { review: plan.review } : {}), fix_id: x.id, review_id: R ? R.id : null });
+    if (x.repairs && x.state === 'done' && plan.re_review === 'refuter' && isRelease(x) && !(rf && RF.isMergeFix(rf, x))) { // a fix that resolved a merge is checked by the retried merge, not re-reviewed
+      for (const c of PP.reReviews(x, root, byId, reviewsOf.get(x.id) || [], snap.steps)) out.push({ step: 're_review', task_id: root.id, trigger: c.trigger, policy_rev: rev, worker: c.worker, ...(plan.review ? { review: plan.review } : {}), fix_id: x.id, review_id: c.review_id, ...(c.panel ? { panel: c.panel } : {}) }); // one per refuter the fix answers
     }
     // follow_up (B1, ADR 0064): the work's review holds with should-fix findings, no follow-up answers that review yet and the run's
     // max_follow_ups leaves one; the step makes the follow-up and gives it to the work's builder in the work's tree (policy-follow-up.cjs). Past the cap nothing is due: the work
@@ -326,14 +326,15 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   // The wait has no time bound (policy-steps-run.cjs): it ends when the worker frees, or in an exception when the worker has no row, was stopped by someone other than belay or cannot be restarted (policy-steps-run.cjs namedReady).
   async function busyGate(c, allRows, tasks) {
     const spawns = (c.step === 'build' && c.build && c.build.spawn) || (c.step === 'review' && c.review && c.review.spawn);
-    if (!c.worker || spawns || !SENDS.has(c.step) || c.step === 'relaunch') return null;
-    const a = await STEPS.availability({ core: { worker: g.worker, task: { list: async () => ({ tasks }) } } }, c.worker, 'worker'); // the pass's own task rows: no extra read
+    const peer = c.step === 'fix' && c.peers && c.peers.length ? c.peers[0] : null; // a fix waits for a review that has not answered, as it would for a busy worker
+    if (!peer && (!c.worker || spawns || !SENDS.has(c.step) || c.step === 'relaunch')) return null;
+    const a = peer ? { busy: { task_id: peer.id } } : await STEPS.availability({ core: { worker: g.worker, task: { list: async () => ({ tasks }) } } }, c.worker, 'worker'); // the pass's own task rows: no extra read
     if (!a.busy) return null;
     const t = c.trigger;
     const prev = (await allRows()).find((s) => s.step === c.step && s.trigger_table === t.table && s.trigger_id === t.id && (Number(s.trigger_seq) || 0) === (Number(t.seq) || 0) && s.outcome === 'skipped' && STEPS.WAIT_RE.test(s.error || ''));
-    const m = prev && STEPS.parseWait(prev.error);
+    const m = prev && (STEPS.parseWait(prev.error) || STEPS.parseUnheld(prev.error));
     const since = m ? m.since : Date.now();
-    return { since, skip: !!m && m.busy === a.busy.task_id && (m.paused_by || null) === (a.busy.paused_by || null) }; // the row is rewritten only when the worker's task or pause changes
+    return { since, skip: !!m && m.busy === a.busy.task_id && (m.paused_by || null) === (a.busy.paused_by || null) && (!peer || (m.worker || null) === (peer.holder || null)) }; // the row is rewritten only when the worker's task or pause changes (a fix waiting for a review: when the review's holder does)
   }
 
   // Whether a restart was already started for this step's claim (the `restart` claim restartOnce makes), read-only: the retake of a reopened silent-worker claim asks it.

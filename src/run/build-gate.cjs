@@ -90,7 +90,8 @@ function mergeBlock(x, ctx) {
   const { rf, mf, merging, red, RF } = ctx;
   if (rf && RF.commitHeld(x, rf)) return { code: 'no_commit', text: `no commit to merge (${RF.noCommit(x) || 'nothing committed'}); its builder is asked to commit` };
   if (!x.review) return { code: 'awaiting_review', text: 'waiting for its review' };
-  if (x.review.state !== 'holds') return { code: 'review_not_holding', text: x.review.state === 'refuted' ? 'its review refuted it: its builder fixes it first' : `its review is ${x.review.state}` };
+  const missing = x.review.panel && x.review.panel.pending ? `; waiting for review ${x.review.panel.pending.join(', ')}, which ${x.review.panel.pending.length === 1 ? 'has' : 'have'} not answered` : ''; // a work with several reviews holds when every one holds
+  if (x.review.state !== 'holds') return { code: 'review_not_holding', text: `${x.review.state === 'refuted' ? 'its review refuted it: its builder fixes it first' : `its review is ${x.review.state}`}${missing}` };
   if (isMerged(x) && !(mf && !isMerged(mf))) return { code: 'merged', text: 'merged' };
   const R = ctx.byId.get(x.review.review_id);
   if (!(R && R.run_id === ctx.runId && isRelease(R))) return { code: 'review_row', text: 'the review row that holds it is not a released review of this run, so the plan does not merge it' };

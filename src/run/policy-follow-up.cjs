@@ -22,13 +22,18 @@ function owed(x, plan, runId, byId, all) {
   if (plan.integrate && !PW.mergedOk(x)) return null;
   // A second follow-up in the work's tree waits for the first one's merge: both are on one branch, so the second's reviewer would otherwise read the first's unreviewed commits, and nothing may merge on them.
   if (plan.integrate && all.some((t) => sameTree(t) && t.run_id === runId && t.state !== 'cancelled' && (t.follows_up.task_id === x.id || t.follows_up.root === x.id) && !PW.mergedOk(t))) return null;
-  const R = byId.get(x.review.review_id);
-  const facts = R && R.run_id === runId && BG.isRelease(R) ? require('./review-wake.cjs').reviewOf(RT.viewOf(R, x, byId, PW.rootOf)) : null; // a review over several tasks: this work's own verdict and findings
-  if (!facts || facts.should_fix.n <= 0) return null;
+  // The deciding review first, then any other review of the work that holds (a panel): the should-fix findings of every one of them are owed, in one follow-up (the core quotes them all).
+  for (const R of [byId.get(x.review.review_id), ...require('./review-panel.cjs').otherHolders(x, byId, all, runId, PW)]) if (R && stands(R, x, runId, byId, all)) return R;
+  return null;
+}
+
+// Whether the holding review `R` has should-fix findings of this work that no follow-up answers yet.
+function stands(R, x, runId, byId, all) {
+  const facts = R.run_id === runId && BG.isRelease(R) ? require('./review-wake.cjs').reviewOf(RT.viewOf(R, x, byId, PW.rootOf)) : null; // a review over several tasks: this work's own verdict and findings
+  if (!facts || facts.should_fix.n <= 0) return false;
   const ids = (t) => (Array.isArray(t.follows_up.review_ids) ? t.follows_up.review_ids : []);
   const answered = all.some((t) => t.follows_up && (t.follows_up.review_id === R.id || ids(t).includes(R.id)) && (!RT.many(R) || t.follows_up.root === x.id)); // a review over several tasks is answered per work
-  if (answered || (RT.many(R) && !RT.shouldFixFor(R, x, byId, PW.rootOf))) return null;
-  return R;
+  return !(answered || (RT.many(R) && !RT.shouldFixFor(R, x, byId, PW.rootOf)));
 }
 
 // The step due on work `x`, or null. `worker`: the builder that wrote the judged work, who takes the follow-up in the work's tree; `raised`: the reviewer that
@@ -37,7 +42,7 @@ function due(x, plan, rev, { runId, byId, all }) {
   const R = owed(x, plan, runId, byId, all);
   if (!R) return null;
   const judgedId = RT.many(R) ? RT.judgedOf(R, x, byId, PW.rootOf) : null;
-  return { step: 'follow_up', task_id: x.id, trigger: RT.trigger(R, x), policy_rev: rev, review_id: R.id, worker: plan.integrate ? (handBy(judgedId ? byId.get(judgedId) : x) || handBy(x)) : null, raised: handBy(R), ...(judgedId ? { judged: judgedId } : {}) };
+  return { step: 'follow_up', task_id: x.id, trigger: RT.trigger(R, x), policy_rev: rev, review_id: R.id, worker: plan.integrate ? (handBy(judgedId ? byId.get(judgedId) : x) || handBy(x)) : null, raised: handBy(R), ...(judgedId ? { judged: judgedId } : {}), ...(R.id !== x.review.review_id ? { other: true } : {}) }; // other: a holding review of a panel that is not the deciding one
 }
 
 // The reviewer that raised the findings a same-tree follow-up answers, who re-checks it; never the builder of the follow-up (no self-review).
