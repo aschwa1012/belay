@@ -19,6 +19,7 @@ const { err } = require('./errors.cjs');
 
 const SUFFIXES = ['', '-wal', '-shm'];
 const BUSY = new Set(['EBUSY', 'EPERM', 'EACCES']);
+const COPY_FILE_TRIES = 4, COPY_FILE_WAIT_MS = 120; // copyWithRetry's attempts, and the sleeps between them (20 + 40 + 60 ms)
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const sleepSync = ms => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* no SAB */ } };
 
@@ -144,6 +145,32 @@ function quietStamp(src) {
   return null; // never went quiet: a writer is active
 }
 
+// The copy as the read takes it. A database or -wal still refused after the retries is a coded error, not the raw fs error, so a read command
+// answers with a message and a remedy as it does for a store that changed during the copy. The retries and their timings are copyWithRetry's,
+// unchanged; -shm stays optional (copyWithRetry leaves it behind).
+//   EBUSY            another program holds the file for a moment (a virus scanner, the search indexer, a backup tool): E_BUSY, reason 'locked'.
+//   EPERM / EACCES   on Windows these are also a real permission refusal (an ACL deny on the file, or a temp folder this account cannot write), and
+//                    copyShared opens the temp destination inside the same retry. The message says both possibilities and names which open failed
+//                    (the fs error's `path` says: the source or the destination); E_BUSY with reason 'denied' and `side`.
+// Any other fs error (disk full, a bad path) is raised as it is. The cause comes first in the message: a part's message is cut short by the panel.
+function copyLocked(from, to, optional, db) {
+  try { return copyWithRetry(from, to, optional); } catch (e) {
+    if (!e || !BUSY.has(e.code)) throw e;
+    const what = from.endsWith('-wal') ? "the store's -wal" : "the store's database";
+    const tries = `${COPY_FILE_TRIES} tries over about ${COPY_FILE_WAIT_MS} ms`;
+    if (e.code === 'EBUSY') {
+      throw err('E_BUSY', `${what} is held by another program (EBUSY): ${from} could not be copied after ${tries}; nothing was read. A virus scanner, the search indexer or a backup tool may be reading it: try again in a moment`, { db, file: from, reason: 'locked', code: e.code });
+    }
+    const norm = (p) => String(p == null ? '' : p).split('\\').join('/').toLowerCase();
+    const side = e.path == null ? 'unknown' : norm(e.path) === norm(to) ? 'destination' : 'source';
+    const cause = side === 'destination' ? `the temp copy of ${what} cannot be written (${e.code}): another program may hold ${to}, or this account cannot write the temp folder`
+      : side === 'source' ? `${what} cannot be opened (${e.code}): another program may hold it, or this account has no permission to read it`
+        : `${what} could not be copied (${e.code}): another program may hold the file, or this account cannot read it or cannot write the temp copy`;
+    const where = side === 'destination' ? `the temp copy ${to}` : `the file ${from}`;
+    throw err('E_BUSY', `${cause}: ${where}, after ${tries}; nothing was read. Check the permissions of ${side === 'destination' ? 'the temp folder' : side === 'source' ? "the store's file" : "the store's file and of the temp folder"}, or try again in a moment if a scanner or backup tool is reading it`, { db, file: from, reason: 'denied', side, code: e.code });
+  }
+}
+
 async function withCopy(dataDir, fn) {
   const src = path.join(dataDir, 'memory.db');
   // BELAY_RO_TMP_ROOT is a test-only override of the temp root.
@@ -162,7 +189,7 @@ async function withCopy(dataDir, fn) {
       copies++;
       present = false;
       for (const suf of SUFFIXES) {
-        const copied = copyWithRetry(src + suf, dst + suf, suf === '-shm');
+        const copied = copyLocked(src + suf, dst + suf, suf === '-shm', src);
         if (copied && suf === '') present = true;
       }
       settled = stampAll(src) === before;
