@@ -63,7 +63,7 @@ const ORCHESTRATOR = [
   },
   {
     name: 'task_create',
-    description: 'Create a task with the checks that decide it is done, the files it owns and the tasks it must wait for. Returns id, rev, state open, spec_head (view debug: whole row). worktree makes its tree first; tasks makes up to 10.',
+    description: 'Create a task with the checks that decide it is done, the files it owns and the tasks it must wait for. Returns id, rev, state open, spec_head (view debug: whole row). worktree makes its tree first; tasks makes up to 10. preview: true answers what it would do (starts, agents, refusals) and writes nothing.',
     inputSchema: S({
       spec: str('What is to be done'),
       acceptance: S({
@@ -86,6 +86,7 @@ const ORCHESTRATOR = [
       tree_of: str('Work in that task\'s worktree (a conflict fix)'),
       worktree: { type: ['boolean', 'string'], description: 'Own tree: true from HEAD, or a base ref' },
       tasks: { type: 'array', items: { type: 'object' }, description: 'Several, each with these fields; all or nothing' },
+      preview: { type: 'boolean' },
       id: str(),
       amend: { type: 'boolean', description: 'Replace not-done task id\'s acceptance and spec' },
       view: DEBUG,

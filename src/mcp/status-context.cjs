@@ -53,7 +53,8 @@ function fieldsOf(S, file, spent, maxScans) {
 }
 
 // `spent` (optional, for a test) is filled with { scans, bytes }: the work this call did.
-function add(answer, dataDir, runId = null, { maxScans = MAX_SCANS, spent = { scans: 0, bytes: 0 } } = {}) {
+// `keepCursor` (task_create preview): read the figures without moving the rotation that status relies on to reach every stream.
+function add(answer, dataDir, runId = null, { maxScans = MAX_SCANS, spent = { scans: 0, bytes: 0 }, keepCursor = false } = {}) {
   if (!answer || typeof answer !== 'object' || !Array.isArray(answer.workers) || !dataDir) return answer;
   const S = require('../cli/agents-scan.cjs');
   const out = answer.workers.slice();
@@ -73,7 +74,7 @@ function add(answer, dataDir, runId = null, { maxScans = MAX_SCANS, spent = { sc
     out[t.i] = { ...t.w, ...fieldsOf(S, t.file, spent, maxScans) };
     if (spent.scans > before) next = (start + k + 1) % todo.length;
   }
-  cursor = next;
+  if (!keepCursor) cursor = next;
   return { ...answer, workers: out };
 }
 

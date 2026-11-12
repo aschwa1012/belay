@@ -41,6 +41,21 @@ const SPEC = {
       pending_spawns: { get: ({ batch }) => batch.agents && batch.agents.pending_spawns },
     },
   },
+  // The sentence about a preview: its getters read the PREVIEW answer (a real create's figures prove nothing about it).
+  task_create_preview: {
+    anchors: [{ start: /With `preview: true` it writes nothing/, end: /a plan names \(`named_workers`\)\./ }],
+    notFields: new Set(),
+    fields: {
+      preview: { prose: /With `preview: true` it writes nothing/, get: ({ preview }) => preview.preview },
+      start: { get: ({ preview }) => rows(preview)[0] && rows(preview)[0].start },
+      side_by_side: { get: ({ preview }) => rows(preview).map((t) => t.side_by_side).find(has) },
+      agents: { get: ({ preview }) => preview.agents && preview.agents.builders },
+      refused: { get: ({ refused }) => refused.refused },
+      named_workers: { get: ({ preview }) => (preview.named_workers || [])[0] },
+      state: { prose: /the state and context size of each worker a plan names/, get: ({ preview }) => (preview.named_workers || []).map((w) => w.state).find(has) },
+      'context size': { prose: /the state and context size of each worker a plan names/, get: ({ preview }) => (preview.named_workers || []).map((w) => w.context_tokens).find(has) },
+    },
+  },
   status: {
     anchors: [
       { start: /The rest of the done result is `last_done` in the answer of `mcp__belay__status`/, end: /returns all of it\./ },

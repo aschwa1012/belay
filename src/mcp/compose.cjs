@@ -141,7 +141,27 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
 
   // task_create (B4): the row as written, with a warning when it declares no check, since such a task can never be done, and
   // (ADR 0059) when it owns paths a task in another tree owns too.
+  // task_create { preview: true }: the core runs the create's checks and writes nothing (task-preview.cjs). Here the merge_checks shape is checked and
+  // echoed as what WOULD be set, and each named worker is given the context size `status` shows for it (status-context.cjs).
+  async function preview(args) {
+    const { merge_checks, preview: _p, ...rest } = args;
+    if (merge_checks !== undefined) require('../core/integration-checks.cjs').checkShape(merge_checks, 'task_create', 'merge_checks');
+    const would = merge_checks !== undefined ? { merge_checks: { would_set: merge_checks } } : {};
+    if (merge_checks !== undefined && rest.spec === undefined && rest.tasks === undefined && rest.amend !== true) { // with no task the real call only sets the checks
+      const state = ((await callCore('run.get', {})) || {}).run;
+      if (!state || state.ended_at != null) return { preview: true, refused: { code: 'E_ARGS', message: `task_create: merge_checks cannot be set, the run ${state ? 'has ended' : 'has no row'}`, detail: { field: 'merge_checks' } } };
+      return { preview: true, tasks: [], ...would };
+    }
+    const out = await callCore('task.create', { ...rest, preview: true });
+    if (!out || out.refused) return out;
+    const named = Array.isArray(out.named_workers) ? require('./status-context.cjs').add({ workers: out.named_workers }, dataDir, runId, { keepCursor: true }).workers : out.named_workers;
+    const items = Array.isArray(rest.tasks) ? rest.tasks : [rest]; // the warnings a real call gives, per task, from what the call declared
+    const tasks = out.tasks.map((t, i) => { const it = items[i] || {}; return t.existing === true ? t : withWarnings(t, !hasCheck(it.acceptance) && NO_CHECK, overlapWarning(t.overlaps)); });
+    return { ...out, tasks, ...(named ? { named_workers: named } : {}), ...would };
+  }
+
   async function create(args) {
+    if (args && args.preview === true) return preview(args);
     // merge_checks (the run's, not the task's): validated first, set after the task is written, and answered from the row it wrote. With no spec it is the whole call.
     if (args && args.merge_checks !== undefined) {
       const { merge_checks, ...rest } = args;

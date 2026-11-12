@@ -82,6 +82,11 @@ async function rig(t) {
 // Every answer the guard reads, from the real adapter.
 async function answers(a) {
   const call = async (tool, args) => { const r = await a.call(tool, args); assert.strictEqual(r.isError, false, `${tool}: ${JSON.stringify(r.structuredContent)}`); return r.structuredContent; };
+  const preview = await call('task_create', { preview: true, tasks: [
+    { id: 'p1', spec: 'one', acceptance: ACC, files_owned: ['pp.txt'], worktree: true, policy: { build: { worker: 'wk-1' } } },
+    { id: 'p2', spec: 'two', acceptance: ACC, files_owned: ['pp.txt'], worktree: true },
+  ] });
+  const refused = await call('task_create', { preview: true, id: 'jw', spec: 'already there', acceptance: ACC, files_owned: ['jw2.txt'] });
   const batch = await call('task_create', { merge_checks: [{ argv: ['node', '-e', '0'] }], tasks: [
     { id: 'b1', spec: 'one', acceptance: ACC, files_owned: ['shared.txt'], worktree: true },
     { id: 'b2', spec: 'two', acceptance: ACC, files_owned: ['shared.txt'], worktree: true },
@@ -93,7 +98,7 @@ async function answers(a) {
   const open = await call('task_list', { states: ['open'] });
   const detail = await call('task_list', { task_ids: ['jw', 'jw-review', 'rw', 'rw-review'] });
   const fix = await call('fix_from_review', { review_id: 'rw-review' });
-  return { batch, plain, full, list, open, detail, fix };
+  return { preview, refused, batch, plain, full, list, open, detail, fix };
 }
 
 test('the real adapter answers every field the prompts name, for task_create, status, task_list and fix_from_review', async (t) => {
@@ -136,4 +141,18 @@ test('mutant: a field removed from a view fails the guard (the old batch view th
     assert.ok(!('agents' in bad));
     assert.ok(G.answerProblems('task_create', { batch: bad }).includes('agents'), 'the guard names the dropped field');
   } finally { views.VIEWED.task_create = real; }
+});
+
+test('mutant: a preview answer that loses agents, start, side_by_side or the named workers\' state and context fails the guard', async () => {
+  const task = { id: 'p1', start: 'now', side_by_side: ['p2'], plan: 'x', tree: true };
+  const good = { preview: true, tasks: [task], agents: { builders: 1 }, named_workers: [{ id: 'wk-1', state: 'running', context_tokens: 505 }] };
+  const refused = { preview: true, refused: { code: 'E_ARGS' } };
+  assert.deepStrictEqual(G.answerProblems('task_create_preview', { preview: good, refused }), [], 'a complete preview answer is clean');
+  const drop = (answer) => G.answerProblems('task_create_preview', { preview: answer, refused });
+  assert.ok(drop({ ...good, agents: undefined }).includes('agents'));
+  assert.ok(drop({ ...good, tasks: [{ ...task, start: undefined }] }).includes('start'));
+  assert.ok(drop({ ...good, tasks: [{ ...task, side_by_side: undefined }] }).includes('side_by_side'));
+  assert.ok(drop({ ...good, named_workers: [{ id: 'wk-1', context_tokens: 505 }] }).includes('state'));
+  assert.ok(drop({ ...good, named_workers: [{ id: 'wk-1', state: 'running' }] }).includes('context size'));
+  assert.ok(drop({ ...good, named_workers: [] }).includes('named_workers'));
 });

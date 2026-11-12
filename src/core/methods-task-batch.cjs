@@ -58,14 +58,14 @@ function items(args, ctx = null) {
     const w = a.worktree;
     if (w !== undefined && w !== false && w !== true && (typeof w !== 'string' || !w.trim())) throw err('E_ARGS', 'task.create worktree must be true (a tree from HEAD) or a ref to cut it from', { field: 'worktree' });
     if (w && a.tree_of != null) throw err('E_ARGS', 'task.create worktree and tree_of together: a task has one tree');
-    const made = a.id === undefined && ctx ? require('./task-id.cjs').derive(ctx.E, ctx.caller, a, ctx.own, taken, true) : null;
+    const made = a.id === undefined && ctx ? require('./task-id.cjs').derive(ctx.E, ctx.caller, a, ctx.own, taken, ctx.reserve !== false) : null;
     const id = a.id === undefined ? (made || rows.newId()) : a.id;
     if (typeof id !== 'string' || !id) throw err('E_ARGS', 'task.create id must be a non-empty string');
     if (w) W.pathName(id, 'id');
     const { worktree, amend, ...rest } = a;
-    return { id, args: rest, tree: w ? (w === true ? 'HEAD' : w.trim()) : null, ...(made ? { derived: true } : {}) };
+    return { id, args: rest, tree: w ? (w === true ? 'HEAD' : w.trim()) : null, ...(made ? { derived: true } : {}), given: a.id !== undefined };
   });
-  } catch (e) { require('./task-id.cjs').release(taken); throw e; } // ids chosen before an item was refused are not held
+  } catch (e) { if (!ctx || ctx.reserve !== false) require('./task-id.cjs').release(taken); throw e; } // ids chosen before an item was refused are not held (a preview held none and must not release a hold of another call)
   out.taken = taken;
   return out;
 }
@@ -121,13 +121,13 @@ async function removeMade(made, undone) {
 }
 
 // The ids a call derives are held (task-id.cjs) from the choice to the write, so a second call in this process cannot choose them; released when the call ends.
-async function createWithTrees(E, caller, args, own) {
+async function createWithTrees(E, caller, args, own, opts = {}) {
   const holder = { list: null };
-  try { return await createWithTreesOnce(E, caller, args, own, holder); } finally { if (holder.list && holder.list.taken) require('./task-id.cjs').release(holder.list.taken); }
+  try { return await createWithTreesOnce(E, caller, args, own, holder, opts); } finally { if (!opts.preview && holder.list && holder.list.taken) require('./task-id.cjs').release(holder.list.taken); } // a preview held no id: releasing its ids would release a hold of another call
 }
 
-async function createWithTreesOnce(E, caller, args, own, holder) {
-  const list = items(args, { E, caller, own }); holder.list = list; const single = W.present(args).tasks === undefined;
+async function createWithTreesOnce(E, caller, args, own, holder, opts) {
+  const list = items(args, { E, caller, own, reserve: !opts.preview }); holder.list = list; const single = W.present(args).tasks === undefined;
   const wanted = list.filter((it) => it.tree);
   if (wanted.length > MAX_BATCH_TREES) throw err('E_ARGS', `task.create makes at most ${MAX_BATCH_TREES} trees in one call; ${wanted.length} were asked for`, { max: MAX_BATCH_TREES });
   if (new Set(list.map((it) => it.id)).size !== list.length) throw err('E_ARGS', 'task.create tasks: two items have the same id');
@@ -138,7 +138,7 @@ async function createWithTreesOnce(E, caller, args, own, holder) {
     if (!it.derived || !it.tree || !top) continue;
     const dir = (id) => path.join(path.dirname(top), `${path.basename(top)}.worktrees`, id);
     for (let n = 0; n < 100 && (fs.existsSync(dir(it.id)) || await G.branchExists(top, `belay/${it.id}`) || await G.branchVariant(top, `belay/${it.id}`)); n++) {
-      const next = require('./task-id.cjs').derive(E, caller, it.args, own, list.taken, true);
+      const next = require('./task-id.cjs').derive(E, caller, it.args, own, list.taken, !opts.preview);
       if (!next) break;
       it.id = next;
     }
@@ -148,6 +148,16 @@ async function createWithTreesOnce(E, caller, args, own, holder) {
     if (src) await W.assertTreeListed(src);
   }
   const shape = (written) => require('./task-schedule.cjs').annotate(E, single ? written[0] : { tasks: written }); // with when each can start and what runs beside it (F43)
+
+  // A preview (task.create { preview: true }) runs the same checks and the same writes in a transaction that is rolled back, and answers what they came to
+  // (task-preview.cjs): no row, no id held, no tree, no ledger event. The git-only checks of the trees run too, with nothing made.
+  const dryShape = (trees) => { let shaped; try { E.store.tx(() => { E.assertRunOpen(caller, 'task.create'); shaped = shape(writeAll(E, caller, list, trees, top, own)); throw DRY; }); } catch (e) { if (e !== DRY) throw e; } return shaped; };
+  if (opts.preview) {
+    const shaped = dryShape(list.map((it) => (it.tree ? planned(top, it) : null)));
+    const made = require('./task-preview.cjs').answer(E, shaped, list, single);
+    for (let i = 0; i < list.length; i++) if (list[i].tree && !made.tasks[i].existing) await checkTree(top, list[i]); // an item answered with a standing review makes no tree, as in a real create
+    return made;
+  }
 
   if (!wanted.length) { // nothing to make: one transaction, all or nothing
     const out = E.store.tx(() => { E.assertRunOpen(caller, 'task.create'); return writeAll(E, caller, list, list.map(() => null), top, own); });

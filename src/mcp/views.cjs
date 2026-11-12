@@ -235,6 +235,7 @@ function created(row) {
 // task_create's answer to an amend: the task as created answers it, the NEW acceptance, and what it replaced under `replaced`,
 // so the old acceptance is not read as the current one.
 function amendedView(row) {
+  if (row && row.preview === true) return row; // a preview is not a task row: it is answered as it is (task-preview.cjs)
   if (row && Array.isArray(row.tasks)) return { ...row, tasks: row.tasks.map(amendedView) }; // a batch, ADR 0062: every top-level fact the core or the adapter added (agents, merge_checks, ...) stays; only the rows are viewed
   if (row && row.worktree && row.worktree.path && !row.worktree.inherited_from && !row.worktree.removed_at) return taskWorktree(row); // a tree this call made
   const out = created(row);
