@@ -27,7 +27,7 @@ const NM = require('./native-memory.cjs'); const NR = require('./note-review.cjs
 // verbatim into their own files (the 500-line rule); re-exported under the same names below.
 const { createWait } = require('./wait.cjs');
 const SENT = require('./sent-log.cjs'); // ADR 0042 decision 4: the record of what is written to a worker's stdin
-const { decideBranch, restartFirstText, holdForLaunch, leaseField, leaseNote, CLAUDE_RESUME_WINDOW_MS, CODEX_RESUME_WINDOW_MS } = require('./restart.cjs');
+const { decideBranch, restartFirstText, holdForLaunch, leaseField, leaseNote, lostNote, CLAUDE_RESUME_WINDOW_MS, CODEX_RESUME_WINDOW_MS } = require('./restart.cjs');
 // build step 6e-4: pause and resume (the park design, ADR 0023 amendment 2), and the one per-worker
 // operation slot pause, resume, restart and stop all share.
 const { createPause, INTERRUPT_TIMEOUT_MS, EXIT_TIMEOUT_MS } = require('./pause.cjs');
@@ -317,9 +317,9 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
       AL.checkCommandLine(floor.exe, floor.args, { workerId: w.id, path: 'restart' });
     }
     // ADR 0026 amendment 2 (proposed): from here until launch() has moved w.launches, a death of this worker keeps its lease.
-    const { d, hold, firstText } = await RG.relaunching(w, writeRow, async () => {
+    const { d, hold, firstText, carried } = await RG.relaunching(w, writeRow, async () => {
       await w.queue; // the life before's rows land first (a death meanwhile keeps the lease: relaunch-guard.cjs)
-      const d = decideBranch(w, forceReplace); const hold = await holdForLaunch(w, core); // the task's files are held for this run, or nothing is touched; a death-released lease is granted back or reported
+      const d = decideBranch(w, forceReplace); const hold = await holdForLaunch(w, core); const carried = w.lostPending; // the task's files are held for this run, or nothing is touched; a death-released lease is granted back or reported
       W.settleHeld(w, ctx, 'pid-check-on-restart'); await w.queue; // a held death gets its dead row, and every row of the life before lands, before the relaunch
       if (w.child && P.pidAlive(w.pid)) await doStop(w, 'graceful', 10000, { by: 'restart' });
       // Fix round, should-fix finding: `skipDeadPidKill` (resume, pause.cjs) skips this branch — a park's own
@@ -331,7 +331,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
 
       const overridden = firstTextOverride ? await firstTextOverride(d.branch) : undefined;
       let firstText = overridden !== undefined ? overridden : await restartFirstText(w, d.branch, { core, ctx, hold });
-      firstText = (await MP.relaunch(w, ctx, firstText, { fresh: d.branch === 'replace', message: appendMessage })) + leaseNote(hold); // ADR 0042 decision 3: minus the rows already shown, only where that conversation still holds them
+      firstText = (await MP.relaunch(w, ctx, firstText, { fresh: d.branch === 'replace', message: appendMessage })) + leaseNote(hold) + lostNote(w); // ADR 0042 decision 3: minus the rows already shown, only where that conversation still holds them
       if (d.branch === 'replace') {
         w.sessionId = null;
         require('./cost-carry.cjs').fresh(w); // a fresh session's total starts at zero: what the earlier sessions reported stays in the row
@@ -349,7 +349,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
         }
         throw e;
       }
-      return { d, hold, firstText };
+      return { d, hold, firstText, carried };
     });
     let init;
     await guarded(w, async () => {
@@ -364,6 +364,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
       const v = await verifyReady(w, ready, t0 + 60000);
       if (!v.ok) await failNoReady(w, v.reason, { branch: d.branch });
       w.readyEvidence = v.evidence;
+      require('./lost-tasks.cjs').stated(w, carried); // the process is ready and has the text: only now is each loss it carried stated (a start that fails keeps them for the next relaunch)
       init = W.noteInit(w, ready); // ADR 0021 decisions 3 and 4
       const reran = await writeRow(w, 'running') || (await awaitSettled(w), null);
       if (!reran && w.state !== 'idle') {
@@ -464,7 +465,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     retask: ({ worker_id, task_id, spec, review, rule }) => {
       const w = workers.get(worker_id);
       if (!w || !task_id) return false;
-      w.taskId = task_id; w.taskSpec = typeof spec === 'string' ? spec : ''; w.review = review || null; w.handbackRule = rule || '';
+      require('./lost-tasks.cjs').noteWorked(w); w.taskId = task_id; w.taskSpec = typeof spec === 'string' ? spec : ''; w.review = review || null; w.handbackRule = rule || '';
       return true;
     },
     // The note-review brief for a verdict task assigned to this live worker (task_assign appends it, as a spawn does).

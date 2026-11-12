@@ -12,6 +12,7 @@ const BG = require('./background.cjs');
 const L = require('./launch.cjs');
 const { fail } = require('./errors.cjs');
 const LG = require('./launch-gate.cjs');
+const LT = require('./lost-tasks.cjs'); // what a resumed worker is told it no longer holds
 const { CLAUDE_RESUME_WINDOW_MS } = require('./restart.cjs');
 // 6i-2 fix round (item 7/R9): sendInterrupt moved out to make room for isOwnActiveRow's fix, below.
 const { sendInterrupt } = require('./pause-interrupt.cjs');
@@ -249,6 +250,7 @@ function createPause({ core, forWorker, doStop, doRestart, runOp, adapterPid = p
       firstTextOverride: async (branch) => {
         if (branch !== 'resume') return undefined; // the replace branch uses restart's own replace text
         let body = interrupted ? RESUME_LINE : PAUSE_OVER_LINE;
+        if (w.lostNote || LT.toldAndHoldsNothing(w)) body = 'I paused you a moment ago' + (interrupted ? '; that pause is what rejected your last tool call with "The user doesn\'t want to proceed with this tool use". The pause is over.' : ' and the pause is over.') + (w.taskId ? ' Please continue your task from where you left off.' : ''); // a task was lost: no "continue your task" and no re-run of a cut call that may have been on it (lost-tasks.cjs)
         if (w.taskId) {
           try {
             const rl = await core.continuity.resumeLine({ task_id: w.taskId });

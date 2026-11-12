@@ -64,12 +64,13 @@ function createPauseTools({ manager, caller, callCore = null, budgetMs = 100000,
 
   async function taskNote(r, id, resumed = false, mine = true) {
     const w = r._worker(id);
-    if (!w || !w.taskId) return undefined;
+    const tid = w && (w.taskId || (resumed && w.lostTasks && w.lostTasks[0] && w.lostTasks[0].task_id)); // a resume answer reports on the task the worker lost while parked (lost-tasks.cjs); a pause answer never does
+    if (!tid) return undefined;
     let lease = null; let raw = null; let read = false;
-    if (callCore) { try { raw = ((await callCore('task.get', { task_id: w.taskId })) || {}).lease || null; read = true; if (raw && raw.holder === id) lease = { id: raw.id, expires_at: raw.expires_at }; } catch { /* the note stands without it */ } }
-    if (resumed) return { id: w.taskId, ...(lease ? { lease } : {}), note: resumeNote(id, raw, read) };
-    if (!mine) return { id: w.taskId, ...(lease ? { lease } : {}), note: `the lease is not renewed while parked and runs out at expires_at, and nothing wakes you when it does. This is not the orchestrator's pause: only the operator resumes or stops this worker (belay resume ${id})` };
-    return { id: w.taskId, ...(lease ? { lease } : {}), note: 'the lease is not renewed while parked and runs out at expires_at, and nothing wakes you when it does. worker_resume after that gives the worker the same lease back if nobody has been given the task since (its answer says so); task_assign gives the task to another worker (worker_stop releases no lease). A plan does not restart a paused worker (it is not dead) and reports an exception if a step needs it' };
+    if (callCore) { try { raw = ((await callCore('task.get', { task_id: tid })) || {}).lease || null; read = true; if (raw && raw.holder === id) lease = { id: raw.id, expires_at: raw.expires_at }; } catch { /* the note stands without it */ } }
+    if (resumed) return { id: tid, ...(lease ? { lease } : {}), note: resumeNote(id, raw, read) };
+    if (!mine) return { id: tid, ...(lease ? { lease } : {}), note: `the lease is not renewed while parked and runs out at expires_at, and nothing wakes you when it does. This is not the orchestrator's pause: only the operator resumes or stops this worker (belay resume ${id})` };
+    return { id: tid, ...(lease ? { lease } : {}), note: 'the lease is not renewed while parked and runs out at expires_at, and nothing wakes you when it does. worker_resume after that gives the worker the same lease back if nobody has been given the task since (its answer says so); task_assign gives the task to another worker (worker_stop releases no lease). A plan does not restart a paused worker (it is not dead) and reports an exception if a step needs it' };
   }
 
   const bounded = (p, ms, onLate) => new Promise((resolve, reject) => {

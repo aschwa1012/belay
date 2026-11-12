@@ -40,9 +40,11 @@ if (process.env.FAKE_CODEX_FAIL_RESUME === '1' && process.argv.includes('resume'
 let prompt = process.argv[process.argv.length - 1];
 if (prompt === '-') { // the prompt arrives on stdin (`codex exec -`); say how much and how it ended, not all of it
   const text = fs.readFileSync(0, 'utf8');
+  if (process.env.FAKE_CODEX_PROMPT_FILE) fs.appendFileSync(process.env.FAKE_CODEX_PROMPT_FILE, text + '\n---\n'); // test-only: the whole prompt a turn read
   if (process.env.FAKE_CODEX_STDIN_FILE) fs.writeFileSync(process.env.FAKE_CODEX_STDIN_FILE, String(text.length)); // a test reads how much arrived
   prompt = 'stdin:' + text.length + ':' + text.slice(-24).trim();
 }
+if (process.env.FAKE_CODEX_PROMPT_FILE && !prompt.startsWith('stdin:')) fs.appendFileSync(process.env.FAKE_CODEX_PROMPT_FILE, prompt + '\n---\n');
 say({ type: 'thread.started', thread_id: THREAD });
 
 if (!NO_TOOLS_LIST) {

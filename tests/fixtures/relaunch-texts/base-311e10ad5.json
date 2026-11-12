@@ -1,0 +1,8 @@
+{
+  "resume-between": "I paused you a moment ago and the pause is over. Please continue your task from where you left off.\n\ntask <uuid> state=assigned lease=<uuid>. Recover context: briefing task_id=<uuid>.",
+  "restart": "You were interrupted and resumed. Continue from where you left off.\n\ntask <uuid> state=assigned lease=<uuid>. Recover context: briefing task_id=<uuid>.",
+  "restart-two-held": "You were interrupted and resumed. Continue from where you left off.\n\ntask <uuid> state=assigned lease=<uuid>. Recover context: briefing task_id=<uuid>.",
+  "resume-replace": "task <uuid> state=assigned lease=<uuid>. Recover context: briefing task_id=<uuid>.\n\nThis is a fresh session replacing an interrupted one. Read resume.md in your worker directory, then continue.\n\nOther processes on this machine are not yours: stop a process only by its exact pid. Your TEMP is a folder belay made for you: put scratch files there, never in /tmp or <path>\n\nWhen you are finished, call lease_release with lease_id <uuid> and a result object (branch, head, tests, findings). If you need the orchestrator (a question, blocked, a scope or plan change, a conflict, an unclear spec), add \"escalate\": { \"kind\": \"question|blocked|scope|conflict|spec\", \"reason\": \"...\" } to the result: it is woken with your reason.",
+  "resume-midturn": "I paused you a moment ago; that pause is what rejected your last tool call with \"The user doesn't want to proceed with this tool use\". The pause is over. Please continue your task from where you left off, re-running that call if it is still needed.\n\ntask <uuid> state=assigned lease=<uuid>. Recover context: briefing task_id=<uuid>.",
+  "codex-turn": "any news?\n---\n"
+}

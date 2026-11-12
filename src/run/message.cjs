@@ -9,7 +9,7 @@ const PI = require('./pid-identity.cjs'); // ADR 0039
 const W = require('./worker.cjs');
 const LC = require('./lifecycle.cjs');
 const { fail } = require('./errors.cjs');
-const { holdForLaunch, leaseField, leaseNote } = require('./restart.cjs');
+const { holdForLaunch, leaseField, leaseNote, lostNote } = require('./restart.cjs');
 const RG = require('./relaunch-guard.cjs'); // ADR 0026 amendment 2: a death during a relaunch keeps its lease
 const MI = require('./message-interrupt.cjs'); // the interrupt option
 const MT = require('./midturn.cjs'); // what a mid-turn message says, from the stream's turn boundaries
@@ -54,10 +54,11 @@ function createMessage({ core, ctx, forWorker, refuseIfPaused, sendStdin, launch
     const foreign = !w.child && await PI.verifiedLive(w); // by identity, never the pid number alone: an idle worker's pid is free for reuse
     // ADR 0026 amendment 2 (proposed): from here until launch() has moved w.launches, a death of this worker keeps its lease.
     LC.refuseMessageDuringOp(w); RG.refuseIfRelaunching(w, 'message'); // ADR 0026 amendment 2: one relaunch at a time, checked in the tick the flag is set
+    let carried = null;
     const hold = await RG.relaunching(w, writeRow, async () => {
       await w.queue; // the previous turn's rows land first (a death meanwhile keeps the lease: relaunch-guard.cjs)
-      const held = await holdForLaunch(w, core);
-      LC.refuseMessageDuringOp(w); text += leaseNote(held); // ADR 0026 amendment 2 // before the checks below: they and the spawn stay one tick, so two concurrent messages still start one process
+      const held = await holdForLaunch(w, core); carried = w.lostPending; // what this launch's text carries (a later message may apply again before ready)
+      LC.refuseMessageDuringOp(w); text += leaseNote(held) + lostNote(w); // ADR 0026 amendment 2; the tasks it no longer holds (lost-tasks.cjs) // before the checks below: they and the spawn stay one tick, so two concurrent messages still start one process
       // An adopted worker whose process is still alive is one a previous adapter owns. belay is not
       // its parent (invariant 1), so it cannot see that turn end, and starting a second process on
       // the same worktree is the one thing one-process-per-turn exists to prevent. Stop it first.
@@ -79,6 +80,7 @@ function createMessage({ core, ctx, forWorker, refuseIfPaused, sendStdin, launch
       w.parser.noteStdinWrite();
       await writeRow(w, 'running');
     });
+    W.waitReady(w, 60000).then((ready) => { if (ready) require('./lost-tasks.cjs').stated(w, carried); }, () => {}); // the resume turn is ready: its text (prompt) has reached it
     return { worker_id, channel: 'codex-resume', bytes: Buffer.byteLength(text, 'utf8'), pid: w.pid, turn: w.turns + 1, ...leaseField(hold) };
   };
 }

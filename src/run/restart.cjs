@@ -5,6 +5,7 @@
 // `restartFirstText` takes `core` as a parameter now instead of closing over manager.cjs's own.
 
 const fs = require('node:fs');
+const LT = require('./lost-tasks.cjs');
 const crypto = require('node:crypto');
 const path = require('node:path');
 const L = require('./launch.cjs');
@@ -125,14 +126,15 @@ function recentSection(w, turns) {
 async function restartFirstText(w, branch, { core, ctx, hold }) {
   if (branch === 'resume') {
     const rl = w.taskId ? await core.continuity.resumeLine({ task_id: w.taskId }).catch(() => null) : null;
-    return 'You were interrupted and resumed. Continue from where you left off.' + (rl && rl.text ? '\n\n' + rl.text : '');
+    return ((w.lostNote || LT.toldAndHoldsNothing(w)) && !w.taskId ? 'You were interrupted and resumed.' : 'You were interrupted and resumed. Continue from where you left off.') + (rl && rl.text ? '\n\n' + rl.text : '');
   }
+  const noTask = (!!w.lostNote || LT.toldAndHoldsNothing(w)) && !w.taskId; // it lost its task: the core resolves a worker id through the worker row, which still names it, so nothing is keyed on the worker
   const key = w.taskId ? { task_id: w.taskId } : { worker_id: w.id };
   w.bottleText = null;
   w.bottleCarriesFirst = false; // set true by writeBottle only; every other replace starts a conversation that holds nothing of the old one's index
   const lv = ctx ? await require('./memory-preface.cjs').levers(ctx, w) : null;
   const bottled = !!(lv && lv.bottle) && await writeBottle(w, ctx, core, lv);
-  if (!bottled) {
+  if (!bottled && !noTask) {
     try {
       const doc = await core.continuity.resumeDoc(key);
       if (doc && doc.text) {
@@ -145,9 +147,11 @@ async function restartFirstText(w, branch, { core, ctx, hold }) {
       w.lastError = { where: 'continuity.resumeDoc', code: e && e.code, message: e && e.message };
     }
   }
-  const rl = await core.continuity.resumeLine(key).catch(() => null);
+  const rl = noTask ? null : await core.continuity.resumeLine(key).catch(() => null);
   return (rl && rl.text ? rl.text + '\n\n' : '') +
-    'This is a fresh session replacing an interrupted one. Read resume.md in your worker directory, then continue.' + require('./task-body.cjs').PROCESS_LINE + require('./task-body.cjs').toolsLine(w) + (await currentRule(w, core, hold)); // a new session has not seen the standing line or the hand-back rule (and its required fields)
+    (noTask ? (w.lostUnknown ? (bottled ? 'This is a fresh session replacing an interrupted one. Read resume.md in your worker directory for the conversation so far; belay could not tell which task you hold (below), so do not continue the work it describes until task_list shows it is yours.' : 'This is a fresh session replacing an interrupted one; belay could not tell which task you hold (below): check task_list before you work.')
+      : bottled ? 'This is a fresh session replacing an interrupted one. Read resume.md in your worker directory for the conversation so far; you hold no task, so do not continue the work it describes.' : 'This is a fresh session replacing an interrupted one; you hold no task.')
+      : 'This is a fresh session replacing an interrupted one. Read resume.md in your worker directory, then continue.') + require('./task-body.cjs').PROCESS_LINE + require('./task-body.cjs').toolsLine(w) + (await currentRule(w, core, hold)); // a new session has not seen the standing line or the hand-back rule (and its required fields)
 }
 
 // The hand-back rule for the task this worker holds now, rebuilt from the core: the spawn's rule names the spawn task's lease, which a
@@ -179,8 +183,11 @@ async function heldTask(w, core) {
 // (`regranted`) when nobody has been given the task since, and is otherwise told it holds none (`lease_lost`).
 async function holdForLaunch(w, core) {
   const held = await heldTask(w, core);
+  LT.noteWorked(w); // before the record follows the lease: a task it leaves is one it may have lost
   if (held && held.id !== w.taskId) w.taskId = held.id; // the record follows the lease before anything reads it (the first text, the bottle, the hold)
-  return w.taskId ? core.task.ensureHold({ task_id: w.taskId, worker_id: w.id, ...(w.resumingFrom ? { after_park: true } : {}) }) : null; // a parked worker's resume: its lease may have run out under the park (core/lease-park.cjs)
+  const hold = w.taskId ? await core.task.ensureHold({ task_id: w.taskId, worker_id: w.id, ...(w.resumingFrom ? { after_park: true } : {}) }) : null; // a parked worker's resume: its lease may have run out under the park (core/lease-park.cjs)
+  await LT.apply(w, core, hold && hold.reason === 'lease_lost' ? hold.task_id : null, held ? held.id : (hold && hold.held === true ? hold.task_id : null)); // a task whose lease another holder has now is not this worker's: the record drops it and the first text says so (lost-tasks.cjs); a death-released lease has its own note (leaseNote)
+  return hold;
 }
 
 // What the relaunch's receipt says about the lease its death released: granted back, or lost. Empty otherwise.
@@ -197,4 +204,7 @@ function leaseNote(hold) {
 Your lease ${hold.lease_id} on task ${hold.task_id} was released when your previous process died, and the task is now ${hold.task_state}${hold.current_holder ? `, leased to ${hold.current_holder}` : ''}. You hold no lease on it: do not hand it back (lease_release) or write checkpoints for it.`;
 }
 
-module.exports = { decideBranch, restartFirstText, holdForLaunch, leaseField, leaseNote, CLAUDE_RESUME_WINDOW_MS, CODEX_RESUME_WINDOW_MS };
+// The lost-tasks note for the first text of a relaunch: '' when the worker lost nothing.
+const lostNote = (w) => w.lostNote || '';
+
+module.exports = { lostNote, decideBranch, restartFirstText, holdForLaunch, leaseField, leaseNote, CLAUDE_RESUME_WINDOW_MS, CODEX_RESUME_WINDOW_MS };
