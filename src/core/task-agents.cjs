@@ -1,0 +1,72 @@
+'use strict';
+// task-agents.cjs — what the plans in a task.create call will spawn if left as they are, and how many workers the run has now. Facts, no advice:
+// the orchestrator decides the size of the swarm. Derived from the stored plans after the write, never stored.
+//   { builders, reviewers, live_workers, parked_workers?, pending_spawns?, per_follow_up? }
+// `builders` counts the tasks whose plan spawns a builder that has not run yet (the task is open and unleased); `reviewers` the tasks whose plan
+// spawns a reviewer and that have no review standing. A plan naming any worker spawns nothing (a dead named worker is an exception, not a spawn). A
+// review task, a fix (repairs) and a follow-up are not counted: the plan never builds or reviews them (policy-exec.cjs). `per_follow_up` is present
+// when a counted plan has follow_up: "plan": a follow-up takes the work's plan, so each one adds the builder and reviewer that plan spawns
+// (`varies: true` when the plans of the call differ). On an amend the figure is the total of that task under the new plan, not the change from the
+// old one. `pending_spawns` is what the plans of the run's OTHER tasks still have to spawn (created earlier, not yet spawned), so the orchestrator
+// sees the total it has committed to. `live_workers` are alive ones (and a resting Codex worker); `parked_workers` are paused ones, which hold the
+// run open and relaunch.
+
+const rows = require('./rows.cjs');
+const { pidAlive } = require('./lock.cjs');
+
+const LIVE = new Set(['starting', 'running', 'idle']);
+
+// The run's workers now: alive ones and parked (paused) ones, apart.
+function workersOf(store, runId) {
+  let live = 0, parked = 0;
+  for (const w of rows.currentAll(store, 'worker')) {
+    if (w.run_id !== runId) continue;
+    if (w.state === 'paused') parked++;
+    else if (LIVE.has(w.state) && (pidAlive(w.pid) || (w.substrate === 'codex' && w.state === 'idle'))) live++;
+  }
+  return { live, parked };
+}
+
+const isReview = (t) => !!(t && t.acceptance && t.acceptance.verdict === true);
+
+// The spawns the plans of `tasks` still have ahead of them, and the follow-up shapes of those plans.
+function ahead(tasks, reviewed, leased) {
+  let builders = 0, reviewers = 0;
+  const shapes = [];
+  for (const t of tasks) {
+    const p = t && t.policy;
+    if (!p || typeof p !== 'object' || isReview(t) || t.repairs || t.follows_up || t.state === 'cancelled') continue;
+    const spawnsBuild = !!(p.build && p.build.spawn), spawnsReview = !!(p.review && p.review.spawn);
+    if (spawnsBuild && t.state === 'open' && !leased.has(t.id)) builders++;
+    if (spawnsReview && !reviewed.has(t.id)) reviewers++;
+    if (p.follow_up === 'plan') shapes.push([spawnsBuild ? 1 : 0, spawnsReview ? 1 : 0]);
+  }
+  return { builders, reviewers, shapes };
+}
+
+function of(store, tasks, runId) {
+  const all = rows.currentAll(store, 'task');
+  const reviewed = new Set();
+  for (const o of all) {
+    if (isReview(o) && o.state !== 'cancelled') for (const d of Array.isArray(o.depends_on) ? o.depends_on : []) reviewed.add(d);
+  }
+  // Tasks whose newest lease is unreleased: one query for the run, not one per task.
+  const leased = new Set(store.p('SELECT l.task_id AS id FROM lease l JOIN (SELECT task_id, MAX(seq) AS m FROM lease GROUP BY task_id) x ON l.seq = x.m WHERE l.released_at IS NULL').all().map((r) => r.id));
+  const mine = ahead(tasks, reviewed, leased);
+  const ids = new Set(tasks.map((t) => t.id));
+  const others = ahead(all.filter((t) => t.run_id === runId && !ids.has(t.id)), reviewed, leased);
+  let per = null;
+  if (mine.shapes.length) {
+    const same = mine.shapes.every((s) => s[0] === mine.shapes[0][0] && s[1] === mine.shapes[0][1]);
+    per = { builders: Math.max(...mine.shapes.map((s) => s[0])), reviewers: Math.max(...mine.shapes.map((s) => s[1])), ...(same ? {} : { varies: true }) };
+  }
+  const w = workersOf(store, runId);
+  return {
+    builders: mine.builders, reviewers: mine.reviewers,
+    ...(per && (per.builders || per.reviewers) ? { per_follow_up: per } : {}),
+    live_workers: w.live, ...(w.parked ? { parked_workers: w.parked } : {}),
+    ...(others.builders || others.reviewers ? { pending_spawns: { builders: others.builders, reviewers: others.reviewers } } : {}),
+  };
+}
+
+module.exports = { of, workersOf };

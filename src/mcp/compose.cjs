@@ -138,7 +138,7 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
     const out = await callCore('task.create', args);
     if (onPolicy && args && (args.policy != null || (Array.isArray(args.tasks) && args.tasks.some((t) => t && t.policy != null)))) onPolicy(); // a plan was written: the policy executor reads from now on
     const warn = (row) => withWarnings(row, row && !hasCheck(row.acceptance) && NO_CHECK, row && overlapWarning(row.overlaps));
-    return out && Array.isArray(out.tasks) ? { tasks: out.tasks.map(warn) } : warn(out); // ADR 0062: a batch answers every row it wrote
+    return out && Array.isArray(out.tasks) ? { tasks: out.tasks.map(warn), ...(out.agents ? { agents: out.agents } : {}) } : warn(out); // ADR 0062: a batch answers every row it wrote
   }
 
   // task_cancel: the cancel, then a short line to the worker whose lease it ended, when this session launched it.

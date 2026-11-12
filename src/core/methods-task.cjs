@@ -34,7 +34,11 @@ async function create(E, caller, args, own = {}) {
   if (args.tasks === null || args.worktree === null) { const { tasks, worktree, ...rest } = args; args = { ...rest, ...(tasks === null ? {} : { tasks }), ...(worktree === null ? {} : { worktree }) }; } // null is absent (ADR 0062) // own: core-internal, task.fixFromReview's inherited worktree and answered reviews; no tool reaches it
   if (args.tasks !== undefined || (args.worktree != null && args.worktree !== false)) return require('./methods-task-batch.cjs').createWithTrees(E, caller, args, own); // ADR 0062: trees first, then every row in one transaction
   const AM = require('./methods-task-amend.cjs'); // ADR 0061: amend revises an existing task; tree_of gives a new one another's tree
-  if (args.amend !== undefined && args.amend !== false) return AM.amend(E, caller, args);
+  if (args.amend !== undefined && args.amend !== false) {
+    const amended = await AM.amend(E, caller, args);
+    // A plan set or changed later: say what the plan now spawns for this task, as a create does.
+    return args.policy !== undefined ? { ...amended, agents: require('./task-agents.cjs').of(E.store, [amended], amended.run_id) } : amended;
+  }
   const runTop = args.tree_of != null ? await AM.runRepo(E, caller) : null; // the only await: everything below is one turn
   if (args.tree_of != null && typeof args.tree_of === 'string') { const src = rows.current(E.store, 'task', args.tree_of); if (src) await require('./methods-worktree.cjs').assertTreeListed(src); } // a tree the sweep was cut inside is not handed out
   const made = require('./methods-task-new.cjs').one(E, caller, args, own, runTop);

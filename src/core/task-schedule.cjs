@@ -54,16 +54,21 @@ function sideBySide(store, t, all) {
 function annotate(E, made) {
   const list = made && Array.isArray(made.tasks) ? made.tasks : [made];
   const all = rows.currentAll(E.store, 'task');
+  const counted = [];
   const out = list.map((r) => {
     if (!r || typeof r !== 'object' || r.existing === true || r.amended || isReview(r) || r.repairs || r.follows_up) return r;
     const t = rows.current(E.store, 'task', r.id) || r;
+    counted.push(t);
     const side = sideBySide(E.store, t, all);
     const start = startOf(E.store, t);
     const run = rows.current(E.store, 'run', t.run_id);
     const now = run && run.paused_at != null ? 'after the run resumes (it is paused)' : (slotNote(E.store, t, all) || start);
     return { ...r, start: start === 'now' ? now : start, ...(side ? { side_by_side: side } : {}) };
   });
-  return made && Array.isArray(made.tasks) ? { ...made, tasks: out } : out[0];
+  // What the plans of this call spawn if left as they are (facts for sizing the swarm): on the answer of a batch, on the row of a single create.
+  const agents = counted.length ? require('./task-agents.cjs').of(E.store, counted, counted[0].run_id) : null;
+  if (made && Array.isArray(made.tasks)) return { ...made, tasks: out, ...(agents ? { agents } : {}) };
+  return agents ? { ...out[0], agents } : out[0];
 }
 
 module.exports = { annotate, startOf, sideBySide };

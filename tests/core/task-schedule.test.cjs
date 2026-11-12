@@ -84,3 +84,49 @@ test('a leased fix task takes a build slot, and a cap of one reads in the singul
   const t = await orch.task.create({ id: 'fx-new', spec: 'n', acceptance: ACC, files_owned: ['fx'], policy: PLAIN });
   assert.strictEqual(t.start, 'after a build slot frees (1 build at a time; 1 of 1 in use or ahead of it)');
 });
+
+test('the answer says how many builders and reviewers the plans in the call spawn, and the live workers', async () => {
+  const REV = { build: { spawn: { agent_type: 'coder' } }, review: { spawn: { agent_type: 'reviewer' } }, follow_up: 'plan' };
+  const none = await orch.task.create({ id: 'ag-0', spec: 'z', acceptance: ACC, files_owned: ['ag/0'], policy: null });
+  assert.deepStrictEqual([none.agents.builders, none.agents.reviewers], [0, 0], 'a task with no plan spawns nothing');
+  const one = await orch.task.create({ id: 'ag-1', spec: 'a', acceptance: ACC, files_owned: ['ag/1'], policy: REV });
+  const { live_workers: live, pending_spawns: _p, parked_workers: _k, ...counts } = one.agents;
+  assert.ok(Number.isInteger(live) && live >= 0);
+  assert.deepStrictEqual(counts, { builders: 1, reviewers: 1, per_follow_up: { builders: 1, reviewers: 1 } });
+  const named = await orch.task.create({ id: 'ag-n', spec: 'n', acceptance: ACC, files_owned: ['ag/n'], policy: { build: { worker: 'w-x' }, review: { worker: 'r-x' }, follow_up: 'plan' } });
+  assert.deepStrictEqual([named.agents.builders, named.agents.reviewers, 'per_follow_up' in named.agents], [0, 0, false], 'named workers spawn nothing, and neither does their follow-up');
+  const half = await orch.task.create({ id: 'ag-h', spec: 'h', acceptance: ACC, files_owned: ['ag/h'], policy: { build: { spawn: { agent_type: 'coder' } }, follow_up: 'plan' } });
+  assert.deepStrictEqual(half.agents.per_follow_up, { builders: 1, reviewers: 0 });
+  const batch = await orch.task.create({ tasks: [
+    { id: 'ag-2', spec: 'b', acceptance: ACC, files_owned: ['ag/2'], policy: PLAIN },
+    { id: 'ag-3', spec: 'c', acceptance: ACC, files_owned: ['ag/3'], policy: { build: { worker: 'w-named' }, review: { spawn: { agent_type: 'reviewer' } } } },
+    { id: 'ag-4', spec: 'd', acceptance: ACC, files_owned: ['ag/4'], policy: null },
+  ] });
+  assert.deepStrictEqual([batch.agents.builders, batch.agents.reviewers], [1, 1]);
+  const amended = await orch.task.create({ id: 'ag-4', amend: true, policy: REV });
+  assert.deepStrictEqual([amended.agents.builders, amended.agents.reviewers], [1, 1]);
+});
+
+test('an amend counts only what the plan will still do: not a fix, not a leased task, not a reviewed one', async () => {
+  const REV = { build: { spawn: { agent_type: 'coder' } }, review: { spawn: { agent_type: 'reviewer' } } };
+  await orch.task.create({ id: 'am-w', spec: 'w', acceptance: ACC, files_owned: ['am/w'], policy: null });
+  const fixT = await orch.task.create({ spec: 'fix', acceptance: ACC, repairs: 'am-w', files_owned: ['am/f'] });
+  const f = await orch.task.create({ id: fixT.id, amend: true, policy: REV });
+  assert.deepStrictEqual([f.agents.builders, f.agents.reviewers], [0, 0], 'the plan never builds or reviews a repair');
+  await orch.task.create({ id: 'am-r', spec: 'r', acceptance: ACC, files_owned: ['am/r'], policy: null });
+  await orch.task.create({ id: 'am-rv', spec: 'review am-r', acceptance: { verdict: true }, depends_on: ['am-r'], policy: null });
+  const r = await orch.task.create({ id: 'am-r', amend: true, policy: REV });
+  assert.deepStrictEqual([r.agents.builders, r.agents.reviewers], [1, 0], 'a review stands for it: no reviewer is spawned');
+});
+
+test('live and parked workers are told apart, and the spawns earlier plans still owe are shown', async () => {
+  const first = (await orch.task.create({ id: 'lw-0', spec: 'z', acceptance: ACC, files_owned: ['lw/0'], policy: PLAIN })).agents;
+  await orch.worker.write({ id: 'lw-a', substrate: 'claude-code', pid: process.pid, state: 'running' });
+  await orch.worker.write({ id: 'lw-p', substrate: 'claude-code', pid: null, state: 'paused', paused_by: 'test', paused_at: Date.now() });
+  await orch.worker.write({ id: 'lw-d', substrate: 'claude-code', pid: process.pid, state: 'dead' });
+  const second = (await orch.task.create({ id: 'lw-1', spec: 'z', acceptance: ACC, files_owned: ['lw/1'], policy: PLAIN })).agents;
+  assert.strictEqual(second.live_workers - first.live_workers, 1, 'one running worker; a dead one is not live');
+  assert.strictEqual((second.parked_workers || 0) - (first.parked_workers || 0), 1, 'one parked worker, told apart');
+  assert.strictEqual(second.builders, 1);
+  assert.strictEqual(second.pending_spawns.builders - ((first.pending_spawns || {}).builders || 0), 1, 'lw-0 was created earlier and has not been spawned: it is pending, not in this call');
+});
