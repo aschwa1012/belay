@@ -122,6 +122,7 @@ function compactTask(row, { detail = false, collapse = false } = {}) {
   for (const [k, v] of Object.entries(row)) if (!ROW_DROP.has(k) && (detail || !SUMMARY_DROP.has(k))) out[k] = v;
   // ADR 0060: `review` (where the work stands with its reviewers) is kept in both shapes; null, work no review names, is dropped.
   if (out.review === null) delete out.review;
+  else if (out.review && typeof out.review === 'object' && 'review_id' in out.review) out.review = require('./views-lean.cjs').review(out.review); // one compact shape in every answer (views-lean.cjs)
   if (Array.isArray(row.amended)) { if (!detail) out.amended = row.amended.length; } else delete out.amended; // ADR 0061: a listing counts the revisions, detail has them; none, nothing
   out.spec_head = head(row.spec);
   if (row.policy && typeof row.policy === 'object' && !detail) out.policy = require('../core/policy-plan.cjs').tag(row.policy); // ADR 0071 decision 5: a listing shows the plan as a tag, the task's own detail whole
@@ -330,7 +331,7 @@ async function viewed(name, args, run, facts = null) { // `facts`: { call, dataD
     return narrow(answer, ids, (t) => t);
   }
   if (name !== 'task_list') return shape(answer);
-  const out = taskList(answer, { task_ids: ids });
+  const out = require('./views-lean.cjs').lean(taskList(answer, { task_ids: ids }), answer, facts && facts.runId); // the plan, search lines, environment facts and run caps are left out of every row (views-lean.cjs); view debug has them
   return facts ? require('./task-facts.cjs').add(out, { ...facts, detail: Array.isArray(ids) && ids.length > 0 }) : out;
 }
 

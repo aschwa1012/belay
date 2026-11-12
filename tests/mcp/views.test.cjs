@@ -163,7 +163,7 @@ test('task_ids naming no task answers not_found with those ids, in the compact a
 
 test('ADR 0060: review is kept in both shapes and dropped when null; a shared tree keeps inherited_from; a flaky pass keeps its attempts', () => {
   const review = { state: 'refuted', review_id: 'r1', rounds: 2, rounds_left: 0 };
-  assert.deepStrictEqual([V.compactTask(row({ review })).review, V.compactTask(row({ review }), { detail: true }).review], [review, review]);
+  assert.deepStrictEqual([V.compactTask(row({ review })).review, V.compactTask(row({ review }), { detail: true }).review], [{ state: 'refuted', id: 'r1', fix: '0/-', conflict: '0/-' }, { state: 'refuted', id: 'r1', fix: '0/-', conflict: '0/-' }]); // the review block is one compact shape in both (views-lean.cjs)
   assert.ok(!('review' in V.compactTask(row({ review: null }))) && !('review' in V.compactTask(row({ review: null }), { detail: true })));
   const shared = row({ worktree: { repo: 'C:/r', path: 'C:/r.worktrees/t0', branch: 'belay/t0', base_sha: 'b', inherited_from: 't0' } });
   assert.deepStrictEqual(V.compactTask(shared, { detail: true }).worktree, { path: 'C:/r.worktrees/t0', branch: 'belay/t0', inherited_from: 't0' });
