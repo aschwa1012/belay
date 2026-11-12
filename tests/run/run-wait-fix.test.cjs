@@ -94,7 +94,7 @@ test('2,001 steps: every one is shown or counted, the last page included', async
   for (const d of D.readDigests(dir, RUN)) { for (const l of d.lines) seen.add(l.step_seq); dropped += d.dropped.count; }
   assert.strictEqual(seen.size + dropped, 2001);
   assert.ok(seen.has(2001), 'the newest is shown');
-  assert.deepStrictEqual(core.calls.filter((a) => a.limit === 2000).map((a) => [a.run_id, a.since_seq, a.limit]), [[RUN, 0, 2000], [RUN, 2000, 2000]], 'two pages, the second after the first\'s last seq');
+  assert.deepStrictEqual(core.calls.filter((a) => a.run_id === RUN && a.limit === 2000).map((a) => [a.run_id, a.since_seq, a.limit]), [[RUN, 0, 2000], [RUN, 2000, 2000]], 'two pages, the second after the first\'s last seq');
 });
 
 test('a claim whose reply was never confirmed and whose adapter is gone is released at the next adapter\'s start; a confirmed one stands', async () => {

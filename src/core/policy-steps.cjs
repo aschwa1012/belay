@@ -5,7 +5,7 @@
 // src/run; this module only records.
 //   policy.claim   { task_id?, step, trigger: { table, id, seq (required for task, lease, integration) }, policy_rev?, worker_id?, turn? } -> { row, existing }
 //   policy.finish  { seq, outcome, row_ref? | error?, worker_id? }                                              -> { row }
-//   policy.list    { run_id?, since_seq?, limit? }                                                  -> { rows, last_seq }
+//   policy.list    { run_id?, since_seq?, limit? | seqs? }                                          -> { rows, last_seq }
 // claim and finish are the harness channel's (the run manager's executor), never a tool call; list is a read. The run is the
 // caller's own, never an argument (invariant 3). A claim opens at outcome `started`; finish moves it once, to one of OUTCOMES, and
 // names what the step wrote (`row_ref`) or why it did not (`error`): no step is a success without an effect (invariant 5).
@@ -76,6 +76,14 @@ function effectOf(E, r) {
   return { effect: l ? `lease:${l}` : null, partial: null };
 }
 
+// Whether a trigger names a version of a row that has a newer version. Only when the trigger's seq IS a row of that id: a step on one work of a multi-task review is keyed by
+// the work's id and the REVIEW's seq (run/review-trigger.cjs), which is no version of the work, so a write to the work never ends it. Worker and run triggers have no versions.
+function pastVersion(E, trig) {
+  if (!VERSIONED.has(trig.table) || !(Number(trig.seq) > 0)) return false;
+  if (!E.store.p(`SELECT 1 AS x FROM ${trig.table} WHERE id = ? AND seq = ?`).get(trig.id, trig.seq)) return false;
+  return (E.store.p(`SELECT MAX(seq) AS s FROM ${trig.table} WHERE id = ?`).get(trig.id) || {}).s > trig.seq;
+}
+
 async function claim(E, caller, args) {
   harnessOnly(caller, 'policy.claim');
   const a = args || {};
@@ -100,7 +108,9 @@ async function claim(E, caller, args) {
     let existing = Number(info.changes) === 0;
     // A step the executor skipped because the run was paused (error E_PAUSED) or because it was not due at that moment (E_NOT_NOW: another merge in flight, the plan re-stated) took nothing, so its claim is reopened for the retake after the resume.
     const there = existing ? byKey(E, run_id, trig, a.step) : null;
-    if (there && there.outcome === 'skipped' && /^E_(PAUSED|NOT_NOW)/.test(there.error || '')) {
+    // A skipped claim whose trigger is a version of a row that has since been written again is final (pastVersion): nothing is due on that version again, readers let the claim go (the
+    // `final` flag of policy.list), and a claim from a pass that read the old version is answered with the existing row and writes nothing.
+    if (there && there.outcome === 'skipped' && /^E_(PAUSED|NOT_NOW)/.test(there.error || '') && !pastVersion(E, trig)) {
       E.store.p("UPDATE policy_step SET outcome = 'started', error = NULL, row_ref = NULL, finished_at = NULL, at = ?, claimant_pid = ?, claimant_created = ?, worker_id = ?, turn = ?, task_id = ?, policy_rev = ? WHERE seq = ? AND outcome = 'skipped'").run(Date.now(), a.claimant_pid || null, a.claimant_created || null, a.worker_id || null, a.turn === undefined ? null : a.turn, a.task_id || null, a.policy_rev === undefined ? null : a.policy_rev, there.seq); // a skipped claim took nothing: the retake's worker, turn, task and plan revision are the step's, so the log joins the cost to the worker that ran
       existing = false;
     }
@@ -143,14 +153,19 @@ async function finish(E, caller, args) {
 // A read: the run's steps in claim order after `since_seq`. A store from before the table answers empty.
 async function list(E, caller, args) {
   const a = args || {};
-  unknownFields(a, ['run_id', 'since_seq', 'limit', 'caller'], 'policy.list');
+  unknownFields(a, ['run_id', 'since_seq', 'limit', 'seqs', 'caller'], 'policy.list');
+  if (a.seqs !== undefined && (!Array.isArray(a.seqs) || a.seqs.length > LIST_MAX || !a.seqs.every((n) => isInt(n) && n > 0))) throw err('E_ARGS', `policy.list seqs must be a list of at most ${LIST_MAX} positive integers`, { field: 'seqs' });
   if (a.run_id !== undefined && !isStr(a.run_id)) throw err('E_ARGS', 'policy.list run_id must be a non-empty string', { field: 'run_id' });
   if (a.since_seq !== undefined && (!isInt(a.since_seq) || a.since_seq < 0)) throw err('E_ARGS', 'policy.list since_seq must be a non-negative integer', { field: 'since_seq' });
   if (a.limit !== undefined && (!isInt(a.limit) || a.limit < 1 || a.limit > LIST_MAX)) throw err('E_ARGS', `policy.list limit must be 1 to ${LIST_MAX}`, { field: 'limit' });
   const run_id = a.run_id || caller.run_id;
   let rows = [];
-  try { rows = E.store.p('SELECT * FROM policy_step WHERE run_id = ? AND seq > ? ORDER BY seq LIMIT ?').all(run_id, a.since_seq || 0, a.limit || LIST_DEFAULT); }
+  try { // `seqs`: exactly those rows of the run (a reader that keeps the log re-reads the few rows that can still change by seq, not everything after the oldest of them)
+    rows = a.seqs ? (a.seqs.length ? E.store.p(`SELECT * FROM policy_step WHERE run_id = ? AND seq IN (${a.seqs.map(() => '?').join(',')}) ORDER BY seq`).all(run_id, ...a.seqs) : [])
+      : E.store.p('SELECT * FROM policy_step WHERE run_id = ? AND seq > ? ORDER BY seq LIMIT ?').all(run_id, a.since_seq || 0, a.limit || LIST_DEFAULT);
+  }
   catch (e) { if (!/no such table/i.test(e.message)) throw e; }
+  for (const r of rows) if (r.outcome === 'skipped' && /^E_(PAUSED|NOT_NOW)/.test(r.error || '')) r.final = pastVersion(E, { table: r.trigger_table, id: r.trigger_id, seq: r.trigger_seq }); // a reopenable skip that can never reopen: the reader holds it no more
   for (const r of rows) if (r.outcome === 'started') Object.assign(r, effectOf(E, r)); // what a claim left started wrote, if anything: the row stamped with its trigger
   return { rows, last_seq: rows.length ? rows[rows.length - 1].seq : (a.since_seq || 0) };
 }

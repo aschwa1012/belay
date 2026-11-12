@@ -371,6 +371,7 @@ async function readRevisions(policy, runId, tasks) {
 // policy.list and the release_failed events, only once armed. `active()` is the last derivation, for the executor's halt check.
 function createPolicyWatcher({ core, runId, enabled = false, dataDir = null }) {
   const sent = new Set();
+  const stepLog = core.policy && core.policy.list ? require('./step-log.cjs').createStepLog((a) => core.policy.list(a)) : null; // the whole step log, paged; only rows that can still change are read again
   let last = [];
   let lastSnap = null; // this poll's rows, for the idle close (policy-close-hold.cjs); null while the watcher is off, { failed } when the read failed
   async function snapshot(seen) {
@@ -378,7 +379,7 @@ function createPolicyWatcher({ core, runId, enabled = false, dataDir = null }) {
     if (!tasks) { try { tasks = ((await core.task.list({})) || {}).tasks || []; } catch { return null; } }
     let readFailed = false; // a failed integration or step read is [] for the wakes, as before, and unknown facts for the idle close
     const ints = core.integration && core.integration.list ? await core.integration.list({}).then((r) => (r && r.integrations) || [], () => { readFailed = true; return []; }) : [];
-    const steps = core.policy && core.policy.list ? await core.policy.list({}).then((r) => (r && r.rows) || [], () => { readFailed = true; return []; }) : [];
+    const steps = stepLog ? await stepLog.read().then((r) => r || [], () => { readFailed = true; return []; }) : [];
     const failures = await RF.readFailures(core, runId);
     let runFailed = false;
     const run = core.run && core.run.get ? await core.run.get({}).then((r) => (r && r.run) || null, () => { runFailed = true; return null; }) : null; // the fix caps the rounds are counted against; a failed read is unknown caps, not the default

@@ -204,6 +204,8 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   let side = null; // the pass a tick starts while a merge and its checks run
 
   const read = async (fn, field, fallback) => { const r = await fn({}); return (r && r[field]) || fallback; };
+  const stepLog = require('./step-log.cjs').createStepLog((a) => g.policy.list(a)); // every row of the run's step log, paged, re-reading only rows that can still change (step-log.cjs)
+  const readSteps = () => stepLog.read();
   // What policy-rounds.cjs needs beside the rows: the run's fix caps, and the evaluations that ended with no result (read only when a hand-back waits on one).
   const extras = async (tasks, run) => ({ rounds: { caps: RF.capsOf(run) }, failures: tasks.some((t) => t.run_id === runId && t.state === 'released' && t.handoff) ? await RF.readFailures(g, runId) : [] });
 
@@ -231,7 +233,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
 
   // The halted task ids as the store holds them now: the policy rows, tasks, integrations and plan revisions read again and the exceptions derived from them.
   async function haltedNow(run) {
-    const [st, tk, ig] = [await read(g.policy.list, 'rows', []), await read(g.task.list, 'tasks', []), await read(g.integration.list, 'integrations', [])];
+    const [st, tk, ig] = [await readSteps(), await read(g.task.list, 'tasks', []), await read(g.integration.list, 'integrations', [])];
     return PW.haltedIds(PW.derive({ runId, tasks: tk, integrations: ig, steps: st, revisions: await PW.readRevisions(g.policy, runId, tk), ...(await extras(tk, run)) }), tk);
   }
 
@@ -251,8 +253,8 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     const tasks = await rd(() => read(g.task.list, 'tasks', []), 'task.list');
     seen.tasks = tasks;
     const integrations = c.step === 'integrate' || c.step === 'build' || c.trigger.table === 'integration' ? await rd(async () => staleMarked(await read(g.integration.list, 'integrations', [])), 'integration.list') : [];
-    const rl = c.step === 'relaunch' || c.step === 'restart_silent' ? { steps: (await rd(() => read(g.policy.list, 'rows', []), 'policy.list')).filter((r) => !(r.step === c.step && r.outcome === 'started' && r.trigger_table === c.trigger.table && r.trigger_id === c.trigger.id && Number(r.trigger_seq) === c.trigger.seq)), workers: await rd(() => read(g.worker.list, 'workers', []), 'worker.list') } : {}; // this claim is not a used relaunch
-    const roundSteps = (await rd(() => read(g.policy.list, 'rows', []), 'policy.list')).filter((r) => r.seq !== seq); // the rounds read the step log, without this step's own claim
+    const rl = c.step === 'relaunch' || c.step === 'restart_silent' ? { steps: (await rd(() => readSteps(), 'policy.list')).filter((r) => !(r.step === c.step && r.outcome === 'started' && r.trigger_table === c.trigger.table && r.trigger_id === c.trigger.id && Number(r.trigger_seq) === c.trigger.seq)), workers: await rd(() => read(g.worker.list, 'workers', []), 'worker.list') } : {}; // this claim is not a used relaunch
+    const roundSteps = (await rd(() => readSteps(), 'policy.list')).filter((r) => r.seq !== seq); // the rounds read the step log, without this step's own claim
     const same = due({ runId, tasks, integrations, roundSteps, ...rl, ...(await rd(() => extras(tasks, run), 'run.get or failures')), ...(dataDir ? { isKilled: (w) => KM.isKilled(dataDir, w.id, w.pid, w.pid_created) } : {}) }).find((d) => keyOf(d.step, d.trigger) === keyOf(c.step, c.trigger));
     if (same && (await rd(() => haltedNow(run), 'task.list or policy.list')).has(c.task_id)) return `E_NOT_NOW: ${c.task_id} was halted after the step was claimed; the claim is reopened and the step retaken if the halt is lifted`;
     if (!same) return `E_NOT_NOW: the plan or the facts changed after the claim: ${c.step} on ${c.trigger.table}:${c.trigger.id} is no longer due; the claim is reopened and the step retaken if it is due again`;
@@ -300,7 +302,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   // Whether a restart was already started for this step's claim (the `restart` claim restartOnce makes), read-only: the retake of a reopened silent-worker claim asks it.
   async function restartTried(step) {
     const t = step.trigger;
-    return (await read(g.policy.list, 'rows', [])).some((r) => r.step === 'restart' && r.trigger_table === 'worker' && r.trigger_id === `${step.worker}|${step.step}|${t.table}:${t.id}:${t.seq}`);
+    return (await readSteps()).some((r) => r.step === 'restart' && r.trigger_table === 'worker' && r.trigger_id === `${step.worker}|${step.step}|${t.table}:${t.id}:${t.seq}`);
   }
 
   async function take(c0, taken) {
@@ -353,7 +355,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   // One reconciliation. -> { steps: [{ seq, step, task_id, outcome, row_ref }], swept: [seq], held: 'paused'|'ended'|null }.
   async function pass() {
     const out = { steps: [], swept: [], held: null };
-    const steps = await read(g.policy.list, 'rows', []);
+    const steps = await readSteps();
     const tasks = await read(g.task.list, 'tasks', []);
     if (!swept) { out.swept = await sweep(steps); swept = true; }
     if (!tasks.some((t) => t.run_id === runId && parse(t.policy))) return out;
@@ -364,7 +366,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     const revisions = await PW.readRevisions(g.policy, runId, tasks); // an amend lifts a halt, and the fixes' creation order (policy-wakes derive)
     const ex = await extras(tasks, run);
     const halted = PW.haltedIds(PW.derive({ runId, tasks, integrations, steps, revisions, ...ex }), tasks);
-    let paged = null; const allSteps = async () => (paged = paged || await require('./run-digest.cjs').listSteps(g, runId)); // read in full only when a step has a busy worker to wait for
+    const allSteps = readSteps; // the busy gate looks its own wait row up in the whole log
     const claimed = BG.claimedMap(steps); // a step whose (step, trigger) already has a claim is not taken again (build-gate.cjs, the readers' filter too)
     const workers = (require('./policy-relaunch.cjs').mayNeed(tasks.filter((t) => t.run_id === runId), steps, runId, (t) => PW.rootOf(t, new Map(tasks.map((r) => [r.id, r])))) || require('./policy-silent.cjs').mayNeed(tasks, runId)) && g.worker && g.worker.list ? await read(g.worker.list, 'workers', []) : undefined; // worker rows only while a task a builder may have left open exists
     const dueNow = due({ runId, tasks, integrations, steps, workers, ...ex, ...(dataDir ? { isKilled: (w) => KM.isKilled(dataDir, w.id, w.pid, w.pid_created) } : {}), maxBuilds: Number.isInteger(run.max_parallel_builds) && run.max_parallel_builds > 0 ? run.max_parallel_builds : MAX_PARALLEL_BUILDS });

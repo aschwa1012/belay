@@ -25,7 +25,7 @@ async function readLight({ call, runId, run, now = Date.now(), dataDir = null })
   const tasks = await get('task.list', 'tasks');
   if (!tasks) return null;
   const integrations = (await get('integration.list', 'integrations')) || [];
-  const steps = (await get('policy.list', 'rows')) || [];
+  const steps = await (async () => { try { return await require('./step-log.cjs').createStepLog((a) => call('policy.list', { ...a, run_id: runId })).read(); } catch { return []; } })(); // every row, paged (policy.list alone answers the oldest 500)
   const failures = tasks.some((t) => t.run_id === runId && t.state === 'released' && t.handoff)
     ? ((await get('memory.events', 'events', { run_id: runId, kinds: ['release_failed'] })) || []).map((e) => ({ ...e, task_id: e.task_id || (Array.isArray(e.row_ids) ? e.row_ids[0] : null) })) : [];
   return { runId, run, now, tasks, integrations, steps, failures, dataDir };
