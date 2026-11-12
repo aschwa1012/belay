@@ -244,13 +244,38 @@ test('the review carries the fix rounds this run has used and the limit that sto
   assert.deepStrictEqual([got.fix_rounds_used, got.max_fix_rounds, got.rounds], [1, 1, 1]);
 });
 
-test('the review names the hard cap and where it came from', async () => {
-  await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 2, fix_hard_cap: 5, fix_hard_cap_source: 'default, no run timeout' });
+test('the review names a declared hard cap and where it came from', async () => {
+  await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 2, fix_hard_cap: 5, fix_hard_cap_source: 'run spec' });
   const w = await orch.task.create({ spec: 'work cap source', acceptance: PASS });
   await doneWork(w);
   await judge(w, 'refuted');
   const got = await reviewFull(w.id);
-  assert.deepStrictEqual([got.fix_hard_cap, got.fix_hard_cap_source, got.rounds_left], [5, 'default, no run timeout', 2], 'rounds_left counts to max_fix_rounds (2), not to the hard cap (5)');
+  assert.deepStrictEqual([got.fix_hard_cap, got.fix_hard_cap_source, got.rounds_left, got.fix_default_cap], [5, 'run spec', 2, undefined], 'rounds_left counts to max_fix_rounds (2), not to the hard cap (5)');
+});
+
+test('the default hard cap nobody set is not a cap in the review: no fix_hard_cap, the default named apart, and the fixes past it counted', async () => {
+  await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 7, fix_hard_cap: 5, fix_hard_cap_source: 'default, no run timeout' });
+  const w = await orch.task.create({ spec: 'work default cap', acceptance: PASS });
+  await doneWork(w);
+  let r = await judge(w, 'refuted');
+  const view = async () => { const t = await orch.task.get({ task_id: w.id }), v = t.review; return [v.fix_hard_cap, v.fix_hard_cap_source, v.fix_hard_cap_left, v.fix_default_cap, t.fix_past_default_cap, v.max_fix_rounds, v.rounds_left]; };
+  assert.deepStrictEqual(await view(), [null, null, null, 5, undefined, 7, 7], 'the plan limit is the stated 7, not held to the default');
+  for (let n = 1; n <= 6; n++) {
+    const fix = await orch.task.fixFromReview({ review_id: r.id });
+    await doneWork(fix);
+    r = await judge(fix, 'refuted');
+  }
+  assert.deepStrictEqual(await view(), [null, null, null, 5, 1, 7, 1], 'six fixes: one past the default, none refused');
+  // where the fact is shown: the lean round string, belay notices (once for the task) and the done summary's count
+  const list = (await orch.task.list({})).tasks, mine = list.find((t) => t.id === w.id);
+  assert.strictEqual(require('../../src/mcp/views.cjs').compactTask(mine).review.fix, "6/7, past belay's default of 5 (no cap set)");
+  const N = require('../../src/cli/cmd-notices.cjs');
+  const ev = N.fixCapEvents(list.filter((t) => t.run_id === w.run_id), w.run_id);
+  assert.deepStrictEqual(ev.map((e) => [e.kind, e.task_id, e.fix_rounds_used, e.default_cap, e.past]), [['fix_past_default_cap', w.id, 6, 5, 1]]);
+  assert.match(N.renderText(ev, null).replace(/\s+/g, ' '), new RegExp(`task ${w.id} has 6 fix tasks, 1 past belay's default of 5; no cap was set for this run, so nothing was refused`));
+  const tasks = list.filter((t) => t.run_id === w.run_id && t.state !== 'cancelled');
+  const sum = require('../../src/run/done-summary.cjs').summaryOf({ runId: w.run_id, all: list, byId: new Map(list.map((t) => [t.id, t])), tasks, integrates: false });
+  assert.strictEqual(sum.fix_tasks.past_default_cap, 1);
 });
 
 test('one honest counter: at the defaults (max_fix_rounds 2, hard cap 5) two fixes leave none before the plan stops, and the hard cap is named apart', async () => {

@@ -42,7 +42,7 @@ const clean = (s, n) => String(s == null ? '' : s).replace(/[\x00-\x1f\x7f]+/g, 
 const DEFAULT_MAX = 2;
 const CF = require('../core/conflict-fix.cjs');
 const capsOf = (run) => {
-  const hard = run && run.fix_hard_cap != null ? Number(run.fix_hard_cap) : null;
+  const hard = require('../core/hard-cap.cjs').declared(run); // the default cap nobody set is not a limit of the plan
   return { max: run && run.max_fix_rounds != null ? Number(run.max_fix_rounds) : (hard == null ? DEFAULT_MAX : null), hard, conflict: CF.maxOf(run) };
 };
 const WAIT_MAX_MS = 120000; // how long a failure waits for the run's other evaluations before it is run (or sent back) anyway

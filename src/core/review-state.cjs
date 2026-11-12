@@ -40,12 +40,14 @@ function index(store, tasks, integrations) {
     else if (t.repairs) { const r = rootOf(t); (fixesOf.get(r) || fixesOf.set(r, []).get(r)).push(t); }
   }
   const runs = rows.currentAll(store, 'run');
-  const caps = new Map(runs.map((r) => [r.id, r.fix_hard_cap == null ? null : Number(r.fix_hard_cap)]));
-  const capSource = new Map(runs.map((r) => [r.id, r.fix_hard_cap == null ? null : (r.fix_hard_cap_source || null)]));
+  const HC = require('./hard-cap.cjs'); // only a cap the user declared is a cap; the default one nobody set is a notice (hard-cap.cjs)
+  const caps = new Map(runs.map((r) => [r.id, HC.declared(r)]));
+  const capSource = new Map(runs.map((r) => [r.id, HC.declared(r) == null ? null : (r.fix_hard_cap_source || null)]));
+  const defaultCaps = new Map(runs.map((r) => [r.id, HC.defaulted(r)]));
   const notice = new Map(rows.currentAll(store, 'run').map((r) => [r.id, r.max_fix_rounds == null ? null : Number(r.max_fix_rounds)]));
   const followCaps = new Map(runs.map((r) => [r.id, r.max_follow_ups == null ? null : Number(r.max_follow_ups)]));
   const conflictCaps = new Map(runs.map((r) => [r.id, CF.maxOf(r)]));
-  return { born, rootOf, reviewsOf, fixesOf, followsOf, caps, capSource, notice, followCaps, byId, conflictIds, conflictCaps };
+  return { born, rootOf, reviewsOf, fixesOf, followsOf, caps, capSource, defaultCaps, notice, followCaps, byId, conflictIds, conflictCaps };
 }
 
 const decidedAt = (r) => Number(r.results && r.results.evaluated_at) || 0;
@@ -113,7 +115,8 @@ function deciding(reviews, fixes, ix, head) {
 //   fix_rounds_used  the fix tasks this run made for it (a merge-conflict fix is not one)
 //   max_fix_rounds   the limit that stops the plan and wakes the orchestrator: the run's lever held to the hard cap; 2 when the run states neither; else the hard cap
 //   rounds_left      max_fix_rounds minus fix_rounds_used, never a number from the hard cap: `refuted` with 0 left is work whose review failed with no planned fix round to spend
-//   fix_hard_cap     (null for none) the separate refusal past which no fix task can be made at all; fix_hard_cap_left is what remains of it
+//   fix_hard_cap     (null for none) the cap the user DECLARED: the separate refusal past which no fix task can be made at all; fix_hard_cap_left is what remains of it.
+//                    The default cap of a run nobody gave one is not a cap: `fix_default_cap` names it (the fixes made past it are `pastDefault`, which needs no review)
 // The work a follow-up count belongs to: a follow-up's recorded root, reached through the repairs chain of a fix of it; else the task itself.
 function capRoot(task, ix) {
   let t = task;
@@ -157,6 +160,9 @@ function ofTask(task, ix) {
   const out = { state: verdictOf(last), review_id: last.id, rounds: fixes.filter((f) => !isCf(f.id)).length, rounds_left: Math.max(0, limit - used), fix_hard_cap_left: cap == null ? null : Math.max(0, cap - used), fix_rounds_used: used, conflict_rounds_used: conflictUsed, max_conflict_rounds: conflictCap, conflict_rounds_left: conflictCap == null ? null : Math.max(0, conflictCap - conflictUsed), max_fix_rounds: limit, fix_hard_cap: cap, fix_hard_cap_source: ix.capSource ? ix.capSource.get(runId) || null : null };
   const panel = panelOf(reviews, fixes, ix, head);
   if (panel) out.panel = panel;
+  // The default hard cap nobody set refuses nothing; the run's default is named here, the fixes past it by pastDefault.
+  const dflt = ix.defaultCaps && ix.defaultCaps.has(runId) ? ix.defaultCaps.get(runId) : null;
+  if (dflt != null) out.fix_default_cap = dflt;
   // ADR 0064 decision 6: follow-ups sit beside the fix rounds, never in them. They count against the root work's cap, so a follow-up's
   // own view (and a fix of it) reads the same allowance as the work's.
   const fRoot = capRoot(task, ix);
@@ -170,4 +176,15 @@ function ofTask(task, ix) {
   return out;
 }
 
-module.exports = { index, ofTask, verdictOf, answersOf, isReview };
+// The fixes a root work task has past the default hard cap nobody set, from the fix rows alone (no review needed): { fix_default_cap, fix_past_default_cap } or {}.
+function pastDefault(task, ix) {
+  if (task.repairs || ix.rootOf(task) !== task.id) return {};
+  const fixes = (ix.fixesOf.get(task.id) || []).slice().sort((a, b) => ix.born.get(a.id).s - ix.born.get(b.id).s);
+  const runId = fixes.length ? fixes[fixes.length - 1].run_id : task.run_id;
+  const dflt = ix.defaultCaps && ix.defaultCaps.has(runId) ? ix.defaultCaps.get(runId) : null;
+  const isCf = (id) => !!ix.conflictIds && ix.conflictIds.has(id);
+  const used = fixes.filter((f) => f.run_id === runId && !isCf(f.id)).length;
+  return dflt != null && used > dflt ? { fix_default_cap: dflt, fix_past_default_cap: used - dflt } : {};
+}
+
+module.exports = { index, ofTask, pastDefault, verdictOf, answersOf, isReview };

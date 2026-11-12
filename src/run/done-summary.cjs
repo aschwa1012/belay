@@ -31,6 +31,7 @@ function summaryOf(a) {
   const plainFixes = fixes.filter((t) => t.conflict_fix !== true);
   const rootIds = (list) => new Set(list.map((t) => (PW.rootOf(t, byId) || t).id));
   const viaFix = rootIds(plainFixes), viaConflict = rootIds(conflictFixes);
+  const pastDefault = works.filter((t) => t.fix_past_default_cap > 0).length; // the task view says it, review or not (core review-state.cjs pastDefault)
   const isMerged = (t) => !!(t.integration && t.integration.state === 'merged');
   const merged = works.filter(isMerged);
   const planned = (t) => !t.follows_up && !!PW.policyOf(t, byId);
@@ -57,7 +58,8 @@ function summaryOf(a) {
     planned_works: works.filter(planned).length,
     merged: { total: merged.length, planned: merged.filter(planned).length, follow_ups: merged.filter((t) => t.follows_up).length, other: merged.filter((t) => !planned(t) && !t.follows_up).length, via_fix: merged.filter((t) => viaFix.has(t.id)).length, via_conflict_fix: merged.filter((t) => viaConflict.has(t.id)).length },
     follow_ups: works.filter((t) => t.follows_up).map((t) => ({ id: t.id, state: t.state, merged: isMerged(t) })),
-    fix_tasks: { fix: plainFixes.length, conflict: conflictFixes.length }, // tasks, not the rounds the plan counts (fix_eval and fix_run steps are rounds too)
+    fix_tasks: { fix: plainFixes.length, conflict: conflictFixes.length, ...(pastDefault ? { past_default_cap: pastDefault } : {}) }, // past_default_cap: works whose fixes went past belay's default hard cap (nobody set a cap)
+    // tasks, not the rounds the plan counts (fix_eval and fix_run steps are rounds too)
     reviews: { held: verdicts.filter((v) => v === 'held').length, refuted: verdicts.filter((v) => v === 'refuted').length, unjudged: verdicts.filter((v) => v === 'unjudged').length },
     should_fix_open: { findings: shouldFix.reduce((s, x) => s + x.n, 0), tasks: shouldFix.map((x) => x.id) },
     not_merged: [...notMerged, ...cancelled],
@@ -132,7 +134,7 @@ function textOf(s, { own, sha, checks, integrates, finished = 0, ref = null, poi
     let t = heads(o);
     if (o.via && via.length) t += ` Merged via ${via.join(', ')}.`;
     t += must(o.ids);
-    if (o.rounds) t += ` Fix tasks ${s.fix_tasks.fix}, conflict ${s.fix_tasks.conflict}. Reviews ${rv.held} held, ${rv.refuted} refuted${rv.unjudged ? `, ${rv.unjudged} unjudged` : ''}.`;
+    if (o.rounds) t += ` Fix tasks ${s.fix_tasks.fix}, conflict ${s.fix_tasks.conflict}${s.fix_tasks.past_default_cap ? `, ${plural(s.fix_tasks.past_default_cap, 'work')} past the default cap` : ''}. Reviews ${rv.held} held, ${rv.refuted} refuted${rv.unjudged ? `, ${rv.unjudged} unjudged` : ''}.`;
     if (o.mc !== false && mcN && !mcRemoved) t += ` Merge checks changed ${mcN}x.`;
     if (o.agents) t += ` Agents ${spawned} (${plural(ag.builders, 'builder')}, ${plural(ag.reviewers, 'reviewer')})${cost}.`;
     return t;

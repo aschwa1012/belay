@@ -92,6 +92,26 @@ test('hard cap 5, max_fix_rounds 2: two fixes, then the plan stops and E2 wakes;
   assert.match(r.e2[0].detail ? JSON.stringify(r.e2[0].detail) : '', /2/);
 });
 
+test('the default hard cap nobody set: the plan still stops at max_fix_rounds with E2, makes no fix past it, and the wake states no cap; the orchestrator can still add one', async () => {
+  const SRC = 'default, no run timeout';
+  const r = await capCase({ max_fix_rounds: 2, fix_hard_cap: 5, fix_hard_cap_source: SRC });
+  assert.deepStrictEqual(r.fixSteps.map((s) => s.outcome), ['done', 'done'], 'the plan made two rounds and no third by itself');
+  assert.strictEqual(r.fixRows.length, 2);
+  assert.strictEqual(r.e2.length, 1);
+  assert.deepStrictEqual([r.e2[0].detail.used, r.e2[0].detail.max, r.e2[0].detail.hard, r.e2[0].detail.hard_left], [2, 2, null, null], 'no hard cap is stated: the default is not a limit');
+  assert.ok(!/Hard cap/i.test(PW.textOf(r.e2[0])), PW.textOf(r.e2[0]));
+  let made = null;
+  await capCase({ max_fix_rounds: 2, fix_hard_cap: 5, fix_hard_cap_source: SRC }, async ({ orch, reviewId }) => { made = await orch.task.fixFromReview({ review_id: reviewId }); });
+  assert.ok(made && made.id, 'the orchestrator\'s own fix_from_review past the limit is made');
+});
+
+test('the E2 wake for a run with only the default cap states no cap, inside 221 bytes at 64-character ids', () => {
+  const id = (c) => c.repeat(64);
+  const e = { exception: 'E2', task_id: id('a'), trigger: { table: 'task', id: id('b'), seq: 1234567 }, field: 'fix', detail: { review: id('b'), titles: ['a finding title of about forty-eight characters 1'], used: 12, max: 12, hard: null, hard_left: null } };
+  const text = PW.wakeOf(e).text;
+  assert.ok(Buffer.byteLength(text) <= 221 && !/Hard cap/.test(text) && text.includes('Fix cap reached (12 used of 12).') && text.includes('fix_from_review adds one'), text);
+});
+
 test('max_fix_rounds 0 with a hard cap: no fix is made and the refuted review wakes E2', async () => {
   const r = await capCase({ max_fix_rounds: 0, fix_hard_cap: 5, fix_hard_cap_source: 'run spec' });
   assert.deepStrictEqual(r.fixSteps, []);

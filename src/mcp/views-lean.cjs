@@ -10,7 +10,7 @@
 //   { state, id, fix: "used/max" + ", hard cap C (L left under it)" when a hard cap exists, conflict: "used/max", follow_ups?, follow_ups_left?, ... }
 // `used` is fix_rounds_used (a merge-conflict fix is not one), `max` is max_fix_rounds (the limit that stops the plan; core review-state.cjs),
 // C is fix_hard_cap and L fix_hard_cap_left (the separate refusal past which no fix can be made). Any other field the core adds passes through.
-const REVIEW_KNOWN = new Set(['state', 'review_id', 'rounds', 'rounds_left', 'fix_hard_cap_left', 'fix_rounds_used', 'conflict_rounds_used', 'max_conflict_rounds', 'conflict_rounds_left', 'max_fix_rounds', 'fix_hard_cap', 'fix_hard_cap_source']);
+const REVIEW_KNOWN = new Set(['state', 'review_id', 'rounds', 'rounds_left', 'fix_hard_cap_left', 'fix_rounds_used', 'conflict_rounds_used', 'max_conflict_rounds', 'conflict_rounds_left', 'max_fix_rounds', 'fix_hard_cap', 'fix_hard_cap_source', 'fix_default_cap']);
 const pair = (used, max) => `${used == null ? 0 : used}/${max == null ? '-' : max}`;
 
 const panelCounts = (p) => ({ of: p.of, holds: p.holds, ...(p.pending ? { pending: p.pending.length } : {}), ...(p.refuted ? { refuted: p.refuted.length } : {}) });
@@ -24,7 +24,7 @@ function review(r) {
 }
 
 const capsOf = (r) => {
-  const c = { max_fix_rounds: r.max_fix_rounds, fix_hard_cap: r.fix_hard_cap, fix_hard_cap_source: r.fix_hard_cap_source, max_conflict_rounds: r.max_conflict_rounds };
+  const c = { max_fix_rounds: r.max_fix_rounds, fix_hard_cap: r.fix_hard_cap, fix_hard_cap_source: r.fix_hard_cap_source, fix_default_cap: r.fix_default_cap, max_conflict_rounds: r.max_conflict_rounds };
   for (const k of Object.keys(c)) if (c[k] === null || c[k] === undefined) delete c[k];
   return c;
 };

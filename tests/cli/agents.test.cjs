@@ -142,6 +142,20 @@ test('agents: a run row\'s orch_cost_usd wins over the stream once run.end wrote
   } finally { cleanup(dir); }
 });
 
+test('agents: the default hard cap nobody set is `fix_default_cap`, never `fix_hard_cap`; a declared cap is the hard cap with its source', async () => {
+  const one = async (attach) => {
+    const dir = sandbox();
+    try {
+      const dataDir = `${dir}/.belay`;
+      await withOwner(dataDir, async () => {}, attach);
+      const j = JSON.parse(cli([RUN, '--dir', `${dir}/orch`], dataDir).stdout);
+      return [j.fix_hard_cap, j.fix_hard_cap_source, j.fix_default_cap];
+    } finally { cleanup(dir); }
+  };
+  assert.deepStrictEqual(await one({ fix_hard_cap: 5, fix_hard_cap_source: 'default, no run timeout' }), [null, null, 5]);
+  assert.deepStrictEqual(await one({ fix_hard_cap: 4, fix_hard_cap_source: 'run spec' }), [4, 'run spec', null]);
+});
+
 test('agents: a missing orchestrator stream leaves context and cost not recorded, an unknown run is exit 1, usage errors are exit 2', async () => {
   const dir = sandbox();
   const dataDir = `${dir}/.belay`;

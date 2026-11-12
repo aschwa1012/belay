@@ -21,7 +21,7 @@ function context(E) {
 const peersOf = (ctx, task) => { const k = branchKey(task); return k ? (ctx.byBranch.get(k) || []).filter((t) => t.id !== task.id) : []; };
 
 function of(task, ctx) {
-  return { integration: integrationState.ofTask(task, ctx.integrations, peersOf(ctx, task)), review: reviewState.ofTask(task, ctx.reviews), ...(ctx.reviews.conflictIds && ctx.reviews.conflictIds.has(task.id) ? { conflict_fix: true } : {}) }; // conflict_fix: a fix the plan made for a merge conflict, which is no fix round (conflict-fix.cjs)
+  return { integration: integrationState.ofTask(task, ctx.integrations, peersOf(ctx, task)), review: reviewState.ofTask(task, ctx.reviews), ...reviewState.pastDefault(task, ctx.reviews), ...(ctx.reviews.conflictIds && ctx.reviews.conflictIds.has(task.id) ? { conflict_fix: true } : {}) }; // conflict_fix: a fix the plan made for a merge conflict, which is no fix round (conflict-fix.cjs)
 }
 
 // ADR 0061 section 3: the hand-back names a `head` that is not the head the last results were judged at (a follow-up the

@@ -11,6 +11,7 @@
 //   worker_stalled      a worker mid-turn whose last event is older than the stall threshold, with its pid check
 //   merge               a merge the run made, from its integration rows (src/cli/notices-merges.cjs): one per task landed (branch, judged commit, merged head, whether the re-check of the head passed), and a conflict, failure, abandoned or running merge with its reason
 //   review_verdict      a verdict check on a review task's results (ADR 0025)
+//   fix_past_default_cap  a work task whose fixes went past belay's default hard cap (5) in a run with no cap set: one per task, a fact, nothing refused
 //   step_queued         a worker that plan steps have waited behind for longer than 30 minutes (ADR 0074 amendment 21): the worker, what it is busy with, how many steps wait; derived
 //                       from the steps' wait rows, so it is one per queue and is gone when the steps are taken. Not a wake, and nothing is halted
 //   run_paused          the run row's paused_at while the run has not ended
@@ -147,6 +148,15 @@ function verdictEvents(tasks, runId) {
     }
   }
   return out;
+}
+
+// A work task whose fixes went past belay's default hard cap, in a run nobody gave a cap (hard-cap.cjs): one standing event per task, from the task view
+// (`fix_past_default_cap` is how many fixes are past the default; it needs no review). A fact: nothing was refused, and a declared cap never shows here.
+function fixCapEvents(tasks, runId) {
+  return tasks.filter((t) => !t.repairs && t.fix_past_default_cap > 0).map((t) => ({
+    kind: 'fix_past_default_cap', ts: null, run_id: runId, task_id: t.id, fix_rounds_used: t.fix_default_cap + t.fix_past_default_cap, default_cap: t.fix_default_cap, past: t.fix_past_default_cap,
+    source: `task ${t.id} fix rows, fix_past_default_cap`,
+  }));
 }
 
 // Retrieval failures the run row records (retrieval-view.cjs failures): one event per pin notice, failed warm-up and heavy fallback in force.
@@ -319,6 +329,8 @@ function summaryOf(e) {
       return require('./notices-merges.cjs').summaryOf(e);
     case 'merge_checks_changed':
       return require('./notices-checks.cjs').summaryOf(e);
+    case 'fix_past_default_cap':
+      return `${id('task', e.task_id)} has ${e.fix_rounds_used} fix tasks, ${e.past} past belay's default of ${e.default_cap}; no cap was set for this run, so nothing was refused`;
     case 'review_verdict':
       return `${id('task', e.task_id)} verdict ${P.v(e.verdict, 20)} passed ${P.v(e.passed)} executable ${P.v(e.executable)} judged by ${P.v(e.judged_by, 60)}${e.reason ? ` reason ${P.v(e.reason, 120)}` : ''}`;
     case 'memory_wrapup':
@@ -402,6 +414,7 @@ async function run(ctx) {
       ...permissionEvents(requests, chosen.id),
       ...workerEvents(workers.filter((w) => w.run_id === chosen.id), chosen.id, parsed.stallMs, dataDir),
       ...verdictEvents(tasks.filter((t) => t.run_id === chosen.id), chosen.id),
+      ...fixCapEvents(tasks.filter((t) => t.run_id === chosen.id), chosen.id),
       ...require('./notices-merges.cjs').mergeEvents(integrations, chosen.id, { checksChanged: mcChanges.length > 0 }),
       ...mcChanges,
       ...wrapupEvents(ledger, chosen.id),
@@ -430,4 +443,4 @@ async function run(ctx) {
   }
 }
 
-module.exports = { run, retrievalEvents, heldEvents, breakerEvents, reviewEvents, unjudgedEvents, strandedEvents, stageEvents, wrapupEvents, verdictEvents, runEvents, queueEvents, queueFor, ordered, workerEvents, stallAge, renderText };
+module.exports = { run, fixCapEvents, retrievalEvents, heldEvents, breakerEvents, reviewEvents, unjudgedEvents, strandedEvents, stageEvents, wrapupEvents, verdictEvents, runEvents, queueEvents, queueFor, ordered, workerEvents, stallAge, renderText };

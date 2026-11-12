@@ -24,6 +24,7 @@ const P = require('./panel-common.cjs');
 const { openCore } = require('../core/index.cjs');
 const { WORKER_STATES } = require('../core/schema.cjs');
 const D = require('./agents-derive.cjs');
+const HC = require('../core/hard-cap.cjs');
 const { stallAge } = require('./cmd-notices.cjs');
 const TU = require('./transcript-usage.cjs');
 
@@ -269,7 +270,7 @@ async function run(ctx) {
         started_at_ms: nn(chosen.started_at), paused_at_ms: nn(chosen.paused_at), paused_by: nn(chosen.paused_by), ended_at_ms: nn(chosen.ended_at),
         tasks: { done: runTasks.filter((t) => t.state === 'done').length, total: runTasks.length },
         max_fix_rounds: nn(chosen.max_fix_rounds), max_conflict_rounds: nn(chosen.max_conflict_rounds), // the run row records the limit, not the rounds used
-        fix_hard_cap: nn(chosen.fix_hard_cap), fix_hard_cap_source: nn(chosen.fix_hard_cap_source),
+        fix_hard_cap: nn(HC.declared(chosen)), fix_hard_cap_source: HC.declared(chosen) == null ? null : nn(chosen.fix_hard_cap_source), fix_default_cap: nn(HC.defaulted(chosen)), // only a declared cap is a cap; the default nobody set is a notice (hard-cap.cjs)
         memory_notice: require('../core/memory-notice.cjs').noticeForRun(chosen, null), // this run's own notice (or null): the panel shows it, never the config's
         retrieval_models: require('../core/retrieval-view.cjs').models(require('../core/retrieval-view.cjs').describe(chosen, core.ownerInfo())), // the pinned embedder and reranker with their state, from the run row
         agents, footer: footerOf(agents), owner: core.ownerInfo(), belay: require('./belay-facts.cjs').jsonOf(await require('./belay-facts.cjs').factsOf(core, chosen, dataDir, now), chosen), // what belay itself is doing (the band's and the panel's belay line)

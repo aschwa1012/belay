@@ -74,20 +74,33 @@ test('both levers are carried by a reattach that does not name them, and refused
   await orch.task.create({ spec: 'c', repairs: work.id });
 });
 
-test('the default hard cap (5, no run timeout) refuses the sixth fix with a message naming its source; a null cap is notice-only', async () => {
+test('the default hard cap (5, no run timeout, nobody set it) refuses nothing: the sixth fix is made and its answer says so; a declared cap and a null cap are as before', async () => {
   const SRC = 'default, no run timeout';
   await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 2, fix_hard_cap: 5, fix_hard_cap_source: SRC });
   const work = await orch.task.create({ spec: 'wd' });
-  for (let i = 0; i < 5; i += 1) await orch.task.create({ spec: `f${i}`, repairs: work.id });
-  await assert.rejects(orch.task.create({ spec: 'f6', repairs: work.id }), (e) => {
-    assert.strictEqual(e.code, 'E_FIX_ROUNDS');
-    assert.match(e.message, /fix_hard_cap is 5 \(default, no run timeout\); no further fix task can be created for it in this run, and nothing was written/);
-    assert.strictEqual(e.detail.fix_hard_cap_source, SRC);
-    return true;
-  });
-  // a reattach that names neither keeps the cap and its source (carried from the unended epoch)
+  const cap = [];
+  for (let i = 0; i < 7; i += 1) cap.push((await orch.task.create({ spec: `f${i}`, repairs: work.id })).cap_notice);
+  assert.deepStrictEqual(cap.slice(0, 5), [undefined, undefined, undefined, undefined, undefined], 'within the default: no cap notice');
+  assert.strictEqual(cap[5], `this is fix 6 for ${work.id}, past belay's default of 5; no cap was set for this run`);
+  assert.strictEqual(cap[6], `this is fix 7 for ${work.id}, past belay's default of 5; no cap was set for this run`);
+  // work with NO review still shows it: the task view, the lean row, belay notices and the done count read the fix rows
+  const list = (await orch.task.list({})).tasks, mine = list.find((t) => t.id === work.id);
+  assert.strictEqual(mine.review, null, 'no review names this work');
+  assert.deepStrictEqual([mine.fix_default_cap, mine.fix_past_default_cap], [5, 2]);
+  const lean = require('../../src/mcp/views.cjs').compactTask(mine);
+  assert.deepStrictEqual([lean.fix_default_cap, lean.fix_past_default_cap], [5, 2], 'with no review block the two fields stay on the row');
+  const N = require('../../src/cli/cmd-notices.cjs');
+  assert.deepStrictEqual(N.fixCapEvents(list.filter((t) => t.run_id === work.run_id), work.run_id).map((e) => [e.task_id, e.fix_rounds_used, e.past]), [[work.id, 7, 2]]);
+  const tasks = list.filter((t) => t.run_id === work.run_id && t.state !== 'cancelled');
+  assert.strictEqual(require('../../src/run/done-summary.cjs').summaryOf({ runId: work.run_id, all: list, byId: new Map(list.map((t) => [t.id, t])), tasks, integrates: false }).fix_tasks.past_default_cap, 1);
+  // a reattach that names neither keeps the default and its source (carried from the unended epoch): still no refusal
   await orch.run.attach({ adapter_pid: process.pid });
-  await assert.rejects(orch.task.create({ spec: 'f6b', repairs: work.id }), (e) => /default, no run timeout/.test(e.message));
+  assert.strictEqual((await orch.task.create({ spec: 'f8', repairs: work.id })).cap_notice, `this is fix 8 for ${work.id}, past belay's default of 5; no cap was set for this run`);
+  // a cap the user declared (the same number, the run spec as its source) is still a refusal
+  await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 2, fix_hard_cap: 5, fix_hard_cap_source: 'run spec' });
+  const wr = await orch.task.create({ spec: 'wrs' });
+  for (let i = 0; i < 5; i += 1) assert.strictEqual((await orch.task.create({ spec: `r${i}`, repairs: wr.id })).cap_notice, undefined, 'a declared cap carries no default-cap notice');
+  await assert.rejects(orch.task.create({ spec: 'r6', repairs: wr.id }), (e) => e.code === 'E_FIX_ROUNDS' && /fix_hard_cap is 5 \(run spec\)/.test(e.message) && e.detail.fix_hard_cap_source === 'run spec');
   // a run with a timeout and no explicit cap: null cap, notice only, however many fixes
   await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 2, fix_hard_cap: null, fix_hard_cap_source: null });
   const w2 = await orch.task.create({ spec: 'wt' });

@@ -213,9 +213,9 @@ function view(E, task, liveness, ctx) {
   const lastLease = l && l.released_at ? { last_lease: { id: l.id, holder: l.holder, holder_role: l.holder_role, granted_at: l.granted_at, released_at: l.released_at, reason: l.released_reason || null } } : {};
   const ck = rows.lastCheckpoint(E.store, task.id);
   const h = holds.holdOf(task, liveness || holds.runLiveness(E.store));
-  const { integration, review, conflict_fix } = derived.of(task, ctx || derived.context(E)); // beside `state`, derived on every read (task-derived.cjs)
+  const { integration, review, conflict_fix, fix_default_cap, fix_past_default_cap } = derived.of(task, ctx || derived.context(E)); // beside `state`, derived on every read (task-derived.cjs)
   const stale = derived.handoffStale(task) ? { handoff_stale: true } : {}; // ADR 0061 section 3
-  return { ...task, holds_files: h.holds, holds_reason: h.reason, lease, ...lastLease, holder_pid_alive: holderPidAlive, last_checkpoint_id: ck ? ck.id : null, last_checkpoint_at: ck ? ck.written_at : null, integration, review, ...(conflict_fix ? { conflict_fix: true } : {}), ...stale };
+  return { ...task, holds_files: h.holds, holds_reason: h.reason, lease, ...lastLease, holder_pid_alive: holderPidAlive, last_checkpoint_id: ck ? ck.id : null, last_checkpoint_at: ck ? ck.written_at : null, integration, review, ...(conflict_fix ? { conflict_fix: true } : {}), ...(fix_past_default_cap ? { fix_default_cap, fix_past_default_cap } : {}), ...stale };
 }
 
 async function list(E, caller, args) {
