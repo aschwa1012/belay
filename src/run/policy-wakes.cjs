@@ -21,6 +21,8 @@ const reviewWake = require('./review-wake.cjs');
 const RF = require('./policy-rounds.cjs');
 const RT = require('./review-trigger.cjs');
 
+// Whether the text names the id as a whole token: feat-1 is not named by a text that has feat-10.
+const names = (text, id) => id != null && new RegExp(`(^|[^A-Za-z0-9._-])${String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^A-Za-z0-9._:-]|:)`).test(text);
 const WAKE_TEXT_MAX = 221; // release-eval.cjs WAKE_TEXT_MAX; the mod's text budget less the plugin name
 const ESC_KINDS = new Set(['question', 'blocked', 'scope', 'conflict', 'spec']);
 // A hand-back's escalation (ADR 0074 amendment 4): the facts, and whether the orchestrator has acted on the task since (re-assigned or
@@ -356,7 +358,7 @@ function textOf(e) {
       break;
     }
     case 'E3': body = ` Integrate conflict on task ${d.task}${d.files != null ? ` (${d.files} file${d.files === 1 ? '' : 's'})` : ''}.`; break;
-    case 'E5': body = d.executable === false ? ` Task ${d.task} evaluation could not judge.` : ` Task ${d.task} evaluation failed${d.error ? ` (${d.error})` : ''}${d.failing && d.failing.length ? `: ${d.failing.join(', ')}` : ''}.`; break;
+    case 'E5': { const who = names(head, d.task) ? 'The' : `Task ${d.task}`; /* the head names the task already (as task and as trigger): its id, as long as its work's, is not said a third time */ body = d.executable === false ? ` ${who} evaluation could not judge.` : ` ${who} evaluation failed${d.error ? ` (${d.error})` : ''}${d.failing && d.failing.length ? `: ${d.failing.join(', ')}` : ''}.`; break; }
     case 'E6': body = d.flaky ? ` Task ${d.task} passed on a retry (flaky).` : ` Task ${d.task} failed beside other evaluations: ${d.concurrent.map((c) => `${c.name} (with ${c.n})`).join(', ')}.`; break;
     case 'E13': body = ` Task ${d.task} done; its run merge checks did not finish: ${d.commands.slice(0, 2).join('; ')}${d.commands.length > 2 ? `; +${d.commands.length - 2}` : ''}. The merge runs them; if too slow, narrow them.`; break;
     case 'E7': body = ` Review ${d.review} holds with ${d.n} should-fix.${titles}`; break;

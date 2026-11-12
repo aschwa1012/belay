@@ -35,7 +35,7 @@ function budget() {
 
 const DRY = Object.freeze({ dry: true }); // thrown inside the dry run's transaction so it rolls back
 
-function items(args) {
+function items(args, ctx = null) {
   args = W.present(args);
   const isAmend = (a) => a.amend !== undefined && a.amend !== false;
   let list;
@@ -48,19 +48,26 @@ function items(args) {
       return W.present(t);
     });
   } else list = [args];
-  return list.map((a, i) => {
+  const taken = new Set(); // the ids this call derived, so two items of one work do not choose one name
+  let out;
+  try {
+  out = list.map((a, i) => {
     if (isAmend(a)) throw err('E_ARGS', `task.create amend revises one existing task and cannot be a batch item or beside worktree${args.tasks ? ` (item ${i})` : ''}`);
     const extra = Object.keys(a).filter((k) => !FIELDS.includes(k) && k !== 'amend');
     if (args.tasks && extra.length) throw err('E_ARGS', `task.create tasks item ${i}: ${extra.join(', ')} is not one of a task's fields`, { item: i, fields: extra });
     const w = a.worktree;
     if (w !== undefined && w !== false && w !== true && (typeof w !== 'string' || !w.trim())) throw err('E_ARGS', 'task.create worktree must be true (a tree from HEAD) or a ref to cut it from', { field: 'worktree' });
     if (w && a.tree_of != null) throw err('E_ARGS', 'task.create worktree and tree_of together: a task has one tree');
-    const id = a.id === undefined ? rows.newId() : a.id;
+    const made = a.id === undefined && ctx ? require('./task-id.cjs').derive(ctx.E, ctx.caller, a, ctx.own, taken, true) : null;
+    const id = a.id === undefined ? (made || rows.newId()) : a.id;
     if (typeof id !== 'string' || !id) throw err('E_ARGS', 'task.create id must be a non-empty string');
     if (w) W.pathName(id, 'id');
     const { worktree, amend, ...rest } = a;
-    return { id, args: rest, tree: w ? (w === true ? 'HEAD' : w.trim()) : null };
+    return { id, args: rest, tree: w ? (w === true ? 'HEAD' : w.trim()) : null, ...(made ? { derived: true } : {}) };
   });
+  } catch (e) { require('./task-id.cjs').release(taken); throw e; } // ids chosen before an item was refused are not held
+  out.taken = taken;
+  return out;
 }
 
 function planned(top, it) {
@@ -113,13 +120,29 @@ async function removeMade(made, undone) {
   return { receipts, left, kept };
 }
 
+// The ids a call derives are held (task-id.cjs) from the choice to the write, so a second call in this process cannot choose them; released when the call ends.
 async function createWithTrees(E, caller, args, own) {
-  const list = items(args), single = W.present(args).tasks === undefined;
+  const holder = { list: null };
+  try { return await createWithTreesOnce(E, caller, args, own, holder); } finally { if (holder.list && holder.list.taken) require('./task-id.cjs').release(holder.list.taken); }
+}
+
+async function createWithTreesOnce(E, caller, args, own, holder) {
+  const list = items(args, { E, caller, own }); holder.list = list; const single = W.present(args).tasks === undefined;
   const wanted = list.filter((it) => it.tree);
   if (wanted.length > MAX_BATCH_TREES) throw err('E_ARGS', `task.create makes at most ${MAX_BATCH_TREES} trees in one call; ${wanted.length} were asked for`, { max: MAX_BATCH_TREES });
   if (new Set(list.map((it) => it.id)).size !== list.length) throw err('E_ARGS', 'task.create tasks: two items have the same id');
   const needsRepo = wanted.length || list.some((it) => it.args.tree_of != null);
   const top = needsRepo ? await W.repoOf(E, caller, undefined, 'task.create') : null; // the first await: the rest of the checks are one turn
+  // A derived id names a branch and a folder: one a previous store or data dir left in this repository is skipped, as a taken id is.
+  for (const it of list) {
+    if (!it.derived || !it.tree || !top) continue;
+    const dir = (id) => path.join(path.dirname(top), `${path.basename(top)}.worktrees`, id);
+    for (let n = 0; n < 100 && (fs.existsSync(dir(it.id)) || await G.branchExists(top, `belay/${it.id}`) || await G.branchVariant(top, `belay/${it.id}`)); n++) {
+      const next = require('./task-id.cjs').derive(E, caller, it.args, own, list.taken, true);
+      if (!next) break;
+      it.id = next;
+    }
+  }
   for (const it of list) { // a tree the sweep was cut inside is not handed out
     const src = typeof it.args.tree_of === 'string' ? rows.current(E.store, 'task', it.args.tree_of) : null;
     if (src) await W.assertTreeListed(src);

@@ -47,7 +47,7 @@ function one(E, caller, args, own, runTop) {
   }
   const repairs = args.repairs == null ? null : args.repairs;
   const queries = require('./memory-queries.cjs').check(args.memory_queries, 'task', (code, msg, d) => { throw err(code, msg, d); });
-  const id = args.id || rows.newId();
+  const id = args.id || require('./task-id.cjs').derive(E, caller, args, own) || rows.newId(); // a task belay makes from another is named after the work (task-id.cjs)
   if (rows.current(E.store, 'task', id)) throw err('E_ARGS', `a task with id ${id} already exists in this store; choose another id, leave id out for a generated one, or pass amend: true to revise its acceptance`, { task_id: id });
   if (args.tree_of != null && own.worktree) throw err('E_ARGS', 'task.create tree_of: this task already inherits a tree');
   const tree = args.tree_of != null ? AM.treeOf(E, args.tree_of, runTop, caller) : own.worktree;

@@ -5,6 +5,7 @@
 // said as what is known, or left out so the line keeps the step's own outcome. It never guesses a result.
 
 const RW = require('./review-wake.cjs');
+const { displayId } = require('./display-id.cjs');
 
 const REVIEWS = new Set(['review', 're_review', 'reask']);
 const HANDED = { fix: '', fix_eval: 'failed evaluation ', fix_run: 'failed run ', fix_commit: 'uncommitted work ', fix_conflict: 'conflict ', fix_checks: 'failed checks ' }; // what was handed to the builder
@@ -46,7 +47,7 @@ async function resultOf(core, r) {
     if (REVIEWS.has(r.step)) { const id = idOf(r.row_ref, 'task'); return id ? reviewText(await core.task.get({ task_id: id }), r) : null; }
     if (r.step in HANDED) return r.worker_id ? `${HANDED[r.step]}handed to ${r.worker_id}` : null;
     if (r.step === 'integrate') { const id = idOf(r.row_ref, 'integration'); return id ? integrationText(await core.integration.get({ id })) : null; }
-    if (r.step === 'follow_up') { const id = idOf(r.row_ref, 'task'); return id ? `follow-up task ${id.slice(0, 8)} made` : null; }
+    if (r.step === 'follow_up') { const id = idOf(r.row_ref, 'task'); return id ? `made follow-up ${displayId(id)}` : null; } // the new task is the follow-up; the line already names the work it follows (`#seq follow_up <work>: ...`)
     if (r.step === 'build') return r.worker_id ? `given to ${r.worker_id}` : null;
     if (r.step === 'note_flaky') return 'flaky check noted';
     if (r.step === 'restart_silent') return r.worker_id ? `restarted ${r.worker_id}, running again` : null; // ADR 0074 amendment 17: the worker's row showed a new process, running and no longer silent

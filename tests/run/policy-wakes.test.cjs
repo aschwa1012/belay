@@ -413,3 +413,9 @@ test('a release_failed event records its task row seq, and the amend is found by
   await RE.__recordFailure({ core: { memory: { recordEvent: async (e) => { written.push(e); } }, task: { get: async () => { throw new Error('gone'); } } } }, { id: 'w1' }, 'W', 'E_BUSY', 'x', 3);
   assert.strictEqual(JSON.parse(written[1].message).seq, undefined, 'no seq when the row cannot be read: the time comparison stands in');
 });
+
+test('E5 names a task in the head as a whole id: feat-1 is not named by feat-10', () => {
+  const e = (task) => ({ exception: 'E5', task_id: 'feat-10', trigger: { table: 'task', id: 'feat-10', seq: 3 }, field: 'none', detail: { task, executable: false } });
+  assert.match(PW.textOf(e('feat-1')), /Task feat-1 evaluation could not judge/, 'another task is named in full');
+  assert.match(PW.textOf(e('feat-10')), /The evaluation could not judge/, 'the task the head names is not said again');
+});

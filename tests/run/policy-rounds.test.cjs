@@ -273,6 +273,9 @@ test('C3: failed integration checks are a fix task for the builder; when it is d
     const fixed = await e.tick();
     assert.deepStrictEqual(names(fixed), [['fix_checks', b.t.id, 'done']]);
     const [fix] = M.fixesOf(e, b.t.id);
+    assert.strictEqual(fix.id, `${b.t.id}-fix-1`, 'a fix for failed merge checks is a fix round, not a conflict fix: -fix-N, as the review counts it');
+    const rv = (await M.rowOf(e, b.t.id)).review;
+    assert.deepStrictEqual([rv.fix_rounds_used, rv.conflict_rounds_used], [1, 0], 'and the review counts it as a fix round, never a conflict round: the name and the count agree');
     assert.strictEqual(M.leaseOf(e, fix.id).holder, 'build-b');
     git(b.wt, 'merge', '-q', '--no-edit', 'belay/integrate/test-run');
     git(b.wt, 'rm', '-q', 'bad.txt'); commit(b.wt, 'remove the file the check refuses');

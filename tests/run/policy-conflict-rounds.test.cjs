@@ -70,6 +70,7 @@ test('three conflict rounds go past max_fix_rounds 2: none is a fix round; the f
     assert.deepStrictEqual([rv.rounds, rv.fix_rounds_used, rv.conflict_rounds_used], [0, 0, 3], 'rounds is the fix rounds, not the conflict fixes');
     assert.deepStrictEqual([rv.rounds_left, rv.fix_hard_cap_left], [2, null], 'rounds_left counts to max_fix_rounds; no hard cap, none left to name');
     assert.strictEqual(M.fixesOf(e, b.id).length, 3);
+    assert.deepStrictEqual(M.fixesOf(e, b.id).map((f) => f.id.slice(b.id.length)).sort(), ['-conflict-1', '-conflict-2', '-conflict-3'], 'the fixes the plan made for a conflict are named -conflict-N, the ones the review counts as conflict rounds');
   } finally { await e.close(); }
 });
 

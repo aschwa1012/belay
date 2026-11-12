@@ -13,7 +13,7 @@ const UNPROVEN_MS = 30 * 60 * 1000; // three times the 540 s a check run may tak
 const arr = (v) => (Array.isArray(v) ? v : []);
 const isReview = (t) => !!(t && t.acceptance && t.acceptance.verdict === true);
 const dur = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s >= 3600 ? `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m` : s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, '0')}s` : `${s}s`; };
-const short = (id) => String(id).slice(0, 8); // a uuid in a line a human reads; the JSON steps carry the whole id
+const short = require('./display-id.cjs').displayId; // a uuid cut in a line a human reads, a readable id whole; the JSON steps carry the whole id
 // Every line that rests on the owner's activity file or on a pid says when it was last seen, not that it runs (a pid alone is not proof).
 const seen = (r) => `owner last seen ${dur(r.last_seen_ms)} ago`;
 const shortIds = (s) => String(s).replace(/task ([0-9a-f]{8})[0-9a-f-]{28}/g, 'task $1');

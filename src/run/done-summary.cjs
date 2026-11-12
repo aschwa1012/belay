@@ -16,8 +16,6 @@ const BODY_MAX = 221 - REF_TAIL;
 const bytes = (s) => Buffer.byteLength(s, 'utf8');
 const isReview = (t) => !!(t.acceptance && t.acceptance.verdict === true);
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const sid = (id) => String(id).slice(0, 8);
-const ids = (list, k) => list.slice(0, k).map(sid).join(', ') + (list.length > k ? ` +${list.length - k}` : '');
 // A merge that did not land says so itself; otherwise the plan says why belay did not merge it.
 const INTEGRATION_WHY = new Set(['conflict', 'failed', 'abandoned', 'merging']);
 const LABEL = { conflict: 'conflict', failed: 'failed', cancelled: 'cancelled', 'no plan': 'no plan' };

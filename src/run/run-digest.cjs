@@ -16,6 +16,7 @@ const CAP_BYTES = 2048; // ADR 0074 Q3: per return
 const NOTE_RESERVE = 48; // room kept for the "not shown" note when the cap drops lines
 const PAGE = 2000; // policy.list's most rows a call
 const bytes = (s) => Buffer.byteLength(s, 'utf8');
+const { fitIds } = require('./display-id.cjs');
 const scrub = (s, n) => String(s == null ? '' : s).replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, n);
 
 const dirOf = (dataDir, runId) => path.join(dataDir, 'run-wait', String(runId)).replace(/\\/g, '/');
@@ -32,14 +33,14 @@ const waitOf = (r) => { const m = r && r.outcome === 'skipped' ? require('./poli
 // One step as one line: ids, states and counts. The error is belay's own text (an E_ code and its message), cut short.
 function lineOf(r, short = false, now = Date.now()) {
   const w = waitOf(r);
-  if (w) return `#${r.seq} ${scrub(r.step, 24)} ${scrub(r.task_id || '-', 40)}: waiting for ${scrub(w.role, 12)} ${scrub(w.worker, 40)}, busy with ${scrub(w.busy, 40)}${w.paused_by ? ` (paused by ${scrub(w.paused_by, 20)})` : ''}, ${Math.max(0, Math.round((now - w.since) / 60000))} min`;
+  if (w) return `#${r.seq} ${scrub(r.step, 24)} ${scrub(fitIds(r.task_id || '-', 40), 40)}: waiting for ${scrub(w.role, 12)} ${scrub(fitIds(w.worker, 40), 40)}, busy with ${scrub(fitIds(w.busy, 40), 40)}${w.paused_by ? ` (paused by ${scrub(w.paused_by, 20)})` : ''}, ${Math.max(0, Math.round((now - w.since) / 60000))} min`;
   // `result` is what the step came to, read from the row it made (digest-result.cjs); a step with none keeps its outcome word
-  if (short) return `#${r.seq} ${scrub(r.step, 24)} ${scrub(r.task_id || '-', 40)}${r.result ? `: ${scrub(r.result, 70)}` : ` ${scrub(r.outcome, 12)}`}`;
-  if (r.result) return `#${r.seq} ${scrub(r.step, 24)} ${scrub(r.task_id || '-', 40)}: ${scrub(r.result, 160)}${r.row_ref ? ` -> ${scrub(r.row_ref, 60)}` : ''}${r.worker_id && !String(r.result).includes(r.worker_id) ? ` by ${scrub(r.worker_id, 40)}` : ''}`;
-  const to = r.row_ref ? ` -> ${scrub(r.row_ref, 60)}` : '';
-  const by = r.worker_id ? ` by ${scrub(r.worker_id, 40)}` : '';
+  if (short) return `#${r.seq} ${scrub(r.step, 24)} ${scrub(fitIds(r.task_id || '-', 40), 40)}${r.result ? `: ${scrub(fitIds(r.result, 54), 70)}` : ` ${scrub(r.outcome, 12)}`}`;
+  if (r.result) return `#${r.seq} ${scrub(r.step, 24)} ${scrub(fitIds(r.task_id || '-', 40), 40)}: ${scrub(fitIds(r.result, 54), 160)}${r.row_ref ? ` -> ${scrub(fitIds(r.row_ref, 54), 60)}` : ''}${r.worker_id && !String(r.result).includes(r.worker_id) ? ` by ${scrub(fitIds(r.worker_id, 40), 40)}` : ''}`;
+  const to = r.row_ref ? ` -> ${scrub(fitIds(r.row_ref, 54), 60)}` : '';
+  const by = r.worker_id ? ` by ${scrub(fitIds(r.worker_id, 40), 40)}` : '';
   const why = r.error ? `: ${scrub(r.error, 60)}` : '';
-  return `#${r.seq} ${scrub(r.step, 24)} ${scrub(r.task_id || '-', 40)} ${scrub(r.outcome, 12)}${to}${by}${why}`;
+  return `#${r.seq} ${scrub(r.step, 24)} ${scrub(fitIds(r.task_id || '-', 40), 40)} ${scrub(r.outcome, 12)}${to}${by}${why}`;
 }
 
 // -> { shown: [rows], dropped: [rows], text }. `rows` ascend by seq. The newest lines that fit are kept; the dropped are the oldest.
