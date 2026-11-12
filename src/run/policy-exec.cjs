@@ -19,6 +19,7 @@ const BG = require('./build-gate.cjs');
 const PROC = require('./process.cjs');
 const { gatedCore } = require('./gated-core.cjs');
 const STEPS = require('./policy-steps-run.cjs');
+const { workFinished, createRetire } = require('./policy-retire.cjs'); // the close of finished work's spawned workers
 const BUD = require('./policy-budget.cjs');
 const KM = require('../core/kill-mark.cjs');
 const RF = require('./policy-rounds.cjs');
@@ -46,8 +47,6 @@ function planOf(task, byId) {
 }
 const handBy = (t) => (t && t.handoff && typeof t.handoff.by === 'string' ? t.handoff.by : null);
 const merged = (t) => !!(t.integration && t.integration.state === 'merged');
-// The work a plan-spawned worker was spawned for needs it no more: cancelled, merged with no failed check (itself, or through a merged fix of it: the core's fact), or a plan that merges nothing whose review holds.
-const workFinished = (w, plan) => w.state === 'cancelled' || (merged(w) && w.integration.passed !== false && w.integration.checks_passed !== false) || (!plan.integrate && w.state === 'done' && !!w.review && w.review.state === 'holds');
 const mergedOk = PW.mergedOk; // landed, and its integration's checks did not fail (the build gate's test, shared with policy-wakes.cjs)
 
 // The builds in flight, as task ids: a leased work task, or a build or relaunch a pass has claimed (`started`) whose tree or spawn is still under way and holds no lease
@@ -208,6 +207,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   const read = async (fn, field, fallback) => { const r = await fn({}); return (r && r[field]) || fallback; };
   const stepLog = require('./step-log.cjs').createStepLog((a) => g.policy.list(a)); // every row of the run's step log, paged, re-reading only rows that can still change (step-log.cjs)
   const readSteps = () => stepLog.read();
+  const retire = createRetire({ spawnedFor, retired, read, g, stopWorker, log, errText, runId });
   // What policy-rounds.cjs needs beside the rows: the run's fix caps, and the evaluations that ended with no result (read only when a hand-back waits on one).
   const extras = async (tasks, run) => ({ rounds: { caps: RF.capsOf(run) }, failures: tasks.some((t) => t.run_id === runId && t.state === 'released' && t.handoff) ? await RF.readFailures(g, runId) : [] });
 
@@ -404,28 +404,8 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
       settled(await take(cw, out.steps));
     } } finally { await Promise.allSettled(beside); if (beside.length) merging = false; } // the pass ends when its merges have, so a caller of tick() reads every step the pass took
     await Promise.all(beside);
-    if (stopWorker && !stopped()) await retire(tasks);
+    if (stopWorker && !stopped()) await retire(tasks, new Set(dueNow.map((d) => d.worker).filter(Boolean)));
     return out;
-  }
-
-  // A worker a step spawned is stopped (the manager's graceful stop, never a kill) once the work it was spawned for needs it no more: the work
-  // is merged or cancelled, or its plan merges nothing and its review holds. Until then the builder takes the fixes and the reviewer the
-  // re-reviews. A worker holding a lease on any unfinished task is left alone. Once per worker.
-  async function retire(tasks) {
-    const byId = new Map(tasks.map((t) => [t.id, t]));
-    const pausedNow = async (id) => { try { return (((await g.worker.list({})) || {}).workers || []).some((w) => w.id === id && w.state === 'paused'); } catch (e) { log(`policy retire ${id}: could not read the worker rows, so it is not stopped this pass: ${errText(e)}`); return true; } }; // read when a worker is about to be stopped; a failed read means do not stop it now
-    for (const [wid, taskId] of spawnedFor) {
-      if (retired.has(wid)) continue;
-      const w = byId.get(taskId);
-      if (!w) continue;
-      const plan = PW.policyOf(w, byId) || {};
-      const finished = workFinished(w, plan);
-      if (!finished) continue;
-      if (tasks.some((t) => t.lease && t.lease.holder === wid && !t.lease.expired && t.state !== 'done' && t.state !== 'cancelled')) continue;
-      if (await pausedNow(wid)) continue; // a pause (the operator's, a run's or the orchestrator's) holds it: a stop would let a queued round revive it and lift the pause by another route; retried once it is resumed
-      retired.add(wid);
-      try { await stopWorker(wid); } catch (e) { log(`policy retire ${wid}: ${errText(e)}`); } // the stop is recorded on the worker row as stopped_by 'retire' (policy-wire.cjs), which a later round step reads
-    }
   }
 
   // Run a pass, or ask the one in flight for another when it ends. Does nothing until armed (a run with no plan reads nothing).

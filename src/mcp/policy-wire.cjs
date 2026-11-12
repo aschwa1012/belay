@@ -21,12 +21,29 @@ const viaPath = (core, dotted, args) => {
   return fn(args);
 };
 
+// Belay's close of finished work (retire) never stops a worker that holds a live lease: read inside the stop's own op, the last moment before the close. The
+// orchestrator's and the operator's explicit stops do not come through here.
+async function liveLease(h, id) {
+  const live = (((await h.task.list({})) || {}).tasks || []).find((t) => t.lease && t.lease.holder === id && !t.lease.expired && t.state !== 'done' && t.state !== 'cancelled');
+  if (live) throw Object.assign(new Error(`worker ${id} holds a live lease on task ${live.id}, so belay's close of finished work does not stop it; stop it by hand (worker_stop) when it should go`), { code: 'E_BUSY' });
+}
+
+// The refusal made inside the retire stop's own op: a live lease, or an assign in flight on the worker (compose marks the worker before the core commits the lease, so
+// a lease that commits during the read above is seen here as a mark that is up or has moved: the idleReason pattern, run/idle-stop.cjs).
+async function retireGuard(h, w, id) {
+  const busy = (why) => Object.assign(new Error(`worker ${id} ${why}, so belay's close of finished work does not stop it; stop it by hand (worker_stop) when it should go`), { code: 'E_BUSY' });
+  if (w && (w.assigning || 0) > 0) throw busy('is being given a task');
+  const seq = w ? w.assignSeq || 0 : 0;
+  await liveLease(h, id);
+  if (w && ((w.assigning || 0) > 0 || (w.assignSeq || 0) !== seq)) throw busy('was given a task while its leases were read');
+}
+
 // `core`: the adapter's core (it has harness()); `manager`: the run manager just created; `run`: the attached run row or null.
 function start({ core, manager, opts, run = null, log = () => {} }) {
   const h = typeof core.harness === 'function' ? core.harness() : null;
   if (!h || typeof h.policyAs !== 'function') return null; // a fixture core has no policy channel
   const assignFor = (stepCore) => createCompose({ callCore: (d, a) => viaPath(stepCore, d, a), manager: () => manager, openManager: async () => manager, dataDir: opts.dataDir, runId: opts.runId }).assign;
-  const exec = createPolicyExecutor({ core: h, ownerInfo: typeof core.ownerInfo === 'function' ? () => core.ownerInfo() : null, runId: opts.runId, assignFor, spawnFor: spawnFor(manager), dataDir: opts.dataDir, restartWorker: typeof manager.restart === 'function' ? (id) => manager.restart({ worker_id: id, first_turn_timeout_ms: 60000, mcp_budget_ms: 30000 }) : null, stopWorker: typeof manager.stop === 'function' ? async (id) => { await require('../run/pause-owner.cjs').refuseStopOfOthersPause((x) => h.worker.get({ worker_id: x }), id, 'a plan step', typeof manager._worker === 'function' ? manager._worker(id) : null); return manager.stop({ worker_id: id, mode: 'graceful', by: 'retire' }); } : null, turnOf: (id) => { const w = typeof manager._worker === 'function' ? manager._worker(id) : null; return w && Number.isInteger(w.turns) ? w.turns + 1 : null; }, closing: () => manager._closing(), log });
+  const exec = createPolicyExecutor({ core: h, ownerInfo: typeof core.ownerInfo === 'function' ? () => core.ownerInfo() : null, runId: opts.runId, assignFor, spawnFor: spawnFor(manager), dataDir: opts.dataDir, restartWorker: typeof manager.restart === 'function' ? (id) => manager.restart({ worker_id: id, first_turn_timeout_ms: 60000, mcp_budget_ms: 30000 }) : null, stopWorker: typeof manager.stop === 'function' ? async (id, { retire = false } = {}) => { await require('../run/pause-owner.cjs').refuseStopOfOthersPause((x) => h.worker.get({ worker_id: x }), id, 'a plan step', typeof manager._worker === 'function' ? manager._worker(id) : null); return manager.stop({ worker_id: id, mode: 'graceful', by: 'retire', ...(retire ? { unless: () => retireGuard(h, typeof manager._worker === 'function' ? manager._worker(id) : null, id) } : {}) }); } : null, turnOf: (id) => { const w = typeof manager._worker === 'function' ? manager._worker(id) : null; return w && Number.isInteger(w.turns) ? w.turns + 1 : null; }, closing: () => manager._closing(), log });
   current = exec;
   const waitEnd = new AbortController(); // aborted at the manager's shutdown: a wait in flight takes no step and returns cancelled
   // One task.list at start (an indexed read of the run's task rows, once per adapter life) arms the executor when any task already carries a plan, so a restart mid-run loses nothing. A run with no plan pays only this read.
@@ -46,4 +63,4 @@ function start({ core, manager, opts, run = null, log = () => {} }) {
   return exec;
 }
 
-module.exports = { start, arm, TICK_MS };
+module.exports = { start, arm, liveLease, retireGuard, TICK_MS };

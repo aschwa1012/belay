@@ -292,33 +292,16 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
 
   // ADR 0023 amendment 2 decision 3: stop always wins, waiting out a pause, resume or restart in flight.
   // 6e-5/6e-6 (pause.cjs `clearParkForStop`): a stale park record is caught before any write, never overwritten.
-  async function stop({ worker_id, mode = 'graceful', timeout_ms = 10000, guard = null, by = null }) {
+  async function stop({ worker_id, mode = 'graceful', timeout_ms = 10000, guard = null, by = null, unless = null }) {
     const w = await forWorker(worker_id); return LC.runOp(w, guard ? 'idle-stop' : 'stop', async () => {
-      if (guard && await guard()) return null; // stop_idle_on_done re-decides here, after a pause, resume or restart was waited out (idle-stop.cjs)
+      if (unless) await unless(); /* a caller's own refusal, decided inside the op (policy retire: a live lease) */ if (guard && await guard()) return null; // stop_idle_on_done re-decides here, after a pause, resume or restart was waited out (idle-stop.cjs)
       const { stale, wasParked } = await PZ.clearParkForStop(w, worker_id); // wasParked: fix round #2, manager.cjs:351
       if (!stale) W.noteStoppedWhileSettled(w); // item 2 (wait.cjs:32): fixes the settled state too
       return doStop(w, mode, timeout_ms, { skipRowWrite: stale, treatPidAsDead: wasParked, by: by || (guard ? 'idle_stop' : 'unattributed') });
     }, { waitFor: guard ? LC.IDLE_STOP_WAIT : LC.STOP_WAIT });
   }
 
-  // `workers` holds only what this process launched; an unknown id is looked up in the store rather
-  // than refused (ADR 0009's A3 row), lazily, so touching no old id costs nothing and creates nothing.
-  async function forWorker(workerId) {
-    const known = workers.get(workerId);
-    if (known) return known;
-    if (adopting.has(workerId)) return adopting.get(workerId);
-    const p = W.adopt({ core, workerId, dataDir: root, runId }).then(async (w) => {
-      workers.set(workerId, w); // no launch guard: a stop must always go through, and writeFilesFor below regenerates settings.json from the record
-      await MP.levers(ctx, w, { receipt: true }); // ADR 0047: the argv written below carries the notes lever
-      const denied = await NM.adoptDenied(w, runId, ctx.memoryLevers, core); // another run's native_memory is never written into this run's settings; the record stays, the relaunch is refused
-      if (denied) { w.adoptRefusal = denied; const rec = w.nativeMemory; w.nativeMemory = null; try { writeFilesFor(w); } catch (e) { w.lastError = { where: 'adopt.settings', code: e && e.code, message: e && e.message }; } finally { w.nativeMemory = rec; } } // the refusal is set first and kept whatever the rewrite does: a stop still goes through, a launch never reaches the old settings
-      else try { writeFilesFor(w); } catch (e) { if (w.nativeMemory == null) throw e; w.adoptRefusal = e; } // mcp.json, settings.json, the log path; with the lever on ANY failure here (a folder that cannot be made, a refused record) is kept for checkLaunch to throw on a launch, never on a stop
-      if (w.substrate === 'claude-code') w.instructions = I.existingInstructions(w.dir); // never the worktree
-      return w;
-    });
-    adopting.set(workerId, p);
-    try { return await p; } finally { if (adopting.get(workerId) === p) adopting.delete(workerId); }
-  }
+  const forWorker = require('./for-worker.cjs').createForWorker({ workers, adopting, core, root, runId, ctx, writeFilesFor }); // an unknown id is looked up in the store (for-worker.cjs)
 
   // Shared by `restart` and by `resume` (pause.cjs): `firstTextOverride(branch)` replaces `restartFirstText`'s own text when given; `appendMessage` follows
   // two newlines; `awaitFirstTurn: false` returns once the relaunch's `running` row lands. `forceReplace`: why (resume-fallback.cjs).
