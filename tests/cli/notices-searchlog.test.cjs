@@ -60,6 +60,8 @@ test('notices through the CLI: a failed stage and a refusal in the run\'s search
       ins.run('me-2', RUN, 0, 'E_PAUSED', row(0, 0, [{ mode: 'refused', code: 'E_PAUSED', message: 'run is paused' }]).message, now - 1000);
       ins.run('me-3', 'another-run', 1, null, row(0, 0, [{ mode: 'rerank', code: 'E_RERANK', message: 'x' }]).message, now - 500);
     } finally { db.close(); }
+    const lv = new DatabaseSync(`${dataDir}/memory.db`); // the hint is shown for a run whose memory could search
+    try { lv.prepare('UPDATE run SET memory_levers = ? WHERE id = ?').run('{"notes":true}', RUN); } finally { lv.close(); }
     const r = spawnSync(process.execPath, [CLI, 'notices', RUN, '--data', dataDir, '--json'], { cwd: ROOT, windowsHide: true, encoding: 'utf8' });
     assert.strictEqual(r.status, 0, r.stderr);
     const j = JSON.parse(r.stdout);
@@ -99,5 +101,26 @@ test('notices through the CLI: a log of many clean searches is filtered in SQL, 
       const { events } = await core.memory.events({ run_id: RUN, kinds: ['search'], search_failures: true });
       assert.strictEqual(events.length, 1, 'the filter ran in SQL: 20000 clean rows were not returned');
     } finally { await core.shutdownOwner().catch(() => {}); await core.close(); }
+  } finally { cleanup(dir); }
+});
+
+test('searchWasInPlay: only a run with the notes or knowledge-agent lever on can have searched memory', () => {
+  const { searchWasInPlay } = require('../../src/cli/notices-searchlog.cjs');
+  assert.strictEqual(searchWasInPlay({ memory_levers: '{"notes":true}' }), true);
+  assert.strictEqual(searchWasInPlay({ memory_levers: { knowledge_agent: true } }), true);
+  for (const lv of [null, '{}', '{"bottle":true}', 'not json']) assert.strictEqual(searchWasInPlay({ memory_levers: lv }), false);
+});
+
+test('notices through the CLI: a run with no memory lever on prints no search_log hint, and the json field still says off', async () => {
+  const dir = sandbox();
+  const dataDir = `${dir}/.belay`;
+  try {
+    const orch = await openCore({ dataDir, caller: { role: 'orchestrator', run_id: RUN, pid: process.pid }, embed: false });
+    try { await orch.run.attach({ adapter_pid: process.pid }); } finally { await orch.shutdownOwner(); await orch.close(); }
+    const tx = spawnSync(process.execPath, [CLI, 'notices', RUN, '--data', dataDir], { cwd: ROOT, windowsHide: true, encoding: 'utf8' });
+    assert.strictEqual(tx.status, 0, tx.stderr);
+    assert.ok(!tx.stdout.includes('search_log'), tx.stdout);
+    const j = JSON.parse(spawnSync(process.execPath, [CLI, 'notices', RUN, '--data', dataDir, '--json'], { cwd: ROOT, windowsHide: true, encoding: 'utf8' }).stdout);
+    assert.strictEqual(j.search_log, 'off');
   } finally { cleanup(dir); }
 });
