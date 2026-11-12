@@ -25,6 +25,7 @@ const KM = require('../core/kill-mark.cjs');
 const RF = require('./policy-rounds.cjs');
 const { markStale } = require('./policy-stale.cjs');
 const FUP = require('./policy-follow-up.cjs'); // when a follow-up is due, and who works and re-checks it
+const RS = require('../core/review-share.cjs'); // tasks whose review steps carry one `share` label use one plan-spawned reviewer
 const RT = require('./review-trigger.cjs'); // the claim key of a step on one work through a review (one per covered work when the review judged several)
 const crypto = require('node:crypto');
 
@@ -97,6 +98,8 @@ function due(snap) {
   // goes on, and the core closes that row `abandoned` before it merges (methods-integration.cjs abandonStale), or refuses naming it when it cannot prove the owner gone.
   const merging = (snap.integrations || []).find((i) => i.run_id === runId && i.state === 'merging' && i.stale !== true) || null; // `stale` is read from the row: integration.list sets it, and the pass adds a reused pid (policy-stale.cjs)
   const out = [];
+  const spawning = new Map(); // share label -> the review candidate of this pass that spawns the label's reviewer (the lowest trigger seq)
+  let shares = null; // label -> { worker, outcome } of the review claims: read when a task with a label comes due
   const tref = (t) => ({ table: 'task', id: t.id, seq: Number(t.seq) || 0 });
 
   for (const x of tasks) {
@@ -140,7 +143,13 @@ function due(snap) {
     // review: the work is done on a release evaluation, nothing reviews it, and the plan names who does (a worker, or a spawn).
     if (!x.repairs && plan.review && x.state === 'done' && isRelease(x) && !(rf && RF.commitHeld(x, rf)) && !(reviewsOf.get(x.id) || []).filter((r) => !leftOver(r)).length && !(x.review && x.review.review_id && !leftOver(byId.get(x.review.review_id)))) { // a review a paused step made and did not hand over does not count: the retake hands it over
       const rv = FUP.raiser(x, byId); // a follow-up in the work's tree is re-checked by the reviewer that raised the findings; the plan's reviewer takes it when that one is gone
-      out.push({ step: 'review', task_id: x.id, trigger: tref(x), policy_rev: rev, review: rv ? { worker: rv } : plan.review, ...(rv ? { fallback_review: plan.review } : {}), worker: rv || plan.review.worker || (plan.review.spawn && plan.review.spawn.worker_id) || null });
+      const sh = RS.labelOf(plan);
+      const lw = sh && !rv ? (shares || (shares = RS.fromSteps(snap.steps))).get(sh) : null; // the label's reviewer, once its first review step has one
+      const shared = lw ? { worker: lw.worker, share: sh } : null;
+      if (!lw || lw.outcome === 'done') { // a reviewer still being spawned for the label is waited for: the next pass hands this review to it
+        const takeable = !(snap.halted && snap.halted.has(x.id)) && !taken.has(keyOf('review', tref(x))); // only a task the pass can take may be elected to spawn: a failed or halted one must not strand the label
+        if (takeable || !sh || rv || lw) RS.admit(spawning, sh && !rv && !lw ? sh : null, { step: 'review', task_id: x.id, trigger: tref(x), policy_rev: rev, review: rv ? { worker: rv } : shared || plan.review, ...(rv ? { fallback_review: plan.review } : {}), worker: rv || (shared && shared.worker) || plan.review.worker || (plan.review.spawn && plan.review.spawn.worker_id) || null }, out);
+      }
     }
     // fix: the work's review is refuted (belay's own evaluation) and a round is left; the fix goes to the one who built what was judged.
     // A fix the orchestrator made with fix_from_review for this refutation (answers names it) that nobody holds is assigned by the same step, to the same builder, as a round the plan makes (the step finds it as the live fix).
@@ -211,7 +220,8 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   const read = async (fn, field, fallback) => { const r = await fn({}); return (r && r[field]) || fallback; };
   const stepLog = require('./step-log.cjs').createStepLog((a) => g.policy.list(a)); // every row of the run's step log, paged, re-reading only rows that can still change (step-log.cjs)
   const readSteps = () => stepLog.read();
-  const retire = createRetire({ spawnedFor, retired, read, g, stopWorker, log, errText, runId });
+  const shareOf = new Map(); // worker id -> the share label of the review step that spawned it
+  const retire = createRetire({ spawnedFor, shareOf, retired, read, g, stopWorker, log, errText, runId });
   // What policy-rounds.cjs needs beside the rows: the run's fix caps, and the evaluations that ended with no result (read only when a hand-back waits on one).
   const extras = async (tasks, run) => ({ rounds: { caps: RF.capsOf(run) }, failures: tasks.some((t) => t.run_id === runId && t.state === 'released' && t.handoff) ? await RF.readFailures(g, runId) : [] });
 
@@ -284,6 +294,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     if (same && halts.has(c.task_id)) return `E_NOT_NOW: ${c.task_id} was halted after the step was claimed; the claim is reopened and the step retaken if the halt is lifted`;
     if (same && same.capped) return `E_NOT_NOW: no build slot is free after the claim (max_parallel_builds ${maxBuildsOf(run)}); the claim is reopened and the step retaken when one is`;
     if (!same) return `E_NOT_NOW: the plan or the facts changed after the claim: ${c.step} on ${c.trigger.table}:${c.trigger.id} is no longer due; the claim is reopened and the step retaken if it is due again`;
+    if (c.step === 'review' && c.review && c.review.spawn && c.review.share && same.review && !same.review.spawn) return `E_NOT_NOW: the label ${c.review.share} has a reviewer since the claim; the claim is reopened and the step retaken to hand the review to it`;
     if (named && same.worker && same.worker !== named) return `E_NOT_NOW: the worker for ${c.step} on ${c.trigger.table}:${c.trigger.id} changed from ${named} to ${same.worker} after the claim; the claim is reopened and the step retaken with the new one`;
     if ((same.policy_rev ?? null) !== (c.policy_rev ?? null)) return `E_NOT_NOW: the plan moved from rev ${c.policy_rev} to rev ${same.policy_rev} after the claim; the claim is reopened and the step retaken`;
     return null;
@@ -341,7 +352,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     let turn = spawned ? 1 : null;
     if (turn == null && c.worker && turnOf) { try { const t = await turnOf(c.worker); if (Number.isInteger(t) && t > 0) turn = t; } catch { turn = null; } }
     const me = await ownId();
-    const { row, existing } = await g.policy.claim({ claimant_pid: me.pid, ...(me.created != null ? { claimant_created: String(me.created) } : {}), step: c.step, trigger: c.trigger, task_id: c.task_id, ...(c.policy_rev != null ? { policy_rev: c.policy_rev } : {}), ...(c.worker ? { worker_id: c.worker } : {}), ...(turn != null ? { turn } : {}) });
+    const { row, existing } = await g.policy.claim({ claimant_pid: me.pid, ...(me.created != null ? { claimant_created: String(me.created) } : {}), step: c.step, trigger: c.trigger, task_id: c.task_id, ...(c.policy_rev != null ? { policy_rev: c.policy_rev } : {}), ...(c.worker ? { worker_id: c.worker } : {}), ...(turn != null ? { turn } : {}), ...(c.step === 'review' && c.review && c.review.share ? { share: c.review.share } : {}) });
     if (existing) return null;
     const stepCore = gatedCore(g.policyAs(row.seq), gate, 'the policy executor');
     async function finishStep() {
@@ -367,7 +378,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
       try { await g.policy.finish({ seq: row.seq, ...res }); } catch (e2) { log(`policy finish ${row.seq}: ${errText(e2)}`); return { seq: row.seq, step: c.step, outcome: 'started' }; }
     }
     taken.push({ seq: row.seq, step: c.step, task_id: c.task_id, outcome: res.outcome, row_ref: res.row_ref || null });
-    if (res.outcome === 'done' && c.worker && (c.step === 'build' || c.step === 'review') && c[c.step] && c[c.step].spawn) spawnedFor.set(c.worker, c.task_id);
+    if (res.outcome === 'done' && c.worker && (c.step === 'build' || c.step === 'review') && c[c.step] && c[c.step].spawn) { spawnedFor.set(c.worker, c.task_id); if (c.step === 'review' && c.review.share) shareOf.set(c.worker, c.review.share); }
     if (res.outcome === 'done' && spawnedId) spawnedFor.set(spawnedId, c.root_id || c.task_id);
     return res;
     }

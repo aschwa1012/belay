@@ -1,0 +1,38 @@
+'use strict';
+// review-share.cjs — tasks whose plan's review step carries the same `share` label use ONE plan-spawned reviewer. The label is the orchestrator's; the reviewer
+// is the worker the label's first review step spawned, read back from the claims made under the label (policy_step: their worker_id and the `share` column the claim records), so an amend of a plan later does not move it.
+// Each task still gets its own review task and its own verdict; the reviewer takes them one at a time. Pure over rows, plus one store read for the core's readers
+// (task-agents.cjs, task-preview.cjs, status.get). Facts only.
+
+const parsePlan = (p) => { if (p && typeof p === 'object') return p; try { const v = typeof p === 'string' ? JSON.parse(p) : null; return v && typeof v === 'object' ? v : null; } catch { return null; } };
+const labelOf = (plan) => { const r = plan && plan.review; return r && typeof r === 'object' && typeof r.share === 'string' ? r.share : null; };
+// A work task's own label. A fix, a follow-up and a review are steps of another task's plan, never the first review of a label.
+const labelOfTask = (t) => (t && !t.repairs && !t.follows_up && !(t.acceptance && t.acceptance.verdict === true) ? labelOf(parsePlan(t.policy)) : null);
+
+// -> Map label -> { worker, outcome } from review claims (oldest first by seq): the lowest-seq claim made under that label (the claim's own `share`, so an amend of a
+// plan later changes nothing) that is `started` or `done` and names a worker. `started`: the reviewer is being spawned now; `done`: it exists.
+function fromSteps(steps) {
+  const out = new Map();
+  const list = [...(steps || [])].filter((s) => s && s.step === 'review' && s.share && s.worker_id && (s.outcome === 'done' || s.outcome === 'started')).sort((a, b) => Number(a.seq) - Number(b.seq));
+  for (const s of list) if (!out.has(s.share)) out.set(s.share, { worker: s.worker_id, outcome: s.outcome });
+  return out;
+}
+
+// The run's labels as the store has them: Map label -> { worker, outcome }; empty when no review claim carries a label.
+function serving(store, runId) {
+  if (!runId) return new Map();
+  let steps;
+  try { steps = store.p("SELECT seq, step, outcome, worker_id, share FROM policy_step WHERE run_id = ? AND step = 'review' AND share IS NOT NULL ORDER BY seq").all(runId); } catch (e) { if (/no such column/i.test(String(e && e.message))) return new Map(); throw e; }
+  return fromSteps(steps);
+}
+
+// Pure: of the review candidates a pass built, one per label may spawn the label's reviewer, the lowest trigger seq; the others wait for it (the next pass hands them to it).
+// `spawning`: label -> the candidate kept; `out`: the pass's candidate list. Pushes the candidate, or not.
+function admit(spawning, label, cand, out) {
+  if (!label) { out.push(cand); return; }
+  const prev = spawning.get(label);
+  if (!prev) { spawning.set(label, cand); out.push(cand); return; }
+  if (cand.trigger.seq < prev.trigger.seq) { out[out.indexOf(prev)] = cand; spawning.set(label, cand); }
+}
+
+module.exports = { labelOf, labelOfTask, fromSteps, serving, admit };

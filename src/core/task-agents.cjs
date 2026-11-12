@@ -9,12 +9,13 @@
 // work's tree, and re-checked by the reviewer that raised the findings, so each one adds 0 builders and 0 reviewers. {0,0} is that default case only: a builder that is
 // gone (not brought back), or a work with no belay tree to share (its build names a worker), leaves the follow-up to the plan's own build step, and a reviewer that is gone
 // leaves the re-check to its review step; those spawn what the plan says. That is a fact of the run, not of the plan, so the figure does not count it. On an amend the figure is the total of that task under the new plan, not the change from the
-// old one. `pending_spawns` is what the plans of the run's OTHER tasks still have to spawn (created earlier, not yet spawned), so the orchestrator
+// old one. Tasks whose review steps carry one `share` label count ONE reviewer between them, and none when the label's reviewer is already spawned or being spawned (review-share.cjs). `pending_spawns` is what the plans of the run's OTHER tasks still have to spawn (created earlier, not yet spawned), so the orchestrator
 // sees the total it has committed to. `live_workers` are alive ones (and a resting Codex worker); `parked_workers` are paused ones, which hold the
 // run open and relaunch.
 
 const rows = require('./rows.cjs');
 const { pidAlive } = require('./lock.cjs');
+const RS = require('./review-share.cjs');
 
 const LIVE = new Set(['starting', 'running', 'idle']);
 
@@ -32,7 +33,7 @@ function workersOf(store, runId) {
 const isReview = (t) => !!(t && t.acceptance && t.acceptance.verdict === true);
 
 // The spawns the plans of `tasks` still have ahead of them, and the follow-up shapes of those plans.
-function ahead(tasks, reviewed, leased) {
+function ahead(tasks, reviewed, leased, labels) {
   let builders = 0, reviewers = 0;
   const shapes = [];
   for (const t of tasks) {
@@ -40,7 +41,11 @@ function ahead(tasks, reviewed, leased) {
     if (!p || typeof p !== 'object' || isReview(t) || t.repairs || t.follows_up || t.state === 'cancelled') continue;
     const spawnsBuild = !!(p.build && p.build.spawn), spawnsReview = !!(p.review && p.review.spawn);
     if (spawnsBuild && t.state === 'open' && !leased.has(t.id)) builders++;
-    if (spawnsReview && !reviewed.has(t.id)) reviewers++;
+    if (spawnsReview && !reviewed.has(t.id)) {
+      const l = RS.labelOf(p);
+      if (!l) reviewers++;
+      else if (!labels.has(l)) { labels.add(l); reviewers++; } // one reviewer for a label, and none when it already exists
+    }
     if (p.follow_up === 'plan') shapes.push([0, 0]);
   }
   return { builders, reviewers, shapes };
@@ -54,9 +59,10 @@ function of(store, tasks, runId) {
   }
   // Tasks whose newest lease is unreleased: one query for the run, not one per task.
   const leased = new Set(store.p('SELECT l.task_id AS id FROM lease l JOIN (SELECT task_id, MAX(seq) AS m FROM lease GROUP BY task_id) x ON l.seq = x.m WHERE l.released_at IS NULL').all().map((r) => r.id));
-  const mine = ahead(tasks, reviewed, leased);
+  const labels = new Set(RS.serving(store, runId).keys()); // a label whose reviewer exists or is being spawned adds none
   const ids = new Set(tasks.map((t) => t.id));
-  const others = ahead(all.filter((t) => t.run_id === runId && !ids.has(t.id)), reviewed, leased);
+  const others = ahead(all.filter((t) => t.run_id === runId && !ids.has(t.id)), reviewed, leased, labels); // first: a label the run's other tasks already carry is spawned for them, and these tasks join it
+  const mine = ahead(tasks, reviewed, leased, labels);
   let per = null;
   if (mine.shapes.length) {
     const same = mine.shapes.every((s) => s[0] === mine.shapes[0][0] && s[1] === mine.shapes[0][1]);

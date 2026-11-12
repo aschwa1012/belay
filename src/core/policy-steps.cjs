@@ -87,11 +87,11 @@ function pastVersion(E, trig) {
 async function claim(E, caller, args) {
   harnessOnly(caller, 'policy.claim');
   const a = args || {};
-  unknownFields(a, ['task_id', 'step', 'trigger', 'policy_rev', 'worker_id', 'turn', 'claimant_pid', 'claimant_created', 'caller'], 'policy.claim');
+  unknownFields(a, ['task_id', 'step', 'trigger', 'policy_rev', 'worker_id', 'turn', 'claimant_pid', 'claimant_created', 'share', 'caller'], 'policy.claim');
   if (typeof a.step !== 'string' || !STEP_RE.test(a.step)) throw err('E_ARGS', 'policy.claim needs a step name (lower-case letters and underscores)', { field: 'step' });
   const t = a.trigger;
   if (!t || typeof t !== 'object' || !isStr(t.table) || !isStr(t.id) || (t.seq !== undefined && !isInt(t.seq))) throw err('E_ARGS', 'policy.claim needs trigger: { table, id, seq? }, the store row that is the fact the step acts on', { field: 'trigger' });
-  for (const k of ['task_id', 'worker_id']) if (a[k] !== undefined && a[k] !== null && !isStr(a[k])) throw err('E_ARGS', `policy.claim ${k} must be a non-empty string`, { field: k });
+  for (const k of ['task_id', 'worker_id', 'share']) if (a[k] !== undefined && a[k] !== null && !isStr(a[k])) throw err('E_ARGS', `policy.claim ${k} must be a non-empty string`, { field: k });
   if (a.claimant_pid !== undefined && a.claimant_pid !== null && (!isInt(a.claimant_pid) || a.claimant_pid <= 0)) throw err('E_ARGS', 'policy.claim claimant_pid must be a positive integer', { field: 'claimant_pid' });
   if (a.claimant_created !== undefined && a.claimant_created !== null && (typeof a.claimant_created !== 'string' || !a.claimant_created || a.claimant_created.length > 100)) throw err('E_ARGS', 'policy.claim claimant_created must be a short non-empty string', { field: 'claimant_created' });
   for (const k of ['policy_rev', 'turn']) if (a[k] !== undefined && a[k] !== null && !isInt(a[k])) throw err('E_ARGS', `policy.claim ${k} must be an integer`, { field: k });
@@ -103,15 +103,15 @@ async function claim(E, caller, args) {
   if (!isStr(run_id)) throw err('E_ARGS', 'policy.claim needs a caller with a run_id', { field: 'run_id' });
   if (hooks.beforeInsert) await hooks.beforeInsert({ run_id, step: a.step, trigger: trig });
   return E.store.tx(() => {
-    const info = E.store.p('INSERT OR IGNORE INTO policy_step(run_id, task_id, step, trigger_table, trigger_id, trigger_seq, policy_rev, outcome, worker_id, turn, at, claimant_pid, claimant_created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(run_id, a.task_id || null, a.step, trig.table, trig.id, trig.seq, a.policy_rev === undefined ? null : a.policy_rev, 'started', a.worker_id || null, a.turn === undefined ? null : a.turn, Date.now(), a.claimant_pid || null, a.claimant_created || null);
+    const info = E.store.p('INSERT OR IGNORE INTO policy_step(run_id, task_id, step, trigger_table, trigger_id, trigger_seq, policy_rev, outcome, worker_id, turn, at, claimant_pid, claimant_created, share) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(run_id, a.task_id || null, a.step, trig.table, trig.id, trig.seq, a.policy_rev === undefined ? null : a.policy_rev, 'started', a.worker_id || null, a.turn === undefined ? null : a.turn, Date.now(), a.claimant_pid || null, a.claimant_created || null, a.share || null);
     let existing = Number(info.changes) === 0;
     // A step the executor skipped because the run was paused (error E_PAUSED) or because it was not due at that moment (E_NOT_NOW: another merge in flight, the plan re-stated) took nothing, so its claim is reopened for the retake after the resume.
     const there = existing ? byKey(E, run_id, trig, a.step) : null;
     // A skipped claim whose trigger is a version of a row that has since been written again is final (pastVersion): nothing is due on that version again, readers let the claim go (the
     // `final` flag of policy.list), and a claim from a pass that read the old version is answered with the existing row and writes nothing.
     if (there && there.outcome === 'skipped' && /^E_(PAUSED|NOT_NOW)/.test(there.error || '') && !pastVersion(E, trig)) {
-      E.store.p("UPDATE policy_step SET outcome = 'started', error = NULL, row_ref = NULL, finished_at = NULL, at = ?, claimant_pid = ?, claimant_created = ?, worker_id = ?, turn = ?, task_id = ?, policy_rev = ? WHERE seq = ? AND outcome = 'skipped'").run(Date.now(), a.claimant_pid || null, a.claimant_created || null, a.worker_id || null, a.turn === undefined ? null : a.turn, a.task_id || null, a.policy_rev === undefined ? null : a.policy_rev, there.seq); // a skipped claim took nothing: the retake's worker, turn, task and plan revision are the step's, so the log joins the cost to the worker that ran
+      E.store.p("UPDATE policy_step SET outcome = 'started', error = NULL, row_ref = NULL, finished_at = NULL, at = ?, claimant_pid = ?, claimant_created = ?, worker_id = ?, turn = ?, task_id = ?, policy_rev = ?, share = ? WHERE seq = ? AND outcome = 'skipped'").run(Date.now(), a.claimant_pid || null, a.claimant_created || null, a.worker_id || null, a.turn === undefined ? null : a.turn, a.task_id || null, a.policy_rev === undefined ? null : a.policy_rev, a.share || null, there.seq); // a skipped claim took nothing: the retake's worker, turn, task and plan revision are the step's, so the log joins the cost to the worker that ran
       existing = false;
     }
     const row = existing ? byKey(E, run_id, trig, a.step) : E.store.p('SELECT * FROM policy_step WHERE seq = ?').get(there && !existing ? there.seq : Number(info.lastInsertRowid));

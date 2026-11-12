@@ -18,7 +18,7 @@ const BUILD_SUBSTRATES = ['claude-code', 'codex'];
 // field -> the one value (or shape) v1 accepts. `review` is a shape; the rest are a single word.
 const V1_ACCEPTS = Object.freeze({
   build: 'a worker id ({ worker }) or a spawn ({ spawn: { agent_type, worker_id?, substrate? } }; substrate claude-code or codex): who builds an open task once its dependencies are done',
-  review: 'a worker id ({ worker }) or a spawn ({ spawn: { agent_type, worker_id? } })',
+  review: 'a worker id ({ worker }) or a spawn ({ spawn: { agent_type, worker_id? }, share?: <label> }; tasks with one share label use one spawned reviewer)',
   fix: Object.freeze(['builder']),
   re_review: Object.freeze(['refuter']),
   integrate: Object.freeze(['on_hold']),
@@ -29,9 +29,15 @@ const notAccepted = (path, value, accepted) => err('E_ARGS', `${path}${value ===
 
 function checkReview(v, where) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw err('E_ARGS', `${where} must be an object: { worker: <id> } or { spawn: { agent_type, worker_id? } }`, { field: where });
-  const keys = Object.keys(v);
-  if (keys.length !== 1) throw err('E_ARGS', `${where} names exactly one of worker or spawn`, { field: where });
+  const isReview = where === 'review' || where.endsWith('.review');
+  const keys = Object.keys(v).filter((x) => x !== 'share');
+  if (v.share !== undefined && !isReview) throw notAccepted(`${where}.share`, undefined, 'worker, spawn');
+  if (keys.length !== 1) throw err('E_ARGS', `${where} names exactly one of worker or spawn${isReview ? ' (a spawn may add share: <label>)' : ''}`, { field: where });
   const [k] = keys;
+  if (v.share !== undefined) {
+    if (k === 'worker') throw err('E_ARGS', `${where}.share goes with a spawn: a named worker is shared by naming it, { worker: "${v.worker}" }, on each task`, { field: `${where}.share` });
+    if (!isPathId(v.share)) throw err('E_ARGS', `${where}.share: ${pathIdMessage('share', v.share)}`, { field: `${where}.share` });
+  }
   if (k === 'worker') {
     if (!isPathId(v.worker)) throw err('E_ARGS', `${where}.worker: ${pathIdMessage('worker', v.worker)}`, { field: `${where}.worker` });
     return { worker: v.worker };
@@ -45,7 +51,7 @@ function checkReview(v, where) {
   if (!AGENT_TYPES.includes(s.agent_type)) throw err('E_ARGS', `${where}.spawn.agent_type must be one of ${AGENT_TYPES.join(', ')}`, { field: `${where}.spawn.agent_type` });
   if (s.worker_id !== undefined && !isPathId(s.worker_id)) throw err('E_ARGS', `${where}.spawn.worker_id: ${pathIdMessage('worker_id', s.worker_id)}`, { field: `${where}.spawn.worker_id` });
   if (s.worker_id !== undefined && isReservedWorkerId(s.worker_id)) throw err('E_ARGS', `${where}.spawn.worker_id: ids starting knowledge-, notereview-, scrub- or archreview- are reserved for belay's own workers`, { field: `${where}.spawn.worker_id`, reason: 'reserved' });
-  return { spawn: { agent_type: s.agent_type, ...(s.worker_id !== undefined ? { worker_id: s.worker_id } : {}), ...(s.substrate !== undefined ? { substrate: s.substrate } : {}) } };
+  return { spawn: { agent_type: s.agent_type, ...(s.worker_id !== undefined ? { worker_id: s.worker_id } : {}), ...(s.substrate !== undefined ? { substrate: s.substrate } : {}) }, ...(v.share !== undefined ? { share: v.share } : {}) };
 }
 
 // The plan as stated: an object whose fields are in V1_ACCEPTS with accepted values. Returns a fresh normalised object; throws E_ARGS and writes
@@ -108,7 +114,7 @@ function tag(policy) {
   const parts = [];
   const who = (x) => (x.worker !== undefined ? x.worker : `spawn(${x.spawn.agent_type}${x.spawn.substrate === 'codex' ? ',codex' : ''})`);
   if (policy.build) parts.push(`b:${who(policy.build)}`);
-  if (policy.review) parts.push(`r:${who(policy.review)}`);
+  if (policy.review) parts.push(`r:${who(policy.review)}${policy.review.share !== undefined ? `~${policy.review.share}` : ''}`);
   if (policy.fix) parts.push(`f:${policy.fix}`);
   if (policy.re_review) parts.push(`rr:${policy.re_review}`);
   if (policy.integrate) parts.push(`i:${policy.integrate}`);

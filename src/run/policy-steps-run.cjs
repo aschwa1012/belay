@@ -169,7 +169,7 @@ async function review(c, env) {
     tree = await reviewTree(env, c);
     if (!tree) return exception(`the work ${c.task_id} has no belay worktree to start a reviewer in, so nothing was spawned`);
   } else if (!c.fallback_review || reviewer !== c.worker) { // the raiser of a follow-up was checked above (waited for, or replaced by the plan's reviewer)
-    const out = await namedReady(c, env, reviewer, c.task_id, 'refuter', 'reviewer');
+    const out = c.review && c.review.share ? await require('./review-share-run.cjs').ready(c, env, reviewer, c.task_id) : await namedReady(c, env, reviewer, c.task_id, 'refuter', 'reviewer'); // a label's reviewer: the same, with the way on in a refusal (review-share-run.cjs)
     if (out) return out;
   }
   // The pause gate comes before the first write: a refusal writes nothing, and the claim is reopened at the resume.
@@ -283,4 +283,4 @@ async function run(c, env) {
   try { return await f(c, env); } catch (e) { return exception(errText(e)); }
 }
 
-module.exports = { run, unavailable, availability, busyOutcome, WAIT_RE, parseWait, handOver, exception, errText, spawnFor, leftOver, RUNNERS };
+module.exports = { run, namedReady, unavailable, availability, busyOutcome, WAIT_RE, parseWait, handOver, exception, errText, spawnFor, leftOver, RUNNERS };

@@ -164,6 +164,8 @@ async function get(E, caller, args = {}) {
   const inFlightPub = runRow ? require('./run-budget.cjs').publishedInFlight(runRow) : null; // the figures the run process published; no stream is read
   const tasksDone = storePresent ? rows.tasksDoneBy(E.store, runId) : new Map(); // the tasks each worker last held that are done
   const workerTasks = storePresent ? rows.workerTasks(E.store) : new Map(); // the row's task_id is spawn-only; the lease holds the current one
+  const serves = new Map(); // worker id -> the `share` label of the plans it is the plan-spawned reviewer for (review-share.cjs)
+  if (storePresent && runRow) for (const [label, s] of require('./review-share.cjs').serving(E.store, runRow.id)) serves.set(s.worker, label);
   return {
     verdict,
     data_dir: dataDir,
@@ -189,6 +191,7 @@ async function get(E, caller, args = {}) {
       // build step 4a: status.get's own projection lacked these two, though worker.list carried both.
       mid_turn: w.mid_turn, death_established_by: w.death_established_by, stopped_by: w.stopped_by == null ? null : w.stopped_by, ...(w.silent_since != null && w.state === 'running' ? { silent_since: w.silent_since, silent_kind: w.silent_kind || null } : {}),
       ...(w.model_fallback ? { model_fallback: w.model_fallback } : {}),
+      ...(serves.has(w.id) ? { serves: serves.get(w.id) } : {}),
     })),
   };
 }

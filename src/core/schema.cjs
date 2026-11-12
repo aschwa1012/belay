@@ -328,6 +328,8 @@ const MIGRATIONS = [
   // ADR 0072 (fix round): the adapter that claimed a policy step, as its pid and creation time, so only a claim whose claimant is gone is swept.
   'ALTER TABLE policy_step ADD COLUMN claimant_pid INTEGER',
   'ALTER TABLE policy_step ADD COLUMN claimant_created TEXT',
+  // A review claim made under a plan's `share` label records it, so "the reviewer of label X" is the worker a claim made under X spawned, whatever an amend does to the plan later.
+  'ALTER TABLE policy_step ADD COLUMN share TEXT',
   // ADR 0074 amendment 4: the cap on a plan's builds in flight (null: belay's default, 4).
   'ALTER TABLE run ADD COLUMN max_parallel_builds INTEGER',
   // ADR 0074 amendment 17: the run's silence threshold in ms (null: belay's default, 300000), and, on a worker row, when its silence began and the last event's kind (null while it is not silent).
