@@ -111,6 +111,16 @@ function leasesHeldBy(store, workerId, at = Date.now()) {
   return store.p(sql).all(workerId, at).map(r => parseRow('lease', r));
 }
 
+// How many tasks (fixes and reviews included) each worker last held that are done, in one run when `runId` is given: the worker named on a task's newest lease row, for each task whose newest row is done.
+// One pass, a plain read. A Map of worker id to count; a worker with none is absent.
+function tasksDoneBy(store, runId = null) {
+  const sql = `SELECT l.holder AS holder, COUNT(*) AS n FROM lease l
+               JOIN (SELECT task_id, MAX(seq) AS m FROM lease GROUP BY task_id) x ON l.seq = x.m
+               JOIN task t ON t.id = l.task_id AND t.seq = (SELECT MAX(seq) FROM task WHERE id = l.task_id)
+               WHERE l.holder_role = 'worker' AND l.holder IS NOT NULL AND t.state = 'done'${runId == null ? '' : ' AND t.run_id = ?'} GROUP BY l.holder`;
+  return new Map((runId == null ? store.p(sql).all() : store.p(sql).all(runId)).map((r) => [r.holder, Number(r.n)]));
+}
+
 // The task each worker is on now, derived on the read side from the leases (the worker row's task_id is set at spawn only, so a
 // reused worker would show its first task). One pass over each task's current lease row: a worker's newest lease that is unreleased
 // and unexpired wins, else its newest lease by seq, released or expired; a worker with none is absent and the caller falls back to
@@ -152,6 +162,6 @@ function lastCheckpoint(store, taskId, source) {
 const newId = () => crypto.randomUUID();
 
 module.exports = {
-  COLUMNS, JSON_COLUMNS, bind, parseRow, append, current, currentAll, history,
+  COLUMNS, JSON_COLUMNS, bind, parseRow, append, current, currentAll, history, tasksDoneBy,
   currentLeaseForTask, workerTasks, leasesHeldBy, leaseTaskAt, lastCheckpoint, newId,
 };

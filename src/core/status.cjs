@@ -162,6 +162,7 @@ async function get(E, caller, args = {}) {
   const notesHeld = storePresent ? heldCount(E.store) : { total: 0, by_project: {}, oldest_age_runs: 0 };
 
   const inFlightPub = runRow ? require('./run-budget.cjs').publishedInFlight(runRow) : null; // the figures the run process published; no stream is read
+  const tasksDone = storePresent ? rows.tasksDoneBy(E.store, runId) : new Map(); // the tasks each worker last held that are done
   const workerTasks = storePresent ? rows.workerTasks(E.store) : new Map(); // the row's task_id is spawn-only; the lease holds the current one
   return {
     verdict,
@@ -181,7 +182,7 @@ async function get(E, caller, args = {}) {
       : null,
     // build step 6b: a forgotten row is hidden here too, the same rule worker.list's default carries.
     workers: allWorkers.filter(w => w.state !== 'forgotten').map(w => ({
-      id: w.id, substrate: w.substrate, state: w.state, pid: w.pid, pid_alive: pidAlive(w.pid),
+      id: w.id, run_id: w.run_id, substrate: w.substrate, ...(w.agent_type ? { agent_type: w.agent_type } : {}), tasks_done: tasksDone.get(w.id) || 0, state: w.state, pid: w.pid, pid_alive: pidAlive(w.pid),
       session_id: w.session_id, task_id: workerTasks.has(w.id) ? workerTasks.get(w.id) : w.task_id,
       last_event_age_ms: w.last_event_at == null ? null : Date.now() - Number(w.last_event_at),
       turns: w.turns, input_tokens: w.input_tokens, output_tokens: w.output_tokens, cost_usd: w.cost_usd, ...CE.statusFigures(w), ...require('./inflight-cost.cjs').workerFigures(inFlightPub, w),
