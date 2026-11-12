@@ -84,7 +84,7 @@ function handoffOnce(h, checks) {
 }
 
 // The row keys a compact answer drops or replaces. Anything else the core adds passes through, so a new field is never lost here.
-const ROW_DROP = new Set(['acceptance', 'spec', 'results', 'handoff', 'lease', 'worktree']);
+const ROW_DROP = new Set(['acceptance', 'spec', 'results', 'handoff', 'lease', 'last_lease', 'worktree']); // last_lease (the core's task view: who held the newest, released lease) is for belay's own reads, not the orchestrator's listing
 // A listing row also leaves out what the task's own detail carries: its files, who wrote it, the reason for a hold.
 // A listing the orchestrator scans for what to do next also leaves out the row version (`seq`, shown as `rev` in detail), the last
 // checkpoint's id and time, and an integration's id and time: no tool takes any of them.

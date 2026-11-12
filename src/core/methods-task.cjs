@@ -195,7 +195,7 @@ function refutedReview(d) {
 }
 
 // ADR 0076 decision 4: a worker is not shown the plan belay holds for its task (it is data for the run's executor, not for the worker).
-const forRole = (caller, t) => { if (!caller || caller.role !== 'worker') return t; const { policy, policy_rev, ...rest } = t; return rest; };
+const forRole = (caller, t) => { if (!caller || caller.role !== 'worker') return t; const { policy, policy_rev, last_lease, ...rest } = t; return rest; }; // a worker needs neither the plan nor who held a task's released lease: its answers stay what they were
 
 function view(E, task, liveness, ctx) {
   const t = Date.now();
@@ -208,15 +208,19 @@ function view(E, task, liveness, ctx) {
       holderPidAlive = w ? pidAlive(w.pid) : false;
     }
   }
+  // The newest lease, when it is released: who held it last and how it ended (lease stays null). A task given to another worker and handed back, finished or cancelled reads
+  // lease: null alone, which cannot say whether the worker that asks was its last holder.
+  const lastLease = l && l.released_at ? { last_lease: { id: l.id, holder: l.holder, holder_role: l.holder_role, granted_at: l.granted_at, released_at: l.released_at, reason: l.released_reason || null } } : {};
   const ck = rows.lastCheckpoint(E.store, task.id);
   const h = holds.holdOf(task, liveness || holds.runLiveness(E.store));
   const { integration, review, conflict_fix } = derived.of(task, ctx || derived.context(E)); // beside `state`, derived on every read (task-derived.cjs)
   const stale = derived.handoffStale(task) ? { handoff_stale: true } : {}; // ADR 0061 section 3
-  return { ...task, holds_files: h.holds, holds_reason: h.reason, lease, holder_pid_alive: holderPidAlive, last_checkpoint_id: ck ? ck.id : null, last_checkpoint_at: ck ? ck.written_at : null, integration, review, ...(conflict_fix ? { conflict_fix: true } : {}), ...stale };
+  return { ...task, holds_files: h.holds, holds_reason: h.reason, lease, ...lastLease, holder_pid_alive: holderPidAlive, last_checkpoint_id: ck ? ck.id : null, last_checkpoint_at: ck ? ck.written_at : null, integration, review, ...(conflict_fix ? { conflict_fix: true } : {}), ...stale };
 }
 
 async function list(E, caller, args) {
   const states = Array.isArray(args.states) && args.states.length ? new Set(args.states) : null;
+  if (args.leased_to !== undefined) return require('./task-leased-to.cjs').listLeasedTo(E, caller, args, states, { view, forRole }); // a worker's lease history (task-leased-to.cjs)
   const liveness = holds.runLiveness(E.store);
   const ctx = derived.context(E), tasks = ctx.all.filter(t => !states || states.has(t.state)).map(t => forRole(caller, view(E, t, liveness, ctx)));
   if (caller.role === 'worker') return { tasks };
