@@ -197,6 +197,7 @@ test('both orchestrator prompts name worker_pause and worker_resume and say what
     assert.match(text, /`mcp__belay__worker_resume` relaunches a worker you paused.*refused for a worker the operator paused and while the run is paused, an interactive run included, which only the operator lifts; `mcp__belay__worker_stop` is refused for such a worker too/s, `${f} says who may resume`);
     assert.match(text, /interrupts the turn, ends the process and keeps the session/, `${f} says what a pause costs`);
     assert.match(text, /Codex workers take neither interrupt nor pause: `mcp__belay__worker_stop`, then `mcp__belay__worker_restart`/, `${f} names the Codex route`);
-    assert.match(text, /lease is not renewed and runs out at its `expires_at` with no wake: `worker_resume` after that gives it the same lease back if nobody has been given the task since.*The plan neither restarts a paused worker nor raises an exception, and a plan step that must hand it a task ends in an exception: resume it\./s, `${f} says what a pause does under a plan`);
+    assert.match(text, /lease is not renewed and runs out at its `expires_at` with no wake: `worker_resume` after that gives it the same lease back if nobody has been given the task since.*The plan neither restarts a paused worker nor raises an exception, and a plan step that must hand it a task waits until it is resumed\./s, `${f} says what a pause does under a plan: a step naming it waits (tests/run/policy-busy-wait.test.cjs)`);
+    assert.doesNotMatch(text, /must hand it a task ends in an exception/, `${f}: the old, false sentence is gone`);
   }
 });

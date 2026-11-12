@@ -99,7 +99,8 @@ async function answers(a) {
   const open = await call('task_list', { states: ['open'] });
   const detail = await call('task_list', { task_ids: ['jw', 'jw-review', 'rw', 'rw-review'] });
   const fix = await call('fix_from_review', { review_id: 'rw-review' });
-  return { preview, refused, batch, plain, full, list, open, detail, fix };
+  const review2 = await call('task_create', { id: 'jw-review-2', spec: 'review jw again', depends_on: ['jw'], acceptance: { verdict: true } }); // a further review of a work that has one: last, so the reads above see the rig as planted
+  return { preview, refused, batch, plain, full, list, open, detail, fix, review2 };
 }
 
 test('the real adapter answers every field the prompts name, for task_create, status, task_list and fix_from_review', async (t) => {

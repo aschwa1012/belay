@@ -64,7 +64,7 @@ test('interactive prompt: says what the mode is', () => {
   assert.ok(!/wait on its id/.test(TWIN), 'no "wait on its id"');
   assert.match(TWIN, /`timeout_ms: 5000`[^]*Never call it in a loop\./);
   const iWait = T.indexOf('- After you start work (a spawn with a prompt, or a `worker_message`), name the workers you are');
-  assert.deepStrictEqual(T.slice(iWait, iWait + 13), [
+  assert.deepStrictEqual(T.slice(iWait, iWait + 11), [
     '- After you start work (a spawn with a prompt, or a `worker_message`), name the workers you are',
     '  waiting for so the operator can see it. When a wake names a worker, read its',
     '  hand-back with `mcp__belay__task_list` and its `task_ids`. Use',
@@ -73,14 +73,15 @@ test('interactive prompt: says what the mode is', () => {
     '  again. Never call it in a loop.',
     '  `already: true` means that worker\'s turn ended before your call, not that the work is done.',
     '- In a run where tasks carry a plan, a wake names an exception, and the tail of a wake line after `| belay did:` is the steps',
-    '  belay took since the last wake, with a count of any it left out. `mcp__belay__worker_wait` with no',
-    '  `worker_ids` returns the same exceptions and steps; call it when a wake ends ` | +N steps: worker_wait` (no room to show them). Each step is shown once; it is belay\'s record, not a request.',
+    '  belay took since the last wake, with a count of any it left out. Each step is shown once; it is belay\'s record, not a request.',
     '- A worker whose turn has ended without what you waited for is idle, not working. Instead call',
     '  `mcp__belay__worker_message` to tell it what is missing: that starts a turn. Then end your turn.',
-    '- When every task is `done`, or when you stop on purpose, tell the operator the result and any open blocking findings, and then wait for them.',
   ], 'the waiting bullets, pinned line for line');
+  // The last bullet is the close: the result in order, the landing command and the offer (tests/run/orchestrator-sizing-close.test.cjs pins its facts).
+  assert.ok(T[iWait + 11].startsWith('- When every task is `done`, or when you stop on purpose, tell the operator the result (from the done wake and `last_done`) in this order:'), 'the close follows the waiting bullets');
+  assert.ok(T[iWait + 11].endsWith('Then wait for them.'));
   assert.ok(!/check its work with `task_evaluate`/.test(TWIN), 'a hand-back with a result is evaluated at release; task_evaluate on a done task is refused (E_TASK_DONE)');
-  assert.match(TWIN, /stop on purpose, tell the operator the result and any open blocking findings, and then wait for them/);
+  assert.match(TWIN, /stop on purpose, tell the operator the result[^\n]*Then wait for them\./);
   // the no-wakes wording is one self-contained paragraph a later amendment can swap
   const para = TWIN.split(/\n\n/).find((p) => p.startsWith('belay wakes you'));
   assert.ok(para && !para.includes('\n'), 'the wakes paragraph is a single line between blank lines');

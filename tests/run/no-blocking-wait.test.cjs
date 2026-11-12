@@ -18,14 +18,16 @@ test('the headless prompt waits by the wake: no blocking wait, at most a short c
   assert.ok(h.includes('Do not hold a turn open in `mcp__belay__worker_wait`: every result, exception, death and digest you act on reaches you by a wake, and what it alone answers is status detail'));
   assert.ok(h.includes('only while some worker is mid-turn or, under a plan, belay holds the run for a step'));
   assert.ok(h.includes('Use it at most as a short check, with `worker_ids` and `timeout_ms: 5000`'));
-  assert.ok(h.includes('you do not need to call it.'), 'under a plan the run wait is not needed');
+  // A delivered wake is claimed and worker_wait never returns it: the prompt does not offer the run wait as a second source of exceptions or digests.
+  assert.ok(!h.includes('returns the same exceptions'), 'no claim that the run wait returns what a wake delivered');
   assert.ok(!h.includes('wait on its id'), 'every "wait on its id" is now "end your turn until its wake"');
   assert.ok(!h.includes('wait for the run instead of ending your turn'), 'no advice to hold the run open by waiting');
 });
 
-test('the interactive prompt says the run wait returns nothing the wakes do not', () => {
+test('the interactive prompt says the run wait returns only the steps no wake showed', () => {
   const t = read('orchestrator-interactive.md');
-  assert.ok(t.includes('`worker_ids` returns the same exceptions and steps; call it when a wake ends ` | +N steps: worker_wait` (no room to show them).'), 'a check for a pointer the wake had no room to expand, not a way to wait');
+  assert.ok(t.includes('`mcp__belay__worker_wait` returns the steps no wake showed or counted.'), 'a check for steps a wake had no room for, not a way to wait');
+  assert.ok(!t.includes('returns the same exceptions'), 'no claim that the run wait returns what a wake delivered');
   assert.ok(t.includes('Never call it in a loop.'));
 });
 

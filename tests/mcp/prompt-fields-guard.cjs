@@ -56,6 +56,14 @@ const SPEC = {
       'context size': { prose: /the state and context size of each worker a plan names/, get: ({ preview }) => (preview.named_workers || []).map((w) => w.context_tokens).find(has) },
     },
   },
+  // The sentence about a further review of a work: its getter reads the answer to a second review task of a work that already has one.
+  task_create_review: {
+    anchors: [{ start: /A review you create yourself can judge several tasks/, end: /`review_notice` says how many;/ }],
+    notFields: new Set(),
+    fields: {
+      review_notice: { get: ({ review2 }) => review2 && review2.review_notice },
+    },
+  },
   status: {
     anchors: [
       { start: /The rest of the done result is `last_done` in the answer of `mcp__belay__status`/, end: /returns all of it\./ },
