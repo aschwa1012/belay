@@ -171,7 +171,7 @@ test('a long exception through the wake publisher is a line within the text budg
     const e = PW.derive({ runId, tasks: [W, R], integrations: [], steps: [], failures: [] })[0];
     const w = PW.wakeOf(e);
     const uid = D.wakeUid(w);
-    assert.ok(Buffer.byteLength(w.text, 'utf8') >= 200, 'the policy text alone nearly fills the budget');
+    assert.ok(Buffer.byteLength(w.text, 'utf8') >= 100, 'the policy text is the counts and the guidance (finding titles that do not fit whole are left out, not cut); the long-text ref case is the test above');
     assert.ok(Buffer.byteLength(line, 'utf8') <= WAKE_TEXT_MAX, 'the emitted line fits the mod text budget');
     assert.ok(line.endsWith(` (ref ${shortRef(uid)})`), 'the emitted line ends with the intact ref');
     // the same exception through worker_wait, once the publisher's claim is given back

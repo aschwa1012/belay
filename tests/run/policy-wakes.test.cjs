@@ -154,7 +154,7 @@ test('every text names kind, task, trigger and plan field, inside the wake cap, 
   for (const [e] of cases) {
     const w = PW.wakeOf(e);
     assert.ok(B(w.text) <= RE.WAKE_TEXT_MAX, `${B(w.text)}: ${w.text}`);
-    assert.ok(w.text.includes(`exception ${e.exception}, task ${UUID}, trigger task:`) && w.text.includes(`, field ${e.field}.`), w.text);
+    assert.ok(w.text.includes(`exception ${e.exception}, task ${UUID}, ${e.exception === 'E2' ? '' : 'trigger task:'}`.replace(/, $/, ',')) && w.text.includes(`field ${e.field}.`), w.text);
     assert.deepStrictEqual([w.exception, w.task_id, w.trigger.startsWith('task:')], [e.exception, UUID, true]);
   }
   assert.ok(cases.slice(0, 2).every(([e]) => PW.wakeOf(e).text.endsWith(' Halted.')), 'the halt notice outlives the facts');

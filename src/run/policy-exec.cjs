@@ -141,7 +141,9 @@ function due(snap) {
       out.push({ step: 'review', task_id: x.id, trigger: tref(x), policy_rev: rev, review: plan.review, worker: plan.review.worker || (plan.review.spawn && plan.review.spawn.worker_id) || null });
     }
     // fix: the work's review is refuted (belay's own evaluation) and a round is left; the fix goes to the one who built what was judged.
-    if (!x.repairs && plan.fix === 'builder' && x.review && x.review.state === 'refuted' && PW.fixRoundsLeft(x.review, rf ? RF.stepRounds(rf, root.id) : 0)) {
+    // A fix the orchestrator made with fix_from_review for this refutation (answers names it) that nobody holds is assigned by the same step, to the same builder, as a round the plan makes (the step finds it as the live fix).
+    const handFix = !x.repairs && x.review && x.review.state === 'refuted' ? tasks.find((t) => t.repairs && t.run_id === runId && t.state === 'open' && !t.lease && Array.isArray(t.answers) && t.answers.includes(x.review.review_id) && PW.rootOf(t, byId).id === x.id) : null;
+    if (!x.repairs && plan.fix === 'builder' && x.review && x.review.state === 'refuted' && (handFix || PW.fixRoundsLeft(x.review, rf ? RF.stepRounds(rf, root.id) : 0))) {
       const R = byId.get(x.review.review_id);
       if (R && R.run_id === runId && isRelease(R)) {
         const judgedId = RT.judgedOf(R, x, byId, PW.rootOf); // the member of the review that judged this work: its builder takes the fix (a review over several tasks has one per work)

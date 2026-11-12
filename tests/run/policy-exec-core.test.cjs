@@ -122,15 +122,15 @@ test('integrate: a held, done work is merged into the run\'s own branch by the s
   } finally { await e.close(); }
 });
 
-test('the orchestrator acting first: its fix stands, the claim ends superseded naming it, and no second fix or assignment is made', async () => {
+test('the orchestrator made a fix first and did not assign it: the plan assigns that fix to its builder, and makes no second fix', async () => {
   const e = await env();
   try {
     const { work, review } = await judged(e, 's', 'refuted');
     const mine = await e.orch.task.fixFromReview({ review_id: review.id });
     const out = await e.exec().tick();
-    assert.deepStrictEqual(out.steps.map((s) => [s.step, s.outcome, s.row_ref]), [['fix', 'superseded', `task:${mine.id}`]]);
+    assert.deepStrictEqual(out.steps.map((s) => [s.step, s.outcome, s.row_ref]), [['fix', 'done', `task:${mine.id}`]]);
     assert.strictEqual(e.raw('SELECT DISTINCT id FROM task WHERE repairs = ?', work.id).length, 1);
-    assert.strictEqual(e.raw("SELECT COUNT(*) AS n FROM lease WHERE acted_by = 'policy'")[0].n, 0, 'the step assigned nothing');
+    assert.strictEqual(e.raw("SELECT COUNT(*) AS n FROM lease WHERE acted_by = 'policy' AND task_id = ?", mine.id)[0].n, 1, 'the step assigned the orchestrator\'s fix');
   } finally { await e.close(); }
 });
 
@@ -151,7 +151,7 @@ test('a paused run takes no claim against the real run row, and takes the step o
 const PW = require('../../src/run/policy-wakes.cjs');
 const halted = async (e) => { const tasks = (await e.h.task.list({})).tasks; const steps = (await e.h.policy.list({})).rows; return PW.haltedIds(PW.derive({ runId: RUN, tasks, integrations: [], steps, failures: [] }), tasks); };
 
-test('a fix a step wrote stays under its work\'s plan after the worker\'s hand-back resets its stamp; an orchestrator\'s fix does not', async () => {
+test('a fix a step wrote stays under its work\'s plan after the worker\'s hand-back resets its stamp; an orchestrator\'s fix takes it only when it answers the work\'s deciding refutation', async () => {
   const e = await env();
   try {
     const { work, review, builder } = await judged(e, 'h', 'refuted');
@@ -166,12 +166,16 @@ test('a fix a step wrote stays under its work\'s plan after the worker\'s hand-b
     assert.strictEqual(row.acted_by, null, 'the hand-back and the evaluation reset the stamp');
     assert.strictEqual(row.policy_made, true, 'the first version was the step\'s');
     assert.deepStrictEqual(PW.policyOf(row, byId), PLAN);
-    // the orchestrator's own fix of another refuted review resolves its own plan
+    // the orchestrator's own fix_from_review of a refuted review answers that work's deciding refutation: it takes the work's plan (the orchestrator's choice of one more round, carried on)
     const other = await judged(e, 'h2', 'refuted');
     const mine = await e.orch.task.fixFromReview({ review_id: other.review.id });
     const again = new Map((await e.h.task.list({})).tasks.map((t) => [t.id, t]));
     assert.strictEqual(again.get(mine.id).policy_made, false);
-    assert.strictEqual(PW.policyOf(again.get(mine.id), again), null);
+    assert.deepStrictEqual(PW.policyOf(again.get(mine.id), again), PLAN);
+    // a plain task that merely names the work in repairs answers nothing: it resolves its own plan
+    const plain = await e.orch.task.create({ spec: 'plain repair', repairs: other.work.id });
+    const later = new Map((await e.h.task.list({})).tasks.map((t) => [t.id, t]));
+    assert.strictEqual(PW.policyOf(later.get(plain.id), later), null);
     assert.ok(review);
   } finally { await e.close(); }
 });

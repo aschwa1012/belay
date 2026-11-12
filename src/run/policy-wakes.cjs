@@ -50,8 +50,24 @@ const parse = (v) => { if (v && typeof v === 'object') return v; try { const p =
 
 const isReviewRow = (t) => ((t.results && t.results.checks) || []).some((c) => c && c.kind === 'verdict');
 // Whether `t` takes the plan of `up`, the one task it depends on or repairs: a row a policy step wrote, or the review of planned work. Any other
-// dependent (a plain task that waits on planned work) and a fix the orchestrator made (it resolves its own plan) do not.
-const inherits = (t, up) => t.acted_by === 'policy' || t.policy_made === true || (t.repairs !== up.id && (isReviewRow(t) || !!(up.review && up.review.review_id === t.id)));
+// dependent (a plain task that waits on planned work) and a fix the orchestrator made that answers no deciding refutation of the work (it resolves its own plan) do not.
+// A fix made with task.fixFromReview for planned work in the same run takes that work's plan, whether or not the plan's fix limit was reached (past it it is the
+// orchestrator's choice of one more round; within it, say after an E1 on a plan with no fix step, it is the orchestrator's fix). Its hand-back then wakes nothing and the plan
+// carries it on (assigns it when the plan has a fix step, re-reviews it, merges it on a hold). Decided from the fix's own `answers`, which the core writes at creation and no caller
+// can name: one of them is a review task of the work it repairs or of one of that work's fixes. It does not read the work's verdict now, so the fix and its re-review keep the plan after the verdict. A task made with
+// task.create and `repairs` has no `answers` and takes nothing.
+const isVerdictTask = (r) => !!(r.acceptance && r.acceptance.verdict === true);
+// Only a fix that is in step with the work: its answered review is the work's deciding refutation now (the fix is open or just handed in), or the fix has a live review of its own
+// (it is being judged, or was). An older fix whose work has moved on, with no review of its own, takes nothing: after an upgrade mid-run it triggers no step and no exception.
+const answersDeciding = (t, up, byId) => {
+  if (t.repairs !== up.id || t.run_id !== up.run_id || !Array.isArray(t.answers) || !byId) return false;
+  const ofWork = (r) => !!r && isVerdictTask(r) && Array.isArray(r.depends_on) && r.depends_on.some((d) => d === up.id || (byId.get(d) && rootOf(byId.get(d), byId).id === up.id));
+  if (!t.answers.some((a) => ofWork(byId.get(a)))) return false;
+  if (up.review && up.review.state === 'refuted' && t.answers.includes(up.review.review_id)) return true;
+  for (const r of byId.values()) if (isVerdictTask(r) && r.state !== 'cancelled' && Array.isArray(r.depends_on) && r.depends_on.includes(t.id)) return true;
+  return false;
+};
+const inherits = (t, up, byId) => t.acted_by === 'policy' || t.policy_made === true || answersDeciding(t, up, byId) || (t.repairs !== up.id && (isReviewRow(t) || !!(up.review && up.review.review_id === t.id)));
 // The policy a task acts under: its own, else that of the work it reviews or the work a policy step made it repair.
 function policyOf(task, byId) {
   let t = task;
@@ -59,7 +75,7 @@ function policyOf(task, byId) {
     const p = parse(t.policy);
     if (p) return p;
     const up = byId ? byId.get(t.repairs || (Array.isArray(t.depends_on) && t.depends_on.length === 1 ? t.depends_on[0] : null)) : null;
-    t = up && inherits(t, up) ? up : null;
+    t = up && inherits(t, up, byId) ? up : null;
   }
   return null;
 }
@@ -89,8 +105,8 @@ const cleanRefutation = (r) => r.executable === true && failing(r).length > 0 &&
 // Whether review R judged the newest fix of the work (or the work itself, when no fix exists). The newest is by creation order, the seq of a fix's FIRST
 // version (`firstSeq`, from policy.revisions): a later row on an older fix (a sweep, a worktree record) must not make it look newer. Without the
 // versions read (a cut-off or failed read, or a fix missing from it) the order is unknown, and it fails toward waking: E2 is raised, never suppressed.
-// A fix round is left on this derived review: the hard cap allows one when there is a hard cap, else max_fix_rounds is not yet reached.
-// With a hard cap max_fix_rounds is a notice only: the fix past it is made with fix_notice, and the fix step wakes E2 on it.
+// A fix round is left on this derived review while `rounds_left` (max_fix_rounds, held to the hard cap, minus the rounds used) is above 0. Past it the plan makes no fix and E2 wakes;
+// a further round is the orchestrator's (fix_from_review), which the plan then carries on (inherits, above).
 // `extra`: the rounds spent without a fix task (policy-rounds.cjs: fix_eval, fix_run), which spend the same cap.
 function fixRoundsLeft(rv, extra = 0) {
   if (rv.rounds_left != null) return rv.rounds_left - extra > 0;
@@ -234,7 +250,7 @@ function derive(snap) {
         if (!P.fix) add('E1', x, tg, 'fix', { review: R.id, titles }, fact);
         // E2 is a review REFUTED with no rounds left: the refute of the final allowed fix's re-review. While a newer fix than the one this review judged exists,
         // the last allowed round has not been reviewed yet, so the refute is not the cap.
-        else if (!fixRoundsLeft(rv, rf ? RF.stepRounds(rf, x.id) : 0) && finalFixJudged(x, R, tasks, byId, firstSeq)) add('E2', x, tg, 'fix', { review: R.id, titles, used: rv.fix_rounds_used + (rf ? RF.stepRounds(rf, x.id) : 0), max: rv.max_fix_rounds }, fact);
+        else if (!fixRoundsLeft(rv, rf ? RF.stepRounds(rf, x.id) : 0) && finalFixJudged(x, R, tasks, byId, firstSeq)) add('E2', x, tg, 'fix', { review: R.id, titles, used: rv.fix_rounds_used + (rf ? RF.stepRounds(rf, x.id) : 0), max: rv.max_fix_rounds, hard: rv.fix_hard_cap == null ? null : rv.fix_hard_cap, hard_left: rv.fix_hard_cap_left == null ? null : Math.max(0, rv.fix_hard_cap_left - (rf ? RF.stepRounds(rf, x.id) : 0)) }, fact);
       } else if (facts.should_fix.n > 0 && (!P.follow_up || P.follow_up === 'wake') && !(rv.follow_ups && rv.follow_ups.length) && !(x.integration && x.integration.state === 'merged') && (!RT.many(R) || RT.shouldFixFor(R, x, byId, rootOf))) { // a review over several tasks wakes only for the tasks its should-fix findings concern (finding-scope.cjs)
         add('E7', x, tg, P.follow_up ? 'follow_up' : 'none', { review: R.id, n: facts.should_fix.n, titles: facts.should_fix.titles }, fact);
       }
@@ -318,14 +334,27 @@ function textOf(e) {
     const room = Math.max(16, WAKE_TEXT_MAX - bytes(head) - bytes(tail));
     return cut(`${head}${cut(clean(d.reason).replace(/"/g, "'"), room)}${tail}`, WAKE_TEXT_MAX);
   }
-  const head = `belay: exception ${e.exception}, task ${e.task_id}, trigger ${e.trigger.table}:${e.trigger.id}:${e.trigger.seq}, field ${e.field}.`;
+  const e2 = e.exception === 'E2' && !d.cause && e.trigger.id === d.review; // the refuted review's cap: the trigger is that review, which the detail names, so the head leaves it out and the counts and guidance come first
+  const head = e2 ? `belay: exception E2, task ${e.task_id}, field ${e.field}.` : `belay: exception ${e.exception}, task ${e.task_id}, trigger ${e.trigger.table}:${e.trigger.id}:${e.trigger.seq}, field ${e.field}.`;
   const halt = HALTING.has(e.exception) ? ' Halted.' : '';
   const titles = Array.isArray(d.titles) && d.titles.length ? ` ${list(d.titles)}.` : '';
   const room0 = WAKE_TEXT_MAX - bytes(head) - bytes(halt);
   let body;
   switch (e.exception) {
-    case 'E1': body = e.field === 'outside_plan' ? ' Evaluated outside the plan, before any hand-back or while a worker holds it: review and merge it yourself.' : ` The plan has no ${e.field} step for this.${e.detail && e.detail.review && e.trigger.id !== e.detail.review ? ` Review ${e.detail.review} judged several tasks.` : ''}`; break;
-    case 'E2': body = d.cause ? ` ${d.conflict ? 'Conflict bound' : 'Fix cap'} ${d.used}/${d.max}; ${d.cause}${d.last ? `: ${d.last}` : ''}.` : ` Fix cap reached${d.used != null ? ` (${d.used} used${d.max != null ? ` of ${d.max}` : ''})` : ''}; ${d.cause ? `${d.cause}${d.last ? `: ${d.last}` : ''}` : `review ${d.review || 'refuted'}`}.${d.error ? ` ${d.error}` : ''}${titles}`; break;
+    case 'E1': body = e.field === 'outside_plan' ? ' Evaluated outside the plan, before any hand-back or while a worker holds it: review and merge it yourself.' : ` The plan has no ${e.field} step for this.${e.detail && e.detail.review && e.trigger.id !== e.detail.review ? ` Review ${e.detail.review} judged several tasks.` : ''}${e.field === 'fix' ? ' fix_from_review makes the fix; assign it.' : ''}`; break;
+    case 'E2': {
+      if (d.cause) { body = ` ${d.conflict ? 'Conflict bound' : 'Fix cap'} ${d.used}/${d.max}; ${d.cause}${d.last ? `: ${d.last}` : ''}.`; break; }
+      const counts = ` Fix cap reached${d.used != null ? ` (${d.used} used${d.max != null ? ` of ${d.max}` : ''})` : ''}.`;
+      const lead = d.hard == null ? '' : ` Hard cap ${d.hard}, ${d.hard_left} left;`;
+      // The counts and the guidance come first and are never cut: the longest wording that fits is used (a further fix is possible, how many the hard cap allows, who assigns it).
+      const guides = d.hard != null && d.hard_left <= 0 ? [` Hard cap ${d.hard} spent: no further fix is possible.`]
+        : d.hard == null && d.used == null ? ['']
+        : [`${lead} fix_from_review adds one; the plan assigns it.`, `${lead} fix_from_review adds one.`];
+      const err = d.error ? ` ${d.error}` : '';
+      const g = guides.find((x) => bytes(counts + x + err) <= room0) || guides[guides.length - 1];
+      body = counts + g + err;
+      break;
+    }
     case 'E3': body = ` Integrate conflict on task ${d.task}${d.files != null ? ` (${d.files} file${d.files === 1 ? '' : 's'})` : ''}.`; break;
     case 'E5': body = d.executable === false ? ` Task ${d.task} evaluation could not judge.` : ` Task ${d.task} evaluation failed${d.error ? ` (${d.error})` : ''}${d.failing && d.failing.length ? `: ${d.failing.join(', ')}` : ''}.`; break;
     case 'E6': body = d.flaky ? ` Task ${d.task} passed on a retry (flaky).` : ` Task ${d.task} failed beside other evaluations: ${d.concurrent.map((c) => `${c.name} (with ${c.n})`).join(', ')}.`; break;
@@ -337,6 +366,13 @@ function textOf(e) {
   }
   const room = WAKE_TEXT_MAX - bytes(head);
   const keep = bytes(halt) <= room ? halt : ''; // the facts give way to the cap before the halt notice does
+  if (e2) { // the counts and the guidance are in; the review's id (whole or not at all), then the finding titles, take what is left
+    const rv = d.review ? ` Review ${d.review}.` : '';
+    if (rv && bytes(body) + bytes(rv) + bytes(keep) <= room) body += rv;
+    const kept = []; // whole titles only, as many as fit: a cut would take the guidance's end with it
+    for (const t of (Array.isArray(d.titles) ? d.titles : [])) { if (bytes(`${body} ${list([...kept, t])}.`) + bytes(keep) <= room) kept.push(t); else break; }
+    if (kept.length) body += ` ${list(kept)}.`;
+  }
   return cut(`${head}${cut(body, room - bytes(keep))}${keep}`, WAKE_TEXT_MAX);
 }
 const clean = (s) => String(s || 'no reason').replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 80);

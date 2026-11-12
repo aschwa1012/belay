@@ -228,11 +228,11 @@ test('a refutation decided in the same millisecond a fix was made is not answere
   assert.strictEqual(run(101), 'holds', 'a fix made after the refutation, whose review held, answers it');
 });
 
-test('the review carries the fix rounds this run has used and the run max_fix_rounds (null when the run sets none)', async () => {
+test('the review carries the fix rounds this run has used and the limit that stops the plan (the hard cap when the run sets no max_fix_rounds)', async () => {
   const w = await orch.task.create({ spec: 'work facts', acceptance: PASS });
   await doneWork(w);
   const r = await judge(w, 'refuted');
-  assert.deepStrictEqual([(await reviewFull(w.id)).fix_rounds_used, (await reviewFull(w.id)).max_fix_rounds], [0, null], 'this file attaches a hard cap only');
+  assert.deepStrictEqual([(await reviewFull(w.id)).fix_rounds_used, (await reviewFull(w.id)).max_fix_rounds], [0, 2], 'this file attaches a hard cap only: the plan stops at it');
   await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 1, fix_hard_cap: 2 });
   await orch.task.fixFromReview({ review_id: r.id });
   const got = await reviewFull(w.id);
@@ -245,5 +245,20 @@ test('the review names the hard cap and where it came from', async () => {
   await doneWork(w);
   await judge(w, 'refuted');
   const got = await reviewFull(w.id);
-  assert.deepStrictEqual([got.fix_hard_cap, got.fix_hard_cap_source, got.rounds_left], [5, 'default, no run timeout', 5]);
+  assert.deepStrictEqual([got.fix_hard_cap, got.fix_hard_cap_source, got.rounds_left], [5, 'default, no run timeout', 2], 'rounds_left counts to max_fix_rounds (2), not to the hard cap (5)');
+});
+
+test('one honest counter: at the defaults (max_fix_rounds 2, hard cap 5) two fixes leave none before the plan stops, and the hard cap is named apart', async () => {
+  await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 2, fix_hard_cap: 5, max_conflict_rounds: 3 });
+  const w = await orch.task.create({ spec: 'work one counter', acceptance: PASS });
+  await doneWork(w);
+  let r = await judge(w, 'refuted');
+  const view = async () => { const v = await reviewFull(w.id); return [v.fix_rounds_used, v.max_fix_rounds, v.rounds_left, v.fix_hard_cap, v.fix_hard_cap_left, v.conflict_rounds_used, v.max_conflict_rounds, v.conflict_rounds_left]; };
+  assert.deepStrictEqual(await view(), [0, 2, 2, 5, 5, 0, 3, 3], 'fresh refutation');
+  for (let n = 1; n <= 2; n++) {
+    const fix = await orch.task.fixFromReview({ review_id: r.id });
+    await doneWork(fix);
+    r = await judge(fix, 'refuted');
+  }
+  assert.deepStrictEqual(await view(), [2, 2, 0, 5, 3, 0, 3, 3], 'rounds_left 0 (the plan stops) while the hard cap still has 3');
 });

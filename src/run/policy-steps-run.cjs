@@ -72,7 +72,13 @@ async function fix(c, env) {
   if (b.res) return b.res;
   const made = await env.core.task.fixFromReview({ review_id: c.review_id, ...(c.judged ? { repairs: c.judged } : {}) }); // a review over several tasks: the one this fix is for
   const ref = `task:${made.id}`;
-  if (made.existing === true) return { outcome: made.superseded === true ? 'superseded' : 'done', row_ref: ref }; // a fix already answers the review: it stands, and is not assigned again
+  if (made.existing === true) {
+    // A fix the orchestrator made with fix_from_review for this refutation, whether before the step was due or between its claim and this call, that is open and held by nobody is the plan's to assign:
+    // to the builder, like a round the plan made. One that somebody holds (the orchestrator named a worker) stands, and the step is superseded.
+    const row = await env.core.task.get({ task_id: made.id });
+    if (!(row && row.state === 'open' && !row.lease)) return { outcome: made.superseded === true ? 'superseded' : 'done', row_ref: ref };
+    return require('./policy-rounds-run.cjs').giveTask(c, env, b, { taskId: made.id, ref, written: true });
+  }
   if (made.fix_notice) return exception(`fix_notice: ${made.fix_notice}`, ref); // past max_fix_rounds: the fix stays unassigned, the orchestrator decides
   return require('./policy-rounds-run.cjs').giveTask(c, env, b, { taskId: made.id, ref, written: true }); // the claim names the worker that took the fix
 }

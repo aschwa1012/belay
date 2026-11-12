@@ -22,7 +22,7 @@ test('E2: a refuted review with no fix rounds left (the run\'s hard cap is 0); o
     assert.strictEqual((await M.rowOf(e, task.id)).review.rounds_left, 0);
     const trig = await M.tref(e, review.id);
     const w = M.expectOne(await e.poll(), { exception: 'E2', field: 'fix', task_id: task.id, trigger: trig, key: `${review.id}@${await M.evaluatedAt(e, review.id)}` });
-    assert.match(w.text, /Fix cap reached \(0 used\).*"c finding"/);
+    assert.match(w.text, /Fix cap reached \(0 used of 0\)\. Hard cap 0 spent: no further fix is possible\./);
     assert.ok((await M.halted(e)).has(task.id));
     await M.assertOnce(e);
     assert.deepStrictEqual(M.fixesOf(e, task.id), [], 'no fix was made');

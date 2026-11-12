@@ -76,7 +76,8 @@ function one(E, caller, args, own, runTop) {
     }
     const run = rows.current(E.store, 'run', caller.run_id);
     const hard = run && run.fix_hard_cap != null ? Number(run.fix_hard_cap) : null;
-    const cap = run && run.max_fix_rounds != null ? Number(run.max_fix_rounds) : null;
+    // The same limit the derived review reads (review-state.cjs): the lever, else 2 when the run has no hard cap either.
+    const cap = run && run.max_fix_rounds != null ? Number(run.max_fix_rounds) : (hard == null ? 2 : null);
     // A chain of fixes counts its rounds on the work it began from (as the derived review reads them), whichever fix a new one names.
     const all = rows.currentAll(E.store, 'task'), byTask = new Map(all.map(o => [o.id, o]));
     const rootOf = (t) => { for (let n = 0; t.repairs && byTask.has(t.repairs) && n < 100; n++) t = byTask.get(t.repairs); return t.id; };

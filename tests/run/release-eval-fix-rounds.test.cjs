@@ -19,6 +19,13 @@ test('fix_rounds.work is the root work task for a chain of fixes, with the count
   assert.deepStrictEqual(s.fix_rounds, { work: 'work', used: 2, max: 2, hard: null });
 });
 
+test('a run with only a hard cap still prints the used and max (the limit is the hard cap) and the cap', () => {
+  const root = task('work', { review: { fix_rounds_used: 0, max_fix_rounds: 3, fix_hard_cap: 3 } });
+  const refuted = { id: 'rev-1', state: 'open', depends_on: ['work'], results: { passed: false, executable: true, checks: [{ kind: 'verdict', passed: false }] } };
+  const s = RE.summaryOf(refuted, new Map([root, refuted].map((t) => [t.id, t])));
+  assert.deepStrictEqual(s.fix_rounds, { work: 'work', used: 0, max: 3, hard: 3 });
+});
+
 test('a first-round fix and the work itself name the work', () => {
   const root = task('work', { review: { fix_rounds_used: 1, max_fix_rounds: 2, fix_hard_cap: 5 } });
   const refuted = { id: 'rev-1', state: 'open', depends_on: ['work'], results: { passed: false, executable: true, checks: [{ kind: 'verdict', passed: false }] } };

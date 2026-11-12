@@ -107,7 +107,8 @@ function expectOne(wakes, { exception, field, task_id, trigger, key, halted = nu
   assert.strictEqual(w.event, 'evaluated');
   assert.strictEqual(w.worker_id, `policy:${exception}:${field}:${task_id}`);
   assert.ok(B(w.text) <= RE.WAKE_TEXT_MAX, `${B(w.text)} bytes`);
-  assert.ok(w.text.startsWith(`belay: exception ${exception}, task ${task_id}, trigger ${w.trigger}, field ${field}.`), w.text);
+  // E2 on a refuted review leaves the trigger (the review) out of its head: the counts and the guidance come first
+  assert.ok(w.text.startsWith(exception === 'E2' && !/Conflict bound|Fix cap \d/.test(w.text) ? `belay: exception E2, task ${task_id}, field ${field}.` : `belay: exception ${exception}, task ${task_id}, trigger ${w.trigger}, field ${field}.`), w.text);
   const halts = halted != null ? halted : ['E1', 'E2', 'E3', 'E5', 'E6', 'E7', 'E8'].includes(exception);
   assert.strictEqual(w.text.endsWith(' Halted.'), halts, w.text);
   return w;

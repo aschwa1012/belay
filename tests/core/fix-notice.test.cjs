@@ -32,6 +32,14 @@ test('the default (2): no notice for the first two fixes, then one on each later
   assert.strictEqual(got[3], `task ${work.id} now has 4 fix tasks in this run, past max_fix_rounds 2`);
 });
 
+test('a run that states neither lever is bounded at 2: the third fix carries the notice, as the derived review reads it', async () => {
+  await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: null, fix_hard_cap: null });
+  const work = await orch.task.create({ spec: 'wn' });
+  const got = await notices(work, 3);
+  assert.deepStrictEqual(got.slice(0, 2), [undefined, undefined]);
+  assert.match(got[2], /past max_fix_rounds 2/);
+});
+
 test('max_fix_rounds 0: the first fix carries the notice', async () => {
   await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 0 });
   const work = await orch.task.create({ spec: 'w0' });

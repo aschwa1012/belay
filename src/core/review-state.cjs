@@ -82,16 +82,21 @@ function deciding(reviews, fixes, ix) {
   return last || latest(reviews, (r) => ix.born.get(r.id).s);
 }
 
-// `{ state: holds|refuted|pending, review_id, rounds, rounds_left, fix_rounds_used, max_fix_rounds }` (the last two: the fix tasks this run made for the work, and the run's notice threshold) for a work task or one of its fixes, from the review over the
-// chain that decides (deciding); null for work no review has named (a review task, unless something reviews it). `rounds` is the
-// fix tasks made for the work; `rounds_left` is what its run's fix_hard_cap allows beyond them (null with no hard cap), so
-// `refuted` with 0 left is work whose review failed with no fix round to spend.
+// `{ state: holds|refuted|pending, review_id, rounds, rounds_left, fix_rounds_used, max_fix_rounds, fix_hard_cap, fix_hard_cap_left, ... }` for a work task or one of its fixes, from the review
+// over the chain that decides (deciding); null for work no review has named (a review task, unless something reviews it).
+//   rounds           the fix tasks made for the work (every run)
+//   fix_rounds_used  the fix tasks this run made for it (a merge-conflict fix is not one)
+//   max_fix_rounds   the limit that stops the plan and wakes the orchestrator: the run's lever held to the hard cap; 2 when the run states neither; else the hard cap
+//   rounds_left      max_fix_rounds minus fix_rounds_used, never a number from the hard cap: `refuted` with 0 left is work whose review failed with no planned fix round to spend
+//   fix_hard_cap     (null for none) the separate refusal past which no fix task can be made at all; fix_hard_cap_left is what remains of it
 // The work a follow-up count belongs to: a follow-up's recorded root, reached through the repairs chain of a fix of it; else the task itself.
 function capRoot(task, ix) {
   let t = task;
   for (let n = 0; t.repairs && n < 100; n++) { const next = ix.byId.get(t.repairs); if (!next) break; t = next; }
   return t.follows_up && t.follows_up.root ? t.follows_up.root : t.id;
 }
+
+const DEFAULT_MAX_FIX_ROUNDS = 2; // as policy-rounds.cjs: a run that states neither lever is bounded at 2
 
 function ofTask(task, ix) {
   const root = ix.rootOf(task);
@@ -105,7 +110,9 @@ function ofTask(task, ix) {
   const used = fixes.filter((f) => f.run_id === runId && !isCf(f.id)).length; // fix rounds: a conflict fix is not one
   const conflictUsed = fixes.filter((f) => f.run_id === runId && isCf(f.id)).length;
   const conflictCap = ix.conflictCaps && ix.conflictCaps.has(runId) ? ix.conflictCaps.get(runId) : null;
-  const out = { state: verdictOf(last), review_id: last.id, rounds: fixes.filter((f) => !isCf(f.id)).length, rounds_left: cap == null ? null : Math.max(0, cap - used), fix_hard_cap_left: cap == null ? null : Math.max(0, cap - used), fix_rounds_used: used, conflict_rounds_used: conflictUsed, max_conflict_rounds: conflictCap, conflict_rounds_left: conflictCap == null ? null : Math.max(0, conflictCap - conflictUsed), max_fix_rounds: ix.notice.has(runId) ? ix.notice.get(runId) : null, fix_hard_cap: cap, fix_hard_cap_source: ix.capSource ? ix.capSource.get(runId) || null : null };
+  const stated = ix.notice.has(runId) ? ix.notice.get(runId) : null;
+  const limit = stated != null ? (cap != null ? Math.min(stated, cap) : stated) : (cap == null ? DEFAULT_MAX_FIX_ROUNDS : cap); // what stops the plan: the run's max_fix_rounds (no more than the hard cap), else 2 when there is no hard cap, else the hard cap
+  const out = { state: verdictOf(last), review_id: last.id, rounds: fixes.filter((f) => !isCf(f.id)).length, rounds_left: Math.max(0, limit - used), fix_hard_cap_left: cap == null ? null : Math.max(0, cap - used), fix_rounds_used: used, conflict_rounds_used: conflictUsed, max_conflict_rounds: conflictCap, conflict_rounds_left: conflictCap == null ? null : Math.max(0, conflictCap - conflictUsed), max_fix_rounds: limit, fix_hard_cap: cap, fix_hard_cap_source: ix.capSource ? ix.capSource.get(runId) || null : null };
   // ADR 0064 decision 6: follow-ups sit beside the fix rounds, never in them. They count against the root work's cap, so a follow-up's
   // own view (and a fix of it) reads the same allowance as the work's.
   const fRoot = capRoot(task, ix);

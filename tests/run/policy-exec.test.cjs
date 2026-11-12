@@ -91,6 +91,14 @@ test('fix: a refuted review is claimed, the fix is made under the claim and assi
   s.noneStarted();
 });
 
+test('fix: a review of several works is asked for the work the step is for (repairs), so another work\'s fix is never the one assigned', async () => {
+  const R = review('R', 'A'); R.depends_on = ['A', 'W'];
+  const s = store({ tasks: [work('A', null), work('W', refuted()), R] });
+  await s.exec().tick();
+  const fixCall = s.calls.find((c) => c.m === 'task.fixFromReview');
+  assert.deepStrictEqual(fixCall.args, { review_id: 'R', repairs: 'W' });
+});
+
 test('level-triggered: the next pass finds the trigger taken and writes nothing', async () => {
   const s = refutedWork();
   const e = s.exec();

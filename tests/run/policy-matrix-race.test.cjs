@@ -54,7 +54,7 @@ test('fix, the policy step first: the orchestrator, stalled before its write, ge
   assert.deepStrictEqual(await e.poll(), [], 'routine under the plan: no wake');
 }));
 
-test('fix, the orchestrator first: the step, stalled after its claim, is superseded by the orchestrator\'s fix and assigns nothing', () => race('race-fix-orchestrator-first', async (e) => {
+test('fix, the orchestrator first and it assigned nobody: the step, stalled after its claim, finds the open fix and assigns it to the builder; no second fix', () => race('race-fix-orchestrator-first', async (e) => {
   const { task, review } = await refuted(e, 'b');
   const s = stall('fix.beforeWrite', policyCall);
   const ticking = e.tick();
@@ -63,10 +63,25 @@ test('fix, the orchestrator first: the step, stalled after its claim, is superse
   s.release();
   const out = await ticking;
   assert.strictEqual(M.fixesOf(e, task.id).length, 1, 'one fix task');
-  assert.deepStrictEqual(out.steps.map((x) => [x.step, x.outcome, x.row_ref]), [['fix', 'superseded', `task:${mine.id}`]]);
-  assert.deepStrictEqual(stepRows(e), [['fix', 'superseded', `task:${mine.id}`]]);
-  assert.deepStrictEqual(leases(e, mine.id), [], 'the step assigned nothing');
+  assert.deepStrictEqual(out.steps.map((x) => [x.step, x.outcome, x.row_ref]), [['fix', 'done', `task:${mine.id}`]]);
+  assert.deepStrictEqual(stepRows(e), [['fix', 'done', `task:${mine.id}`]]);
+  assert.strictEqual(leases(e, mine.id).length, 1, 'the step assigned the fix once');
   assert.deepStrictEqual(await e.poll(), []);
+}));
+
+test('fix, the orchestrator first and it named a worker: the step, stalled after its claim, is superseded and sends the builder nothing', () => race('race-fix-orchestrator-named', async (e) => {
+  const { task, review, builder } = await refuted(e, 'n');
+  const s = stall('fix.beforeWrite', policyCall);
+  const ticking = e.tick();
+  await s.reached;
+  const mine = await e.orch.task.fixFromReview({ review_id: review.id });
+  const held = await e.orch.task.assign({ task_id: mine.id, worker_id: builder });
+  s.release();
+  const out = await ticking;
+  assert.strictEqual(M.fixesOf(e, task.id).length, 1, 'one fix task');
+  assert.deepStrictEqual(out.steps.map((x) => [x.step, x.outcome, x.row_ref]), [['fix', 'superseded', `task:${mine.id}`]]);
+  assert.deepStrictEqual(leases(e, mine.id).length, 1, 'only the orchestrator\'s own lease');
+  assert.ok(held.new_lease);
 }));
 
 test('assign, the step first: the orchestrator, stalled before its write, is answered with the step\'s lease; one lease row', () => race('race-assign-policy-first', async (e) => {
