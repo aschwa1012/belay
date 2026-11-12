@@ -91,6 +91,7 @@ test('belay run with no claude executable exits 1 with no usage block before any
   fs.mkdirSync(path.join(d, 'wt'));
   fs.writeFileSync(path.join(d, 'prompt.md'), 'hi\n');
   fs.writeFileSync(path.join(d, 'spec.json'), JSON.stringify({ worktree: path.join(d, 'wt'), prompt_file: 'prompt.md' }));
+  fs.writeFileSync(path.join(d, 'package.json'), '{}'); // a project root: the config walk from here stops in the sandbox, so no belay.config.json above the temp dir can name claude_exe
   const env = { ...process.env, PATH: sandbox() };
   delete env.BELAY_CLAUDE_EXE;
   const cli = path.join(__dirname, '..', '..', 'src', 'cli', 'belay.cjs');

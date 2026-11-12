@@ -72,3 +72,5 @@ function enforceSafeTemp(env = process.env) {
 }
 
 module.exports = { indexedReason, fallbackTemp, safeTempRoot, enforceSafeTemp };
+
+require('./no-real-session-guard.cjs'); // every accepted first-require helper loads temp-root.cjs, so this covers them all (see that file)

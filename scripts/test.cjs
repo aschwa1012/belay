@@ -25,6 +25,7 @@ const PHASE1_GLOBS = [
   'tests/core/**/*.test.cjs', 'tests/run/**/*.test.cjs', 'tests/mcp/**/*.test.cjs', 'tests/cli/**/*.test.cjs', 'tests/mod/**/*.test.cjs', 'tests/acceptance/*.selftest.cjs',
 ];
 const PHASE2_GLOB = 'tests/budgets/**/*.test.cjs';
+if (process.env.BELAY_REAL) { process.stderr.write('npm test refuses to run with BELAY_REAL set: it would let tests start real Claude Code sessions; unset it (the opt-in test is run on its own: BELAY_REAL=1 node --test tests/run/integration.test.cjs)\n'); process.exit(2); }
 const PHASE1_TIMEOUT_MS = 1200000;
 // A runner bound, not a product budget: it only stops a hung phase. Phase 2 runs its 21 budget tests one at a time (invariant 9), which took
 // 515 s on a loaded host, so 300 s would kill a healthy phase. The lead records the quiet-host serial time from the next full suite.

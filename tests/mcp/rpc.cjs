@@ -4,6 +4,7 @@
 'use strict';
 
 require('../helpers/temp-root.cjs').enforceSafeTemp(process.env); // sandboxDir below must not land in an indexed folder
+const guard = require('../helpers/no-real-session-guard.cjs');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -100,6 +101,7 @@ function launch({ role = 'orchestrator', run = 'run-1', data, workerId, noEmbed 
   const env = { ...process.env };
   if (fake) env.BELAY_FAKE_CORE = FAKE; else delete env.BELAY_FAKE_CORE;
   Object.assign(env, extraEnv || {});
+  guard.checkEnv(env, 'launch()'); // a named executable must be a fake of the tests
   const child = spawn(process.execPath, argv, { stdio: ['pipe', 'pipe', 'pipe'], env, ...(cwd ? { cwd } : {}) });
   return new Adapter(child);
 }
@@ -109,7 +111,9 @@ function launch({ role = 'orchestrator', run = 'run-1', data, workerId, noEmbed 
 // so this never waits on a live adapter. Bounded anyway, and the timeout kill is by exact pid.
 function runArgv(args, env = {}, ms = 15000) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [BIN, ...args], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...env } });
+    const childEnv = { ...process.env, ...env };
+    guard.checkEnv(childEnv, 'runArgv()');
+    const child = spawn(process.execPath, [BIN, ...args], { stdio: ['pipe', 'pipe', 'pipe'], env: childEnv });
     let out = ''; let err = ''; let timedOut = false;
     child.stdout.on('data', (d) => { out += d.toString('utf8'); });
     child.stderr.on('data', (d) => { err += d.toString('utf8'); });

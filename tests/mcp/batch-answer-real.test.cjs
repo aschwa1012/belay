@@ -16,6 +16,7 @@ const { openCore } = require('../../src/core/index.cjs');
 const { makeRepo } = require('../core/worktree-helpers.cjs');
 const { callerFor } = require('../core/helpers.cjs');
 
+const FAKE_CLAUDE = path.join(__dirname, '..', 'run', 'fakes', 'fake-claude.cjs').split(path.sep).join('/'); // the plan below spawns a coder: it starts this stand-in, never a real session
 const DEFAULT_PLAN = { build: { spawn: { agent_type: 'coder' } }, review: { spawn: { agent_type: 'reviewer' } }, fix: 'builder', integrate: 'on_hold', follow_up: 'plan' };
 const CHECKS = [{ argv: ['node', '--test', 'tests/a.test.cjs'] }];
 const ACC = { files_within_owned: true };
@@ -28,7 +29,7 @@ async function rig(t) {
   const core = await openCore({ dataDir: data, caller: callerFor('operator', { run_id: 'live-1' }), embed: false });
   await core.run.attach({ adapter_pid: process.pid, project_dir: repo, policy_default: DEFAULT_PLAN });
   await core.shutdownOwner(); await core.close(); // the adapter below elects its own owner
-  const a = launch({ role: 'orchestrator', run: 'live-1', data, fake: false, noEmbed: true });
+  const a = launch({ role: 'orchestrator', run: 'live-1', data, fake: false, noEmbed: true, env: { BELAY_CLAUDE_EXE: FAKE_CLAUDE } });
   t.after(() => teardown(a, dir)); // waits for the adapter to exit, then removes the sandbox without ever failing the test on a busy directory
   await a.initialize();
   return a;

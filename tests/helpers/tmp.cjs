@@ -23,6 +23,8 @@ delete process.env.BELAY_WORKER_ID;
 // (tests/helpers/temp-root.cjs), so a TEMP an agent pointed at an indexed folder never receives the sandboxes.
 require('./temp-root.cjs').enforceSafeTemp(process.env);
 
+// The no-real-session guard (executables, per-process stub log) is loaded by temp-root.cjs above, as it is for every accepted first require.
+
 let ownScratch = null;
 if (process.env.BELAY_TEST_TMP_ISOLATE !== '0' && !/^belay-(suite|test)-tmp-/.test(path.basename(os.tmpdir()))) {
   try {
@@ -30,6 +32,7 @@ if (process.env.BELAY_TEST_TMP_ISOLATE !== '0' && !/^belay-(suite|test)-tmp-/.te
     process.env.TEMP = process.env.TMP = process.env.TMPDIR = ownScratch;
   } catch { ownScratch = null; /* the real temp dir stays in use */ }
 }
+require('./no-real-session-guard.cjs').settle(); // the stub's log goes in the temp dir the tests now use
 
 const KEY = Symbol.for('belay.tests.tmp');
 if (!globalThis[KEY]) {

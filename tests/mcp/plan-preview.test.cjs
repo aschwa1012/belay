@@ -20,6 +20,7 @@ const { makeRepo } = require('../core/worktree-helpers.cjs');
 const { callerFor } = require('../core/helpers.cjs');
 
 const ACC = { files_within_owned: true };
+const FAKE_CLAUDE = path.join(__dirname, '..', 'run', 'fakes', 'fake-claude.cjs').split(path.sep).join('/'); // a create under the default plan spawns builders: they start this stand-in, never a real session
 const PLAN = { build: { spawn: { agent_type: 'coder' } }, review: { spawn: { agent_type: 'reviewer' } }, follow_up: 'plan' };
 const CHECKS = [{ argv: ['node', '--test', 'tests/a.test.cjs'] }];
 const LIVE = { merge_checks: CHECKS, tasks: [
@@ -42,7 +43,7 @@ async function rig(t) {
     fs.mkdirSync(`${data}/workers/wk-1`, { recursive: true });
     fs.writeFileSync(`${data}/workers/wk-1/stream.jsonl`, JSON.stringify({ type: 'assistant', message: { id: 'm1', role: 'assistant', model: 'claude-sonnet-5-5', content: [{ type: 'text', text: 'x' }], usage: { input_tokens: 5, cache_read_input_tokens: 500, cache_creation_input_tokens: 0, output_tokens: 1 } }, parent_tool_use_id: null }) + '\n');
   } finally { await orch.shutdownOwner(); await orch.close(); }
-  const a = launch({ role: 'orchestrator', run: 'live-1', data, fake: false, noEmbed: true });
+  const a = launch({ role: 'orchestrator', run: 'live-1', data, fake: false, noEmbed: true, env: { BELAY_CLAUDE_EXE: FAKE_CLAUDE } });
   // a directory still held when the adapter is gone is left to the exit sweep of tests/helpers/tmp.cjs: a teardown never fails a passed test
   t.after(() => teardown(a, dir)); // waits for the adapter to exit, then removes the sandbox; never fails a passed test
   await a.initialize();

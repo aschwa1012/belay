@@ -28,6 +28,7 @@ const G = require('./prompt-fields-guard.cjs');
 const PROMPT_FILES = ['orchestrator.md', 'orchestrator-interactive.md'];
 const PROMPTS = PROMPT_FILES.map((n) => fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'run', 'prompts', n), 'utf8'));
 const ACC = { files_within_owned: true };
+const FAKE_CLAUDE = path.join(__dirname, '..', 'run', 'fakes', 'fake-claude.cjs').split(path.sep).join('/'); // the plan below spawns a coder: it starts this stand-in, never a real session
 const PLAN = { build: { spawn: { agent_type: 'coder' } }, review: { spawn: { agent_type: 'reviewer' } }, follow_up: 'plan' };
 
 test('both directions on the prompts: no field newly named, none no longer named, every anchor found', () => {
@@ -73,7 +74,7 @@ async function rig(t) {
     await orch.memory.recordEvent({ kind: 'run_done', key: 'k1', message: JSON.stringify({ works: 1, merged: { total: 1 }, basis: { tasks: 0, integrations: 0 } }) });
     await orch.task.create({ id: 'pending1', spec: 'made earlier, not spawned yet', acceptance: ACC, files_owned: ['pending1.txt'] }); // the run default plan: a spawn still ahead
   } finally { await orch.shutdownOwner(); await orch.close(); }
-  const a = launch({ role: 'orchestrator', run: 'live-1', data, fake: false, noEmbed: true });
+  const a = launch({ role: 'orchestrator', run: 'live-1', data, fake: false, noEmbed: true, env: { BELAY_CLAUDE_EXE: FAKE_CLAUDE } });
   t.after(() => teardown(a, dir)); // waits for the adapter to exit, then removes the sandbox without ever failing the test on a busy directory
   await a.initialize();
   return a;
