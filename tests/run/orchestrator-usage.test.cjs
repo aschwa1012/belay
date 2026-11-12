@@ -59,7 +59,7 @@ function readRunRow(dataDir, runId) {
   const src = `${dataDir}/memory.db`;
   const tmp = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-orch-usage-copy-')));
   try {
-    for (const suffix of ['', '-wal', '-shm']) if (fs.existsSync(src + suffix)) fs.copyFileSync(src + suffix, `${tmp}/memory.db${suffix}`);
+    require('../helpers/store-copy.cjs').copyStore(src, `${tmp}/memory.db`);
     const { DatabaseSync } = require('node:sqlite');
     const db = new DatabaseSync(`${tmp}/memory.db`);
     try { return db.prepare('SELECT * FROM run WHERE id = ? ORDER BY seq DESC LIMIT 1').get(runId) || null; } finally { db.close(); }

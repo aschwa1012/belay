@@ -146,7 +146,7 @@ test('belay run writes the orchestrator switch to the run row while the run is s
     assert.equal(r.status, 0, r.stderr);
     const tmp = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-model-fb-copy-')));
     try {
-      for (const sfx of ['', '-wal', '-shm']) if (fs.existsSync(`${d}/.belay/memory.db${sfx}`)) fs.copyFileSync(`${d}/.belay/memory.db${sfx}`, `${tmp}/memory.db${sfx}`);
+      require('../helpers/store-copy.cjs').copyStore(`${d}/.belay/memory.db`, `${tmp}/memory.db`);
       const { DatabaseSync } = require('node:sqlite');
       const db = new DatabaseSync(`${tmp}/memory.db`);
       try {

@@ -54,7 +54,7 @@ function openCopy(dbPath, scratch) {
   const copy = path.join(dir, 'memory.db');
   const clean = () => fs.rmSync(dir, { recursive: true, force: true });
   try {
-    for (const s of COPIED) if (fs.existsSync(dbPath + s)) fs.copyFileSync(dbPath + s, copy + s);
+    for (const s of COPIED) require('../../src/core/copy-read.cjs').copyWithRetry(dbPath + s, copy + s, s === '-journal'); // as the product copies, through a plain open retried when busy: the database and the -wal are raised if they stay busy, only the -journal may be absent
     const db = new DatabaseSync(copy); // the copy is ours; opening it normally avoids the read-only mode that misses tables
     return { db, close() { try { db.close(); } catch { /* closed */ } clean(); } };
   } catch (e) { clean(); throw e; }
@@ -241,4 +241,4 @@ function assertStoreInvariants(target, opts = {}) {
   return r;
 }
 
-module.exports = { assertStoresUnder, assertStoreInvariants, checkStore, hashOf, sigOf, sha256, resolveDb, RULES, SUFFIXES };
+module.exports = { openCopy, assertStoresUnder, assertStoreInvariants, checkStore, hashOf, sigOf, sha256, resolveDb, RULES, SUFFIXES };

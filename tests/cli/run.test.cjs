@@ -102,9 +102,7 @@ function readCurrentRunRow(dataDir, runId) {
   if (!fs.existsSync(src)) return null;
   const tmp = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-run-test-copy-')));
   try {
-    for (const suffix of ['', '-wal', '-shm']) {
-      if (fs.existsSync(src + suffix)) fs.copyFileSync(src + suffix, `${tmp}/memory.db${suffix}`);
-    }
+    require('../helpers/store-copy.cjs').copyStore(src, `${tmp}/memory.db`);
     const { DatabaseSync } = require('node:sqlite');
     const db = new DatabaseSync(`${tmp}/memory.db`);
     try {

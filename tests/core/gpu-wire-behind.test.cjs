@@ -219,7 +219,12 @@ test('a re-pin takes one fresh reading: 8 GB laptop numbers fit; another program
   assert.strictEqual(again.routing.run.profile, 'cpu-fast');
 });
 
-test('profile_cpu: a failing model of profile_cpu itself falls back to the fallback profile, naming the model and the fetch command', async () => {
+test('profile_cpu: a failing model of profile_cpu itself falls back to the fallback profile, naming the model and the fetch command', async (t) => {
+  // The test says what the machine has: no model in its cache. Without this the warm-up reads the real cache, and a machine that has fetched the
+  // reranker warms profile_cpu fine (one notice, not two), so a targeted run differed from the suite, which points the cache at an empty folder.
+  const saved = process.env.BELAY_MODEL_CACHE, empty = require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'belay-no-models-'));
+  process.env.BELAY_MODEL_CACHE = empty;
+  t.after(() => { if (saved === undefined) delete process.env.BELAY_MODEL_CACHE; else process.env.BELAY_MODEL_CACHE = saved; require('node:fs').rmSync(empty, { recursive: true, force: true }); });
   await R.restore(); fresh({ probe: { vram_fail: true } });
   await attach('bh-g', { project: 'bhg', profile: 'gpu-balanced', profile_cpu: 'cpu-rerank-light' });
   const r = await pin('bh-g'); // the probe refuses; profile_cpu's reranker is not fetched in the sandbox, so its warm-up fails too

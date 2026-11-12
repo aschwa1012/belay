@@ -28,7 +28,7 @@ function cleanup(dir) {
 function runRows(dataDir, runId) {
   const tmp = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-fixcap-copy-')));
   try {
-    for (const s of ['', '-wal', '-shm']) if (fs.existsSync(`${dataDir}/memory.db${s}`)) fs.copyFileSync(`${dataDir}/memory.db${s}`, `${tmp}/memory.db${s}`);
+    require('../helpers/store-copy.cjs').copyStore(`${dataDir}/memory.db`, `${tmp}/memory.db`);
     const { DatabaseSync } = require('node:sqlite');
     const db = new DatabaseSync(`${tmp}/memory.db`);
     try { return db.prepare('SELECT seq, epoch, max_fix_rounds, fix_hard_cap, fix_hard_cap_source FROM run WHERE id = ? ORDER BY seq').all(runId); }

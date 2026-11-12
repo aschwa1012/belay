@@ -272,7 +272,7 @@ test('memory levers: the shipped prompts take the shipped rules text, and off is
 function runRow(r) {
   const tmp = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-run-levers-copy-')));
   try {
-    for (const x of ['', '-wal', '-shm']) if (fs.existsSync(`${r.dir}/.belay/memory.db${x}`)) fs.copyFileSync(`${r.dir}/.belay/memory.db${x}`, `${tmp}/memory.db${x}`);
+    require('../helpers/store-copy.cjs').copyStore(`${r.dir}/.belay/memory.db`, `${tmp}/memory.db`);
     const { DatabaseSync } = require('node:sqlite');
     const db = new DatabaseSync(`${tmp}/memory.db`);
     try { return db.prepare('SELECT memory_levers, project FROM run ORDER BY seq DESC LIMIT 1').get(); } finally { db.close(); }

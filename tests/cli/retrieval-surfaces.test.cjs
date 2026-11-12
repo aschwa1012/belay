@@ -18,19 +18,23 @@ const FAKE = `${ROOT}/tests/run/fakes/fake-claude.cjs`;
 const fwd = (p) => String(p).split(path.sep).join('/');
 const cleanup = (dir) => { for (let i = 0; i < 5; i += 1) { try { fs.rmSync(dir, { recursive: true, force: true }); return; } catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); } } };
 
+// The tests say what the sandbox has: no model at all. Without this the run reads the machine's own model cache, and a laptop that has fetched the
+// reranker serves cpu-rerank-light instead of falling back to cpu-fast, so the same file gave one result on a bare machine and another here.
+const noModels = (dir) => { fs.mkdirSync(`${dir}/no-models`, { recursive: true }); return { BELAY_MODEL_CACHE: `${dir}/no-models` }; };
+
 function go(specExtra) {
   const dir = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-retr-surf-')));
   fs.mkdirSync(`${dir}/wt`);
   fs.writeFileSync(`${dir}/prompt.txt`, 'hello\n');
   const spec = `${dir}/spec.json`;
   fs.writeFileSync(spec, JSON.stringify({ worktree: `${dir}/wt`, prompt_file: `${dir}/prompt.txt`, run_id: 'surf-run', orchestrator_dir: `${dir}/orch`, poll_ms: 300, startup_timeout_ms: 20000, on_embedder_failure: 'continue', ...specExtra }));
-  const env = { ...process.env, BELAY_CLAUDE_EXE: FAKE, FAKE_SESSION_ID: 'fake-surf', FAKE_RECV_FILE: `${dir}/recv.jsonl` };
+  const env = { ...process.env, BELAY_CLAUDE_EXE: FAKE, FAKE_SESSION_ID: 'fake-surf', FAKE_RECV_FILE: `${dir}/recv.jsonl`, ...noModels(dir) };
   const r = spawnSync(process.execPath, [CLI, 'run', spec, '--data', `${dir}/.belay`, '--json'], { cwd: dir, env, encoding: 'utf8', windowsHide: true, timeout: 90000 });
   assert.strictEqual(r.status, 0, `${r.status}: ${r.stderr}\n${r.stdout.slice(0, 600)}`);
   return dir;
 }
 const read = (dir, cmd, json = true) => {
-  const r = spawnSync(process.execPath, [CLI, cmd, 'surf-run', '--data', `${dir}/.belay`, ...(json ? ['--json'] : [])], { cwd: dir, env: { ...process.env, BELAY_TEST_MODE: '1' }, encoding: 'utf8', windowsHide: true, timeout: 60000 });
+  const r = spawnSync(process.execPath, [CLI, cmd, 'surf-run', '--data', `${dir}/.belay`, ...(json ? ['--json'] : [])], { cwd: dir, env: { ...process.env, BELAY_TEST_MODE: '1', ...noModels(dir) }, encoding: 'utf8', windowsHide: true, timeout: 60000 });
   assert.strictEqual(r.status, 0, `${cmd}: ${r.stderr}`);
   return json ? JSON.parse(r.stdout) : r.stdout;
 };
@@ -89,7 +93,7 @@ test('a start refused by the pin says the orchestrator process had been started 
     fs.mkdirSync(`${dir}/wt`);
     fs.writeFileSync(`${dir}/prompt.txt`, 'hello\n');
     fs.writeFileSync(`${dir}/spec.json`, JSON.stringify({ worktree: `${dir}/wt`, prompt_file: `${dir}/prompt.txt`, run_id: 'surf-refused', orchestrator_dir: `${dir}/orch`, poll_ms: 300, startup_timeout_ms: 20000, on_embedder_failure: 'continue', memory: { profile: 'cpu-rerank-light', on_heavy_failure: 'pause' } }));
-    const env = { ...process.env, BELAY_CLAUDE_EXE: FAKE, FAKE_SESSION_ID: 'fake-surf', FAKE_RECV_FILE: `${dir}/recv.jsonl` };
+    const env = { ...process.env, BELAY_CLAUDE_EXE: FAKE, FAKE_SESSION_ID: 'fake-surf', FAKE_RECV_FILE: `${dir}/recv.jsonl`, ...noModels(dir) };
     const r = spawnSync(process.execPath, [CLI, 'run', `${dir}/spec.json`, '--data', `${dir}/.belay`, '--json'], { cwd: dir, env, encoding: 'utf8', windowsHide: true, timeout: 90000 });
     assert.strictEqual(r.status, 1, r.stderr);
     const rc = JSON.parse(r.stdout || r.stderr);
