@@ -185,4 +185,14 @@ async function settleAdoptedKill(w, kr, verb, hold = null, { waitMs = 5000 } = {
   throw err('E_PRECONDITION', `worker ${w.id}: ${verb} refused, nothing was launched: pid ${w.pid} is still running and ${why}, and a second process on session ${w.sessionId || 'none'} would race it. ${manual}${held}`, { worker_id: w.id, pid: w.pid, ...(r ? { refused: r.refused, kind: r.kind, detail: r.detail } : { kill_sent: true }), ...(r && r.manual ? { manual: r.manual } : {}), old_process_may_be_live: true, task_hold_made: !!hold });
 }
 
-module.exports = { RETRY_SCHEDULE_MS, RETRY_EVERY_MS, settleAdoptedKill, killWorker, noteSpawn, registerSpawn, stampWhileAlive, adoptFromRow, rowFields, targetOf, noProcess, pidLive, verifiedLive };
+// A restart that stopped a live worker relaunches only if the old process is known gone: its exit event was seen (the handle is dropped) or the stop proved it
+// ended. `stop` is doStop's receipt. When it says not_stopped, or the handle is still held with the pid answering, nothing is launched and the error names the pid and the remedy.
+function refuseIfStillLive(w, stop, verb, hold = null) {
+  const notStopped = !!(stop && stop.not_stopped);
+  if (!notStopped && !(w.child && P.pidAlive(w.pid))) return;
+  const manual = (stop && stop.manual) || `End pid ${w.pid} by hand once you have checked it is the worker (belay worker kill ${w.id}), then run ${verb} again.`;
+  const held = hold ? ` The task's files were already held for this run (task ${hold.task_id || w.taskId}) and stay held.` : '';
+  throw err('E_PRECONDITION', `worker ${w.id}: ${verb} refused, nothing was launched: pid ${w.pid} may still be running (${notStopped ? stop.note : 'its exit was not seen after the stop'}), and a second process for this worker would race it. ${manual}${held}`, { worker_id: w.id, pid: w.pid, old_process_may_be_live: true, manual, task_hold_made: !!hold, ...(stop && stop.refused ? { refused: stop.refused, kind: stop.kind, detail: stop.detail } : {}) });
+}
+
+module.exports = { refuseIfStillLive, RETRY_SCHEDULE_MS, RETRY_EVERY_MS, settleAdoptedKill, killWorker, noteSpawn, registerSpawn, stampWhileAlive, adoptFromRow, rowFields, targetOf, noProcess, pidLive, verifiedLive };

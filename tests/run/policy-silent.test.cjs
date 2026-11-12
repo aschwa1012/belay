@@ -61,6 +61,18 @@ test('a restart that did not work ends skipped with its reason: no E8, no halt',
   } finally { await e.close(); }
 });
 
+test('a restart refused because the old process may still be running ends skipped with the pid and the kill line in the step row', async () => {
+  const e = await env('silent-live');
+  try {
+    await builtBy(e);
+    await goSilent(e, 'b1');
+    const live = e.exec({ restartWorker: async () => { throw Object.assign(new Error('worker b1: restart refused, nothing was launched: pid 4242 may still be running (the kill was sent but pid 4242 is still running), and a second process for this worker would race it. End pid 4242 by hand (belay worker kill b1)'), { code: 'E_PRECONDITION' }); } });
+    assert.deepStrictEqual((await live.tick()).steps.map((s) => [s.step, s.outcome]), [['restart_silent', 'skipped']]);
+    const error = stepRows(e).find((s) => s.step === 'restart_silent').error;
+    assert.match(error, /pid 4242 may still be running/);
+    assert.match(error, /belay worker kill b1/);
+  } finally { await e.close(); }
+});
 test('a restart that returns with the same process on the row is not a success', async () => {
   const e = await env('silent-same-pid');
   try {

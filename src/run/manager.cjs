@@ -321,7 +321,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
       await w.queue; // the life before's rows land first (a death meanwhile keeps the lease: relaunch-guard.cjs)
       const d = decideBranch(w, forceReplace); const hold = await holdForLaunch(w, core); const carried = w.lostPending; // the task's files are held for this run, or nothing is touched; a death-released lease is granted back or reported
       W.settleHeld(w, ctx, 'pid-check-on-restart'); await w.queue; // a held death gets its dead row, and every row of the life before lands, before the relaunch
-      if (w.child && P.pidAlive(w.pid)) await doStop(w, 'graceful', 10000, { by: 'restart' });
+      if (w.child && P.pidAlive(w.pid)) PI.refuseIfStillLive(w, await doStop(w, 'graceful', 10000, { by: 'restart' }), 'restart', hold); // a process that did not end is never joined by a second
       // Fix round, should-fix finding: `skipDeadPidKill` (resume, pause.cjs) skips this branch — a park's own
       // pid is dead by construction, so treating it as a still-alive orphan risks killing a bystander that reused it.
       else if (!skipDeadPidKill && !w.child && PI.pidLive(w)) { // a record with no process by construction is never killed by its pid number

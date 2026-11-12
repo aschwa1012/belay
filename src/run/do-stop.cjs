@@ -17,6 +17,7 @@ function createDoStop({ ctx, writeRow }) {
     const worker_id = w.id;
     const t0 = now();
     const pid = w.pid;
+    const stoppedByBefore = w.stoppedBy;
     w.stopRequested = true;
     // named by the caller's code, never by an argument a model sent (manager.stop; belay-mcp.cjs and control.cjs set it). A stop on a row that is already stopped keeps the earlier stopper, except that
     // a deliberate one (the operator's or the orchestrator's) replaces belay's own close (retire, idle_stop) and writes the row, so it is not lost; belay's own never replaces a human's.
@@ -71,6 +72,7 @@ function createDoStop({ ctx, writeRow }) {
       }
     }
     if (w.child) await W.waitExit(w, 5000);
+    if (!graceful && w.child && !refused && !killSentAlive && P.pidAlive(pid)) { killSentAlive = true; killed = false; } // a kill was sent and the child's exit never came: not a stop
     await w.queue;
     // No child means no exit event, so nothing else will write this row: same fix as the finding above.
     // A refusal that proved nothing leaves the process possibly running: no terminal row then (a 'mismatch' or an
@@ -78,7 +80,7 @@ function createDoStop({ ctx, writeRow }) {
     const maybeLive = killSentAlive || (refused && refused.kind === 'unverifiable' && P.pidAlive(pid));
     if (!w.child && !maybeLive && w.state !== W.terminalState(w)) await writeRow(w, W.terminalState(w));
     // A refused stop is not a stop: a later death must not be written `stopped`, and the row goes back to the state it had (the receipt carries the refusal), since `stopping` claims a stop is under way.
-    if (maybeLive) { w.stopRequested = false; if (priorState !== 'stopping') { try { await ctx.core.worker.write(W.rowOf(w, priorState, ctx)); w.state = priorState; } catch (e) { w.lastError = { where: 'worker.write/stop-refused', code: e && e.code, message: e && e.message }; } } } // writeRow would refuse a settled adopted record's live state
+    if (maybeLive) { w.stopRequested = false; w.stoppedBy = stoppedByBefore; if (priorState !== 'stopping') { try { await ctx.core.worker.write(W.rowOf(w, priorState, ctx)); w.state = priorState; } catch (e) { w.lastError = { where: 'worker.write/stop-refused', code: e && e.code, message: e && e.message }; } } } // writeRow would refuse a settled adopted record's live state
     return {
       worker_id, pid, exit_code: w.exitCode, exit_signal: w.exitSignal,
       ms_to_exit: Math.max(0, (w.exitedAt || now()) - t0), graceful, killed, session_id: w.sessionId, // 0 when the exit came before the stop (an adopted row's old exited_at)
