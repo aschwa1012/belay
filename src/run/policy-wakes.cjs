@@ -369,7 +369,7 @@ function textOf(e) {
     case 'E13': body = ` Task ${d.task} done; its run merge checks did not finish: ${d.commands.slice(0, 2).join('; ')}${d.commands.length > 2 ? `; +${d.commands.length - 2}` : ''}. The merge runs them; if too slow, narrow them.`; break;
     case 'E7': body = ` Review ${d.review} holds with ${d.n} should-fix.${titles}`; break;
     case 'E9': body = ` Step ${d.step} not taken: ${clean(d.error)}.`; break;
-    case 'E8': { const fc = d.step === 'fix_checks'; const lead = fc ? ` ${d.step}: ` : ` Step ${d.step} failed: `; body = `${lead}${fc ? clean(d.error) : endCut(d.error, room0 - bytes(lead) - 1)}.`; break; } // fix_checks writes its deciding fact first (repair's recipe); any other step keeps its code and the END of its cause: a git or check failure names itself last
+    case 'E8': { const sk = d.step !== 'fix_checks' && /^\S+ (\S+) stopped by (\S+); (worker_restart it or task_assign)/.exec(String(d.error || '')); if (sk) { /* a stop belay does not undo: who stopped it and the way out come first, the id (which can be 64 characters) takes what is left */ const lead0 = ` Step ${d.step} failed: stopped by ${sk[2]}; ${sk[3]}`; const rest = room0 - bytes(lead0) - 1; body = `${lead0}${rest >= 8 ? ` (${endCut(sk[1], rest - 3)})` : ''}.`; break; } const fc = d.step === 'fix_checks'; const lead = fc ? ` ${d.step}: ` : ` Step ${d.step} failed: `; body = `${lead}${fc ? clean(d.error) : endCut(d.error, room0 - bytes(lead) - 1)}.`; break; } // fix_checks writes its deciding fact first (repair's recipe); any other step keeps its code and the END of its cause: a git or check failure names itself last
     default: body = '';
   }
   const room = WAKE_TEXT_MAX - bytes(head);

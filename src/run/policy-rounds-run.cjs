@@ -100,12 +100,15 @@ async function readyWorker(c, env, treeTask, role = 'builder', label = role) { /
     try {
       const rec = await env.restart(c.worker);
       if (rec && rec.relaunch_in_flight === true) return { res: { outcome: 'skipped', error: `E_NOT_NOW: ${c.worker} is being restarted and is not up yet; the step is taken again once it is` } };
-      const still = await S.unavailable(env, c.worker, label);
-      if (!still) return { worker: c.worker };
-      tried.push(`restarted, but ${still}`);
+      const back = await S.availability(env, c.worker, label);
+      if (!back.text) return { worker: c.worker };
+      // A restart gives back the task the worker held when it died (its relaunch): the worker is busy with it, and the step queues behind it as behind any busy worker.
+      if (back.busy) return { res: S.busyOutcome(c, c.worker, label, back.busy) };
+      tried.push(`restarted, but ${back.text}`);
     } catch (e) {
       if (e && e.code === 'E_PAUSED') return { res: { outcome: 'skipped', error: 'E_PAUSED: the run was paused as the builder was restarted; the claim is reopened and the step retaken after the resume' } };
-      tried.push(`restart: ${errText(e)}`);
+      // A restart the manager refused because the old process may still be running carries its remedy in `detail.manual` (the full message is longer than errText keeps).
+      tried.push(`restart: ${e && e.detail && e.detail.old_process_may_be_live && e.detail.manual ? `${e.code}: refused, nothing was launched; ${String(e.detail.manual).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 200)}` : errText(e)}`);
     }
   } else if (!env.restart) tried.push('this run has no restart path');
   const spec = role === 'refuter' ? c.review : c.build;

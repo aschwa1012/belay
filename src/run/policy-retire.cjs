@@ -13,7 +13,7 @@ const finishedBy = (w, plan) => w.state === 'cancelled' || (merged(w) && w.integ
 const workFinished = (w, plan, rows = null, runId = null, halted = undefined) => finishedBy(w, plan) && (!rows || w.state === 'cancelled' || !FUP.pending(w, plan, rows, runId, (t, byId) => finishedBy(t, PW.policyOf(t, byId) || {}), halted));
 
 // The workers the plans of the run's unfinished tasks name (build.worker, review.worker, and a spawn's worker_id), whether or not the task can be built yet: the
-// orchestrator plans ahead and names a worker for a later task, and stopping it now would make that step an exception at once.
+// orchestrator plans ahead and names a worker for a later task, and stopping it now would only cost a restart when that step is taken (policy-steps-run.cjs namedReady brings it back).
 function namedByPlans(rows, runId, halted) {
   const byId = new Map(rows.map((t) => [t.id, t]));
   const out = new Set();

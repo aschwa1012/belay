@@ -34,14 +34,15 @@ async function availability(env, id, role) {
   if (!LIVE.has(w.state) || (w.pid_alive === false && w.substrate !== 'codex')) return { text: `${role} ${id} is ${w.state}${w.pid_alive === false ? ' and its pid is gone' : ''}`, busy: null };
   const tasks = recheck || ((await env.core.task.list({})) || {}).tasks || []; // the rows the executor read moments ago for its recheck after the claim: used once, by the first check (no step write has happened since)
   const busy = tasks.find((t) => t.lease && t.lease.holder === id && !t.lease.expired && t.state !== 'done' && t.state !== 'cancelled');
-  return busy ? { text: `${role} ${id} is busy with task ${busy.id}`, busy: { task_id: busy.id, dir: typeof w.worktree === 'string' ? w.worktree : null } } : { text: null, busy: null };
+  const starting = w.state === 'starting' && w.pid_alive !== false; // a launch still coming up (a restart's relaunch holds the worker's slot): a task assigned now would be refused after its lease is written
+  return busy ? { text: `${role} ${id} is busy with task ${busy.id}`, busy: { task_id: busy.id, dir: typeof w.worktree === 'string' ? w.worktree : null }, starting } : { text: null, busy: null, starting };
 }
 const unavailable = async (env, id, role) => (await availability(env, id, role)).text;
 
 // A named worker that is only busy with another task is waited for, with no time bound, however many steps queue behind it (a build waits for a slot the
 // same way): the step is skipped E_NOT_NOW, its claim is reopened and the step retaken once the worker is free. The claim row is rewritten, not added to, and
 // the executor writes it again only when the worker's task changes. The text says what it waits for and since when the wait began. The wait ends in an exception only
-// when the worker is gone: a stopped, dead or missing one (availability). A silent worker is still waited for (the silent restart and its wake are the only voice), and a
+// when the worker is gone: a missing one, one stopped by someone other than belay, or one that cannot be brought back (namedReady: a dead or belay-stopped worker is restarted first). A silent worker is still waited for (the silent restart and its wake are the only voice), and a
 // paused one too, until it is resumed. No other worker takes its place on this
 // path: a worker's directory is fixed at spawn, so the busy one is working in the work's tree and a second would share it.
 const WAIT_RE = /^E_NOT_NOW: waiting for /;
@@ -51,10 +52,40 @@ const parseWait = (error) => { const m = WAIT_ROW.exec(error || ''); return m ? 
 function busyOutcome(c, id, role, busy) {
   return { outcome: 'skipped', error: `E_NOT_NOW: waiting for ${role} ${id}, busy with task ${busy.task_id}${busy.paused_by ? ` (paused by ${busy.paused_by})` : ''}, waiting since ${c.waitSince || Date.now()}; the claim is reopened and the step retaken once it is ${busy.paused_by ? 'resumed and free' : 'free'}` };
 }
+
 async function unavailableOutcome(c, env, id, role) {
   const a = await availability(env, id, role);
   if (!a.text) return null;
   return a.busy ? busyOutcome(c, id, role, a.busy) : exception(a.text);
+}
+
+// The refusals the assignment was always going to give a revived worker, found before it is restarted: a task with a belay tree of its own goes only to a worker running in that tree
+// (E_PRECONDITION), and a worker never judges work it built (E_SELF_REVIEW: the work, its fixes and its reviews are the rows it held). Nothing is written; null when none applies.
+async function refusedAnyway(c, env, id, treeTask, role) {
+  const w = (((await env.core.worker.list({})) || {}).workers || []).find((x) => x.id === id);
+  if (role === 'builder') {
+    try { await env.core.task.assign({ task_id: c.task_id, worker_id: id, ...(w && typeof w.worktree === 'string' && w.worktree ? { worktree: w.worktree } : {}), check_only: true }); } catch (e) { return exception(`the task could not be assigned: ${errText(e)}; ${id} was not restarted`); }
+    return null;
+  }
+  // The core's rule (assertNotOwnReview -> verdict.heldLeaseOn): any lease the worker ever held on a task the review depends on, here the work. Read from the same lease history, as the run manager reads it.
+  const held = (((await env.core.task.list({ leased_to: id })) || {}).tasks || []).find((t) => t.id === treeTask && Array.isArray(t.leases_of_worker) && t.leases_of_worker.length > 0);
+  return held ? exception(`E_SELF_REVIEW: worker ${id} held a lease on ${treeTask}, which the review judges; a worker cannot judge its own work, so give the review to a different worker (${id} was not restarted)`) : null;
+}
+
+// A build or review step's named worker, ready to take the task: null when it is, else the step's end. A worker belay itself stopped (stopped_by retire or idle_stop)
+// is brought back on its session exactly as a round brings back its builder (policy-rounds-run.cjs readyWorker: the same guards, the same one restart a step). A stop by
+// the operator or the orchestrator, a kill, a worker that is gone and a restart that fails stay exceptions that name the remedy; a busy one is waited for as before.
+// (No stopped_by "reassign" exists on this tree; a worker stood down by a reassign is another holder's choice and would not be undone either.)
+async function namedReady(c, env, id, treeTask, role, label) {
+  const a = await availability(env, id, label); // the one read a ready worker costs (the pass's read budget); only a worker that is not ready goes on
+  if (a.starting && !a.busy) return { outcome: 'skipped', error: `E_NOT_NOW: ${id} is starting and is not up yet; the step is taken again once it is` }; // never assign to a launch still coming up (the same guard as a round's)
+  if (!a.text) return null;
+  if (a.busy) return busyOutcome(c, id, label, a.busy);
+  if (id !== c.worker) return exception(a.text); // a replacement reviewer other than the step's own worker is not revived here
+  const refused = await refusedAnyway(c, env, id, treeTask, role); // what the assignment would refuse anyway is refused before the worker is woken for it
+  if (refused) return refused;
+  const b = await require('./policy-rounds-run.cjs').readyWorker(c, env, treeTask, role, label);
+  return b.res || null; // a named step has no spawn, so readyWorker never answers with a fresh worker here
 }
 
 // The assignment and the worker told of it: the outcome the step ends with. A throw keeps the row the step already wrote (invariant 5).
@@ -137,8 +168,8 @@ async function review(c, env) {
     if (!env.spawn) return exception('the plan spawns its reviewer and this run has no spawn path');
     tree = await reviewTree(env, c);
     if (!tree) return exception(`the work ${c.task_id} has no belay worktree to start a reviewer in, so nothing was spawned`);
-  } else if (!c.fallback_review || reviewer !== c.worker) {
-    const out = await unavailableOutcome(c, env, reviewer, 'reviewer');
+  } else if (!c.fallback_review || reviewer !== c.worker) { // the raiser of a follow-up was checked above (waited for, or replaced by the plan's reviewer)
+    const out = await namedReady(c, env, reviewer, c.task_id, 'refuter', 'reviewer');
     if (out) return out;
   }
   // The pause gate comes before the first write: a refusal writes nothing, and the claim is reopened at the resume.
@@ -180,7 +211,7 @@ async function build(c, env) {
     }
     if (!tree) return exception(`task ${c.task_id} has no belay worktree to start a builder in, so nothing was spawned: create it with worktree: true, or assign it yourself`);
   } else {
-    const out = await unavailableOutcome(c, env, c.worker, 'builder');
+    const out = await namedReady(c, env, c.worker, c.task_id, 'builder', 'builder');
     if (out) return out;
   }
   const run = env.core.run ? ((await env.core.run.get({})) || {}).run : null;

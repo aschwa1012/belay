@@ -312,7 +312,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   // A step that names a live worker busy with another task waits (policy-steps-run.cjs busyOutcome): once the wait is recorded for the reason it stands on, the pass
   // does not claim the step again until the worker is free or the bound passes. -> null (take the step), { skip: true }, or the wait's { since, exceeded }.
   // The step's own wait row is looked up in the whole step log, paged (policy.list alone returns the oldest 500 rows, and a long run's newer rows are past them).
-  // The wait has no time bound (policy-steps-run.cjs): it ends when the worker frees, or in an exception when the worker is dead, stopped or silent (availability).
+  // The wait has no time bound (policy-steps-run.cjs): it ends when the worker frees, or in an exception when the worker has no row, was stopped by someone other than belay or cannot be restarted (policy-steps-run.cjs namedReady).
   async function busyGate(c, allRows, tasks) {
     const spawns = (c.step === 'build' && c.build && c.build.spawn) || (c.step === 'review' && c.review && c.review.spawn);
     if (!c.worker || spawns || !SENDS.has(c.step) || c.step === 'relaunch') return null;
