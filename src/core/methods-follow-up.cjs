@@ -19,7 +19,7 @@ function defaultSpec(F, quoted, judged, E) {
   const said = quoted.map(({ review, findings }) => {
     const FS = require('./finding-scope.cjs'); // a review over several tasks: only the findings that concern this one (finding-scope.cjs)
     const covered = (Array.isArray(review.depends_on) ? review.depends_on : []).map((id) => rows.current(E.store, 'task', id)).filter(Boolean);
-    const sc = FS.scope(findings, covered, judged);
+    const sc = FS.scope(findings, covered, judged, !!F.verdictDetail(review).scoped_to);
     let lines = sc.findings.map(F.findingLine).filter(Boolean).map((l) => `- ${l}`).join('\n');
     if (Buffer.byteLength(lines, 'utf8') > room) lines = `${Buffer.from(lines, 'utf8').subarray(0, room).toString('utf8')}...`;
     const detail = F.verdictDetail(review);
@@ -83,7 +83,13 @@ async function followUp(E, caller, args) {
   const review = rows.current(E.store, 'task', args.review_id);
   if (!review) throw err('E_NOT_FOUND', `no task row exists for ${args.review_id}`, { review_id: args.review_id });
   if (!RS.isReview(review)) throw err('E_ARGS', `task ${review.id} is not a review task (its acceptance has no verdict: true); pass the id of the review task that judged the work`, { review_id: review.id });
-  const verdict = RS.verdictOf(review);
+  const under0 = Array.isArray(review.depends_on) ? review.depends_on : [];
+  const judged0 = under0.length === 1 ? under0[0] : args.repairs;
+  if (!judged0 || !under0.includes(judged0)) {
+    throw err('E_ARGS', `review ${review.id} judged ${under0.length} tasks (${under0.join(', ')}); name the one to follow up as repairs`, { review_id: review.id, depends_on: under0 });
+  }
+  const view = require('./review-verdicts.cjs').viewFor(review, judged0, (i) => rows.current(E.store, 'task', i)); // a review that handed back a verdict for each task: this task's own
+  const verdict = RS.verdictOf(view);
   if (verdict !== 'holds') {
     throw err('E_PRECONDITION', `review ${review.id} is ${verdict}, not holds; a follow-up is for a review that held${verdict === 'refuted' ? ' (call without follow_up for a refuted review)' : ''}`, { review_id: review.id, state: review.state, review: verdict });
   }
@@ -110,7 +116,7 @@ async function followUp(E, caller, args) {
   const covered = new Set(all.filter((t) => t.follows_up && t.state !== 'cancelled' && t.follows_up.task_id === judged.id).flatMap(reviewIdsOf));
   const others = (ix.reviewsOf.get(judged.id) || []).filter((r) => r.id !== review.id && RS.verdictOf(r) === 'holds' && !covered.has(r.id));
   const findingsOf = (r) => (Array.isArray(F.verdictDetail(r).findings) ? F.verdictDetail(r).findings : []).filter(shouldFix);
-  const quoted = [review, ...others].map((r) => ({ review: r, findings: findingsOf(r) })).filter((q) => q.findings.length);
+  const quoted = [view, ...others].map((r) => ({ review: r, findings: findingsOf(r) })).filter((q) => q.findings.length);
   let spec = typeof args.spec === 'string' && args.spec.trim() ? args.spec : null;
   if (!spec) {
     if (!quoted.length) throw err('E_ARGS', `review ${review.id} lists no should-fix finding; pass spec to say what the follow-up is for`, { review_id: review.id });

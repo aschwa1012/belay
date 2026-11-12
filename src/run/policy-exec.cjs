@@ -145,7 +145,7 @@ function due(snap) {
     const handFix = !x.repairs && x.review && x.review.state === 'refuted' ? tasks.find((t) => t.repairs && t.run_id === runId && t.state === 'open' && !t.lease && Array.isArray(t.answers) && t.answers.includes(x.review.review_id) && PW.rootOf(t, byId).id === x.id) : null;
     if (!x.repairs && plan.fix === 'builder' && x.review && x.review.state === 'refuted' && (handFix || PW.fixRoundsLeft(x.review, rf ? RF.stepRounds(rf, root.id) : 0))) {
       const R = byId.get(x.review.review_id);
-      if (R && R.run_id === runId && isRelease(R)) {
+      if (R && R.run_id === runId && isRelease(R) && !(RT.many(R) && merged(x))) { // a review over several tasks judged again does not send merged work back for a fix: its verdict is in the review's detail.verdicts
         const judgedId = RT.judgedOf(R, x, byId, PW.rootOf); // the member of the review that judged this work: its builder takes the fix (a review over several tasks has one per work)
         const judged = byId.get(judgedId);
         out.push({ step: 'fix', task_id: x.id, trigger: RT.trigger(R, x), policy_rev: rev, worker: handBy(judged) || handBy(x), ...(plan.build ? { build: plan.build } : {}), review_id: R.id, ...(RT.many(R) ? { judged: judgedId } : {}) });
@@ -162,7 +162,7 @@ function due(snap) {
     // integrates on its hold, and the findings are named in the done wake. The judged task stays done and integrable either way.
     if (!x.repairs && !x.follows_up && plan.follow_up === 'plan' && x.review && x.review.state === 'holds' && x.review.follow_ups_left !== 0) {
       const R = byId.get(x.review.review_id);
-      const facts = R && R.run_id === runId && isRelease(R) ? require('./review-wake.cjs').reviewOf(R) : null;
+      const facts = R && R.run_id === runId && isRelease(R) ? require('./review-wake.cjs').reviewOf(RT.viewOf(R, x, byId, PW.rootOf)) : null;
       const answered = all.some((t) => t.follows_up && (t.follows_up.review_id === (R && R.id) || (Array.isArray(t.follows_up.review_ids) && t.follows_up.review_ids.includes(R && R.id))) && (!RT.many(R) || t.follows_up.root === x.id)); // a review over several tasks is answered per work
       if (facts && facts.should_fix.n > 0 && !answered && (!RT.many(R) || RT.shouldFixFor(R, x, byId, PW.rootOf))) out.push({ step: 'follow_up', task_id: x.id, trigger: RT.trigger(R, x), policy_rev: rev, review_id: R.id, ...(RT.many(R) ? { judged: RT.judgedOf(R, x, byId, PW.rootOf) } : {}) });
     }
@@ -171,7 +171,8 @@ function due(snap) {
     const mf = rf ? RF.mergeFixOf(rf, x.id) : null;
     if (!x.repairs && plan.integrate === 'on_hold' && x.state === 'done' && BG.mergeBlock(x, { ...gateCtx, rf, mf, merging, red, RF }) === null) {
       const R = byId.get(x.review.review_id);
-      if (R) { // mergeBlock holds the review row's conditions (a released review of this run)
+      const underFix = !!R && RT.many(R) && tasks.some((t) => t.repairs && t.run_id === runId && !['done', 'cancelled'].includes(t.state) && PW.rootOf(t, byId).id === x.id); // a review over several tasks judged again does not merge work whose fix is still open
+      if (R && !underFix) { // mergeBlock holds the review row's conditions (a released review of this run)
         const unit = [x].concat(tasks.filter((t) => t.id !== x.id && t.repairs && PW.rootOf(t, byId).id === x.id && t.state === 'done'));
         out.push({ step: 'integrate', task_id: x.id, trigger: mf && !merged(mf) ? tref(mf) : RT.trigger(R, x), policy_rev: rev, task_ids: unit.map((t) => t.id), review_id: R.id, ...(rf && plan.fix === 'builder' ? { fixable: true } : {}), ...(merged(x) ? { retry: true } : {}) });
       }

@@ -242,14 +242,15 @@ function derive(snap) {
     const rv = x.review;
     if (!x.repairs && rv && (rv.state === 'refuted' || rv.state === 'holds')) {
       const R = byId.get(rv.review_id);
-      if (!R || R.run_id !== runId || !(R.results && R.results.trigger === 'release')) continue;
-      const facts = reviewWake.reviewOf(R);
+      if (!R || R.run_id !== runId || !(R.results && (R.results.trigger === 'release' || require('../core/review-verdicts.cjs').byHand(R)))) continue;
+      const facts = reviewWake.reviewOf(RT.viewOf(R, x, byId, rootOf)); // a review over several tasks speaks, for this work, with its own verdict
       if (!facts) continue;
       const titles = facts.blocking.titles.concat(facts.should_fix.titles);
       const fact = RT.many(R) ? { ...evOf(R), key: `${evOf(R).key}!${x.id}` } : evOf(R); // the review's verdict, by its evaluation; a review over several tasks speaks once per task, so each task's wake has its own key
       const tg = RT.trigger(R, x); // the claim key of the plan's step on this work (review-trigger.cjs)
       if (rv.state === 'refuted') {
-        if (!P.fix) add('E1', x, tg, 'fix', { review: R.id, titles }, fact);
+        if (RT.many(R) && x.integration && x.integration.state === 'merged') add('E1', x, tg, 'fix', { review: R.id, titles, merged: true }, fact); // a review over several tasks judged again refutes work already on the branch: the plan makes no fix for merged work (policy-exec.cjs), so the orchestrator is told
+        else if (!P.fix) add('E1', x, tg, 'fix', { review: R.id, titles }, fact);
         // E2 is a review REFUTED with no rounds left: the refute of the final allowed fix's re-review. While a newer fix than the one this review judged exists,
         // the last allowed round has not been reviewed yet, so the refute is not the cap.
         else if (!fixRoundsLeft(rv, rf ? RF.stepRounds(rf, x.id) : 0) && finalFixJudged(x, R, tasks, byId, firstSeq)) add('E2', x, tg, 'fix', { review: R.id, titles, used: rv.fix_rounds_used + (rf ? RF.stepRounds(rf, x.id) : 0), max: rv.max_fix_rounds, hard: rv.fix_hard_cap == null ? null : rv.fix_hard_cap, hard_left: rv.fix_hard_cap_left == null ? null : Math.max(0, rv.fix_hard_cap_left - (rf ? RF.stepRounds(rf, x.id) : 0)) }, fact);
@@ -335,6 +336,11 @@ function textOf(e) {
     const tail = d.planned === false ? '". No plan: answer as you see fit.' : '". Halted until you re-assign, cancel or amend it; a message alone lifts nothing.';
     const room = Math.max(16, WAKE_TEXT_MAX - bytes(head) - bytes(tail));
     return cut(`${head}${cut(clean(d.reason).replace(/"/g, "'"), room)}${tail}`, WAKE_TEXT_MAX);
+  }
+  if (e.exception === 'E1' && d.merged) { // a review over several tasks refuted work already merged: the facts and what works come first, the ids (whole or not at all) last
+    const fact = `belay: exception E1, field ${e.field}. Merged work refuted: no fix made or planned. fix_from_review with worker_id makes one; review and merge it.`;
+    const ids = [` Task ${e.task_id}, review ${d.review}.`, ` Task ${e.task_id}.`, ` ${e.task_id}.`, ''].find((t) => bytes(fact + t + ' Halted.') <= WAKE_TEXT_MAX);
+    return `${fact}${ids}${HALTING.has('E1') ? ' Halted.' : ''}`;
   }
   const e2 = e.exception === 'E2' && !d.cause && e.trigger.id === d.review; // the refuted review's cap: the trigger is that review, which the detail names, so the head leaves it out and the counts and guidance come first
   const head = e2 ? `belay: exception E2, task ${e.task_id}, field ${e.field}.` : `belay: exception ${e.exception}, task ${e.task_id}, trigger ${e.trigger.table}:${e.trigger.id}:${e.trigger.seq}, field ${e.field}.`;

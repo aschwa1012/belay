@@ -17,6 +17,8 @@ const FIELDS = [
   { kind: 'verdict', field: 'detail.tree_changed', pick: (c) => c.detail.tree_changed, named: 'detail.tree_changed: true' },
   { kind: 'verdict', field: 'detail.tree.changed_paths', pick: (c) => c.detail.tree.changed_paths, named: 'detail.tree.changed_paths' },
   { kind: 'verdict', field: 'detail.verdict', pick: (c) => c.detail.verdict, named: 'verdict: "refuted"' },
+  { kind: 'verdict', field: 'detail.verdicts', pick: (c) => c.detail.verdicts, named: 'detail.verdicts' },
+  { kind: 'verdict', field: 'detail.reason', pick: (c) => c.detail.reason, named: 'detail.reason' },
   { kind: 'verdict', field: 'executable', pick: (c) => c.executable, named: 'executable: true' },
   { kind: 'verdict', field: 'passed', pick: (c) => c.passed, named: 'passed: true' },
   { kind: 'files_within_owned', field: 'detail.head_sha', pick: (c) => c.detail.head_sha, named: "files_within_owned` check's `detail.head_sha" },
@@ -33,7 +35,7 @@ test('every check field the prompts name is in the list, and the list is named i
 });
 
 test('a done row keeps every field the prompts name, in a passing verdict check and a passing files_within_owned check', async () => {
-  const verdict = { kind: 'verdict', executable: true, passed: true, ms: 1, detail: { verdict: 'holds', summary: 's', by: 'r1', tree_changed: true, tree: { changed_paths: ['lib/a.js'] }, findings: [] } };
+  const verdict = { kind: 'verdict', executable: true, passed: true, ms: 1, detail: { verdict: 'holds', summary: 's', by: 'r1', tree_changed: true, tree: { changed_paths: ['lib/a.js'] }, findings: [], verdicts: { a: { verdict: 'holds', findings: [] } }, reason: 'kept' } };
   const owned = { kind: 'files_within_owned', executable: true, passed: true, ms: 20, detail: { base_ref: 'b', base_sha: 'b', head_sha: 'h1', changed_count: 2, changed: ['a.js'], outside: [], files_owned: ['a.js'] } };
   const command = { kind: 'command', argv: ['npm', 'test'], executable: true, exit_code: 0, ms: 900, passed: true, detail: { cwd: 'C:/w', stdout_bytes: 9 } };
   const rows = [task('d1', { results: { evaluated_at: 7, executable: true, passed: true, trigger: 'release', checks: [verdict, owned, command] } })];

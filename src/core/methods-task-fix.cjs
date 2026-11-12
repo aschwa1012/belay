@@ -6,6 +6,7 @@
 
 const { err } = require('./errors.cjs');
 const rows = require('./rows.cjs');
+const RV = require('./review-verdicts.cjs');
 const PS = require('./policy-stamp.cjs');
 
 const SPEC_FINDINGS_MAX = 2000; // bytes of findings quoted into the default spec
@@ -55,7 +56,7 @@ function defaultSpec(refs, judged, original, E) {
     // A review that judged several tasks speaks about all of them: this task gets the findings that concern it (finding-scope.cjs), and is told so.
     const FS = require('./finding-scope.cjs');
     const covered = (Array.isArray(r.depends_on) ? r.depends_on : []).map((id) => rows.current(E.store, 'task', id)).filter(Boolean);
-    const sc = FS.scope(detail.findings, covered, judged);
+    const sc = FS.scope(detail.findings, covered, judged, !!detail.scoped_to);
     let lines = sc.findings.map(findingLine).filter(Boolean).map((l) => `- ${l}`).join(NL);
     if (Buffer.byteLength(lines, 'utf8') > room) lines = `${Buffer.from(lines, 'utf8').subarray(0, room).toString('utf8')}...`;
     return `${refs.length > 1 ? `Review ${r.id} said` : 'The reviewer said'}: ${detail.summary || '(no summary)'}${NL}${FS.header(r, covered, judged, sc)}${lines ? `Findings:${NL}${lines}` : ''}`.replace(/\n+$/, '');
@@ -126,6 +127,8 @@ async function fixFromReview(E, caller, args) {
   }
   const judged = rows.current(E.store, 'task', judgedId);
   if (!judged) throw err('E_NOT_FOUND', `review ${review.id} depends on ${judgedId}, which has no row in this store`, { review_id: review.id, missing: judgedId });
+  const mine = RV.viewFor(review, judgedId, (i) => rows.current(E.store, 'task', i)); // a review that handed back a verdict for each task: only a task it refuted is fixed
+  if (RV.mapOf(review) && !T.refutedReview(mine)) throw err('E_PRECONDITION', `review ${review.id} did not refute ${judgedId} (its verdict for that task is ${(RV.mapOf(review)[judgedId] || { verdict: 'missing' }).verdict}); fix only a task the review refuted`, { review_id: review.id, task_id: judgedId });
   require('./worker-run-guard.cjs').refuseOtherRunTask(E, caller, judged); // and so is the work it judged, with its tree and branch
   // The work a chain of fixes began from, however many hand-made fixes of fixes lie between it and the judged task.
   let original = judged;

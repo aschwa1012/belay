@@ -5,6 +5,7 @@
 // task.list and task.get call it on whatever store they read.
 
 const rows = require('./rows.cjs');
+const RV = require('./review-verdicts.cjs');
 
 const isReview = (t) => !!(t && t.acceptance && t.acceptance.verdict === true);
 const verdictCheck = (t) => (t.results && Array.isArray(t.results.checks) ? t.results.checks : []).find((c) => c && c.kind === 'verdict');
@@ -34,7 +35,7 @@ function index(store, tasks, integrations) {
   for (const t of tasks) {
     if (isReview(t)) {
       if (t.state === 'cancelled') continue;
-      for (const d of t.depends_on || []) (reviewsOf.get(d) || reviewsOf.set(d, []).get(d)).push(t);
+      for (const d of t.depends_on || []) (reviewsOf.get(d) || reviewsOf.set(d, []).get(d)).push(RV.viewFor(t, d, byId)); // a review that handed back a verdict for each task reads, for each, as that task's own
     } else if (t.follows_up && t.follows_up.root) (followsOf.get(t.follows_up.root) || followsOf.set(t.follows_up.root, []).get(t.follows_up.root)).push(t); // ADR 0064: counted by its own cap, never a fix
     else if (t.repairs) { const r = rootOf(t); (fixesOf.get(r) || fixesOf.set(r, []).get(r)).push(t); }
   }

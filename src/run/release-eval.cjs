@@ -28,6 +28,20 @@ const beside = (c) => { const n = Array.isArray(c.concurrent) ? c.concurrent.len
 const failedKinds = (row) => ((row.results && row.results.checks) || []).filter((c) => !c.passed)
   .map((c) => (c.kind === 'command' ? `command ${Array.isArray(c.argv) ? c.argv.slice(0, 3).join(' ') : '?'}${c.exit_code != null ? ` exit ${c.exit_code}` : ''}${beside(c)}` : c.kind));
 
+// Why a review over several tasks was not judged when its per-task form was invalid: the ids left out, not under review or with a bad verdict (core/verdict.cjs detail.form).
+function formOf(row) {
+  const v = ((row.results && row.results.checks) || []).find((c) => c && c.kind === 'verdict' && c.executable === false);
+  const f = v && v.detail && v.detail.form;
+  return f && typeof f === 'object' ? f : null;
+}
+// The form's ids as the line says them: whole ids, at most `k` of each group then "+N" for the rest; `k` 0 counts instead ("no verdict for 3 tasks"). Never a partial id.
+function whyOf(f, k = Infinity) {
+  if (!f) return '';
+  const ids = (a, one, many) => { const x = Array.isArray(a) ? a : []; if (!x.length) return ''; if (k === 0) return `${x.length} ${x.length === 1 ? one : many}`; return x.slice(0, k).join(', ') + (x.length > k ? ` +${x.length - k}` : ''); };
+  return [f.missing && f.missing.length ? `no verdict for ${ids(f.missing, 'task', 'tasks')}` : '', f.unknown && f.unknown.length ? `not under review: ${ids(f.unknown, 'id', 'ids')}` : '', f.bad && f.bad.length ? `bad verdict for ${ids(f.bad, 'task', 'tasks')}` : ''].filter(Boolean).join('; ');
+}
+const formWhy = (row) => whyOf(formOf(row));
+
 // A refuted review's wake names the fix rounds the reviewed work has used in this run and the run's max_fix_rounds, read from the work's derived `review` (facts, so the orchestrator sees the count before it asks for another fix).
 function fixRoundsOf(row, byId) {
   const r = row.results || {};
@@ -58,7 +72,7 @@ function summaryOf(row, byId, forecasts) {
   const fr = fixRoundsOf(row, byId);
   const fc = forecasts && typeof forecasts.get === 'function' && forecasts.get(`${row.id}:${row.handoff && row.handoff.at}`);
   const review = reviewWake.reviewOf(row); // a review whose verdict check was executable: its facts ride on the wake (review-wake.cjs)
-  return { task_id: row.id, state: row.state, passed: !!r.passed, executable: !!r.executable, checks: ((r.checks) || []).length, failing: failedKinds(row), ...(review ? { review } : {}), ...(r.flaky ? { flaky: true } : {}), ...(r.uncommitted ? { uncommitted: true } : {}), ...(r.queued ? { queued: r.queued } : {}), ...(fr ? { fix_rounds: fr } : {}), ...(fc ? { forecast: fc } : {}) };
+  return { task_id: row.id, state: row.state, passed: !!r.passed, executable: !!r.executable, checks: ((r.checks) || []).length, failing: failedKinds(row), ...(formWhy(row) ? { why: formWhy(row), form: formOf(row) } : {}), ...(review ? { review } : {}), ...(r.flaky ? { flaky: true } : {}), ...(r.uncommitted ? { uncommitted: true } : {}), ...(r.queued ? { queued: r.queued } : {}), ...(fr ? { fix_rounds: fr } : {}), ...(fc ? { forecast: fc } : {}) };
 }
 
 const unevaluated = (t, runId, workerId) => t.run_id === runId && t.state === 'released' && t.handoff && t.handoff.by === workerId && !t.handoff.stood_down
@@ -199,6 +213,7 @@ function clause(evs, room) {
   // The forecast tails take what room the bare clauses leave (the review render below is given room - 2, so they leave that too).
   let spare = room - 2 - Buffer.byteLength(` ${parts.join('; ')}.`, 'utf8');
   evs.forEach((e, i) => { const t = conflictTail(e, spare); parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); });
+  evs.forEach((e, i) => { if (e.why && e.state !== 'done') { const n = Math.max(1, ...['missing', 'unknown', 'bad'].map((g) => (e.form && Array.isArray(e.form[g]) ? e.form[g].length : 0))); let t = ''; for (let k = n; k >= 0; k -= 1) { const c = ` (${k === n ? e.why : whyOf(e.form, k)})`; if (Buffer.byteLength(c, 'utf8') <= spare) { t = c; break; } } parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); } }); // the ids a per-task form left out, as far as the line has room
   function one(e) { return (e.stood_down ? `task ${e.task_id}: the worker stood down with no result (${e.stood_down}); nothing was evaluated`
     : e.error === 'E_BUSY' ? `task ${e.task_id} not evaluated at release: another evaluation of it is running`
     : e.error ? `task ${e.task_id} could not be evaluated at release (${e.error}); call task_evaluate to run it`

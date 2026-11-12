@@ -36,10 +36,11 @@ function inTask(p, t) {
 
 // -> { findings: the ones task `mine` carries, others: how many name another covered task's files only, n: covered tasks }.
 // `covered`: the rows of the review's depends_on (members); `mine`: the member this fix or follow-up is for.
-function scope(findings, covered, mine) {
+function scope(findings, covered, mine, perTask = false) {
   const all = arr(findings);
   const n = covered.length;
   if (n < 2) return { findings: all, others: 0, n };
+  if (perTask) return { findings: all, others: 0, n, perTask: true }; // the reviewer assigned them: this task's own verdict, not scoped by path
   const out = [];
   let others = 0;
   for (const f of all) {
@@ -57,6 +58,7 @@ const CONCERN = 'those naming a path in its files or tree, those naming no path,
 // The sentence that tells a builder what it was and was not given, or '' for a review of one task.
 function header(review, covered, mine, s) {
   if (s.n < 2) return '';
+  if (s.perTask) return `Review ${review.id} judged ${s.n} tasks (${covered.map((t) => t.id).join(', ')}); this task is ${mine.id}, and below is its verdict on it.\n`;
   const more = s.others ? ` ${s.others} finding${s.others === 1 ? '' : 's'} name${s.others === 1 ? 's' : ''} only files of the other task${s.n > 2 ? 's' : ''} and ${s.others === 1 ? 'is' : 'are'} not quoted here.` : '';
   const none = s.findings.length ? '' : ` No finding concerns this task's files: check this task against the review's summary and hand back, and the re-review judges it.`;
   return `Review ${review.id} judged ${s.n} tasks (${covered.map((t) => t.id).join(', ')}); this task is ${mine.id}. Below are the findings that concern it: ${CONCERN}.${more}${none}\n`;

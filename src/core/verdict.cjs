@@ -6,6 +6,7 @@
 // evaluate, so it is loaded only by a write path and never when a core is merely opened for a read.
 
 const rows = require('./rows.cjs');
+const RV = require('./review-verdicts.cjs');
 
 const MAX_FINDINGS = 50;
 
@@ -47,11 +48,22 @@ function verdictCheck(store, task) {
   if (lease.released_at == null) return notExecutable(`lease ${lease.id} on task ${task.id} is not released, so its holder has not handed back`);
   if (lease.holder_role !== 'worker') return notExecutable(`handoff lease ${h.lease_id} was held by ${lease.holder_role}, not a worker`);
   if (lease.holder !== h.by) return notExecutable(`handoff lease ${h.lease_id} was held by ${lease.holder}, not by ${h.by}, who wrote the handoff`);
-  if (!r || (r.verdict !== 'holds' && r.verdict !== 'refuted')) return notExecutable("handoff result.verdict must be 'holds' or 'refuted'");
+  // A review over several tasks may hand back a verdict for each (review-verdicts.cjs); one overall verdict means it for every task, as before.
+  const per = dependsOn.length > 1 && r && r.verdicts !== undefined ? RV.parse(r.verdicts, dependsOn, MAX_FINDINGS) : null;
+  if (per && per.error) { const x = notExecutable(per.error); x.detail.form = { missing: per.missing, unknown: per.unknown, bad: per.bad }; return x; }
+  if (per && r.verdict !== undefined && r.verdict !== 'holds' && r.verdict !== 'refuted') return notExecutable("handoff result.verdict must be 'holds' or 'refuted' when it is given beside result.verdicts");
+  if (!per && (!r || (r.verdict !== 'holds' && r.verdict !== 'refuted'))) return notExecutable("handoff result.verdict must be 'holds' or 'refuted'");
   if (typeof r.summary !== 'string' || !r.summary.trim()) return notExecutable('handoff result.summary must be a non-empty string');
   const own = heldLeaseOn(store, h.by, dependsOn);
   if (own) return notExecutable(`worker ${h.by} held lease ${own.id} on ${own.task_id}, a task under review, and a worker cannot judge its own work`);
 
+  if (per) { // the check passes when every covered task holds; the per-task map and the findings of all of them ride the detail
+    const all = dependsOn.every((id) => per.map[id].verdict === 'holds');
+    // An overall verdict beside the map must agree with it: a refutation is never overridden, and a hold is never read over a refuted task.
+    if (r.verdict !== undefined && (r.verdict === 'holds') !== all) return notExecutable(`result.verdict is '${r.verdict}' but result.verdicts ${all ? 'refutes no task' : `refutes ${dependsOn.filter((id) => per.map[id].verdict !== 'holds').join(', ')}`}; make them agree (a refutation of any task makes the overall verdict refuted)`);
+    const top = Array.isArray(r.findings) ? r.findings : [];
+    return { kind: 'verdict', executable: true, passed: all, ms: Date.now() - started, detail: { ...detail, verdict: all ? 'holds' : 'refuted', findings: top.concat(dependsOn.flatMap((id) => per.map[id].findings)).slice(0, MAX_FINDINGS), verdicts: per.map, ...(top.length ? { top_findings: top.slice(0, MAX_FINDINGS) } : {}) } };
+  }
   return { kind: 'verdict', executable: true, passed: r.verdict === 'holds', ms: Date.now() - started, detail };
 }
 

@@ -35,12 +35,14 @@ function summaryOf(a) {
   const merged = works.filter(isMerged);
   const planned = (t) => !t.follows_up && !!PW.policyOf(t, byId);
   const reviews = tasks.filter(isReview);
+  // One verdict for each task a review covers: a review that handed back a verdict for each counts each, one overall verdict counts for every task it covers.
   const verdictOf = (t) => {
-    const r = t.results;
-    if (!r || !r.executable || !(r.checks || []).some((c) => c && c.kind === 'verdict')) return 'unjudged';
-    return r.passed ? 'held' : 'refuted';
+    const r = t.results, n = Math.max(1, Array.isArray(t.depends_on) ? t.depends_on.length : 1);
+    if (!r || !r.executable || !(r.checks || []).some((c) => c && c.kind === 'verdict')) return Array(n).fill('unjudged');
+    const per = require('../core/review-verdicts.cjs').mapOf(t);
+    return per ? Object.values(per).map((v) => (v.verdict === 'holds' ? 'held' : 'refuted')) : Array(n).fill(r.passed ? 'held' : 'refuted');
   };
-  const verdicts = reviews.map(verdictOf);
+  const verdicts = reviews.flatMap(verdictOf);
   const notMerged = works.filter((t) => !isMerged(t)).map((t) => {
     const state = t.integration && t.integration.state;
     if (state && INTEGRATION_WHY.has(state)) return { id: t.id, why: state };

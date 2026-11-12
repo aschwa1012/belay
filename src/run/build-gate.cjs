@@ -10,7 +10,8 @@ const FC = require('../core/failing-check.cjs');
 const arr = (v) => (Array.isArray(v) ? v : []);
 // The plan's own trigger: belay's evaluation of a hand-back (`trigger: 'release'`), or a `done` whose evaluation is at or after the task's latest hand-back (the
 // orchestrator's own task_evaluate of a released task) with no live lease held. A done with no hand-back before its evaluation is not the plan's.
-const isRelease = (t) => !!(t && t.results && (t.results.trigger === 'release' || (t.state === 'done' && !(t.lease && !t.lease.released_at && t.holder_pid_alive !== false) && t.handoff && Number(t.results.evaluated_at) >= Number(t.handoff.at))));
+const byHand = (t) => require('../core/review-verdicts.cjs').byHand(t); // a mixed review the orchestrator evaluated by hand
+const isRelease = (t) => !!(t && t.results && (t.results.trigger === 'release' || byHand(t) || (t.state === 'done' && !(t.lease && !t.lease.released_at && t.holder_pid_alive !== false) && t.handoff && Number(t.results.evaluated_at) >= Number(t.handoff.at))));
 const keyOf = (step, t) => `${step}|${t.table}|${t.id}|${t.seq}`; // a step and its trigger: one claim per key
 
 // A repair of the head: its tree was cut from the run's integration branch by name (a sha is not recognised), and it either depends on nothing, or on merged work that

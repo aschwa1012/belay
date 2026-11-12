@@ -5,6 +5,8 @@
 // trigger is the work's own row at the review's seq instead: one claim per covered work, stable for as long as the review row is.
 // Pure: rows in, an answer out.
 
+const RV = require('../core/review-verdicts.cjs');
+
 const arr = (v) => (Array.isArray(v) ? v : []);
 const tref = (t) => ({ table: 'task', id: t.id, seq: Number(t.seq) || 0 });
 
@@ -36,13 +38,16 @@ const judgedOf = (R, x, byId, rootOf) => {
 // Whether a review over several tasks has should-fix findings that concern work `x` (finding-scope.cjs): the follow-up step is due for a work only when it does.
 const shouldFix = (f) => !!f && typeof f === 'object' && !Array.isArray(f) && typeof f.severity === 'string' && f.severity.toLowerCase().replace(/[\s_-]/g, '') === 'shouldfix';
 function shouldFixFor(R, x, byId, rootOf) {
-  const checks = R.results && Array.isArray(R.results.checks) ? R.results.checks : [];
-  const v = checks.find((c) => c && c.kind === 'verdict');
+  const view = viewOf(R, x, byId, rootOf);
+  const v = RV.checkOf(view);
   const findings = v && v.detail && Array.isArray(v.detail.findings) ? v.detail.findings : [];
   const covered = arr(R.depends_on).map((id) => byId.get(id)).filter(Boolean);
   const mine = byId.get(judgedOf(R, x, byId, rootOf));
   if (!mine) return true;
-  return require('../core/finding-scope.cjs').scope(findings, covered, mine).findings.some(shouldFix);
+  return require('../core/finding-scope.cjs').scope(findings, covered, mine, !!(v && v.detail && v.detail.scoped_to)).findings.some(shouldFix);
 }
 
-module.exports = { many, trigger, judgedOf, shouldFixFor, tref };
+// The review as it reads for work `x`: its own verdict and findings when the reviewer handed back one for each task (review-verdicts.cjs), else the review itself.
+const viewOf = (R, x, byId, rootOf) => (many(R) ? RV.viewFor(R, judgedOf(R, x, byId, rootOf), byId) : R);
+
+module.exports = { many, trigger, judgedOf, viewOf, shouldFixFor, tref };

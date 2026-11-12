@@ -26,10 +26,10 @@ const answeredBy = (all, R, work) => all.some((u) => u.follows_up && (u.follows_
 // another review. A review with no verdict yet, or the one that decides, is not settled.
 function settled(r, byId) {
   if (r.state === 'done') return true;
-  if (!(r.results && r.results.trigger === 'release' && r.results.evaluated_at != null)) return false;
+  if (!(r.results && (r.results.trigger === 'release' || require('../core/review-verdicts.cjs').byHand(r)) && r.results.evaluated_at != null)) return false;
   const judged = (Array.isArray(r.depends_on) ? r.depends_on : []).map((id) => byId.get(id));
   if (!judged.length || judged.some((j) => !j)) return false;
-  return judged.every((j) => { const root = PW.rootOf(j, byId); return root.state === 'cancelled' || j.state === 'cancelled' || !!(root.review && root.review.review_id && root.review.review_id !== r.id); }); // every task it judged is cancelled (it needs no verdict) or decided by another review
+  return judged.every((j) => { const root = PW.rootOf(j, byId); return root.state === 'cancelled' || j.state === 'cancelled' || ((require('../core/review-verdicts.cjs').mapOf(r) || {})[j.id] || {}).verdict === 'holds' || !!(root.review && root.review.review_id && root.review.review_id !== r.id); }); // every task it judged is cancelled (it needs no verdict), held by it (a verdict for each task), or decided by another review
 }
 
 // -> { key, text, n, should_fix_left, checks, summary } when the run is done, else null. `text` is the result in as many facts as the wake line holds (done-summary.cjs), `summary` all of them. `snap`: { runId, tasks, integrations, steps }; `exceptions`: derive() of the same rows.
@@ -64,7 +64,7 @@ function doneOf(snap, exceptions = [], extra = {}, opts = {}) {
   const n = work.length;
   // Should-fix findings a held review left with no follow-up (the run's max_follow_ups was reached, or the plan has no follow_up): named, not waking.
   const RW = require('./review-wake.cjs'), RT = require('./review-trigger.cjs');
-  const left = tasks.filter((t) => !isReview(t) && !t.repairs && PW.policyOf(t, byId)).map((t) => { /* the work and its follow-ups */ const R = byId.get(t.review && t.review.review_id); const f = R ? RW.reviewOf(R) : null; return f && f.should_fix.n > 0 && !answeredBy(all, R, t) && (!RT.many(R) || RT.shouldFixFor(R, t, byId, PW.rootOf)) ? { id: t.id, n: f.should_fix.n } : null; }).filter(Boolean);
+  const left = tasks.filter((t) => !isReview(t) && !t.repairs && PW.policyOf(t, byId)).map((t) => { /* the work and its follow-ups */ const R = byId.get(t.review && t.review.review_id); const f = R ? RW.reviewOf(RT.viewOf(R, t, byId, PW.rootOf)) : null; return f && f.should_fix.n > 0 && !answeredBy(all, R, t) && (!RT.many(R) || RT.shouldFixFor(R, t, byId, PW.rootOf)) ? { id: t.id, n: f.should_fix.n } : null; }).filter(Boolean);
   const summary = DS.summaryOf({ runId, all, byId, tasks, shouldFix: left, integrates, extra });
   summary.halted_finished = finished.size;
   // What the result was built from, so `status` can say whether it is still the present one (done-log.cjs): how many tasks and integrations the run had. A later write to a row (a worktree removal, a sweep) changes neither.
