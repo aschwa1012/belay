@@ -143,14 +143,14 @@ test('the orchestrator\'s extra round refuted again: E2 wakes again at 3 used of
   assert.deepStrictEqual(refutedPlans, [true, true], 'the fix and its re-review keep the plan after a refutation too: nothing in them reads as unplanned');
   assert.strictEqual(r.e2.length, 1);
   assert.deepStrictEqual([r.e2[0].detail.used, r.e2[0].detail.max, r.e2[0].detail.hard, r.e2[0].detail.hard_left], [3, 2, 5, 2]);
-  assert.match(PW.textOf(r.e2[0]), /Fix cap reached \(3 used of 2\)\. Hard cap 5, 2 left; fix_from_review adds one; the plan assigns it\./);
+  assert.match(PW.textOf(r.e2[0]), /Fix cap reached \(3 used of 2\)\. Hard cap 5, 2 left; fix_from_review adds one; plan assigns unless worker_id\./);
 });
 
 test('the E2 text says a further fix is possible, how many the hard cap allows, and when none is', () => {
   const e = (detail) => ({ exception: 'E2', task_id: 'W', trigger: { table: 'task', id: 'R', seq: 1 }, field: 'fix', detail });
-  assert.match(PW.textOf(e({ used: 2, max: 2, hard: 5, hard_left: 3 })), /\(2 used of 2\)\. Hard cap 5, 3 left; fix_from_review adds one; the plan assigns it\./);
+  assert.match(PW.textOf(e({ used: 2, max: 2, hard: 5, hard_left: 3 })), /\(2 used of 2\)\. Hard cap 5, 3 left; fix_from_review adds one; plan assigns unless worker_id\./);
   assert.match(PW.textOf(e({ used: 5, max: 5, hard: 5, hard_left: 0 })), /\(5 used of 5\)\. Hard cap 5 spent: no further fix is possible\./);
-  assert.match(PW.textOf(e({ used: 2, max: 2, hard: null, hard_left: null })), /\(2 used of 2\)\. fix_from_review adds one; the plan assigns it\./);
+  assert.match(PW.textOf(e({ used: 2, max: 2, hard: null, hard_left: null })), /\(2 used of 2\)\. fix_from_review adds one; plan assigns unless worker_id\./);
 });
 
 test('only a fix that answers the deciding refutation of planned work in the same run takes its plan', () => {
@@ -197,7 +197,7 @@ test('the E2 line keeps its counts and its guidance at 64-character ids and a 7-
   const text = PW.wakeOf(e).text;
   assert.ok(Buffer.byteLength(text) <= 221, Buffer.byteLength(text) + ': ' + text);
   assert.ok(text.includes('Fix cap reached (12 used of 12).'), text);
-  assert.ok(text.includes('Hard cap 20, 8 left; fix_from_review adds one; the plan assigns it.'), text);
+  assert.ok(text.includes('Hard cap 20, 8 left; fix_from_review adds one; plan assigns unless worker_id.'), text);
   assert.ok(text.endsWith(' Halted.'), text);
   const spent = PW.wakeOf({ ...e, detail: { ...e.detail, hard_left: 0 } }).text;
   assert.ok(spent.includes('Hard cap 20 spent: no further fix is possible.') && Buffer.byteLength(spent) <= 221, spent);

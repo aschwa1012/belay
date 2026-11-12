@@ -69,14 +69,14 @@ const SPAWN_THERE = "a worker cannot change its directory once it runs, so spawn
 // while the run's adapter, which resumes it with a message, answers; with the adapter gone nothing will resume it, so the exemption ends with it.
 const codexResting = (E, worker) => worker.substrate === 'codex' && worker.state === 'idle' && (() => { const r = rows.current(E.store, 'run', worker.run_id); return !!r && Number.isInteger(Number(r.adapter_pid)) && require('./lock.cjs').pidAlive(Number(r.adapter_pid)); })();
 
-async function assign(E, caller, args) {
+// `pre.identity`: the liveness snapshot of the named worker, taken by a caller that goes on to grant in the same synchronous turn (task.fixFromReview with worker_id).
+async function assign(E, caller, args, pre = {}) {
   if (args.check_only !== undefined && typeof args.check_only !== 'boolean') throw err('E_ARGS', 'task.assign check_only must be a boolean');
   const checkOnly = args.check_only === true;
   if (!args.task_id || (!checkOnly && !args.worker_id)) throw err('E_ARGS', 'task.assign needs a task_id and a worker_id');
   if (args.worktree !== undefined && (!checkOnly || !args.worktree || typeof args.worktree !== 'string')) throw err('E_ARGS', 'task.assign worktree is the directory a spawn will run in, a non-empty string, and only with check_only');
   PS.openClaim(E, caller); // a policy step's claim must be open before anything is read or written for it
-  let standing = false; // the step's lease already stands (ADR 0072 decision 2): nothing is written
-  let snapAt = null; // ADR 0054 amendment 1: a review's worktree, decided inside the transaction and snapshotted after it commits
+  const state = { standing: false, snapAt: null }; // standing: the step's lease already stands (ADR 0072 decision 2), nothing is written; snapAt: ADR 0054 amendment 1, a review's worktree, decided inside the transaction and snapshotted after it commits
 
   // Every read this decision rests on happens inside the same BEGIN IMMEDIATE as the two writes it
   // authorises. Read outside it and the operator's take-control, or the worker's death, can land between
@@ -85,9 +85,16 @@ async function assign(E, caller, args) {
   // row are one effect for the same reason — a granted lease on a task still `open`, or a released lease
   // on a task still `assigned`, is a state the contract has no name for (ADR 0002 §4).
   // A worker's pid must run as the process its row records (ADR 0039); the transaction below is synchronous, so the snapshot comes first, from a read in a transaction of its own.
-  const identity = await require('./live-as.cjs').prepare(require('./live-as.cjs').pairsOf(checkOnly ? null : E.store.tx(() => rows.current(E.store, 'worker', args.worker_id))));
-  await PS.pause('assign.beforeTx', { task_id: args.task_id, worker_id: args.worker_id, policy_step: PS.stepOf(caller) });
-  const out = E.store.tx(() => {
+  const identity = pre.identity || await require('./live-as.cjs').prepare(require('./live-as.cjs').pairsOf(checkOnly ? null : E.store.tx(() => rows.current(E.store, 'worker', args.worker_id))));
+  if (!pre.identity) await PS.pause('assign.beforeTx', { task_id: args.task_id, worker_id: args.worker_id, policy_step: PS.stepOf(caller) });
+  const out = E.store.tx(() => assignTx(E, caller, args, { checkOnly, identity, state }));
+  if (!checkOnly && !state.standing) E.noteWrite();
+  return state.snapAt ? require('./review-tree.cjs').afterGrant(E, caller, out, state.snapAt) : out;
+}
+
+// The grant, synchronous: every read it rests on and both writes (the lease, the task row) belong to the transaction the caller opened. task.assign runs it alone; task.fixFromReview runs it in the
+// transaction that writes the fix, so the fix exists leased or not at all and no other call can see it open.
+function assignTx(E, caller, args, { checkOnly, identity, state }) {
     const task = rows.current(E.store, 'task', args.task_id);
     if (!task) throw err('E_NOT_FOUND', `no task row exists for ${args.task_id}`, { task_id: args.task_id });
 
@@ -117,7 +124,7 @@ async function assign(E, caller, args) {
     // orchestrator hands to another worker than the policy chose is the orchestrator's reassignment, and goes on below.
     const live = old && !old.released_at && old.holder_role === 'worker' && (old.expires_at == null || old.expires_at >= Date.now());
     if (live && !checkOnly && (PS.stepOf(caller) !== null || (old.holder === args.worker_id && PS.byPolicy(E.store, 'lease', old.id)))) {
-      standing = true;
+      state.standing = true;
       return PS.duplicate(E, caller, 'lease', old.id, { task, old_lease: null, new_lease: old, paused_worker: null, existing: true });
     }
     assertDependenciesDone(E, task);
@@ -169,12 +176,9 @@ async function assign(E, caller, args) {
       holder_role: 'worker', granted_at: t, expires_at: t + ttlFrom(args), ttl_ms: ttlFrom(args), released_at: null,
       supersedes: old ? old.id : null,
     }, by, t);
-    snapAt = require('./review-tree.cjs').grantTarget(E.store, task, worker);
+    state.snapAt = require('./review-tree.cjs').grantTarget(E.store, task, worker);
     const row = rows.append(E.store, 'task', { ...task, run_id: ownerRun, state: 'assigned' }, by, t);
     return { task: row, old_lease: old, new_lease: lease, paused_worker: null, ...reported };
-  });
-  if (!checkOnly && !standing) E.noteWrite();
-  return snapAt ? require('./review-tree.cjs').afterGrant(E, caller, out, snapAt) : out;
 }
 
 // ADR 0030 decision 2: a review task whose current evaluation carries an executable verdict check that failed.
@@ -462,4 +466,4 @@ function heldLease(E, taskId, workerId, runId) {
 }
 
 // ADR 0058: a second evaluation of the same task and tree while one runs joins it (evaluate-cancel.cjs joinOrRun).
-module.exports = { create, assign, list, get, evaluate: (E, caller, args) => require('./evaluate-cancel.cjs').joinOrRun(E, args, (queued) => evaluate(E, caller, args, queued)), renew, release, takeControl, view, heldLease, overlaps: holds.overlaps, findCycle, dependsOf, refutedReview, TASK_STATES };
+module.exports = { create, assign, assignTx, list, get, evaluate: (E, caller, args) => require('./evaluate-cancel.cjs').joinOrRun(E, args, (queued) => evaluate(E, caller, args, queued)), renew, release, takeControl, view, heldLease, overlaps: holds.overlaps, findCycle, dependsOf, refutedReview, TASK_STATES };

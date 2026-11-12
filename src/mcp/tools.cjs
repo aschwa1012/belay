@@ -46,7 +46,7 @@ const ROUTES = {
   task_assign: { role: 'orchestrator', via: 'compose', method: 'assign' },
   // ADR 0010 amendment 3: the only way an orchestrator over MCP can write `done` and clear a dependency.
   task_evaluate: { role: 'orchestrator', via: 'compose', method: 'evaluate' }, // ADR 0058: then stop_idle_on_done (compose.cjs)
-  fix_from_review: { role: 'orchestrator', via: 'core', method: 'task.fixFromReview' }, // ADR 0058 decision 3
+  fix_from_review: { role: 'orchestrator', via: 'compose', method: 'fixFromReview' }, // ADR 0058 decision 3; with worker_id, the fix is assigned and told at once (compose.cjs)
   task_cancel: { role: 'orchestrator', via: 'compose', method: 'cancel' }, // ADR 0058 decision 7: then the lease holder is told
   worker_last_reply: { role: 'orchestrator', via: 'compose', method: 'lastReply' }, // ADR 0058 (B11): read from the recorded stream
   // ADR 0053: a task's own worktree and branch (action remove routes to task.worktreeRemove, belay-mcp.cjs), and the merge step.

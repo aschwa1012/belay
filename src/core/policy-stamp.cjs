@@ -15,8 +15,10 @@
 
 const { err } = require('./errors.cjs');
 
-const hooks = { at: null, onOrchestratorFirst: null };
-const setHooksForTest = (h) => { hooks.at = h && h.at ? h.at : null; hooks.onOrchestratorFirst = h && h.onOrchestratorFirst ? h.onOrchestratorFirst : null; };
+const hooks = { at: null, onOrchestratorFirst: null, sync: null };
+const setHooksForTest = (h) => { hooks.at = h && h.at ? h.at : null; hooks.onOrchestratorFirst = h && h.onOrchestratorFirst ? h.onOrchestratorFirst : null; hooks.sync = h && h.sync ? h.sync : null; };
+// A fault-injection point (tests only) inside a synchronous transaction: it cannot wait, so a test uses it to look at the store from another connection.
+const syncPoint = (point, info) => { if (hooks.sync) hooks.sync(point, info); };
 
 // The record's open question (0072 Q1): when the orchestrator acted first, its row stands and the step is logged superseded. One function to
 // change once the operator rules: answer `{ ...answer, superseded: true }`, or throw to refuse the step.
@@ -81,4 +83,4 @@ function duplicate(E, caller, table, id, answer) {
 // A fault-injection point (tests only): awaited between a method's last read and its write.
 async function pause(point, info) { if (hooks.at) await hooks.at(point, info); }
 
-module.exports = { stepOf, openClaim, overrides, duplicate, byPolicy, policyMadeIds, pause, orchestratorWins, setHooksForTest };
+module.exports = { stepOf, openClaim, overrides, duplicate, byPolicy, policyMadeIds, pause, syncPoint, orchestratorWins, setHooksForTest };

@@ -58,6 +58,11 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
     const endMark = require('../run/idle-stop.cjs').markAssign(launchedHere(here, coreArgs.worker_id) ? here._worker(coreArgs.worker_id) : null);
     let raw;
     try { raw = await callCore('task.assign', coreArgs); } finally { endMark(); }
+    return deliverTask(raw, coreArgs, prompt, deliver);
+  }
+
+  // The task is leased to the worker: send it its task (assign, above, and fix_from_review with a worker_id, whose core call wrote the lease with the fix).
+  async function deliverTask(raw, coreArgs, prompt, deliver = true) {
     const out = withWarnings(withScratch(raw, coreArgs.worker_id), raw && overlapWarning(raw.overlaps));
     const not = (reason, extra) => ({ ...out, delivered: { sent: false, reason, ...extra } });
     if (raw && raw.existing === true && raw.new_lease && raw.new_lease.holder && raw.new_lease.holder !== coreArgs.worker_id) return not(`the task is already held by ${raw.new_lease.holder}, not ${coreArgs.worker_id}, so nothing was sent to ${coreArgs.worker_id}`); // task.assign answers a standing lease of any worker as existing
@@ -85,6 +90,21 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
       return not(`the task is assigned but the message was not sent: ${e && e.message}`, { error: (e && e.code) || 'E_INTERNAL' });
     }
   }
+
+  // fix_from_review: the core writes the fix, and with `worker_id` its lease to that worker in the same transaction, under task_assign's own checks (task.fixFromReview), so the plan's fix step can never
+  // see the fix open and unleased and stands down. Here the worker is told: the message is the only step left, and when it fails the lease stands and the answer says so. Without a worker_id the plan assigns the fix.
+  async function fixFromReview(args) {
+    const workerId = args && args.worker_id;
+    const here = workerId ? manager() : null;
+    const endMark = require('../run/idle-stop.cjs').markAssign(workerId && launchedHere(here, workerId) ? here._worker(workerId) : null); // as task_assign: a lease committing during stop_idle_on_done's read
+    let row;
+    try { row = await callCore('task.fixFromReview', args); } finally { endMark(); }
+    if (!workerId || !row || !row.assigned || !row.assigned.new_lease) return row;
+    const { assigned, ...fix } = row;
+    const sent = await deliverTask({ task: fix, new_lease: assigned.new_lease }, { task_id: fix.id, worker_id: workerId }, null, true);
+    return { ...fix, assigned: { worker_id: workerId, lease: assigned.new_lease.id, delivered: sent && sent.delivered ? sent.delivered : null, ...(sent && sent.delivered && sent.delivered.sent === false && !sent.delivered.queued ? { note: 'the fix is leased to the worker but the task was not sent to it; the lease stands: worker_message it the task, or task_assign it again' } : {}) } };
+  }
+
 
   // task_evaluate: the evaluation, then (with the stop_idle_on_done lever) the stop of the worker whose hand-back made it done.
   async function evaluate(args) {
@@ -157,7 +177,7 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
     }
   }
 
-  return { assign, evaluate, spawn, lastReply, create, cancel };
+  return { assign, evaluate, spawn, lastReply, create, cancel, fixFromReview };
 }
 
 // ADR 0058 decision 10: a row's `seq` is its version in the store, not an order a model should reason about, so every tool answer

@@ -349,7 +349,7 @@ function textOf(e) {
       // The counts and the guidance come first and are never cut: the longest wording that fits is used (a further fix is possible, how many the hard cap allows, who assigns it).
       const guides = d.hard != null && d.hard_left <= 0 ? [` Hard cap ${d.hard} spent: no further fix is possible.`]
         : d.hard == null && d.used == null ? ['']
-        : [`${lead} fix_from_review adds one; the plan assigns it.`, `${lead} fix_from_review adds one.`];
+        : [`${lead} fix_from_review adds one; plan assigns unless worker_id.`, `${lead} fix_from_review adds one; worker_id names who.`, `${lead} fix_from_review adds one.`];
       const err = d.error ? ` ${d.error}` : '';
       const g = guides.find((x) => bytes(counts + x + err) <= room0) || guides[guides.length - 1];
       body = counts + g + err;

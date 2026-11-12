@@ -101,6 +101,14 @@ async function fixFromReview(E, caller, args) {
   const T = require('./methods-task.cjs');
   if (args.follow_up !== undefined && typeof args.follow_up !== 'boolean') throw err('E_ARGS', 'task.fixFromReview follow_up must be a boolean');
   if (args.follow_up === true) return require('./methods-follow-up.cjs').followUp(E, caller, args); // ADR 0064: a held review's should-fix findings, not a fix round
+  // worker_id: the fix is written AND leased to that worker in one transaction, under task.assign's own checks (tree, liveness, operator holds, the worker's run), so no other call ever sees it open
+  // and unleased, and a refusal writes nothing. The liveness snapshot of the named worker is an await of its own, so it is taken after the last other await, and the fix is read again and committed in
+  // the synchronous turn that follows it (the same window task.assign has between its snapshot and its transaction).
+  const workerId = args.worker_id;
+  if (workerId !== undefined && (typeof workerId !== 'string' || !workerId)) throw err('E_ARGS', 'task.fixFromReview worker_id must be a non-empty string: the worker that takes the fix');
+  if (workerId !== undefined && PS.stepOf(caller) !== null) throw err('E_ARGS', 'a policy step names no worker for a fix: the plan assigns it to the builder', { worker_id: workerId });
+  let pre = null;
+  const snapshot = async () => { const LA = require('./live-as.cjs'); return { identity: await LA.prepare(LA.pairsOf(E.store.tx(() => rows.current(E.store, 'worker', workerId)))) }; };
   if (!args.review_id || typeof args.review_id !== 'string') throw err('E_ARGS', 'task.fixFromReview needs the review_id of a refuted review task');
   const claim = PS.openClaim(E, caller); // a policy step's claim must be open before anything is read or written for it (ADR 0072 decision 3)
   if (claim && claim.trigger_table === 'task' && claim.trigger_id !== args.review_id && args.repairs === undefined) throw err('E_ARGS', `policy step ${claim.seq} was claimed on review ${claim.trigger_id}, not ${args.review_id}`, { policy_step: claim.seq, review_id: args.review_id });
@@ -128,18 +136,50 @@ async function fixFromReview(E, caller, args) {
   // Called again for a review an open fix of this run already answers (the same review, or another refutation that fix took in),
   // that fix is returned, and no fix round is spent. A refutation decided after the fix was made is not in it: it gets its own.
   // One trigger, one step (ADR 0072 decision 2): the fix already standing answers whoever asks second.
+  // A check task.assign applies that refuses the named worker: the message says what was (not) written and the remedy.
+  // Only the grant's refusals are wrapped (the fix row's own checks, such as E_FIX_ROUNDS, keep their message and remedy): `grant` runs assignTx and marks anything it throws.
+  const refusing = (fn, what) => {
+    try { return fn(); } catch (e) {
+      if (!e || !e.grantRefusal) throw e;
+      const msg = `${e.message}; ${what === 'no fix was made' ? 'nothing was written' : what}: name a live worker in this run's tree, or leave worker_id out and the plan assigns the fix`;
+      throw Object.assign(new Error(msg), { code: e.code, detail: { ...(e.detail || {}), worker_id: workerId } });
+    }
+  };
+  const grant = (taskId) => {
+    try { return T.assignTx(E, caller, { task_id: taskId, worker_id: workerId }, { checkOnly: false, identity: pre.identity, state: { standing: false, snapAt: null } }); } catch (e) { if (e && typeof e === 'object') e.grantRefusal = true; throw e; }
+  };
   const standing = (fix) => PS.duplicate(E, caller, 'task', fix.id, { ...fix, from_review: review.id, existing: true });
+  // A fix already standing, with a worker named: unleased, it is leased to that worker in one write; held by that worker, it is answered as it is; held by another, the call is refused naming the holder.
+  const standingFor = (fix) => {
+    if (!pre) return standing(fix);
+    const cur = rows.currentLeaseForTask(E.store, fix.id);
+    const live = !!cur && !cur.released_at && (cur.expires_at == null || Number(cur.expires_at) >= Date.now());
+    if (live && cur.holder === workerId) return { ...standing(fix), assigned: { worker_id: workerId, new_lease: cur } };
+    if (live) throw err('E_PRECONDITION', `fix task ${fix.id} already stands and ${cur.holder_role} ${cur.holder} holds it; fix_from_review does not move a lease: task_assign it to ${workerId} to move it, or leave it with ${cur.holder}`, { task_id: fix.id, holder: cur.holder, holder_role: cur.holder_role, worker_id: workerId });
+    const g = refusing(() => E.store.tx(() => grant(fix.id)), `fix task ${fix.id} stands unleased`);
+    E.noteWrite();
+    return { ...standing({ ...fix, ...g.task }), assigned: { worker_id: workerId, new_lease: g.new_lease } };
+  };
   let { refs, existing } = unanswered(E, caller, judged, review, repairs);
-  if (existing) return standing(existing);
-  await require('./methods-worktree.cjs').assertTreeListed(judged);
-  await PS.pause('fix.beforeWrite', { review_id: review.id, policy_step: PS.stepOf(caller) });
-  // The await let other calls run: another fix for this review may have been written, and the judged row's tree may have been
-  // removed. Read both again; nothing awaits between here and the task row's write.
-  const judgedNow = rows.current(E.store, 'task', judgedId) || judged;
-  ({ refs, existing } = unanswered(E, caller, judgedNow, review, repairs));
-  if (existing) return standing(existing);
+  if (existing && workerId === undefined) return standing(existing);
+  let judgedNow = judged;
+  if (!existing) {
+    await require('./methods-worktree.cjs').assertTreeListed(judged);
+    await PS.pause('fix.beforeWrite', { review_id: review.id, policy_step: PS.stepOf(caller) });
+    // The awaits let other calls run: another fix for this review may have been written, and the judged row's tree may have been
+    // removed. Read both again; nothing awaits between here and the task row's write.
+    judgedNow = rows.current(E.store, 'task', judgedId) || judged;
+    ({ refs, existing } = unanswered(E, caller, judgedNow, review, repairs));
+    if (existing && workerId === undefined) return standing(existing);
+  }
+  if (workerId !== undefined) { // the last await: the named worker's liveness, then everything is read again and committed in one turn
+    pre = await snapshot();
+    judgedNow = rows.current(E.store, 'task', judgedId) || judgedNow;
+    ({ refs, existing } = unanswered(E, caller, judgedNow, review, repairs));
+    if (existing) return standingFor(existing);
+  }
   const tree = inheritedTree(judgedNow);
-  const row = await T.create(E, caller, {
+  const createArgs = {
     spec: typeof args.spec === 'string' && args.spec.trim() ? args.spec : defaultSpec(refs, judged, original, E),
     acceptance: args.acceptance !== undefined ? args.acceptance : require('./acceptance-scope.cjs').inherit(E, caller.run_id, judged.acceptance), // the parent's, less what the run's merge checks cover
     files_owned: ownedSet(args.files_owned, judged, tree),
@@ -148,8 +188,20 @@ async function fixFromReview(E, caller, args) {
     ...(judged.memory_queries ? { memory_queries: judged.memory_queries } : {}), // the judged work's search lines
     ...(judged.base ? { base: judged.base } : {}), // the same branch is judged from the same base
     ...(args.id ? { id: args.id } : {}),
-  }, { worktree: tree, answers: refs.map((r) => r.id) });
-  return { ...row, from_review: review.id };
+  };
+  const own = { worktree: tree, answers: refs.map((r) => r.id) };
+  if (!pre) { const row = await T.create(E, caller, createArgs, own); return { ...row, from_review: review.id }; }
+  // Nothing awaits from here to the commit: the fix row and its lease are one transaction, and a refused check rolls the row back.
+  const g = refusing(() => E.store.tx(() => {
+    const made = require('./methods-task-new.cjs').one(E, caller, createArgs, own, null);
+    PS.syncPoint('fix.rowWritten', { fix_id: made.id }); // tests only: the row exists inside the transaction and nowhere else yet
+    const got = grant(made.id);
+    return { row: { ...made, ...got.task }, lease: got.new_lease };
+  }), 'no fix was made');
+  E.noteWrite();
+  require('./run-budget.cjs').noteRows(E, caller, g.row);
+  const shown = require('./task-schedule.cjs').annotate(E, g.row);
+  return { ...shown, from_review: review.id, assigned: { worker_id: workerId, new_lease: g.lease } };
 }
 
 module.exports = { fixFromReview, findingLine, verdictDetail, inheritedTree, ownedSet, brief, inFull };

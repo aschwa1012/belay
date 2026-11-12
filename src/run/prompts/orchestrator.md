@@ -91,7 +91,7 @@ When a work task carries a plan, belay runs the steps it names in this cycle for
    - `executable: true, passed: true`: `holds`; the review is `done`.
    - `executable: true, passed: false` with `verdict: "refuted"`: only this means fix. Call
      `mcp__belay__fix_from_review` with `review_id`: it creates the fix task, infers what it depends
-     on and repairs (the work, never the review). Run it. Under a plan that has a fix step, the plan assigns the fix to its builder, and a plan with a re-review step reviews it: create no review of it yourself. Otherwise assign the fix, then create a new
+     on and repairs (the work, never the review). Run it. Under a plan that has a fix step, the plan assigns the fix to its builder unless you pass `worker_id`, and a plan with a re-review step reviews it: create no review of it yourself. Otherwise assign the fix, then create a new
      review task that depends on it. A hand-back that failed belay's own evaluation, or could not be
      evaluated, and that the run's plan sends back to its builder (`fix_eval`, `fix_run`), counts against the fix-round limit like a fix task. When you handle a failed evaluation yourself, message the worker or create a plain task, without repairs. The fix-round limit is
      {{max_fix_rounds}} per work task: after {{max_fix_rounds}} fix rounds the plan makes no more and wakes you (E2). A fix you create yourself past it is still made (unless the hard cap refuses it), its answer carries a
