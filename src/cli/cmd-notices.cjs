@@ -10,6 +10,8 @@
 //   worker_stopped      a worker row in `stopped`
 //   worker_stalled      a worker mid-turn whose last event is older than the stall threshold, with its pid check
 //   review_verdict      a verdict check on a review task's results (ADR 0025)
+//   step_queued         a worker that plan steps have waited behind for longer than 30 minutes (ADR 0074 amendment 21): the worker, what it is busy with, how many steps wait; derived
+//                       from the steps' wait rows, so it is one per queue and is gone when the steps are taken. Not a wake, and nothing is halted
 //   run_paused          the run row's paused_at while the run has not ended
 //   run_ended           the run row's ended_at
 //   gpu_probe_refused, model_corrupt, retrieval_warmup_failed, heavy_behind, heavy_drain_failed, reranker_warm_failed, heavy_tier_fallback
@@ -155,6 +157,27 @@ function retrievalEvents(run) {
     kind: f.code, retrieval: true, ts: num(f.ts), run_id: run.id, profile: f.profile, fallback_from: f.fallback_from, reason: f.reason, agent_types: f.agent_types,
     text: f.message, options: f.options, cause_code: f.cause_code || null, source: `run row seq ${run.seq}, retrieval_routing`,
   }));
+}
+
+// A worker some plan steps have queued behind for a long time (queue-notice.cjs). One event per worker; a read of the step log, which a store from before it lacks.
+function queueEvents(steps, runId, now = Date.now(), still = null) {
+  return require('../run/queue-notice.cjs').queued(steps, now, undefined, still).map((q) => ({
+    kind: 'step_queued', ts: q.since, run_id: runId, worker_id: q.worker, busy_task: q.busy, paused_by: q.paused_by, steps: q.steps, step_seqs: q.step_seqs.slice(0, 20), waiting_ms: q.waiting_ms,
+    text: require('../run/queue-notice.cjs').text(q), source: `policy steps ${q.step_seqs.slice(0, 5).join(', ')}`,
+  }));
+}
+
+async function queueFor(core, run, tasks) {
+  if (run.ended_at != null) return []; // an ended run's waits will never be taken
+  const QN = require('../run/queue-notice.cjs');
+  let steps;
+  try { steps = await require('../run/step-log.cjs').createStepLog((a) => core.policy.list({ run_id: run.id, ...a })).read(); } catch { return []; }
+  const now = Date.now();
+  if (!QN.queued(steps, now).length) return []; // nothing has waited long: the executor's gates are not loaded
+  const { integrations } = await core.integration.list({}).catch(() => ({ integrations: [] }));
+  const RF = require('../run/policy-rounds.cjs');
+  const dueNow = require('../run/gate-facts.cjs').dueOf({ runId: run.id, tasks, integrations, steps, rounds: { caps: RF.capsOf(run) }, failures: [], now });
+  return queueEvents(steps, run.id, now, QN.stillDue(dueNow));
 }
 
 function runEvents(run) {
@@ -318,6 +341,8 @@ function summaryOf(e) {
       return `${e.count} report${e.count === 1 ? '' : 's'} that a note is wrong with no verdict applied (${(e.note_ids || []).slice(0, 5).map((x) => P.v(x, 40)).join(', ')}): see belay memory proposals`;
     case 'notes_stranded':
       return `${e.count} note${e.count === 1 ? '' : 's'} wait${e.count === 1 ? 's' : ''} on you (${e.open_proposals} open proposal${e.open_proposals === 1 ? '' : 's'}, ${e.pending} pending note${e.pending === 1 ? '' : 's'} of ended runs; ${(e.note_ids || []).slice(0, 5).map((x) => P.v(x, 40)).join(', ')}): see belay memory proposals; settle a pending note with belay memory resolve, or set memory.scrub_action to apply so a scrub settles a proposed pair`;
+    case 'step_queued':
+      return P.v(e.text, 400);
     case 'run_paused':
       return `${id('run', e.run_id)} paused by ${P.v(e.paused_by, e.embedder_failure ? 160 : 60)}${e.embedder_failure ? ` (an embedder failure, on_embedder_failure required: belay settings memory.on_embedder_failure keyword|off saves a choice for later runs, belay resume ${e.run_id} --embedder keyword|off resumes with one, or leave it paused)` : ''}`;
     default:
@@ -364,6 +389,8 @@ async function run(ctx) {
     const { events: ledger } = await core.memory.events({ run_id: chosen.id, kinds: ['wrapup', ...STAGE_KINDS] });
     const { events: searchRows } = await core.memory.events({ run_id: chosen.id, kinds: ['search'], search_failures: true });
     const retro = retrievalEvents(chosen);
+    // The wait rows of long queues, from the whole step log (paged: a wait keeps its first claim seq, so the oldest queue is not in the newest rows). A queue is named only while its step could still be taken.
+    const queue = await queueFor(core, chosen, tasks);
     const events = ordered([
       ...permissionEvents(requests, chosen.id),
       ...workerEvents(workers.filter((w) => w.run_id === chosen.id), chosen.id, parsed.stallMs, dataDir),
@@ -378,6 +405,7 @@ async function run(ctx) {
       ...strandedEvents(heldNotes && heldNotes.stranded, chosen.id),
       ...retro,
       ...searchLogEvents(searchRows, chosen.id, { heavyFallbackCodes: retro.filter((e) => e.kind === 'heavy_tier_fallback').map((e) => e.cause_code) }),
+      ...queue,
       ...runEvents(chosen),
     ], parsed.since);
     const receipt = {
@@ -393,4 +421,4 @@ async function run(ctx) {
   }
 }
 
-module.exports = { run, retrievalEvents, heldEvents, breakerEvents, reviewEvents, unjudgedEvents, strandedEvents, stageEvents, wrapupEvents, verdictEvents, runEvents, ordered, workerEvents, stallAge, renderText };
+module.exports = { run, retrievalEvents, heldEvents, breakerEvents, reviewEvents, unjudgedEvents, strandedEvents, stageEvents, wrapupEvents, verdictEvents, runEvents, queueEvents, queueFor, ordered, workerEvents, stallAge, renderText };

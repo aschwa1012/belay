@@ -88,3 +88,17 @@ test('on a fresh pass the fifth ready task says four tasks ahead of it take the 
   assert.strictEqual(why.get('t4').code, 'no_slot');
   assert.match(why.get('t4').text, /^0 builds in flight and 4 tasks ahead of it take the run's 4 build slots this pass/);
 });
+
+test('a task whose step waits behind a worker with other steps queued says how many wait behind it, counting only steps still due', () => {
+  const t = task('t'), u = task('u');
+  const snap = snapOf([t, u]);
+  const cands = due(snap).filter((d) => d.step === 'build');
+  const since = snap.now - 12 * 60000;
+  const rowOf = (seq, cand, id, ago) => ({ seq, run_id: RUN, step: 'build', trigger_table: cand.trigger.table, trigger_id: cand.trigger.id, trigger_seq: cand.trigger.seq, task_id: id, outcome: 'skipped', error: 'E_NOT_NOW: waiting for reviewer rv-x, busy with task T2, waiting since ' + (since + ago) + '; the claim', at: since });
+  const row = rowOf(6, cands.find((d) => d.task_id === 't'), 't', 0);
+  const other = rowOf(7, cands.find((d) => d.task_id === 'u'), 'u', 1000);
+  assert.match(GF.blockedBy({ ...snap, steps: [row] }).get('t').text, /^waiting for reviewer rv-x, busy with task T2, 12 min: the claim/, 'alone: no count');
+  assert.match(GF.blockedBy({ ...snap, steps: [row, other] }).get('t').text, /12 min, 2 steps wait behind it: the claim/);
+  const gone = GF.blockedBy({ ...snap, tasks: [t, { ...u, state: 'cancelled' }], steps: [row, other] }).get('t').text;
+  assert.ok(!/steps wait behind it/.test(gone), 'the other step\'s task was cancelled: its wait row no longer counts');
+});

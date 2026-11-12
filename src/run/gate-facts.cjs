@@ -25,6 +25,8 @@ async function extend(light, call) {
   return { ...light, rounds: { caps: RF.capsOf(run) }, ...(revisions ? { revisions } : {}), maxBuilds: Number.isInteger(run && run.max_parallel_builds) && run.max_parallel_builds > 0 ? run.max_parallel_builds : MAX_PARALLEL_BUILDS };
 }
 
+const QN_STILL = (dueNow) => require('./queue-notice.cjs').stillDue(dueNow);
+
 // -> Map(task id -> { for: 'build' | 'merge', code, text, ... }) for every task of the run that waits on a gate or on a pass. A task the pass takes next says `ready`.
 function blockedBy(snap, { runAlive = null } = {}) {
   const out = new Map();
@@ -79,10 +81,14 @@ function blockedBy(snap, { runAlive = null } = {}) {
     if (cur && cur.code !== 'ready') continue;
     const ago = row.finished_at || row.at ? ` ${Math.max(0, Math.round((snap.now - Number(row.finished_at || row.at)) / 1000))}s ago` : '';
     const busy = require('./run-digest.cjs').waitOf(row); // a step that names a busy worker (policy-steps-run.cjs busyOutcome), read as the digest line reads it
-    const what = busy ? `waiting for ${busy.role} ${busy.worker}, busy with task ${busy.busy}${busy.paused_by ? ` (paused by ${busy.paused_by})` : ''}, ${Math.max(0, Math.round((snap.now - busy.since) / 60000))} min: the claim is reopened and the step retaken once it is free` : `the plan tried ${d.step}${ago} and put it back: ${clean(row.error, 200)}; it is retaken on a later pass`;
+    const queuedN = busy ? require('./queue-notice.cjs').behind(snap.steps, busy.worker, QN_STILL(dueNow)) : 0; // how many steps wait behind that worker (queue-notice.cjs)
+    const what = busy ? `waiting for ${busy.role} ${busy.worker}, busy with task ${busy.busy}${busy.paused_by ? ` (paused by ${busy.paused_by})` : ''}, ${Math.max(0, Math.round((snap.now - busy.since) / 60000))} min${queuedN > 1 ? `, ${queuedN} steps wait behind it` : ''}: the claim is reopened and the step retaken once it is free` : `the plan tried ${d.step}${ago} and put it back: ${clean(row.error, 200)}; it is retaken on a later pass`;
     out.set(d.task_id, { for: d.step, code: 'waiting_now', text: what });
   }
   return out;
 }
 
-module.exports = { extend, blockedBy };
+// The steps the executor would offer on these rows (policy-exec.cjs due), for a reader that must not load the executor itself (a CLI command).
+const dueOf = (snap) => due({ ...snap });
+
+module.exports = { extend, blockedBy, dueOf };
