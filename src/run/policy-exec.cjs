@@ -23,6 +23,7 @@ const BUD = require('./policy-budget.cjs');
 const KM = require('../core/kill-mark.cjs');
 const RF = require('./policy-rounds.cjs');
 const { markStale } = require('./policy-stale.cjs');
+const RT = require('./review-trigger.cjs'); // the claim key of a step on one work through a review (one per covered work when the review judged several)
 const crypto = require('node:crypto');
 
 const parse = (v) => { if (v && typeof v === 'object') return v; try { const p = typeof v === 'string' ? JSON.parse(v) : null; return p && typeof p === 'object' ? p : null; } catch { return null; } };
@@ -142,8 +143,9 @@ function due(snap) {
     if (!x.repairs && plan.fix === 'builder' && x.review && x.review.state === 'refuted' && PW.fixRoundsLeft(x.review, rf ? RF.stepRounds(rf, root.id) : 0)) {
       const R = byId.get(x.review.review_id);
       if (R && R.run_id === runId && isRelease(R)) {
-        const judged = byId.get((Array.isArray(R.depends_on) ? R.depends_on : [])[0]);
-        out.push({ step: 'fix', task_id: x.id, trigger: tref(R), policy_rev: rev, worker: handBy(judged) || handBy(x), ...(plan.build ? { build: plan.build } : {}), review_id: R.id });
+        const judgedId = RT.judgedOf(R, x, byId, PW.rootOf); // the member of the review that judged this work: its builder takes the fix (a review over several tasks has one per work)
+        const judged = byId.get(judgedId);
+        out.push({ step: 'fix', task_id: x.id, trigger: RT.trigger(R, x), policy_rev: rev, worker: handBy(judged) || handBy(x), ...(plan.build ? { build: plan.build } : {}), review_id: R.id, ...(RT.many(R) ? { judged: judgedId } : {}) });
       }
     }
     // re_review: a fix task is done on belay's own evaluation and nothing reviews it yet; the review goes to the one who refuted.
@@ -158,8 +160,8 @@ function due(snap) {
     if (!x.repairs && !x.follows_up && plan.follow_up === 'plan' && x.review && x.review.state === 'holds' && x.review.follow_ups_left !== 0) {
       const R = byId.get(x.review.review_id);
       const facts = R && R.run_id === runId && isRelease(R) ? require('./review-wake.cjs').reviewOf(R) : null;
-      const answered = all.some((t) => t.follows_up && (t.follows_up.review_id === (R && R.id) || (Array.isArray(t.follows_up.review_ids) && t.follows_up.review_ids.includes(R && R.id))));
-      if (facts && facts.should_fix.n > 0 && !answered) out.push({ step: 'follow_up', task_id: x.id, trigger: tref(R), policy_rev: rev, review_id: R.id });
+      const answered = all.some((t) => t.follows_up && (t.follows_up.review_id === (R && R.id) || (Array.isArray(t.follows_up.review_ids) && t.follows_up.review_ids.includes(R && R.id))) && (!RT.many(R) || t.follows_up.root === x.id)); // a review over several tasks is answered per work
+      if (facts && facts.should_fix.n > 0 && !answered && (!RT.many(R) || RT.shouldFixFor(R, x, byId, PW.rootOf))) out.push({ step: 'follow_up', task_id: x.id, trigger: RT.trigger(R, x), policy_rev: rev, review_id: R.id, ...(RT.many(R) ? { judged: RT.judgedOf(R, x, byId, PW.rootOf) } : {}) });
     }
     // integrate: the work's review holds, the work is done and not on the branch, and every task it depends on has landed.
     // After a merge-side fix (fix_conflict, fix_checks) is done, the merge is tried again with that fix in the unit; its trigger is the fix.
@@ -168,7 +170,7 @@ function due(snap) {
       const R = byId.get(x.review.review_id);
       if (R) { // mergeBlock holds the review row's conditions (a released review of this run)
         const unit = [x].concat(tasks.filter((t) => t.id !== x.id && t.repairs && PW.rootOf(t, byId).id === x.id && t.state === 'done'));
-        out.push({ step: 'integrate', task_id: x.id, trigger: mf && !merged(mf) ? tref(mf) : tref(R), policy_rev: rev, task_ids: unit.map((t) => t.id), review_id: R.id, ...(rf && plan.fix === 'builder' ? { fixable: true } : {}), ...(merged(x) ? { retry: true } : {}) });
+        out.push({ step: 'integrate', task_id: x.id, trigger: mf && !merged(mf) ? tref(mf) : RT.trigger(R, x), policy_rev: rev, task_ids: unit.map((t) => t.id), review_id: R.id, ...(rf && plan.fix === 'builder' ? { fixable: true } : {}), ...(merged(x) ? { retry: true } : {}) });
       }
     }
   }

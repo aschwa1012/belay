@@ -69,7 +69,7 @@ async function fix(c, env) {
   if (!cur.review || cur.review.state !== 'refuted' || cur.review.review_id !== c.review_id) return { outcome: 'skipped', error: `the review of ${c.task_id} is no longer ${c.review_id} refuted` };
   const b = await require('./policy-rounds-run.cjs').readyWorker(c, env, c.task_id, 'builder'); // a builder already dead is brought back (policy-rounds-run.cjs)
   if (b.res) return b.res;
-  const made = await env.core.task.fixFromReview({ review_id: c.review_id });
+  const made = await env.core.task.fixFromReview({ review_id: c.review_id, ...(c.judged ? { repairs: c.judged } : {}) }); // a review over several tasks: the one this fix is for
   const ref = `task:${made.id}`;
   if (made.existing === true) return { outcome: made.superseded === true ? 'superseded' : 'done', row_ref: ref }; // a fix already answers the review: it stands, and is not assigned again
   if (made.fix_notice) return exception(`fix_notice: ${made.fix_notice}`, ref); // past max_fix_rounds: the fix stays unassigned, the orchestrator decides
@@ -85,9 +85,10 @@ async function reReview(c, env) {
   const b = await require('./policy-rounds-run.cjs').readyWorker(c, env, c.task_id, 'refuter'); // a refuter already dead is brought back, or a fresh reviewer of review.spawn
   if (b.res) return b.res;
   const refuted = tasks.find((t) => t.id === c.review_id);
+  const covered = refuted && Array.isArray(refuted.depends_on) && refuted.depends_on.length > 1 ? refuted.depends_on : null; // a review that judged several tasks: this fix is for one of them
   const prompt = b.fresh ? await require('./fresh-reviewer.cjs').promptFor(env.core, { spec: `You refuted it in ${c.review_id};` }) : null; // a reviewer who did not refute it is told who did, and what was found
   const made = await env.core.task.create({
-    spec: `Re-review ${c.task_id} after fix ${c.fix_id}. You refuted it in ${c.review_id}; judge whether the fix answers your findings.${refuted && refuted.spec ? `\n\n${refuted.spec}` : ''}`,
+    spec: `Re-review ${c.task_id} after fix ${c.fix_id}. You refuted it in ${c.review_id}; judge whether the fix answers your findings.${covered ? ` That review judged ${covered.length} tasks (${covered.join(', ')}); this fix is for ${c.task_id} only, so judge it against the findings that concern ${c.task_id}: ${require('../core/finding-scope.cjs').CONCERN}.` : ''}${refuted && refuted.spec ? `\n\n${refuted.spec}` : ''}`,
     acceptance: { verdict: true }, depends_on: [c.fix_id], ...(fixRow.memory_queries && fixRow.memory_queries.length ? { memory_queries: fixRow.memory_queries } : {}),
   });
   const ref = `task:${made.id}`;
@@ -204,7 +205,7 @@ async function integrate(c, env) {
 async function followUp(c, env) {
   const cur = await env.core.task.get({ task_id: c.task_id });
   if (!cur.review || cur.review.state !== 'holds' || cur.review.review_id !== c.review_id) return { outcome: 'skipped', error: `the review of ${c.task_id} is no longer ${c.review_id} holding` };
-  const made = await env.core.task.fixFromReview({ review_id: c.review_id, follow_up: true });
+  const made = await env.core.task.fixFromReview({ review_id: c.review_id, follow_up: true, ...(c.judged ? { repairs: c.judged } : {}) });
   const ref = `task:${made.id}`;
   if (made.existing === true) return { outcome: made.superseded === true ? 'superseded' : 'done', row_ref: ref };
   return { outcome: 'done', row_ref: ref };

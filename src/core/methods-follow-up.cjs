@@ -14,13 +14,16 @@ const FINDINGS_MAX = 2000; // bytes of findings quoted into the default spec
 // that says should-fix counts. A bare string, or a finding with no severity, is not one.
 const shouldFix = (f) => !!f && typeof f === 'object' && !Array.isArray(f) && typeof f.severity === 'string' && f.severity.toLowerCase().replace(/[\s_-]/g, '') === 'shouldfix';
 
-function defaultSpec(F, quoted, judged) {
+function defaultSpec(F, quoted, judged, E) {
   const room = Math.floor(FINDINGS_MAX / quoted.length);
   const said = quoted.map(({ review, findings }) => {
-    let lines = findings.map(F.findingLine).filter(Boolean).map((l) => `- ${l}`).join('\n');
+    const FS = require('./finding-scope.cjs'); // a review over several tasks: only the findings that concern this one (finding-scope.cjs)
+    const covered = (Array.isArray(review.depends_on) ? review.depends_on : []).map((id) => rows.current(E.store, 'task', id)).filter(Boolean);
+    const sc = FS.scope(findings, covered, judged);
+    let lines = sc.findings.map(F.findingLine).filter(Boolean).map((l) => `- ${l}`).join('\n');
     if (Buffer.byteLength(lines, 'utf8') > room) lines = `${Buffer.from(lines, 'utf8').subarray(0, room).toString('utf8')}...`;
     const detail = F.verdictDetail(review);
-    return `Review ${review.id}${detail.summary ? ` said: ${detail.summary}` : ''}\nFindings:\n${lines}`;
+    return `Review ${review.id}${detail.summary ? ` said: ${detail.summary}` : ''}\n${FS.header(review, covered, judged, sc)}Findings:\n${lines}`;
   });
   const ids = quoted.map((q) => q.review.id).join(', ');
   return `Follow up on ${quoted.length > 1 ? 'reviews' : 'review'} ${ids} of task ${judged.id}. Task ${judged.id} is done and can be integrated without this task; this one covers the should-fix findings (original ask, task ${judged.id}, quoted in full below).\n${said.join('\n')}${F.inFull(judged)}`;
@@ -111,7 +114,7 @@ async function followUp(E, caller, args) {
   let spec = typeof args.spec === 'string' && args.spec.trim() ? args.spec : null;
   if (!spec) {
     if (!quoted.length) throw err('E_ARGS', `review ${review.id} lists no should-fix finding; pass spec to say what the follow-up is for`, { review_id: review.id });
-    spec = defaultSpec(F, quoted, judged);
+    spec = defaultSpec(F, quoted, judged, E);
   }
   const reviewIds = [review.id, ...quoted.map((q) => q.review.id).filter((id) => id !== review.id)];
   // Its own tree and branch, cut from the head the work was judged at (the tree-making of task.create, removed again if the write is refused).

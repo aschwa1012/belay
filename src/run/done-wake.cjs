@@ -20,17 +20,16 @@ const PW = require('./policy-wakes.cjs');
 const WAKE_TEXT_MAX = PW.WAKE_TEXT_MAX;
 const isReview = (t) => !!(t.acceptance && t.acceptance.verdict === true);
 const short = (s) => (s ? String(s).slice(0, 12) : '?');
-const answeredBy = (all, R) => all.some((u) => u.follows_up && (u.follows_up.review_id === R.id || (Array.isArray(u.follows_up.review_ids) && u.follows_up.review_ids.includes(R.id))));
+const answeredBy = (all, R, work) => all.some((u) => u.follows_up && (u.follows_up.review_id === R.id || (Array.isArray(u.follows_up.review_ids) && u.follows_up.review_ids.includes(R.id))) && (!work || !Array.isArray(R.depends_on) || R.depends_on.length < 2 || u.follows_up.root === work.id)); // a review over several tasks is answered per work
 
 // A review task that is not `done` but settled: it carries an evaluated verdict, and the work it judged (through its fixes) is now decided by
 // another review. A review with no verdict yet, or the one that decides, is not settled.
 function settled(r, byId) {
   if (r.state === 'done') return true;
   if (!(r.results && r.results.trigger === 'release' && r.results.evaluated_at != null)) return false;
-  const judged = byId.get((Array.isArray(r.depends_on) ? r.depends_on : [])[0]);
-  if (!judged) return false;
-  const root = PW.rootOf(judged, byId);
-  return !!(root.review && root.review.review_id && root.review.review_id !== r.id);
+  const judged = (Array.isArray(r.depends_on) ? r.depends_on : []).map((id) => byId.get(id));
+  if (!judged.length || judged.some((j) => !j)) return false;
+  return judged.every((j) => { const root = PW.rootOf(j, byId); return root.state === 'cancelled' || j.state === 'cancelled' || !!(root.review && root.review.review_id && root.review.review_id !== r.id); }); // every task it judged is cancelled (it needs no verdict) or decided by another review
 }
 
 // -> { key, text, n, should_fix_left, checks } when the run is done, else null. `snap`: { runId, tasks, integrations, steps }; `exceptions`: derive() of the same rows.
@@ -62,7 +61,7 @@ function doneOf(snap, exceptions = []) {
   if ((snap.steps || []).some((s) => s.run_id === runId && s.outcome === 'started')) return null;
   const n = work.length;
   // Should-fix findings a held review left with no follow-up (the run's max_follow_ups was reached, or the plan has no follow_up): named, not waking.
-  const left = tasks.filter((t) => !isReview(t) && !t.repairs && PW.policyOf(t, byId)).filter((t) => { /* the work and its follow-ups */ const R = byId.get(t.review && t.review.review_id); const f = R ? require('./review-wake.cjs').reviewOf(R) : null; return f && f.should_fix.n > 0 && !answeredBy(all, R); }).map((t) => t.id);
+  const left = tasks.filter((t) => !isReview(t) && !t.repairs && PW.policyOf(t, byId)).filter((t) => { /* the work and its follow-ups */ const R = byId.get(t.review && t.review.review_id); const f = R ? require('./review-wake.cjs').reviewOf(R) : null; return f && f.should_fix.n > 0 && !answeredBy(all, R, t) && (!require('./review-trigger.cjs').many(R) || require('./review-trigger.cjs').shouldFixFor(R, t, byId, PW.rootOf)); }).map((t) => t.id);
   const note = (left.length ? ` Should-fix findings left on ${left.length} task${left.length === 1 ? ' (see its review)' : 's (see their reviews)'}.` : '') + (finished.size ? ` ${finished.size} finished task${finished.size === 1 ? '' : 's'} still halted by an unlifted exception.` : '');
   const where = !integrates ? 'done and reviewed; the plan merges nothing' : `done, reviewed and merged into ${own} at ${short(newest.head_sha)}, ${newest.passed === true ? 'checks passed' : 'checks not run on the merged head'}`;
   const text = `belay: implementation done: ${n} planned task${n === 1 ? '' : 's'} ${where}.${note} Decide whether you are done.`;

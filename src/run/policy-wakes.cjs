@@ -19,6 +19,7 @@
 
 const reviewWake = require('./review-wake.cjs');
 const RF = require('./policy-rounds.cjs');
+const RT = require('./review-trigger.cjs');
 
 const WAKE_TEXT_MAX = 221; // release-eval.cjs WAKE_TEXT_MAX; the mod's text budget less the plugin name
 const ESC_KINDS = new Set(['question', 'blocked', 'scope', 'conflict', 'spec']);
@@ -227,16 +228,17 @@ function derive(snap) {
       const facts = reviewWake.reviewOf(R);
       if (!facts) continue;
       const titles = facts.blocking.titles.concat(facts.should_fix.titles);
-      const fact = evOf(R); // the review's verdict, by its evaluation
+      const fact = RT.many(R) ? { ...evOf(R), key: `${evOf(R).key}!${x.id}` } : evOf(R); // the review's verdict, by its evaluation; a review over several tasks speaks once per task, so each task's wake has its own key
+      const tg = RT.trigger(R, x); // the claim key of the plan's step on this work (review-trigger.cjs)
       if (rv.state === 'refuted') {
-        if (!P.fix) add('E1', x, tref(R), 'fix', { review: R.id, titles }, fact);
+        if (!P.fix) add('E1', x, tg, 'fix', { review: R.id, titles }, fact);
         // E2 is a review REFUTED with no rounds left: the refute of the final allowed fix's re-review. While a newer fix than the one this review judged exists,
         // the last allowed round has not been reviewed yet, so the refute is not the cap.
-        else if (!fixRoundsLeft(rv, rf ? RF.stepRounds(rf, x.id) : 0) && finalFixJudged(x, R, tasks, byId, firstSeq)) add('E2', x, tref(R), 'fix', { review: R.id, titles, used: rv.fix_rounds_used + (rf ? RF.stepRounds(rf, x.id) : 0), max: rv.max_fix_rounds }, fact);
-      } else if (facts.should_fix.n > 0 && (!P.follow_up || P.follow_up === 'wake') && !(rv.follow_ups && rv.follow_ups.length) && !(x.integration && x.integration.state === 'merged')) {
-        add('E7', x, tref(R), P.follow_up ? 'follow_up' : 'none', { review: R.id, n: facts.should_fix.n, titles: facts.should_fix.titles }, fact);
+        else if (!fixRoundsLeft(rv, rf ? RF.stepRounds(rf, x.id) : 0) && finalFixJudged(x, R, tasks, byId, firstSeq)) add('E2', x, tg, 'fix', { review: R.id, titles, used: rv.fix_rounds_used + (rf ? RF.stepRounds(rf, x.id) : 0), max: rv.max_fix_rounds }, fact);
+      } else if (facts.should_fix.n > 0 && (!P.follow_up || P.follow_up === 'wake') && !(rv.follow_ups && rv.follow_ups.length) && !(x.integration && x.integration.state === 'merged') && (!RT.many(R) || RT.shouldFixFor(R, x, byId, rootOf))) { // a review over several tasks wakes only for the tasks its should-fix findings concern (finding-scope.cjs)
+        add('E7', x, tg, P.follow_up ? 'follow_up' : 'none', { review: R.id, n: facts.should_fix.n, titles: facts.should_fix.titles }, fact);
       }
-      if (rv.state === 'holds' && !P.integrate && x.state === 'done' && !(x.integration && x.integration.state === 'merged')) add('E1', x, tref(R), 'integrate', { review: R.id }, fact);
+      if (rv.state === 'holds' && !P.integrate && x.state === 'done' && !(x.integration && x.integration.state === 'merged')) add('E1', x, tg, 'integrate', { review: R.id }, fact);
     }
   }
 
@@ -268,7 +270,8 @@ function derive(snap) {
     const t = byId.get(s.task_id);
     const trigger = { table: s.trigger_table, id: s.trigger_id, seq: Number(s.trigger_seq) || 0 };
     const cap = /E_FIX_ROUNDS|fix_notice/.test(String(s.error || ''));
-    const R = cap && s.trigger_table === 'task' ? byId.get(s.trigger_id) : null; // the refused fix's trigger is the refuted review, and the wake is filed under the work it judged
+    const trig = cap && s.trigger_table === 'task' ? byId.get(s.trigger_id) : null; // the refused fix's trigger is the refuted review (or, for a review over several tasks, the work at the review's seq), and the wake is filed under the work it judged
+    const R = trig && !isReviewRow(trig) ? (trig.review && byId.get(trig.review.review_id)) || null : trig;
     const judged = R && Array.isArray(R.depends_on) && R.depends_on.length === 1 ? byId.get(R.depends_on[0]) : null;
     const root = judged ? rootOf(judged, byId) : t ? rootOf(t, byId) : { id: s.task_id };
     // The orchestrator acted on the failed step: it amended the plan (policy_rev moved), cancelled or re-assigned the task, or made a fix or review of it.
@@ -279,7 +282,7 @@ function derive(snap) {
       || (byOrch(t) && (t.state === 'cancelled' || t.state === 'assigned'))
       || (MERGE_SIDE.has(s.step) && (snap.integrations || []).some((o) => o.run_id === runId && o.passed === true && Number(o.written_at) > end && (Array.isArray(o.merged) ? o.merged : []).some((m) => m && !m.already && (m.task_id === root.id || (byId.get(m.task_id) && rootOf(byId.get(m.task_id), byId).id === root.id))))) // a later merge that put the work (or a fix of it) on the branch and passed its checks, the orchestrator's own included; the cumulative task_ids say nothing
       || tasks.some((o) => byOrch(o) && o.id !== root.id && (o.repairs === root.id || (Array.isArray(o.depends_on) && o.depends_on.includes(root.id)))));
-    if (cap && s.step === 'fix') add('E2', root, trigger, 'fix', { step: s.step, error: s.error }, R && R.results ? evOf(R) : { key: `step${s.seq}`, seq: Number(s.seq) }, { lifted: !!orchestratorRow });
+    if (cap && s.step === 'fix') add('E2', root, trigger, 'fix', { step: s.step, error: s.error }, R && R.results ? (trig !== R ? { ...evOf(R), key: `${evOf(R).key}!${trig.id}` } : evOf(R)) : { key: `step${s.seq}`, seq: Number(s.seq) }, { lifted: !!orchestratorRow });
     else if (/^E_BUDGET/.test(String(s.error || ''))) add('E9', root, trigger, s.step, { step: s.step, error: s.error }, { key: `step${s.seq}`, seq: Number(s.seq) }, { lifted: true }); // a step refused at the budget's soft threshold (policy-budget.cjs): the wake is the budget's, and it halts nothing
     else add('E8', root, trigger, s.step, { step: s.step, error: s.error }, { key: `step${s.seq}`, seq: Number(s.seq) }, { lifted: !!orchestratorRow });
   }
@@ -321,7 +324,7 @@ function textOf(e) {
   const room0 = WAKE_TEXT_MAX - bytes(head) - bytes(halt);
   let body;
   switch (e.exception) {
-    case 'E1': body = e.field === 'outside_plan' ? ' Evaluated outside the plan, before any hand-back or while a worker holds it: review and merge it yourself.' : ` The plan has no ${e.field} step for this.`; break;
+    case 'E1': body = e.field === 'outside_plan' ? ' Evaluated outside the plan, before any hand-back or while a worker holds it: review and merge it yourself.' : ` The plan has no ${e.field} step for this.${e.detail && e.detail.review && e.trigger.id !== e.detail.review ? ` Review ${e.detail.review} judged several tasks.` : ''}`; break;
     case 'E2': body = d.cause ? ` ${d.conflict ? 'Conflict bound' : 'Fix cap'} ${d.used}/${d.max}; ${d.cause}${d.last ? `: ${d.last}` : ''}.` : ` Fix cap reached${d.used != null ? ` (${d.used} used${d.max != null ? ` of ${d.max}` : ''})` : ''}; ${d.cause ? `${d.cause}${d.last ? `: ${d.last}` : ''}` : `review ${d.review || 'refuted'}`}.${d.error ? ` ${d.error}` : ''}${titles}`; break;
     case 'E3': body = ` Integrate conflict on task ${d.task}${d.files != null ? ` (${d.files} file${d.files === 1 ? '' : 's'})` : ''}.`; break;
     case 'E5': body = d.executable === false ? ` Task ${d.task} evaluation could not judge.` : ` Task ${d.task} evaluation failed${d.error ? ` (${d.error})` : ''}${d.failing && d.failing.length ? `: ${d.failing.join(', ')}` : ''}.`; break;

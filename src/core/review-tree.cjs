@@ -87,7 +87,19 @@ function compare(grant, now) {
 const SD = require('./scratch-dir.cjs');
 
 // The assign answer's lease: the grant snapshot stays on the row; the answer carries only its head and count, not every path.
-const shown = (lease) => (lease.tree ? { ...lease, tree: { head: lease.tree.head, count: lease.tree.count, error: lease.tree.error } } : lease);
+const shown = (lease) => (lease.tree ? { ...lease, tree: { head: lease.tree.head, count: lease.tree.count, error: lease.tree.error, ...(Array.isArray(lease.tree.others) ? { others: lease.tree.others.map((o) => ({ task_id: o.task_id, head: o.head, count: o.count, error: o.error })) } : {}) } } : lease);
+
+// A review over several tasks in several trees: the hand-back's `tree` is the primary's comparison with `trees` (one comparison per tree, named by its
+// task) beside it, and `changed` true when any tree changed, false when none did, else null: the flag every reader keys on covers every tree.
+function allTrees(primary, grant, now) {
+  const each = [{ task_id: grant.task_id || null, ...primary }].concat(grant.others.map((o) => {
+    const n = now && Array.isArray(now.others) ? now.others.find((x) => x.worktree === o.worktree) : null;
+    return { task_id: o.task_id, ...(n ? compare(o, n) : { worktree: o.worktree, changed: null, error: 'no hand-back snapshot' }) };
+  }));
+  const changed = each.some((t) => t.changed === true) ? true : each.every((t) => t.changed === false) ? false : null;
+  const moved = each.filter((t) => t.changed === true).map((t) => `task ${t.task_id || '?'} (${t.worktree})`);
+  return { ...primary, changed, trees: each, ...(moved.length && !primary.changed ? { note: [primary.note, `the reviewed tree changed in ${moved.join(', ')}`].filter(Boolean).join('; ') } : {}) };
+}
 
 // release: what the hand-back gains for a review lease, `{ tree?, scratch? }`: the comparison with the grant snapshot, and the
 // reviewer's scratch folder's size (flagged past 50 MB, never cut).
@@ -97,7 +109,7 @@ function handBack(dataDir, runId, workerId, grant, now) {
   const tree = !grant ? { changed: null, error: 'no grant snapshot was attached' }
     : !grant.worktree ? { changed: null, error: grant.error || 'the reviewed tree is not known' } // never snapshotted: say why
     : now ? compare(grant, now) : { changed: null, error: 'no hand-back snapshot' };
-  return { ...(tree ? { tree } : {}), ...(scratch ? { scratch } : {}) };
+  return { ...(tree ? { tree: grant && Array.isArray(grant.others) && grant.others.length ? allTrees(tree, grant, now) : tree } : {}), ...(scratch ? { scratch } : {}) };
 }
 
 const norm = (p) => (typeof p === 'string' && p ? p.split('\\').join('/').replace(/\/+$/, '').toLowerCase() : null);
@@ -135,7 +147,11 @@ function reviewedTree(store, task) {
   if (errors.length) return { worktree: null, error: errors[0] };
   const trees = [...new Set(found.map((f) => norm(f.worktree)))];
   if (!found.length) return { worktree: null, error: 'no task under review records a worktree, so the reviewed tree is not known' };
-  if (trees.length > 1) return { worktree: null, error: `the tasks under review are in ${trees.length} trees, so no one tree is the reviewed one` };
+  if (trees.length > 1) { // a review of several tasks in several trees: the first is the primary (the grant snapshot's `tree`), every tree is named and snapshotted
+    const byTree = new Map(); // one entry per tree, naming every task in it (two tasks in one tree are one tree)
+    for (const f of found) { const k = norm(f.worktree); if (byTree.has(k)) byTree.get(k).task_ids.push(f.task_id); else byTree.set(k, { worktree: f.worktree, task_id: f.task_id, task_ids: [f.task_id] }); }
+    return { ...found[0], trees: [...byTree.values()] };
+  }
   return found[0];
 }
 
@@ -163,12 +179,15 @@ async function afterGrant(E, caller, out, target) {
   try {
     const tree = target.worktree ? await module.exports.snapshot(target.worktree) // through the export: the test seam for a change between the grant and here
       : { worktree: null, head: null, at: Date.now(), error: target.error };
+    // The other trees of a review over several tasks: each snapshotted on its own, kept on the primary's `tree` as `others` (no new column).
+    const others = target.trees && target.trees.length > 1 ? await Promise.all(target.trees.slice(1).map(async (o) => ({ task_id: o.task_id, task_ids: o.task_ids, ...(await module.exports.snapshot(o.worktree)) }))) : null;
     const t = Date.now();
     const kept = E.store.tx(() => {
       const cur = rows.currentLeaseForTask(E.store, lease.task_id);
       if (!cur || cur.id !== lease.id || cur.released_at != null || cur.holder !== lease.holder || cur.holder_role !== 'worker') return null;
       const late = lateBy(E, cur);
-      return rows.append(E.store, 'lease', { ...cur, tree: late.length ? { ...tree, baseline_late: true, baseline_late_by: late } : tree }, E.writtenBy(caller), t);
+      const mark = (s) => (late.length ? { ...s, baseline_late: true, baseline_late_by: late } : s);
+      return rows.append(E.store, 'lease', { ...cur, tree: mark({ ...tree, ...(others ? { task_id: target.task_id || null, others: others.map(mark) } : {}) }) }, E.writtenBy(caller), t);
     });
     if (!kept) return { ...out, review };
     E.noteWrite();
@@ -184,6 +203,7 @@ function reviewBlock(E, workerId, target) {
   const differs = target.worktree && target.cwd && norm(target.worktree) !== norm(target.cwd);
   return {
     tree: target.worktree, reviewed_task_id: target.task_id || null, cwd: target.cwd,
+    ...(target.trees ? { trees: target.trees.map((o) => ({ tree: o.worktree, task_id: o.task_id, task_ids: o.task_ids })) } : {}), // a review over several tasks in several trees names each task's tree
     ...(target.error ? { error: target.error } : {}),
     ...(differs ? { note: `the reviewer's cwd is not the reviewed tree; belay tells the reviewer to work in ${target.worktree}` } : {}),
   };
@@ -211,7 +231,10 @@ function lateBy(E, l) {
 async function releaseSnapshot(E, args) {
   if (args.result === undefined || !args.lease_id) return null;
   const l = rows.current(E.store, 'lease', args.lease_id);
-  return l && l.tree && l.tree.worktree ? module.exports.snapshot(l.tree.worktree) : null;
+  if (!(l && l.tree && l.tree.worktree)) return null;
+  const now = await module.exports.snapshot(l.tree.worktree);
+  if (Array.isArray(l.tree.others) && l.tree.others.length) now.others = await Promise.all(l.tree.others.map(async (o) => ({ task_id: o.task_id, ...(await module.exports.snapshot(o.worktree)) }))); // each other tree, in the worktree its grant snapshot was
+  return now;
 }
 
 module.exports = { snapshot, compare, reviewedTree, grantTarget, afterGrant, lateBy, isReview, releaseSnapshot, shown, handBack, scratchFacts: SD.facts, ENTRIES_MAX, PATHS_MAX };

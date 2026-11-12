@@ -47,14 +47,18 @@ const inFull = (task) => (typeof task.spec === 'string' && task.spec.trim() ? `\
 // the refutations this fix answers, all of them current (ADR 0060 decision 5): a fix of a fix carries no earlier round's spec or
 // findings, and the spec does not grow with the rounds. Plain text: the ask in a line naming its task, then each review's summary
 // and its findings one to a line. The findings share one byte cap.
-function defaultSpec(refs, judged, original) {
+function defaultSpec(refs, judged, original, E) {
   const room = Math.floor(SPEC_FINDINGS_MAX / refs.length);
   const said = refs.map((r) => {
     const detail = verdictDetail(r);
     const NL = '\n';
-    let lines = Array.isArray(detail.findings) ? detail.findings.map(findingLine).filter(Boolean).map((l) => `- ${l}`).join(NL) : '';
+    // A review that judged several tasks speaks about all of them: this task gets the findings that concern it (finding-scope.cjs), and is told so.
+    const FS = require('./finding-scope.cjs');
+    const covered = (Array.isArray(r.depends_on) ? r.depends_on : []).map((id) => rows.current(E.store, 'task', id)).filter(Boolean);
+    const sc = FS.scope(detail.findings, covered, judged);
+    let lines = sc.findings.map(findingLine).filter(Boolean).map((l) => `- ${l}`).join(NL);
     if (Buffer.byteLength(lines, 'utf8') > room) lines = `${Buffer.from(lines, 'utf8').subarray(0, room).toString('utf8')}...`;
-    return `${refs.length > 1 ? `Review ${r.id} said` : 'The reviewer said'}: ${detail.summary || '(no summary)'}${lines ? `${NL}Findings:${NL}${lines}` : ''}`;
+    return `${refs.length > 1 ? `Review ${r.id} said` : 'The reviewer said'}: ${detail.summary || '(no summary)'}${NL}${FS.header(r, covered, judged, sc)}${lines ? `Findings:${NL}${lines}` : ''}`.replace(/\n+$/, '');
   });
   const ask = `original ask, task ${original.id}, quoted in full below`;
   const work = original.id === judged.id ? `(${ask})` : `(a fix of task ${original.id}; ${ask})`;
@@ -99,7 +103,7 @@ async function fixFromReview(E, caller, args) {
   if (args.follow_up === true) return require('./methods-follow-up.cjs').followUp(E, caller, args); // ADR 0064: a held review's should-fix findings, not a fix round
   if (!args.review_id || typeof args.review_id !== 'string') throw err('E_ARGS', 'task.fixFromReview needs the review_id of a refuted review task');
   const claim = PS.openClaim(E, caller); // a policy step's claim must be open before anything is read or written for it (ADR 0072 decision 3)
-  if (claim && claim.trigger_table === 'task' && claim.trigger_id !== args.review_id) throw err('E_ARGS', `policy step ${claim.seq} was claimed on review ${claim.trigger_id}, not ${args.review_id}`, { policy_step: claim.seq, review_id: args.review_id });
+  if (claim && claim.trigger_table === 'task' && claim.trigger_id !== args.review_id && args.repairs === undefined) throw err('E_ARGS', `policy step ${claim.seq} was claimed on review ${claim.trigger_id}, not ${args.review_id}`, { policy_step: claim.seq, review_id: args.review_id });
   const review = rows.current(E.store, 'task', args.review_id);
   if (!review) throw err('E_NOT_FOUND', `no task row exists for ${args.review_id}`, { review_id: args.review_id });
   require('./worker-run-guard.cjs').refuseOtherRunTask(E, caller, review); // a live run's review is that run's to answer
@@ -119,6 +123,8 @@ async function fixFromReview(E, caller, args) {
   let original = judged;
   for (let n = 0; original.repairs && n < 100; n++) { const up = rows.current(E.store, 'task', original.repairs); if (!up) break; original = up; }
   const repairs = original.id;
+  // A review over several tasks is claimed once per covered work: the claim is on the work at the review's seq (run/review-trigger.cjs), and the fix must be for that work.
+  if (claim && claim.trigger_table === 'task' && claim.trigger_id !== review.id && !(claim.trigger_id === repairs && Number(claim.trigger_seq) === Number(review.seq))) throw err('E_ARGS', `policy step ${claim.seq} was claimed on ${claim.trigger_id}:${claim.trigger_seq}, not on review ${review.id} or on a task it judged`, { policy_step: claim.seq, review_id: review.id, repairs });
   // Called again for a review an open fix of this run already answers (the same review, or another refutation that fix took in),
   // that fix is returned, and no fix round is spent. A refutation decided after the fix was made is not in it: it gets its own.
   // One trigger, one step (ADR 0072 decision 2): the fix already standing answers whoever asks second.
@@ -134,7 +140,7 @@ async function fixFromReview(E, caller, args) {
   if (existing) return standing(existing);
   const tree = inheritedTree(judgedNow);
   const row = await T.create(E, caller, {
-    spec: typeof args.spec === 'string' && args.spec.trim() ? args.spec : defaultSpec(refs, judged, original),
+    spec: typeof args.spec === 'string' && args.spec.trim() ? args.spec : defaultSpec(refs, judged, original, E),
     acceptance: args.acceptance !== undefined ? args.acceptance : require('./acceptance-scope.cjs').inherit(E, caller.run_id, judged.acceptance), // the parent's, less what the run's merge checks cover
     files_owned: ownedSet(args.files_owned, judged, tree),
     depends_on: [judged.id],
