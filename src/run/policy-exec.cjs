@@ -28,6 +28,7 @@ const FUP = require('./policy-follow-up.cjs'); // when a follow-up is due, and w
 const RS = require('../core/review-share.cjs'); // tasks whose review steps carry one `share` label use one plan-spawned reviewer
 const PP = require('./review-panel.cjs'); // a work several reviewers judge at once: who a fix waits for, who re-reviews it, whose should-fix a follow-up carries
 const RT = require('./review-trigger.cjs'); // the claim key of a step on one work through a review (one per covered work when the review judged several)
+const MR = require('./made-review.cjs'); // a review the orchestrator made with a review step of its own: belay hands it out once what it covers is done
 const crypto = require('node:crypto');
 
 const parse = (v) => { if (v && typeof v === 'object') return v; try { const p = typeof v === 'string' ? JSON.parse(v) : null; return p && typeof p === 'object' ? p : null; } catch { return null; } };
@@ -101,15 +102,18 @@ function due(snap) {
   const out = [];
   const spawning = new Map(); // share label -> the review candidate of this pass that spawns the label's reviewer (the lowest trigger seq)
   let shares = null; // label -> { worker, outcome } of the review claims: read when a task with a label comes due
+  let driven = null; // the review tasks a review step already took (made-review.cjs): read when a made review is looked at
   const tref = (t) => ({ table: 'task', id: t.id, seq: Number(t.seq) || 0 });
 
   for (const x of tasks) {
     if (isReviewTask(x)) { // a reviewer that released with no verdict is asked again (once)
+      const made = MR.isMade(x); // its own plan says who judges it (made-review.cjs): handed out when what it covers is done, and its reviewer relaunched by that plan
+      if (made) MR.candidate(x, planOf(x, byId).rev, { byId, runId, spawning, taken, halted: snap.halted, out, shares: () => shares || (shares = RS.fromSteps(snap.steps)), driven: () => driven || (driven = MR.drivenIds(snap.steps)) });
       const pr = rf && x.state === 'released' ? planOf(x, byId) : null;
       const a = pr ? RF.action(x, pr.plan, rf) : null;
       if (a && a.step) out.push({ step: a.step, task_id: x.id, trigger: tref(x), policy_rev: pr.rev, worker: a.worker, prompt: a.prompt, root_id: PW.rootOf(byId.get((Array.isArray(x.depends_on) ? x.depends_on : [])[0]) || x, byId).id, ...(pr.plan.review ? { review: pr.plan.review } : {}) });
       const wk = byId.get((Array.isArray(x.depends_on) ? x.depends_on : [])[0]); // a reviewer the plan gave this review died: relaunched once, like a builder (policy-relaunch.cjs)
-      const wp = wk && planOf(wk, byId);
+      const wp = made ? planOf(x, byId) : wk && planOf(wk, byId);
       const rr = wp ? require('./policy-relaunch.cjs').due(x, wp.plan, wp.rev, snap, PW.rootOf(wk, byId).id) : null;
       if (rr) out.push(rr);
       const rs = wp ? require('./policy-silent.cjs').due(x, wp.plan, wp.rev, snap, PW.rootOf(wk, byId).id) : null; // a reviewer the plan gave this review went silent: restarted once (policy-silent.cjs)

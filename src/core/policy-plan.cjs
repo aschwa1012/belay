@@ -96,6 +96,7 @@ function forCreate(runRow, args, task) {
   const own = args.policy === undefined ? null : check(args.policy);
   const defaults = takesDefault(task) && runRow ? parseDefault(runRow.policy_default) : null;
   const policy = resolve(own, defaults);
+  require('./review-made.cjs').refuseOtherSteps(policy, task);
   return { policy, policy_rev: policy ? 1 : null };
 }
 
@@ -105,7 +106,9 @@ function forAmend(runRow, task, statedPolicy) {
   const rev = (Number(task.policy_rev) || 0) + 1;
   if (statedPolicy === null) return { policy: null, policy_rev: rev };
   const defaults = takesDefault(task) && runRow ? parseDefault(runRow.policy_default) : null;
-  return { policy: resolve(check(statedPolicy), defaults), policy_rev: rev };
+  const policy = resolve(check(statedPolicy), defaults);
+  require('./review-made.cjs').refuseOtherSteps(policy, task);
+  return { policy, policy_rev: rev };
 }
 
 // The compact tag a listing shows: `r:w1 rr:refuter f:builder i:on_hold`. A spawn reads `r:spawn(coder)`.

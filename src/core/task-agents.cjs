@@ -38,15 +38,17 @@ function ahead(tasks, reviewed, leased, labels) {
   const shapes = [];
   for (const t of tasks) {
     const p = t && t.policy;
-    if (!p || typeof p !== 'object' || isReview(t) || t.repairs || t.follows_up || t.state === 'cancelled') continue;
-    const spawnsBuild = !!(p.build && p.build.spawn), spawnsReview = !!(p.review && p.review.spawn);
+    if (!p || typeof p !== 'object' || t.repairs || t.follows_up || t.state === 'cancelled') continue;
+    const made = isReview(t); // a review the orchestrator made with a spawned reviewer of its own: one reviewer for the one review, not yet spawned while it is open and held by no one
+    if (made && (!require('./review-made.cjs').isMade(t) || t.state !== 'open' || leased.has(t.id) || t.handoff != null)) continue;
+    const spawnsBuild = !made && !!(p.build && p.build.spawn), spawnsReview = !!(p.review && p.review.spawn);
     if (spawnsBuild && t.state === 'open' && !leased.has(t.id)) builders++;
-    if (spawnsReview && !reviewed.has(t.id)) {
+    if (spawnsReview && (made || !reviewed.has(t.id))) {
       const l = RS.labelOf(p);
       if (!l) reviewers++;
       else if (!labels.has(l)) { labels.add(l); reviewers++; } // one reviewer for a label, and none when it already exists
     }
-    if (p.follow_up === 'plan') shapes.push([0, 0]);
+    if (!made && p.follow_up === 'plan') shapes.push([0, 0]);
   }
   return { builders, reviewers, shapes };
 }

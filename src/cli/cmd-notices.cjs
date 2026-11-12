@@ -14,6 +14,8 @@
 //   fix_past_default_cap  a work task whose fixes went past belay's default hard cap (5) in a run with no cap set: one per task, a fact, nothing refused
 //   step_queued         a worker that plan steps have waited behind for longer than 30 minutes (ADR 0074 amendment 21): the worker, what it is busy with, how many steps wait; derived
 //                       from the steps' wait rows, so it is one per queue and is gone when the steps are taken. Not a wake, and nothing is halted
+//   review_unassigned  a review the orchestrator made with no review step of its own, over tasks that are all done, held by no worker for longer than 30 minutes: derived from the rows, one per review,
+//                       gone when a worker holds it. Not a wake, and nothing is halted (a plan hands out no review you made; task_list shows the same fact at once as blocked_by)
 //   run_paused          the run row's paused_at while the run has not ended
 //   run_ended           the run row's ended_at
 //   gpu_probe_refused, model_corrupt, retrieval_warmup_failed, heavy_behind, heavy_drain_failed, reranker_warm_failed, heavy_tier_fallback
@@ -175,6 +177,18 @@ function queueEvents(steps, runId, now = Date.now(), still = null) {
   return require('../run/queue-notice.cjs').queued(steps, now, undefined, still).map((q) => ({
     kind: 'step_queued', ts: q.since, run_id: runId, worker_id: q.worker, busy_task: q.busy, paused_by: q.paused_by, steps: q.steps, step_seqs: q.step_seqs.slice(0, 20), waiting_ms: q.waiting_ms,
     text: require('../run/queue-notice.cjs').text(q), source: `policy steps ${q.step_seqs.slice(0, 5).join(', ')}`,
+  }));
+}
+
+// A review the orchestrator made without a review step of its own that has waited, covered tasks all done and held by no worker, past the long-wait threshold. Only under a plan (made-review.cjs unassigned).
+function unassignedEvents(tasks, runId, now = Date.now()) {
+  const MR = require('../run/made-review.cjs');
+  const mine = tasks.filter((t) => t.run_id === runId && t.state !== 'cancelled');
+  if (!mine.some((t) => t.policy)) return [];
+  const byId = new Map(mine.map((t) => [t.id, t]));
+  return mine.map((t) => ({ t, u: MR.unassigned(t, byId) })).filter((x) => x.u && now - x.u.since > require('../run/queue-notice.cjs').THRESHOLD_MS).map(({ t, u }) => ({
+    kind: 'review_unassigned', ts: u.since, run_id: runId, task_id: t.id, covers: (t.depends_on || []).slice(0, 20), waiting_ms: Math.max(0, now - u.since),
+    text: `review ${t.id} (over ${(t.depends_on || []).slice(0, 4).join(', ')}${(t.depends_on || []).length > 4 ? ', ...' : ''}): ${MR.NOTICE}; waiting ${Math.round((now - u.since) / 60000)} min`, source: `task ${t.id} row seq ${t.seq}`,
   }));
 }
 
@@ -359,6 +373,7 @@ function summaryOf(e) {
     case 'notes_stranded':
       return `${e.count} note${e.count === 1 ? '' : 's'} wait${e.count === 1 ? 's' : ''} on you (${e.open_proposals} open proposal${e.open_proposals === 1 ? '' : 's'}, ${e.pending} pending note${e.pending === 1 ? '' : 's'} of ended runs; ${(e.note_ids || []).slice(0, 5).map((x) => P.v(x, 40)).join(', ')}): see belay memory proposals; settle a pending note with belay memory resolve, or set memory.scrub_action to apply so a scrub settles a proposed pair`;
     case 'step_queued':
+    case 'review_unassigned':
       return P.v(e.text, 400);
     case 'run_paused':
       return `${id('run', e.run_id)} paused by ${P.v(e.paused_by, e.embedder_failure ? 160 : 60)}${e.embedder_failure ? ` (an embedder failure, on_embedder_failure required: belay settings memory.on_embedder_failure keyword|off saves a choice for later runs, belay resume ${e.run_id} --embedder keyword|off resumes with one, or leave it paused)` : ''}`;
@@ -428,6 +443,7 @@ async function run(ctx) {
       ...retro,
       ...searchLogEvents(searchRows, chosen.id, { heavyFallbackCodes: retro.filter((e) => e.kind === 'heavy_tier_fallback').map((e) => e.cause_code) }),
       ...queue,
+      ...unassignedEvents(tasks, chosen.id),
       ...runEvents(chosen),
     ], parsed.since);
     const receipt = {
@@ -443,4 +459,4 @@ async function run(ctx) {
   }
 }
 
-module.exports = { run, fixCapEvents, retrievalEvents, heldEvents, breakerEvents, reviewEvents, unjudgedEvents, strandedEvents, stageEvents, wrapupEvents, verdictEvents, runEvents, queueEvents, queueFor, ordered, workerEvents, stallAge, renderText };
+module.exports = { run, unassignedEvents, fixCapEvents, retrievalEvents, heldEvents, breakerEvents, reviewEvents, unjudgedEvents, strandedEvents, stageEvents, wrapupEvents, verdictEvents, runEvents, queueEvents, queueFor, ordered, workerEvents, stallAge, renderText };

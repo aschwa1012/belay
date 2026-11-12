@@ -6,12 +6,16 @@ const PW = require('./policy-wakes.cjs');
 const FUP = require('./policy-follow-up.cjs');
 const RS = require('../core/review-share.cjs');
 
+const MR = require('./made-review.cjs');
+
 const merged = (t) => !!(t.integration && t.integration.state === 'merged');
+// A review the orchestrator made with a review step of its own: its spawned reviewer is needed until every work it covers is finished (re-reviews of a fix go to it).
+const madeFinished = (r, rows, runId, halted) => { const byId = new Map(rows.map((t) => [t.id, t])); return MR.finished(r, byId, (w) => workFinished(w, PW.policyOf(w, byId) || {}, rows, runId, halted)); };
 // The work a plan-spawned worker was spawned for needs it no more: cancelled, merged with no failed check (itself, or through a merged fix of it: the core's fact), or a plan that merges nothing whose review holds.
 const finishedBy = (w, plan) => w.state === 'cancelled' || (merged(w) && w.integration.passed !== false && w.integration.checks_passed !== false) || (!plan.integrate && w.state === 'done' && !!w.review && w.review.state === 'holds');
 // With `rows` (the run's tasks) the work also has no follow-up in hand: the builder takes a follow-up in the work's tree and the reviewer that raised the findings re-checks it,
 // so neither is closed between the work's merge and the follow-up's own merge (policy-follow-up.cjs pending); `halted`: the ids a task takes no step on, past which nothing is in hand.
-const workFinished = (w, plan, rows = null, runId = null, halted = undefined) => finishedBy(w, plan) && (!rows || w.state === 'cancelled' || !FUP.pending(w, plan, rows, runId, (t, byId) => finishedBy(t, PW.policyOf(t, byId) || {}), halted));
+const workFinished = (w, plan, rows = null, runId = null, halted = undefined) => MR.isMade(w) && rows ? madeFinished(w, rows, runId, halted) : finishedBy(w, plan) && (!rows || w.state === 'cancelled' || !FUP.pending(w, plan, rows, runId, (t, byId) => finishedBy(t, PW.policyOf(t, byId) || {}), halted));
 
 // The workers the plans of the run's unfinished tasks name (build.worker, review.worker, and a spawn's worker_id), whether or not the task can be built yet: the
 // orchestrator plans ahead and names a worker for a later task, and stopping it now would only cost a restart when that step is taken (policy-steps-run.cjs namedReady brings it back).

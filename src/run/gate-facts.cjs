@@ -9,6 +9,7 @@ const PW = require('./policy-wakes.cjs');
 const RF = require('./policy-rounds.cjs');
 const BG = require('./build-gate.cjs');
 const { due, planOf, MAX_PARALLEL_BUILDS } = require('./policy-exec.cjs');
+const MR = require('./made-review.cjs');
 
 const isReview = (t) => !!(t && t.acceptance && t.acceptance.verdict === true);
 const clean = (s, n) => String(s == null ? '' : s).replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, n);
@@ -60,7 +61,12 @@ function blockedBy(snap, { runAlive = null } = {}) {
     return { for: forWhat, code: 'ready', text: forWhat === 'merge' ? 'nothing in the rows holds its merge: the plan takes it on its next pass, unless a merge of the plan\'s own adapter is in flight (a reader cannot see that)' : 'nothing holds it: the plan takes it on its next pass' };
   };
   for (const x of tasks) {
-    if (isReview(x)) continue;
+    if (isReview(x)) { // a review the orchestrator made: driven by its own review step, or unassigned because nothing hands it out (made-review.cjs)
+      const wait = x.state === 'open' && !x.lease && x.handoff == null && (x.depends_on || []).find((d) => { const w = byId.get(d); return !w || w.state !== 'done'; });
+      if (MR.isMade(x) && x.state === 'open' && !x.lease && x.handoff == null) out.set(x.id, wait ? { for: 'assign', code: 'dep_not_done', task: wait, text: `waiting for task ${wait} to be done (it is ${(byId.get(wait) || { state: 'missing' }).state})` } : pass(x, ['review', 'relaunch'], 'assign'));
+      else if (MR.unassigned(x, byId)) out.set(x.id, { for: 'assign', code: 'review_unassigned', text: MR.NOTICE });
+      continue;
+    }
     const p = planOf(x, byId);
     if (x.state === 'open' && !x.lease) {
       const b = BG.buildBlock(x, p && p.plan, ctx);

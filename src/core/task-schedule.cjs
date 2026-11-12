@@ -56,7 +56,7 @@ function annotate(E, made) {
   const all = rows.currentAll(E.store, 'task');
   const counted = [];
   const out = list.map((r) => {
-    if (!r || typeof r !== 'object' || r.existing === true || r.amended || isReview(r) || r.repairs || r.follows_up) return r;
+    if (!r || typeof r !== 'object' || r.existing === true || r.amended || (isReview(r) && !require('./review-made.cjs').isMade(r)) || r.repairs || r.follows_up) return r; // a review the orchestrator made with a review step of its own is counted: it spawns the reviewer
     const t = rows.current(E.store, 'task', r.id) || r;
     counted.push(t);
     const side = sideBySide(E.store, t, all);

@@ -73,9 +73,9 @@ async function refusedAnyway(c, env, id, treeTask, role) {
     return null;
   }
   // The core's rule (assertNotOwnReview -> review-cover.heldOnUnit): any lease the worker ever held on the work or on anything written to repair it. The same predicate (unitOf) over the rows task.list returns, and the lease history as the run manager reads it.
-  const unit = require('../core/review-cover.cjs').unitOf(((await env.core.task.list({})) || {}).tasks || [], [treeTask]);
+  const unit = require('../core/review-cover.cjs').unitOf(((await env.core.task.list({})) || {}).tasks || [], c.cover || [treeTask]); // a review made over several tasks: all of them
   const held = (((await env.core.task.list({ leased_to: id })) || {}).tasks || []).find((t) => unit.has(t.id) && Array.isArray(t.leases_of_worker) && t.leases_of_worker.length > 0);
-  return held ? exception(`E_SELF_REVIEW: worker ${id} held a lease on ${held.id}${held.id === treeTask ? '' : `, a fix or follow-on of ${treeTask}`}, which the review judges; a worker cannot judge its own work or the fixes of it, so give the review to a different worker (${id} was not restarted)`) : null;
+  return held ? exception(`E_SELF_REVIEW: worker ${id} held a lease on ${held.id}${(c.cover || [treeTask]).includes(held.id) ? '' : `, a fix or follow-on of ${c.cover ? c.cover.join(' or ') : treeTask}`}, which the review judges; a worker cannot judge its own work or the fixes of it, so give the review to a different worker (${id} was not restarted)`) : null;
 }
 
 // A build or review step's named worker, ready to take the task: null when it is, else the step's end. A worker belay itself stopped (stopped_by retire or idle_stop)
@@ -156,6 +156,7 @@ const paused = (why) => ({ outcome: 'skipped', error: `E_PAUSED: ${why}; the cla
 // review that was refuted or held (results), handed back (handoff) or done is a verdict that stands, never a task to hand over again.
 const leftOver = (t) => !!t && t.policy_made === true && !t.lease && t.results == null && t.handoff == null && t.state !== 'done' && t.state !== 'cancelled';
 async function review(c, env) {
+  if (c.made) return require('./made-review-run.cjs').run(c, env); // a review the orchestrator made, with a review step of its own: it exists, and is only handed out
   const tasks = ((await env.core.task.list({})) || {}).tasks || [];
   const reviews = tasks.filter((t) => t.state !== 'cancelled' && t.acceptance && t.acceptance.verdict === true && (t.depends_on || []).includes(c.task_id));
   const left = reviews.find((t) => leftOver(t)); // a review an earlier try of this step made and a pause kept from being handed over
@@ -193,6 +194,12 @@ ${work.spec}` : ''}${delta}`,
   });
   const ref = `task:${made.id}`;
   if (made !== left && made.existing === true) return { outcome: made.superseded === true ? 'superseded' : 'done', row_ref: ref }; // a review of the work stands: it is not assigned or spawned for again
+  return deliver(c, env, made, ref, { spawn, tree, reviewer });
+}
+
+// The hand-over of a review task to its reviewer: assigned to the named worker, or the reviewer spawned in `tree` with the task (the spawn assigns it under the
+// step's claim). Shared by the review step on a done work and by the step that drives a review the orchestrator made (made-review-run.cjs).
+async function deliver(c, env, made, ref, { spawn, tree, reviewer }) {
   if (!spawn) return handOver(env, { task_id: made.id, worker_id: reviewer }, ref, true); // a pause between the gate above and this assignment is a retake, as it is for a spawn
   let row;
   try { row = await env.spawn({ substrate: 'claude-code', worktree: tree, task_id: made.id, agent_type: spawn.agent_type, worker_id: reviewer || undefined }); } catch (e) { if (e && e.code === 'E_PAUSED') return paused(`the run was paused as the reviewer was spawned; review task ${made.id} stands unassigned and the retake assigns it`); return exception(`the reviewer could not be spawned: ${errText(e)}${spawn.worker_id ? `; the plan names spawn.worker_id ${spawn.worker_id}, and a reviewer shared by several works is review: { worker: <id> }, not a spawn` : ''}`, ref); }
@@ -290,4 +297,4 @@ async function run(c, env) {
   try { return await f(c, env); } catch (e) { return exception(errText(e)); }
 }
 
-module.exports = { run, namedReady, unavailable, availability, busyOutcome, WAIT_RE, parseWait, parseUnheld, handOver, exception, errText, spawnFor, leftOver, RUNNERS };
+module.exports = { run, deliver, reviewTree, paused, namedReady, unavailable, availability, busyOutcome, WAIT_RE, parseWait, parseUnheld, handOver, exception, errText, spawnFor, leftOver, RUNNERS };

@@ -111,7 +111,7 @@ function action(x, P, rf) {
   if (own && !r.passed) {
     if (cleanRefutation(r)) return null; // the review's refutation: the fix step answers it
     if (isReviewTask(x)) {
-      if (P.fix !== 'builder' || r.executable !== false || mine('reask').length >= REASK_MAX) return null;
+      if ((P.fix !== 'builder' && !require('./made-review.cjs').isMade(x)) || r.executable !== false || mine('reask').length >= REASK_MAX) return null; // a review the orchestrator made with a review step of its own is asked again too (made-review.cjs)
       return { step: 'reask', worker: handBy(x), prompt: `belay: your hand-back of review ${x.id} carried no verdict. Judge the work and release the review with your verdict.` };
     }
     if (P.fix !== 'builder') return null;

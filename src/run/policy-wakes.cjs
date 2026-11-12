@@ -20,6 +20,7 @@
 const reviewWake = require('./review-wake.cjs');
 const RF = require('./policy-rounds.cjs');
 const RT = require('./review-trigger.cjs');
+const MR = require('./made-review.cjs'); // a review the orchestrator made with a review step of its own
 
 // Whether the text names the id as a whole token: feat-1 is not named by a text that has feat-10.
 const names = (text, id) => id != null && new RegExp(`(^|[^A-Za-z0-9._-])${String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^A-Za-z0-9._:-]|:)`).test(text);
@@ -201,7 +202,7 @@ function derive(snap) {
       if (a && a.cap) add('E2', root, tref(x), 'fix', { cause: a.cause, task: x.id, used: a.used, max: a.max, last: a.last }, evOf(x));
       else if (a) { /* the plan carries it: a step is due or in flight, or waits for the run's other evaluations */ }
       else if (ran.length) add('E6', root, tref(x), null, { concurrent: ran.map((c) => ({ name: checkName(c), n: beside(c) })), task: x.id }, evOf(x));
-      else add('E5', root, tref(x), null, { executable: r.executable !== false, failing: failing(r).map(checkName), task: x.id }, evOf(x));
+      else add('E5', root, tref(x), null, { executable: r.executable !== false, failing: failing(r).map(checkName), task: x.id, ...(MR.isMade(x) && x.depends_on.length > 1 ? { left_out: MR.leftOut(x) } : {}) }, evOf(x)); // a review the orchestrator made over several tasks says which it left out
     } else if (own && x.state === 'done' && r.flaky && !rf) add('E6', root, tref(x), null, { flaky: true, task: x.id }, evOf(x));
     // E13: the run's merge checks did not finish inside the evaluation's budget. The task is done on its own checks; the merge runs them with its own budget. Not halting.
     if (own && x.state === 'done' && Array.isArray(r.run_level_unfinished) && r.run_level_unfinished.length) add('E13', root, tref(x), null, { task: x.id, commands: r.run_level_unfinished.map((c) => require('../core/check-dedup.cjs').label(c.argv, 40)) }, evOf(x));
@@ -364,7 +365,7 @@ function textOf(e) {
       break;
     }
     case 'E3': body = ` Integrate conflict on task ${d.task}${d.files != null ? ` (${d.files} file${d.files === 1 ? '' : 's'})` : ''}.`; break;
-    case 'E5': { const who = names(head, d.task) ? 'The' : `Task ${d.task}`; /* the head names the task already (as task and as trigger): its id, as long as its work's, is not said a third time */ body = d.executable === false ? ` ${who} evaluation could not judge.` : ` ${who} evaluation failed${d.error ? ` (${d.error})` : ''}${d.failing && d.failing.length ? `: ${d.failing.join(', ')}` : ''}.`; break; }
+    case 'E5': { const who = names(head, d.task) ? 'The' : `Task ${d.task}`; /* the head names the task already (as task and as trigger): its id, as long as its work's, is not said a third time */ body = d.executable === false ? ` ${who} evaluation could not judge${d.left_out ? `: ${endCut(d.left_out, 140)}` : ''}.` : ` ${who} evaluation failed${d.error ? ` (${d.error})` : ''}${d.failing && d.failing.length ? `: ${d.failing.join(', ')}` : ''}.`; break; }
     case 'E6': body = d.flaky ? ` Task ${d.task} passed on a retry (flaky).` : ` Task ${d.task} failed beside other evaluations: ${d.concurrent.map((c) => `${c.name} (with ${c.n})`).join(', ')}.`; break;
     case 'E13': body = ` Task ${d.task} done; its run merge checks did not finish: ${d.commands.slice(0, 2).join('; ')}${d.commands.length > 2 ? `; +${d.commands.length - 2}` : ''}. The merge runs them; if too slow, narrow them.`; break;
     case 'E7': body = ` Review ${d.review} holds with ${d.n} should-fix.${titles}`; break;

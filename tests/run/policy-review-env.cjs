@@ -55,9 +55,9 @@ async function env(label, attach = {}) {
 }
 
 // A work task under `plan`, with a belay worktree (the tree a spawned reviewer starts in), handed back by `builder` and judged done by the release evaluation.
-async function workDone(e, plan, { builder = 'builder-1', label = 'w', create = {}, result = { branch: 'b', head: 'h' } } = {}) {
-  const repo = makeRepo(e.dir);
-  const t = await e.orch.task.create({ spec: `${label}: write a.txt`, acceptance: PASS, policy: plan, ...create });
+async function workDone(e, plan, { builder = 'builder-1', label = 'w', create = {}, result = { branch: 'b', head: 'h' }, existing = null, repo: given = null } = {}) { // `existing`: a task row already made, finished here instead of a new one; `repo`: the repository the run was attached to
+  const repo = given || makeRepo(e.dir);
+  const t = existing || await e.orch.task.create({ spec: `${label}: write a.txt`, acceptance: PASS, policy: plan, ...create });
   const wt = (await e.op.task.worktreeCreate({ task_id: t.id, repo })).worktree;
   write(wt.path, 'a.txt', 'a\n'); commit(wt.path, `task ${t.id}`);
   const w = await e.worker(builder, wt.path);

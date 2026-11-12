@@ -66,6 +66,7 @@ function one(E, caller, args, own, runTop) {
     }
   }
 
+  if (acceptance && acceptance.verdict === true && deps && deps.length > 1) require('./review-merge-wait.cjs').check(E, deps); // a review that could never start is refused, with the way out
   const standing = standingReview(E, caller, acceptance, deps);
   if (standing) return standing;
   // A second review of a task that already has one open or holding: the task is held only when every one of them holds (review-state.cjs), and the caller is told.

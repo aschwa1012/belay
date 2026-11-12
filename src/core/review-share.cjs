@@ -6,8 +6,8 @@
 
 const parsePlan = (p) => { if (p && typeof p === 'object') return p; try { const v = typeof p === 'string' ? JSON.parse(p) : null; return v && typeof v === 'object' ? v : null; } catch { return null; } };
 const labelOf = (plan) => { const r = plan && plan.review; return r && typeof r === 'object' && typeof r.share === 'string' ? r.share : null; };
-// A work task's own label. A fix, a follow-up and a review are steps of another task's plan, never the first review of a label.
-const labelOfTask = (t) => (t && !t.repairs && !t.follows_up && !(t.acceptance && t.acceptance.verdict === true) ? labelOf(parsePlan(t.policy)) : null);
+// A work task's own label, or a review the orchestrator made with its own review step. A fix, a follow-up and a review a plan step made are steps of another task's plan, never the first review of a label.
+const labelOfTask = (t) => (t && !t.repairs && !t.follows_up && t.policy_made !== true ? labelOf(parsePlan(t.policy)) : null);
 
 // -> Map label -> { worker, outcome } from review claims (oldest first by seq): the lowest-seq claim made under that label (the claim's own `share`, so an amend of a
 // plan later changes nothing) that is `started` or `done` and names a worker. `started`: the reviewer is being spawned now; `done`: it exists.

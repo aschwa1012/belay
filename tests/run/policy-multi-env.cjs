@@ -60,7 +60,7 @@ function store({ tasks = [], steps = [], integrations = [], workers = [idle('b1'
       list: async () => { rec('policy.list'); return { rows: s.rows.slice() }; },
       claim: async (a) => {
         rec('policy.claim', null, a);
-        const row = { seq: s.rows.length + 1, run_id: RUN, task_id: a.task_id || null, step: a.step, trigger_table: a.trigger.table, trigger_id: a.trigger.id, trigger_seq: a.trigger.seq, policy_rev: a.policy_rev ?? null, outcome: 'started', worker_id: a.worker_id || null, share: a.share || null };
+        const row = { seq: s.rows.length + 1, run_id: RUN, task_id: a.task_id || null, step: a.step, trigger_table: a.trigger.table, trigger_id: a.trigger.id, trigger_seq: a.trigger.seq, policy_rev: a.policy_rev ?? null, outcome: 'started', at: Date.now(), worker_id: a.worker_id || null, share: a.share || null };
         const there = s.rows.find((r) => keyOf(r) === keyOf(row));
         if (there && there.outcome === 'skipped' && /^E_(PAUSED|NOT_NOW)/.test(there.error || '')) { Object.assign(there, { outcome: 'started', error: null, row_ref: null, finished_at: null, worker_id: a.worker_id || null, share: a.share || null }); return { row: there, existing: false }; }
         if (there) return { row: there, existing: true };
