@@ -15,7 +15,7 @@ function harness(failSet = false, ended = false) {
     calls.push([m, a]);
     if (m === 'run.get') return { run: { id: 'r', ended_at: ended ? 1 : null } };
     if (m === 'task.create') return { id: 't1', rev: 1, state: 'open', acceptance: { commands: [{ argv: ['x'] }] } };
-    if (m === 'run.setMergeChecks') { if (failSet) throw Object.assign(new Error('run ended'), { code: 'E_ARGS' }); return { run_id: 'r', merge_checks: a.merge_checks, replaced: [] }; }
+    if (m === 'run.setMergeChecks') { if (failSet && !a.check_only) throw Object.assign(new Error('run ended'), { code: 'E_ARGS' }); return { run_id: 'r', merge_checks: a.merge_checks, replaced: [] }; }
     throw new Error(`unexpected ${m}`);
   };
   return { c: createCompose({ callCore, manager: () => null }), calls };
@@ -33,7 +33,8 @@ test('merge_checks alone sets the run list and writes no task', async () => {
 test('with a task: the task is written without the field, then the list is set and returned beside the row', async () => {
   const h = harness();
   const out = await h.c.create({ spec: 'do it', acceptance: { commands: [{ argv: ['x'] }] }, merge_checks: CMDS });
-  assert.deepStrictEqual(h.calls.map(([m]) => m), ['run.get', 'task.create', 'run.setMergeChecks']);
+  assert.deepStrictEqual(h.calls.map(([m]) => m), ['run.get', 'run.setMergeChecks', 'task.create', 'run.setMergeChecks']); // the first set is check_only: a refusal comes before the task is written
+  assert.strictEqual(h.calls[1][1].check_only, true);
   assert.ok(!('merge_checks' in h.calls[0][1]), 'the core task.create never sees it');
   assert.deepStrictEqual([out.id, out.merge_checks], ['t1', CMDS]);
 });

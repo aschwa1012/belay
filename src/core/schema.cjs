@@ -142,6 +142,8 @@ const MIGRATIONS = [
   'ALTER TABLE memory_entries ADD COLUMN written_by TEXT',
   // ADR 0044 decision 3: the first-message index looks up promoted rows by their `promote:<id>` key.
   "CREATE INDEX IF NOT EXISTS ix_memory_event_promote ON memory_event(key) WHERE kind = 'project_write' AND ok = 1",
+  // The run's merge-check receipts (merge-checks-log.cjs): `status` reads them on every call, so the read must not walk the run's other events.
+  "CREATE INDEX IF NOT EXISTS ix_memory_event_merge_checks ON memory_event(run_id, seq) WHERE kind = 'merge_checks'",
   'ALTER TABLE task ADD COLUMN depends_on TEXT',
   'ALTER TABLE worker ADD COLUMN mid_turn INTEGER',
   'ALTER TABLE worker ADD COLUMN death_established_by TEXT',

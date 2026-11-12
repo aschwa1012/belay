@@ -317,6 +317,8 @@ function summaryOf(e) {
       return `${id('worker', e.worker_id)} ${P.v(e.state, 12)} mid-turn, last event ${e.last_event_age_ms}ms ago by ${P.v(e.last_event_age_source, 20)} (over ${e.stall_ms}ms), pid ${P.v(e.pid)} pid_alive ${P.v(e.pid_alive)}`;
     case 'merge':
       return require('./notices-merges.cjs').summaryOf(e);
+    case 'merge_checks_changed':
+      return require('./notices-checks.cjs').summaryOf(e);
     case 'review_verdict':
       return `${id('task', e.task_id)} verdict ${P.v(e.verdict, 20)} passed ${P.v(e.passed)} executable ${P.v(e.executable)} judged by ${P.v(e.judged_by, 60)}${e.reason ? ` reason ${P.v(e.reason, 120)}` : ''}`;
     case 'memory_wrapup':
@@ -390,16 +392,18 @@ async function run(ctx) {
     const { workers } = await core.worker.list({});
     const { tasks } = await core.task.list({});
     const { integrations } = await core.integration.list({ run_id: chosen.id }).catch((e) => { if (/no such table/i.test(String(e && e.message))) return { integrations: [] }; throw e; }); // a store from before the table has none; any other failure is the command's
-    const { events: ledger } = await core.memory.events({ run_id: chosen.id, kinds: ['wrapup', ...STAGE_KINDS] });
+    const { events: ledger } = await core.memory.events({ run_id: chosen.id, kinds: ['wrapup', ...STAGE_KINDS, 'merge_checks'] });
     const { events: searchRows } = await core.memory.events({ run_id: chosen.id, kinds: ['search'], search_failures: true });
     const retro = retrievalEvents(chosen);
     // The wait rows of long queues, from the whole step log (paged: a wait keeps its first claim seq, so the oldest queue is not in the newest rows). A queue is named only while its step could still be taken.
     const queue = await queueFor(core, chosen, tasks);
+    const mcChanges = require('./notices-checks.cjs').changeEvents(ledger, chosen.id, Number(chosen.life_started_at) || 0);
     const events = ordered([
       ...permissionEvents(requests, chosen.id),
       ...workerEvents(workers.filter((w) => w.run_id === chosen.id), chosen.id, parsed.stallMs, dataDir),
       ...verdictEvents(tasks.filter((t) => t.run_id === chosen.id), chosen.id),
-      ...require('./notices-merges.cjs').mergeEvents(integrations, chosen.id),
+      ...require('./notices-merges.cjs').mergeEvents(integrations, chosen.id, { checksChanged: mcChanges.length > 0 }),
+      ...mcChanges,
       ...wrapupEvents(ledger, chosen.id),
       ...stageEvents(ledger, chosen.id),
       ...unembeddedEvents(unembedded, chosen.id),

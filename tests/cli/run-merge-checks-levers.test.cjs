@@ -44,3 +44,14 @@ test('the orchestrator is told, in the run line, which checks run at every integ
   assert.match(text, /This run has merge checks \(from the spec\): belay runs `node --test tests\/a\.test\.cjs`; `node --test tests\/b\.test\.cjs` on the merged head at every integrate, beside each task's own acceptance/);
   assert.match(text, /replace them with .merge_checks. on .task_create./);
 });
+
+test('merge_checks_locked: the spec may lock the list; it needs a list and a boolean; the run line tells the orchestrator', () => {
+  const l = parseLevers({ merge_checks: [cmd('tests/a.test.cjs')], merge_checks_locked: true });
+  assert.strictEqual(l.merge_checks_locked, true);
+  assert.match(substituteLevers('{{run_plan}}', l).text, /The operator locked them: `merge_checks` on `task_create` is refused\./);
+  assert.doesNotMatch(substituteLevers('{{run_plan}}', l).text, /You can replace them/);
+  assert.strictEqual(parseLevers({ merge_checks: [cmd('x')] }).merge_checks_locked, undefined, 'unlocked: nothing is stated');
+  assert.match(parseLevers({ merge_checks_locked: true }).error, /needs merge_checks/);
+  assert.match(parseLevers({ merge_checks: [cmd('x')], merge_checks_locked: 'yes' }).error, /true or false/);
+  assert.strictEqual(parseLevers({ merge_checks: [], merge_checks_locked: true }).merge_checks_locked, true, 'an empty list can be locked too');
+});

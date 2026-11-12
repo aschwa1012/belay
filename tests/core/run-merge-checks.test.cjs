@@ -90,7 +90,7 @@ test('a re-attach that does not mention merge_checks keeps them (the orchestrato
   assert.ok(again.run.merge_checks, 'carried');
   const relaunch = await op.run.attach({ adapter_pid: process.pid }); // the launcher passes no merge_checks when the spec and config state none
   assert.deepStrictEqual(JSON.parse(relaunch.run.merge_checks), [probe(c, 'a.txt')], 'a relaunch keeps the list the orchestrator set');
-  await orch.run.setMergeChecks({ merge_checks: [probe(c, 'b.txt')] });
+  await orch.run.setMergeChecks({ merge_checks: [probe(c, 'b.txt')], reason: 'replaces the list the run launched with' });
   const stated = await op.run.attach({ adapter_pid: process.pid, merge_checks: [probe(c, 'c.txt')] });
   assert.deepStrictEqual(JSON.parse(stated.run.merge_checks), [probe(c, 'c.txt')], 'a list the spec or config states wins');
   await setChecks(null);

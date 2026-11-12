@@ -123,6 +123,7 @@ async function attach(E, caller, args) {
   const checksGiven = args.merge_checks !== undefined; // the run's merge checks: the launching process's to state (run-merge-checks.cjs)
   if (checksGiven && caller.role !== 'operator') throw err('E_ROLE', 'run.attach merge_checks is stated by the process that launched the run, never by the orchestrator', { role: caller.role });
   const mergeChecks = checksGiven ? require('./run-merge-checks.cjs').forAttach(args.merge_checks) : null;
+  if (args.merge_checks_locked !== undefined && (typeof args.merge_checks_locked !== 'boolean' || !checksGiven)) throw err('E_ARGS', 'run.attach merge_checks_locked must be a boolean and goes with merge_checks (state the list to lock, [] to lock none)', { field: 'merge_checks_locked' });
   const crossGiven = args.cross_run_merge !== undefined;
   if (crossGiven && caller.role !== 'operator') throw err('E_ROLE', 'run.attach cross_run_merge is stated by the process that launched the run, never by the orchestrator', { role: caller.role });
   if (crossGiven && args.cross_run_merge !== null && typeof args.cross_run_merge !== 'boolean') throw err('E_ARGS', 'run.attach cross_run_merge must be null or a boolean', { cross_run_merge: args.cross_run_merge });
@@ -219,7 +220,7 @@ async function attach(E, caller, args) {
   // A reused pid reads as live, which fails towards keeping the old order, never towards a second owner.
   const lapsed = !!(carryPause && !pidAlive(prev.adapter_pid));
   const revivedEpoch = lapsed ? epoch : null; // an attach of a life that never lapsed writes null, which never moves a run's priority
-  const run = appendRun(E, {
+  const run = E.store.tx(() => { const written = appendRun(E, {
     id: runId,
     epoch,
     orchestrator_pid: args.orchestrator_pid == null ? (prev ? prev.orchestrator_pid : null) : args.orchestrator_pid,
@@ -264,6 +265,8 @@ async function attach(E, caller, args) {
     retrieval_routing: carryPause ? prev.retrieval_routing : null, // pinned for the run's life; a re-run over an ended row pins again
     embedder_mode: modeGiven ? (args.embedder_mode === null ? null : require('./embedder-mode.cjs').normalize(args.embedder_mode)) : (carryPause ? prev.embedder_mode : null),
   }, by, t);
+  if (checksGiven) require('./run-merge-checks.cjs').recordAttach(E, caller, carryPause ? prev : null, mergeChecks, args.merge_checks_locked === true); // the starting list, or the operator's later change of it, as a receipt, in the row's own transaction
+  return written; });
   E.noteWrite();
   // ADR 0046 decision 1: a re-attached run's unfinished tasks hold their files again; name any that now clash with another live run's.
   const overlaps = prev ? require('./task-holds.cjs').resumeOverlaps(E.store, runId) : [];
@@ -305,12 +308,12 @@ function lifePids(hist) {
 }
 async function listRuns(E) {
   const hist = new Map();
-  for (const r of E.store.p('SELECT id, seq, ended_at, adapter_pid, adapter_pid_created FROM run ORDER BY seq').all()) {
+  for (const r of E.store.p('SELECT id, seq, ended_at, written_at, adapter_pid, adapter_pid_created FROM run ORDER BY seq').all()) {
     if (!hist.has(r.id)) hist.set(r.id, []);
     hist.get(r.id).push(r);
   }
   const runs = rows.currentAll(E.store, 'run')
-    .map(r => parseRunRow({ ...r, alive: !!(r.ended_at == null && pidAlive(r.adapter_pid)), life_pids: lifePids(hist.get(r.id) || []) }))
+    .map(r => parseRunRow({ ...r, alive: !!(r.ended_at == null && pidAlive(r.adapter_pid)), life_pids: lifePids(hist.get(r.id) || []), life_started_at: require('./merge-checks-log.cjs').lifeStartOf(hist.get(r.id) || []) }))
     .sort((a, b) => b.seq - a.seq);
   return { runs };
 }

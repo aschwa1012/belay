@@ -164,13 +164,15 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
     if (args && args.preview === true) return preview(args);
     // merge_checks (the run's, not the task's): validated first, set after the task is written, and answered from the row it wrote. With no spec it is the whole call.
     if (args && args.merge_checks !== undefined) {
-      const { merge_checks, ...rest } = args;
+      const { merge_checks, merge_checks_reason, ...rest } = args;
+      const reason = merge_checks_reason === undefined ? {} : { reason: merge_checks_reason };
       require('../core/integration-checks.cjs').checkShape(merge_checks, 'task_create', 'merge_checks');
-      if (rest.spec === undefined && rest.tasks === undefined && rest.amend !== true) return callCore('run.setMergeChecks', { merge_checks });
+      if (rest.spec === undefined && rest.tasks === undefined && rest.amend !== true) return callCore('run.setMergeChecks', { merge_checks, ...reason });
       const state = ((await callCore('run.get', {})) || {}).run; // the run must be there and open before the task is written
       if (!state || state.ended_at != null) throw Object.assign(new Error(`task_create: merge_checks cannot be set, the run ${state ? 'has ended' : 'has no row'}; nothing was written`), { code: 'E_ARGS', detail: { field: 'merge_checks' } });
+      await callCore('run.setMergeChecks', { merge_checks, ...reason, check_only: true }); // a refusal (a reason owed, a locked run) comes before the task is written
       const made = await create(rest);
-      try { return { ...made, merge_checks: (await callCore('run.setMergeChecks', { merge_checks })).merge_checks }; } catch (e) {
+      try { return { ...made, merge_checks: (await callCore('run.setMergeChecks', { merge_checks, ...reason })).merge_checks }; } catch (e) {
         const row = made && Array.isArray(made.tasks) ? made.tasks.map((t) => t.id).join(', ') : made && made.id; // the task is written; the error comes first, naming it
         throw Object.assign(new Error(`task_create: the task ${row} was written but merge_checks was not set (${e && e.message}); set it with task_create { merge_checks } and no spec`), { code: (e && e.code) || 'E_INTERNAL', detail: { written: row, field: 'merge_checks' } });
       }

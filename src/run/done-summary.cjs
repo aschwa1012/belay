@@ -65,6 +65,7 @@ function summaryOf(a) {
     workers_cost_usd: extra.cost_usd != null ? Math.round(extra.cost_usd * 100) / 100 : null, // the workers' cost; the orchestrator's is written when the run ends
     ...(extra.missing && extra.missing.length ? { unread: extra.missing } : {}),
     plan_merges: integrates,
+    ...(extra.merge_checks && extra.merge_checks.changes > 0 ? { merge_checks: { changes: extra.merge_checks.changes, removed: extra.merge_checks.removed, note: extra.merge_checks.text, last: extra.merge_checks.last } } : {}), // changed during the run: the count, what was removed and the last reason (merge-checks-log.cjs doneNote)
   };
 }
 
@@ -106,12 +107,14 @@ function textOf(s, { own, sha, checks, integrates, finished = 0, ref = null, poi
   const spawned = ag.spawned != null ? String(ag.spawned) : `${ag.builders + ag.reviewers}+`;
   const cost = s.workers_cost_usd != null ? `, workers $${s.workers_cost_usd.toFixed(2)}` : ', cost unread';
   const rv = s.reviews;
+  const mcN = s.merge_checks ? s.merge_checks.changes : 0, mcRemoved = s.merge_checks ? s.merge_checks.removed : 0;
   const nmIds = nm.map((x) => x.id);
   const must = (ids) => {
     let t = '';
     if (nm.length) t += ` Unmerged ${nm.length} (${[...byLabel].map(([l, n]) => `${l} ${n}`).join(', ')}).`;
     if (sf.tasks.length) t += ` Should-fix ${sf.findings} on ${sf.tasks.length}.`;
     if (finished) t += ` Halted ${finished}.`;
+    if (mcRemoved) t += ` Merge checks removed ${mcRemoved}.`; // a removal is never dropped
     const idList = [];
     const every = allIds || [...nmIds, ...sf.tasks];
     const u = idsText(nmIds, ids.k, ids.mode, every), f = idsText(sf.tasks, ids.k, ids.mode, every);
@@ -130,11 +133,12 @@ function textOf(s, { own, sha, checks, integrates, finished = 0, ref = null, poi
     if (o.via && via.length) t += ` Merged via ${via.join(', ')}.`;
     t += must(o.ids);
     if (o.rounds) t += ` Fix tasks ${s.fix_tasks.fix}, conflict ${s.fix_tasks.conflict}. Reviews ${rv.held} held, ${rv.refuted} refuted${rv.unjudged ? `, ${rv.unjudged} unjudged` : ''}.`;
+    if (o.mc !== false && mcN && !mcRemoved) t += ` Merge checks changed ${mcN}x.`;
     if (o.agents) t += ` Agents ${spawned} (${plural(ag.builders, 'builder')}, ${plural(ag.reviewers, 'reviewer')})${cost}.`;
     return t;
   };
   const most = Math.max(nm.length, sf.tasks.length);
-  const lost = (o) => o.agents === false || o.rounds === false || o.detail === false || o.via === false || o.head > 0 || (most > 0 && (!o.ids.k || o.ids.k < Math.min(3, most)));
+  const lost = (o) => o.agents === false || o.rounds === false || o.detail === false || o.via === false || (o.mc === false && mcN > 0 && !mcRemoved) || o.head > 0 || (most > 0 && (!o.ids.k || o.ids.k < Math.min(3, most)));
   const full = { ids: { k: 3, mode: 'full' }, head: 0, branch: true, detail: true, via: true, rounds: true, agents: true };
   const bare = { ...full, branch: false, agents: false, rounds: false, detail: false, via: false };
   // Each stage drops one more thing: the branch, agents and cost, fix tasks and reviews, the split, how the works merged; then the ids (whole, then the shortest
@@ -142,7 +146,7 @@ function textOf(s, { own, sha, checks, integrates, finished = 0, ref = null, poi
   const stages = [full, { ...full, branch: false }, { ...full, branch: false, agents: false }, { ...full, branch: false, agents: false, rounds: false },
     { ...full, branch: false, agents: false, rounds: false, detail: false }, bare,
     { ...bare, ids: { k: 3, mode: 'pre' } }, { ...bare, ids: { k: 2, mode: 'pre' } }, { ...bare, ids: { k: 1, mode: 'pre' } }, { ...bare, ids: { k: 0, mode: 'pre' } },
-    { ...bare, ids: { k: 0, mode: 'pre' }, head: 1 }, { ...bare, ids: { k: 0, mode: 'pre' }, head: 2 }, { ...bare, ids: { k: 0, mode: 'pre' }, head: 3 }];
+    { ...bare, ids: { k: 0, mode: 'pre' }, head: 1 }, { ...bare, ids: { k: 0, mode: 'pre' }, head: 2 }, { ...bare, ids: { k: 0, mode: 'pre' }, head: 3 }].map((o, i) => (i < 3 ? o : { ...o, mc: false })); // the count of changes goes after the branch and the agents and before the rest; the removal count is never dropped
   for (const o of stages) {
     const t = draft(o) + tailOf(lost(o));
     if (bytes(t) <= BODY_MAX) return t;
@@ -160,6 +164,12 @@ async function extraOf(core, runId) {
     extra.spawned = ws.length;
     extra.cost_usd = ws.reduce((s, w) => s + (Number(w.cost_usd) || 0), 0);
   } catch { extra.missing.push('workers'); }
+  try { // the merge checks' changes (merge-checks-log.cjs): none for a run that never changed them
+    const L = require('../core/merge-checks-log.cjs');
+    const since = L.lifeStartOf((((await core.run.get({})) || {}).epochs) || []); // this life's receipts only
+    const evs = (((await core.memory.events({ kinds: [L.KIND], run_id: runId })) || {}).events || []).filter((e) => Number(e.written_at) >= since).map((e) => { try { return L.parse(e); } catch { return null; } }).filter(Boolean);
+    extra.merge_checks = L.doneNote(evs);
+  } catch { extra.missing.push('merge_checks'); }
   return extra;
 }
 

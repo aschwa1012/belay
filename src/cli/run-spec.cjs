@@ -23,6 +23,7 @@ const KNOWN_KEYS = new Set([
   'budget_usd', // the run's dollar limit (run-budget-levers.cjs)
   'policy', // the user's default plan for the run's tasks (run-policy-levers.cjs)
   'merge_checks', // commands every integration of the run must pass on the merged head (run-merge-checks-levers.cjs)
+  'merge_checks_locked', // true: the orchestrator cannot change them; only the operator can (needs merge_checks)
   'budget_counts_in_flight', // true: the budget counts reported cost plus the in-flight estimate (off by default)
   'native_memory', 'handback_question', // eval-only (0.3.2 memory eval); parseLevers folds them into the run's memory levers
 

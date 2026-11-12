@@ -30,7 +30,7 @@ function recheck(r) {
 
 const idsOf = (r) => (Array.isArray(r.task_ids) ? r.task_ids : []);
 
-function mergeEvents(integrations, runId) {
+function mergeEvents(integrations, runId, opts = {}) {
   const mine = (integrations || []).filter((r) => r && r.run_id === runId)
     .sort((a, b) => (num(a.began_seq ?? a.seq) || 0) - (num(b.began_seq ?? b.seq) || 0));
   const out = [];
@@ -38,6 +38,7 @@ function mergeEvents(integrations, runId) {
     const ts = num(r.outcome_at ?? r.written_at);
     const base = { kind: 'merge', ts, run_id: runId, into: r.into_branch ?? null, integration_id: r.id, source: `integration ${r.id}` };
     const rc = recheck(r);
+    if (opts.checksChanged) { const ran = (Array.isArray(r.checks) ? r.checks : []).filter((c) => c && c.run_level === true).length; rc.merge_checks_ran = ran; } // the run's merge checks that ran on this head; said only in a run whose list was changed
     for (const m of Array.isArray(r.merged) ? r.merged : []) {
       if (!m || m.carried_from) continue; // an earlier integration's landing, shown at its own row
       out.push({
@@ -77,7 +78,8 @@ function summaryOf(e) {
   if (e.state === 'merged') {
     const re = e.rechecked === true ? 're-check passed' : e.rechecked === false ? `re-check FAILED (${e.checks_failing.slice(0, 3).join('; ')})` : 'not re-checked';
     const commit = e.judged_by && e.judged_by !== e.task_id ? `commit ${short(e.judged_commit)} (judged as task ${e.judged_by}'s work, merged with it)` : `judged commit ${short(e.judged_commit)}`;
-    return `${t} merged${into}: branch ${e.branch ?? 'not recorded'}, ${commit}, merged head ${short(e.merged_head)}, ${re}${e.empty ? ', EMPTY: the branch was at its base, so no change landed' : ''}${e.already ? ', was already on the branch' : ''}${e.forced ? ', forced' : ''}`;
+    const mc = e.merge_checks_ran === 0 ? ', NO run merge checks ran on it' : '';
+    return `${t} merged${into}: branch ${e.branch ?? 'not recorded'}, ${commit}, merged head ${short(e.merged_head)}, ${re}${mc}${e.empty ? ', EMPTY: the branch was at its base, so no change landed' : ''}${e.already ? ', was already on the branch' : ''}${e.forced ? ', forced' : ''}`;
   }
   const re = e.rechecked === true ? 're-check passed' : e.rechecked === false ? `re-check FAILED (${(e.checks_failing || []).slice(0, 3).join('; ')})` : 'not re-checked';
   if (e.state === 'prepared') return `${t} merge PREPARED${into}, waiting for you if not yet taken: commit ${short(e.prepared_sha)} (${re}) is kept, and the branch is checked out${e.checkout ? ` at ${e.checkout}` : ''}; run ${e.ff_command ?? 'git merge --ff-only <commit>'}`;
