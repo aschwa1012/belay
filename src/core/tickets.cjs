@@ -13,7 +13,7 @@ const { err } = require('./errors.cjs');
 
 const TTL_MS = 30000;
 const MAX_LIVE = 1000;
-const VERBS = Object.freeze(['message', 'stop', 'restart', 'pause', 'resume']);
+const VERBS = Object.freeze(['message', 'stop', 'restart', 'pause', 'resume', 'standDown']);
 const str = (v) => typeof v === 'string' && v.length > 0 && v.length <= 200;
 
 function createTickets({ now = Date.now, ttlMs = TTL_MS } = {}) {

@@ -223,6 +223,7 @@ function runningBgList() {
 }
 function finishBg() {
   pendingUnsolicited = null;
+  turnLog('bg_turn');
   say({ type: 'assistant', session_id: SESSION, message: { role: 'assistant', content: [{ type: 'text', text: 'bg task done' }], usage: { input_tokens: 5, output_tokens: 5 } } });
   say({ type: 'result', subtype: 'success', is_error: false, session_id: SESSION, num_turns: turn, total_cost_usd: cumCost, result: 'bg task done', usage: { input_tokens: TURN_IN, output_tokens: TURN_OUT } });
 }
@@ -230,6 +231,7 @@ function completeBgTask(taskId) {
   const rec = bgTasks.get(taskId);
   if (!rec || rec.stopped || rec.completed) return;
   rec.completed = true;
+  turnLog('bg_end', { task_id: taskId });
   say({ type: 'system', subtype: 'task_updated', task_id: taskId, patch: { status: 'completed', end_time: Date.now() }, session_id: SESSION });
   say({ type: 'system', subtype: 'background_tasks_changed', tasks: runningBgList(), session_id: SESSION });
   say({ type: 'system', subtype: 'task_notification', task_id: taskId, status: 'completed', summary: BG_CMD, session_id: SESSION });
@@ -255,10 +257,17 @@ function stopTask(requestId, taskId) {
   say({ type: 'system', subtype: 'background_tasks_changed', tasks: runningBgList(), session_id: SESSION });
 }
 
+// FAKE_TURN_LOG_FILE (test-only): one line {pid, kind, turn, at} for every turn that starts (a message's, or a background task's own), every turn that ends (turn_end; cut: true when an interrupt ended it) and every background-task end,
+// so a test can assert that nothing of this worker ran after a given moment.
+function turnLog(kind, extra = {}) { if (process.env.FAKE_TURN_LOG_FILE) require('node:fs').appendFileSync(process.env.FAKE_TURN_LOG_FILE, JSON.stringify({ pid: process.pid, kind, turn, at: Date.now(), ...extra }) + '\n'); }
+// FAKE_INIT_GATE_FILE (test-only): the first message is read but not answered, and no init event is said, until the file exists: a worker that has been written its first message and is not ready.
 function answer(text, uuid) {
+  const gate = process.env.FAKE_INIT_GATE_FILE;
+  if (gate && turn === 0 && !require('node:fs').existsSync(gate)) { const t = setInterval(() => { if (require('node:fs').existsSync(gate)) { clearInterval(t); answer(text, uuid); } }, 20); return; }
   inTurn = true;
   lifecycle(uuid, 'started');
   turn += 1;
+  turnLog('turn', { text: String(text || '').slice(0, 160) });
   cumIn += 100;
   cumOut += 20;
   cumCost += 0.001;
@@ -279,6 +288,7 @@ function answer(text, uuid) {
   }
   const finish = () => {
     pendingFinish = null;
+    turnLog('turn_end'); // logged before anything of the result is said: the log's order is the order of events (a test reads it by line, not by clock)
     batch = [];
     for (let k = 0; k < TOOL_USES; k += 1) {
       const tid = 'tu_' + turn + '_' + k;
@@ -382,6 +392,7 @@ function interrupt(requestId) {
   lifecycle(uuid, 'cancelled');
   folded = [];
   inTurn = false;
+  turnLog('turn_end', { cut: true });
   const burst = batch.join('');
   batch = null;
   process.stdout.write(burst);

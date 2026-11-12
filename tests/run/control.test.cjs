@@ -70,7 +70,7 @@ test('worker control: the pipe is named by the data dir hash and the adapter pid
       client.call('ping', { caller: CALLER_OPERATOR }),
       (e) => {
         assert.strictEqual(e.code, 'E_NOT_FOUND');
-        assert.deepStrictEqual(e.detail.methods, ['worker.message', 'worker.stop', 'worker.restart', 'worker.pause', 'worker.resume']);
+        assert.deepStrictEqual(e.detail.methods, ['worker.message', 'worker.stop', 'worker.restart', 'worker.pause', 'worker.resume', 'worker.standDown']);
         return true;
       },
     );
@@ -78,7 +78,7 @@ test('worker control: the pipe is named by the data dir hash and the adapter pid
       client.call('run.stop', { caller: CALLER_OPERATOR }),
       (e) => {
         assert.strictEqual(e.code, 'E_NOT_FOUND');
-        assert.deepStrictEqual(e.detail.methods, ['worker.message', 'worker.stop', 'worker.restart', 'worker.pause', 'worker.resume']);
+        assert.deepStrictEqual(e.detail.methods, ['worker.message', 'worker.stop', 'worker.restart', 'worker.pause', 'worker.resume', 'worker.standDown']);
         return true;
       },
     );

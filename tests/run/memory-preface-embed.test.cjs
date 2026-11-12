@@ -138,7 +138,9 @@ test('the spawn\'s own bound is an embedder failure: required refuses the spawn,
 test('off: after an embedder failure the run\'s memory is off, so no index is built, and it is recorded', async () => {
   for (const r of [failEmbed('off'), async () => ({ queries: [], on_embedder_failure: 'off', memory_off: true, embed_ms: 0 })]) {
     const { core, calls, events } = makeCore({ embed: r });
-    const out = await MP.preface({ id: 'w1', taskId: 't1' }, { ...ctxOf(core), core: { ...core, task: { assign: async () => {} }, continuity: { resumeLine: async () => ({ text: '' }) } } }, PROMPT);
+    const w = { id: 'w1', taskId: 't1' };
+    const out = await MP.preface(w, { ...ctxOf(core), core: { ...core, task: { assign: async () => {} }, continuity: { resumeLine: async () => ({ text: '' }) } } }, PROMPT);
+    require('../../src/run/spawn-move.cjs').release(w); // the manager gives the task's place in the lease-move queue back when the start ends; a caller of preface alone does
     assert.strictEqual(out, '', 'no index text');
     assert.ok(!names(calls).includes('index'), 'memory.index is not asked');
     assert.strictEqual(events.length, 1);

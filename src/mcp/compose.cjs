@@ -7,6 +7,8 @@
 // worker_spawn's default answer (ADR 0058 decision 9): what the orchestrator acts on. The rest (surface, plugins, instruction
 // hashes, pid_created, argv_hash, token counters) is the receipt, behind view: "debug".
 const HB = require('../run/handback.cjs'); // pure but for reading the Review standard
+const SD = require('../run/stand-down.cjs'); // a worker that no longer holds a task is told, and a running turn is cut
+const LM = require('../run/lease-move.cjs'); // a task's lease moves are made one at a time, and delivered only while the grant stands
 const SPAWN_KEEP = ['id', 'substrate', 'pid', 'state', 'session_id', 'adapter_pid', 'worktree', 'task_id', 'started_at', 'ready_ms', 'model', 'permission_mode_effective', 'scratch', 'review'];
 // `requested` is the spawn's own model argument. Codex reports no model on its stream (B5), so its row has none: the
 // answer then names the model belay asked for, and says so in model_source.
@@ -24,6 +26,7 @@ function compactSpawn(row, requested = null) {
   return out;
 }
 
+const SD_WITHHOLD = ['failed', 'no_channel']; // the previous holder may still be writing: the new holder is not sent the task
 const NO_CHECK = 'this task declares no acceptance check, so task_evaluate can never mark it done: give it commands, files_within_owned, verdict or handoff';
 // ADR 0059 decision 3: an overlap with a task in another tree does not refuse, so the warning says where it will show.
 const overlapWarning = (o) => Array.isArray(o) && o.length
@@ -53,22 +56,53 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
   // task_assign: assign, then send the worker its task: the resume line (which names the lease), `Task: <spec>` with the orchestrator's `prompt` added after it, and the hand-back rule. `deliver: false` assigns only.
   async function assign(args) {
     const { prompt = null, deliver = true, ...coreArgs } = args || {};
+    return LM.serial(coreArgs.task_id, () => assignMove(coreArgs, prompt, deliver)); // the next move of this task starts when this one has delivered or withheld
+  }
+
+  async function assignMove(coreArgs, prompt, deliver) {
     // The worker is marked before the core commits the lease, so stop_idle_on_done sees an assign that commits during its own read (idle-stop.cjs).
     const here = manager();
     const endMark = require('../run/idle-stop.cjs').markAssign(launchedHere(here, coreArgs.worker_id) ? here._worker(coreArgs.worker_id) : null);
     let raw;
     try { raw = await callCore('task.assign', coreArgs); } finally { endMark(); }
-    return deliverTask(raw, coreArgs, prompt, deliver);
+    // The lease moved from a worker that was still holding it: that worker stands down BEFORE the new holder is sent the task, so the two never write in one tree.
+    const old = raw && raw.existing !== true ? SD.supersededWorker(raw.old_lease, coreArgs.worker_id) : null;
+    let prev = null;
+    if (old) {
+      const nw = manager();
+      const sd = await standDownHolder(old, { task_id: coreArgs.task_id, kind: 'reassigned', to: coreArgs.worker_id, to_dir: launchedHere(nw, coreArgs.worker_id) ? nw._worker(coreArgs.worker_id).worktree : null });
+      prev = { worker_id: old, sd, leftover: '' };
+      if (!SD_WITHHOLD.includes(sd.how) && !sd.shares_tree) { // read after the old holder has really stopped; a tree the old holder goes on writing in has no leftovers to list
+        const r = manager();
+        const u = await SD.uncommitted(raw && raw.task, launchedHere(r, old) ? r._worker(old).worktree : null);
+        prev.leftover = u ? SD.leftoverLine(u.dir, u.paths) : '';
+      }
+    }
+    const sent = await deliverTask(raw, coreArgs, prompt, deliver, prev);
+    return prev ? { ...sent, previous_holder: prev.sd } : sent;
+  }
+
+  // Tell a worker that no longer holds a task (stand-down.cjs). The run manager does it for a worker this session launched; for another adapter's worker the
+  // row says whether anything runs: a dead, stopped or parked one is no risk, anything else has no channel from here and the caller withholds the task.
+  async function standDownHolder(workerId, args) {
+    const r = manager();
+    if (launchedHere(r, workerId) && typeof r.standDown === 'function') return r.standDown({ worker_id: workerId, ...args });
+    return SD.byRow((id) => callCore('worker.get', { worker_id: id }), workerId, args.task_id);
   }
 
   // The task is leased to the worker: send it its task (assign, above, and fix_from_review with a worker_id, whose core call wrote the lease with the fix).
-  async function deliverTask(raw, coreArgs, prompt, deliver = true) {
+  async function deliverTask(raw, coreArgs, prompt, deliver = true, prev = null) {
     const out = withWarnings(withScratch(raw, coreArgs.worker_id), raw && overlapWarning(raw.overlaps));
     const not = (reason, extra) => ({ ...out, delivered: { sent: false, reason, ...extra } });
     if (raw && raw.existing === true && raw.new_lease && raw.new_lease.holder && raw.new_lease.holder !== coreArgs.worker_id) return not(`the task is already held by ${raw.new_lease.holder}, not ${coreArgs.worker_id}, so nothing was sent to ${coreArgs.worker_id}`); // task.assign answers a standing lease of any worker as existing
     const sentKey = raw && raw.new_lease ? `${coreArgs.worker_id}|${raw.new_lease.id}` : null;
     if (raw && raw.existing === true && sentKey && DELIVERED.has(sentKey)) return not('the assignment already stands (existing) and the worker was told of it, so nothing was sent again'); // a policy step or an earlier call made it and told the worker (ADR 0072 decision 2); with no record of the delivery it is sent again
+    if (prev && SD_WITHHOLD.includes(prev.sd.how)) return not(`the previous holder ${prev.worker_id} could not be stood down (${SD.why(prev.sd)}), so the task was not sent to ${coreArgs.worker_id}: ${prev.worker_id} may still be writing in the tree. ${SD.remedy(prev.worker_id, coreArgs.worker_id, coreArgs.task_id)}`);
     const r = manager();
+    if (launchedHere(r, coreArgs.worker_id) && raw && raw.new_lease && raw.new_lease.id) { // nothing is sent, and the worker's record is not moved, on an old answer: the grant this call made must still be the task's lease (lease-move.cjs)
+      const g = await LM.stillGranted(() => callCore('task.get', { task_id: coreArgs.task_id }), raw.new_lease.id);
+      if (!g.ok) return not(`nothing was sent to ${coreArgs.worker_id}: ${g.reason}. If ${coreArgs.worker_id} should have ${coreArgs.task_id}, call task_assign again`);
+    }
     const rule = HB.rule(out, await HB.facts((id) => callCore('task.get', { task_id: id }), out, () => callCore('run.get', {})), launchedHere(r, coreArgs.worker_id) ? (r._worker(coreArgs.worker_id) || {}).substrate : null); // the hand-back rule for this task, sent below and kept for the worker
     if (launchedHere(r, coreArgs.worker_id) && typeof r.retask === 'function') r.retask({ worker_id: coreArgs.worker_id, task_id: coreArgs.task_id, spec: out && out.task && out.task.spec, review: out && out.review, rule }); // the worker's current task follows the assignment, delivered or not
     if (deliver === false) return not('deliver was false');
@@ -81,7 +115,7 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
     // note-review brief follows it, as at a spawn (handback.cjs, note-review.cjs).
     let tail = '';
     if (HB.isVerdict(out && out.task) && typeof r.reviewTail === 'function') { try { tail = (await r.reviewTail({ worker_id: coreArgs.worker_id, task_id: coreArgs.task_id })) || ''; } catch { tail = ''; } }
-    const text = `${head}\n\n${body}${out && out.scratch ? require('../run/review-scratch.cjs').firstLine(out.scratch) : ''}${out && out.review ? require('../run/review-scratch.cjs').treeLine(out.review) : ''}${rule}${tail}`;
+    const text = `${head}\n\n${prev && prev.leftover ? `${prev.leftover}\n\n` : ''}${prev && prev.sd.shares_tree ? `${SD.sharedLine(prev.worker_id, prev.sd.shares_tree)}\n\n` : ''}${body}${out && out.scratch ? require('../run/review-scratch.cjs').firstLine(out.scratch) : ''}${out && out.review ? require('../run/review-scratch.cjs').treeLine(out.review) : ''}${rule}${tail}`;
     try {
       const m = await r.message({ worker_id: coreArgs.worker_id, text });
       if (sentKey) DELIVERED.add(sentKey);
@@ -117,9 +151,11 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
 
   async function spawn(args) {
     const { view = 'compact', assignCore: _never, ...rest } = args || {}; // assignCore is the policy executor's own argument, never a tool's
-    const row = await (await openManager()).spawn(rest);
-    if (view === 'debug') return row;
-    const out = compactSpawn(row, rest.model);
+    const m = await openManager();
+    const row = await m.spawn(rest);
+    const pv = row && typeof m._worker === 'function' && m._worker(row.id) ? m._worker(row.id).previousHolder : null; // the worker the task was taken from (stand-down.cjs)
+    if (view === 'debug') return pv ? { ...row, previous_holder: pv } : row;
+    const out = { ...compactSpawn(row, rest.model), ...(pv ? { previous_holder: pv } : {}) };
     const lease = row && row.task_id ? await leaseNote(row.task_id, row.id) : null;
     return lease ? { ...out, lease } : out;
   }
@@ -185,18 +221,18 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
 
   // task_cancel: the cancel, then a short line to the worker whose lease it ended, when this session launched it.
   async function cancel(args) {
+    return LM.serial(args && args.task_id, () => cancelMove(args));
+  }
+
+  async function cancelMove(args) {
     const out = await callCore('task.cancel', args);
     const l = out && out.released_lease;
     if (!l || l.holder_role !== 'worker') return { ...out, notified: null };
-    const r = manager();
-    if (!launchedHere(r, l.holder)) return { ...out, notified: { sent: false, reason: `worker ${l.holder} was not launched by this session, so belay has no channel to it` } };
-    const text = `belay: task ${out.task.id} was cancelled${args && args.reason ? ` (${args.reason})` : ''}, and your lease ${l.id} on it has ended. Stop work on it; do not call lease_release for it.`;
-    try {
-      const m = await r.message({ worker_id: l.holder, text });
-      return { ...out, notified: { ...m, sent: !m.queued, queued: !!m.queued } };
-    } catch (e) {
-      return { ...out, notified: { sent: false, reason: `the task is cancelled but the worker was not told: ${e && e.message}`, error: (e && e.code) || 'E_INTERNAL' } };
-    }
+    const sd = await standDownHolder(l.holder, { task_id: out.task.id, kind: 'cancelled', reason: args && args.reason, lease_id: l.id }); // the worker is told and a running turn is cut; one that does not answer is stopped
+    const told = sd.how === 'interrupted' || sd.how === 'told';
+    const notified = told ? { sent: !sd.queued, queued: !!sd.queued, how: sd.how }
+      : { sent: false, how: sd.how, reason: sd.how === 'stopped' ? `the worker did not take the notice (${sd.because}), so it was stopped` : sd.how === 'paused' ? `worker ${l.holder} is paused, so it runs nothing; the pause stays as it is and its resume text names the task as cancelled` : sd.how === 'not_running' ? `worker ${l.holder} runs nothing (${sd.because})` : `the task is cancelled but worker ${l.holder} could not be stood down (${SD.why(sd)}): it may still be writing; stop it with belay worker kill ${l.holder} (by exact pid)`, ...(sd.error ? { error: sd.error.code } : {}) };
+    return { ...out, notified, previous_holder: sd };
   }
 
   return { assign, evaluate, spawn, lastReply, create, cancel, fixFromReview };

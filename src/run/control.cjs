@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const { adapterPipeName } = require('../core/lock.cjs');
 
 const MAX_LINE_BYTES = 1024 * 1024;
-const METHODS = ['worker.message', 'worker.stop', 'worker.restart', 'worker.pause', 'worker.resume'];
+const METHODS = ['worker.message', 'worker.stop', 'worker.restart', 'worker.pause', 'worker.resume', 'worker.standDown']; // standDown: a worker whose task moved or ended (stand-down.cjs)
 
 // `redeem` (ADR 0045 decision 5): ({ ticket, worker_id, verb }) => a promise that rejects unless the owner redeems that ticket; the
 // adapter passes its core's ticketRedeem. `null` serves without tickets (tests that drive the manager directly); there is no default,
@@ -82,7 +82,7 @@ function createWorkerControl({ dataDir, manager, pid = process.pid, redeem }) {
     // The ticket is redeemed before the manager is called, so a refused one has done nothing.
     const p = Promise.resolve()
       .then(() => (redeem ? redeem({ ticket, worker_id: params.worker_id, verb: fnName }) : null))
-      .then(() => manager[fnName](params))
+      .then(() => (fnName === 'standDown' ? require('./lease-move.cjs').serial(params.task_id, () => manager.standDown(params)) : manager[fnName](params))) // a stand-down is one move of its task (lease-move.cjs)
       .then((result) => write(c, JSON.stringify({ id: req.id, result }) + '\n'))
       .catch((e) => write(c, JSON.stringify({ id: req.id, error: { code: e.code || 'E_INTERNAL', message: e.message, detail: e.detail } }) + '\n'));
     inFlight.add(p);

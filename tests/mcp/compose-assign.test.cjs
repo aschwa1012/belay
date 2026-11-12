@@ -21,6 +21,7 @@ function harness(task, manager = {}) {
   const callCore = async (m, a) => {
     calls.push([m, a]);
     if (m === 'task.assign') return { task: { id: a.task_id, spec: 'do it', state: 'assigned', ...task }, new_lease: { id: 'L1' } };
+    if (m === 'task.get') return { id: a.task_id, state: 'assigned', lease: { id: 'L1' } };
     if (m === 'continuity.resumeLine') return { text: a.first === true ? `task ${a.task_id} lease=L1.` : `task ${a.task_id} state=assigned lease=L1. Recover context: briefing task_id=${a.task_id}.` };
     throw new Error(`unexpected ${m}`);
   };

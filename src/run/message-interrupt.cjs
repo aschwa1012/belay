@@ -103,4 +103,4 @@ async function interruptMessage(h) {
   }
 }
 
-module.exports = { plainFacts: MT.plainFacts, refuseIfInterrupting, waitForInterrupt, interruptMessage, INTERRUPT_MS, END_MS };
+module.exports = { bounds, plainFacts: MT.plainFacts, refuseIfInterrupting, waitForInterrupt, interruptMessage, INTERRUPT_MS, END_MS };

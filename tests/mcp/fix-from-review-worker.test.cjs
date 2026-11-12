@@ -17,7 +17,7 @@ function compose(over = {}, manager = null) {
         ? { id: 'F1', seq: 9, state: 'assigned', spec: 'fix it', from_review: args.review_id, assigned: { worker_id: args.worker_id, new_lease: { id: 'L1', holder: args.worker_id } } }
         : { id: 'F1', seq: 9, state: 'open', from_review: args.review_id };
     }
-    if (method === 'task.get') return { id: args.task_id, state: 'assigned', acceptance: {} };
+    if (method === 'task.get') return { id: args.task_id, state: 'assigned', acceptance: {}, lease: { id: 'L1', holder: 'w1' } };
     if (method === 'run.get') return { run: {} };
     if (method === 'continuity.resumeLine') return { text: 'resume F1 lease=L1' };
     throw new Error('unexpected ' + method);

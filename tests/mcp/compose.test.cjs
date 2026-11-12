@@ -32,7 +32,7 @@ test('compactSpawn keeps what the orchestrator acts on and leaves the launch rec
 test('task_assign reports a message held for a compaction as queued, not sent', async () => {
   const { createCompose } = require('../../src/mcp/compose.cjs');
   const calls = [];
-  const callCore = async (m, a) => (m === 'task.assign' ? { task: { id: a.task_id, spec: 'do it', state: 'assigned' }, new_lease: { id: 'L1' } } : { text: `task ${a.task_id} state=assigned lease=L1.` });
+  const callCore = async (m, a) => (m === 'task.assign' ? { task: { id: a.task_id, spec: 'do it', state: 'assigned' }, new_lease: { id: 'L1' } } : m === 'task.get' ? { id: a.task_id, state: 'assigned', lease: { id: 'L1' } } : { text: `task ${a.task_id} state=assigned lease=L1.` });
   const reply = (queued) => ({ _worker: () => ({}), message: async (a) => { calls.push(a); return queued ? { worker_id: a.worker_id, channel: 'queued', queued: true, position: 1, bytes: 9 } : { worker_id: a.worker_id, channel: 'stdin', bytes: 9 }; } });
   const held = await createCompose({ callCore, manager: () => reply(true) }).assign({ task_id: 't1', worker_id: 'w1' });
   assert.deepStrictEqual([held.delivered.sent, held.delivered.queued, held.delivered.channel], [false, true, 'queued']);
@@ -45,7 +45,8 @@ test('task_cancel tells the worker whose lease it ended, once, naming the task a
   const { createCompose } = require('../../src/mcp/compose.cjs');
   const calls = [];
   const out = (holder) => ({ task: { id: 't9', state: 'cancelled' }, released_lease: holder ? { id: 'L9', holder, holder_role: 'worker' } : null, files_released: [] });
-  const mgr = { _worker: (id) => (id === 'w9' ? {} : null), message: async (a) => { calls.push(a); return { worker_id: a.worker_id, channel: 'stdin', bytes: 1 }; } };
+  const mgr = { _worker: (id) => (id === 'w9' ? { id: 'w9', substrate: 'claude-code', child: {}, settled: false, state: 'running', turnEnded: true, bgTasks: new Map() } : null), message: async (a) => { calls.push(a); return { worker_id: a.worker_id, channel: 'stdin', bytes: 1 }; } };
+  mgr.standDown = (a) => require('../../src/run/stand-down.cjs').standDown(mgr, { core: { task: { get: async () => ({ id: 't9', state: 'cancelled' }) } } }, a); // the real stand-down over the stub manager
   const c = (holder) => createCompose({ callCore: async () => out(holder), manager: () => mgr });
   const told = await c('w9').cancel({ task_id: 't9', reason: 'the plan changed' });
   assert.deepStrictEqual([told.task.state, told.notified.sent, calls.length], ['cancelled', true, 1]);
@@ -59,7 +60,7 @@ test('task_cancel tells the worker whose lease it ended, once, naming the task a
 test('M24: task_assign to a worker this session did not launch assigns, sends nothing, and says why', async () => {
   const { createCompose } = require('../../src/mcp/compose.cjs');
   const sent = [];
-  const callCore = async (m, a) => (m === 'task.assign' ? { task: { id: a.task_id, spec: 'x', state: 'assigned' }, new_lease: { id: 'L2' } } : { text: 'line' });
+  const callCore = async (m, a) => (m === 'task.assign' ? { task: { id: a.task_id, spec: 'x', state: 'assigned' }, new_lease: { id: 'L2' } } : m === 'task.get' ? { id: a.task_id, state: 'assigned', lease: { id: 'L2' } } : { text: 'line' });
   const mgr = { _worker: (id) => (id === 'mine' ? {} : null), message: async (a) => { sent.push(a); return { channel: 'stdin', bytes: 1 }; } };
   const out = await createCompose({ callCore, manager: () => mgr }).assign({ task_id: 't2', worker_id: 'adopted' });
   assert.deepStrictEqual([out.task.state, out.delivered.sent, sent.length], ['assigned', false, 0]);
@@ -72,7 +73,7 @@ test('task_assign tells a coder in the task\'s own worktree to commit first, and
   const { createCompose } = require('../../src/mcp/compose.cjs');
   const said = async (task) => {
     const calls = [];
-    const callCore = async (m, a) => (m === 'task.assign' ? { task: { id: a.task_id, spec: 'do it', state: 'assigned', ...task }, new_lease: { id: 'L1' } } : { text: `task ${a.task_id} state=assigned lease=L1.` });
+    const callCore = async (m, a) => (m === 'task.assign' ? { task: { id: a.task_id, spec: 'do it', state: 'assigned', ...task }, new_lease: { id: 'L1' } } : m === 'task.get' ? { id: a.task_id, state: 'assigned', lease: { id: 'L1' } } : { text: `task ${a.task_id} state=assigned lease=L1.` });
     await createCompose({ callCore, manager: () => ({ _worker: () => ({}), message: async (a) => { calls.push(a); return { channel: 'stdin' }; } }) }).assign({ task_id: 't1', worker_id: 'w1' });
     return calls[0].text;
   };
@@ -108,7 +109,7 @@ test('task_assign names the reviewed tree when it is not the reviewer\'s working
   const { createCompose } = require('../../src/mcp/compose.cjs');
   const sent = [];
   const run = async (review) => {
-    const callCore = async (m, a) => (m === 'task.assign' ? { task: { id: a.task_id, spec: 'judge', state: 'assigned' }, new_lease: { id: 'L2' }, review } : { text: 'head' });
+    const callCore = async (m, a) => (m === 'task.assign' ? { task: { id: a.task_id, spec: 'judge', state: 'assigned' }, new_lease: { id: 'L2' }, review } : m === 'task.get' ? { id: a.task_id, state: 'assigned', lease: { id: 'L2' } } : { text: 'head' });
     const mgr = { _worker: () => ({}), message: async (a) => { sent.push(a.text); return { worker_id: a.worker_id, channel: 'stdin', bytes: 1 }; } };
     await createCompose({ callCore, manager: () => mgr }).assign({ task_id: 't1', worker_id: 'r1' });
     return sent[sent.length - 1];

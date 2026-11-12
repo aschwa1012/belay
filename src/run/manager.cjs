@@ -36,6 +36,7 @@ const LC = require('./lifecycle.cjs'); const WT = require('./worker-temp.cjs'); 
 // 500-line budget once the closed-flag fix (shutdownFlags below) landed.
 const { createWriteRow } = require('./write-row.cjs');
 const { createStartFail } = require('./start-fail.cjs');
+const SM = require('./spawn-move.cjs');
 // A park's own worst case, the longest one started during a restart's first turn takes to settle (`restart`).
 const PARK_SETTLE_WAIT_MS = INTERRUPT_TIMEOUT_MS + EXIT_TIMEOUT_MS;
 const LIST = require('./list.cjs');
@@ -177,7 +178,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
 
   // ---------------------------------------------------------------- methods
 
-  const spawn = (opts) => LG.tracked({}, (a) => PZ.pause(a), (hold) => spawnBody(opts, hold)); // a stop or a run pause that overtakes the launch is answered there (launch-gate.cjs)
+  const spawn = (opts) => { const h = {}; return LG.tracked(h, (a) => PZ.pause(a), (hold) => spawnBody(opts, hold)).catch(async (e) => { await SM.explain(h.w, e, ctx); throw e; }).finally(() => SM.release(h.w)); }; // the task's place in the lease-move queue is given back when the start ends, however it ends (spawn-move.cjs); // a stop or a run pause that overtakes the launch is answered there (launch-gate.cjs)
   async function spawnBody(opts, hold) {
     const {
       substrate, worktree, prompt, task_id = null, model: modelArg = null, allowed_tools = null,
@@ -214,6 +215,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     try {
       if (worker_id) made = await checkIdFree(core, root, id, runId); // inside the reservation, so two spawns of one id cannot both pass
       if (task_id) await core.task.assign({ task_id, check_only: true, worker_id: id, worktree: typeof worktree === 'string' ? L.fwd(path.resolve(worktree)) : worktree });
+      if (task_id) { const no = await require('./stand-down.cjs').channelRefusal(manager, ctx, task_id, id); if (no) fail(no.code, no.message, no.detail); } // a holder with no channel from here: refused before any write (stand-down.cjs)
       w = W.newWorkerRecord({
         id, substrate, worktree, dataDir: root, taskId: task_id, model,
         allowedTools, permissionMode: permission_mode, sandbox,
@@ -236,6 +238,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     let first;
     try {
       first = NR.isJob(w.id) ? prompt : (await MP.preface(w, ctx, prompt)) + require('./task-body.cjs').body(w.taskSpec, prompt) + require('./task-body.cjs').PROCESS_LINE + require('./task-body.cjs').toolsLine(w) + (scratch ? require('./review-scratch.cjs').firstLine(scratch) : '') + require('./review-scratch.cjs').treeLine(w.review) + (w.handbackRule || '') + (await MP.contractTail(ctx, w)) + (await NR.reviewTail(ctx, w)); await LG.refuseIfPaused(ctx.core, ctx.runId, w); // the resume line, then the memory index, against the `starting` row (ADR 0007 §2, 0042 §2); then the paused gate once more, and the pause held for this launch: refused here (the catch drops the worker); a pause after this is parked at ready
+      await SM.recheck(w, ctx); // the lease granted at the assignment is still the task's, checked again just before the launch (spawn-move.cjs)
     } catch (e) {
       // The task refused the assignment (an open dependency, ADR 0013 §1; the operator's lease; no such
       // task). Nothing has launched, so the `starting` row is written `dead` before the refusal is handed
@@ -260,7 +263,8 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     await launch(w, substrate === 'claude-code' ? {} : { prompt: first });
     return guarded(w, async () => {
       await writeRow(w, 'starting'); await LG.holdIfPaused(ctx.core, ctx.runId, w); // the pid row is listable now: a run pause that listed nothing before it is held here
-      openWith(w, first, 'task');
+      await SM.recheck(w, ctx); // and again in the step before the first message is written: a grant that moved ends the start (the guard kills the process and writes the row dead)
+      openWith(w, first, 'task'); SM.release(w); // the first message is written: the next move of the task may run
 
       const ready = await W.waitReady(w, startup_timeout_ms);
       if (!ready) {
@@ -456,6 +460,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
 
   const manager = {
     spawn, message, stop, restart, list, shutdown,
+    standDown: (a) => require('./stand-down.cjs').standDown(manager, ctx, a), // a worker whose task moved or ended is told, and stopped if it will not take the notice (stand-down.cjs)
     wait, setPolicyWait: (rw) => { policyWait = rw; }, pause: PZ.pause, resume: PZ.resume,
     ask: (args) => MP.ask(manager, ctx, args), // ADR 0043 decision 1
     // Read-only handles for tests and for the CLI's own views. Neither writes.

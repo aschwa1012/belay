@@ -46,12 +46,12 @@ function repo() {
 const rm = (d) => { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* temp dir */ } };
 
 // A fake core that knows the run's project dir and a small task table: id -> fields merged over the fake's task row.
-// failFirstTaskGet: the first task.get throws (the spawn's own task read), later ones answer.
+// failFirstTaskGet: the spawn's own task read throws (the second task.get: the first is the check-only phase's look at who holds the task, which an unreadable task passes to the assignment's own check), the others answer.
 function coreWith(r, tasks, { failFirstTaskGet = false } = {}) {
   const core = createFakeCore();
   const base = core.task.get;
-  let failed = !failFirstTaskGet;
-  core.task = { ...core.task, get: async (a) => { if (!failed) { failed = true; throw new Error('E_BUSY'); } const row = await base(a); return tasks[a.task_id] ? { ...row, ...tasks[a.task_id] } : row; } };
+  let failed = !failFirstTaskGet; let reads = 0;
+  core.task = { ...core.task, get: async (a) => { reads += 1; if (!failed && reads >= 2) { failed = true; throw new Error('E_BUSY'); } const row = await base(a); return tasks[a.task_id] ? { ...row, ...tasks[a.task_id] } : row; } };
   return core;
 }
 async function spawnCopy(r, core, spec) {

@@ -12,6 +12,7 @@
 
 const C = require('./config.cjs');
 const { openCore } = require('../core/index.cjs');
+const { callWorkerAdapter, stopBoundMs } = require('./adapter-pipe.cjs');
 
 function usageError(message) {
   return {
@@ -42,7 +43,9 @@ function parseAssignArgs(argv) {
 function renderText(receipt) {
   if (!receipt.assigned) return `belay task assign: ${receipt.reason || receipt.error.message}\n`;
   const l = receipt.new_lease;
-  return `assigned task ${receipt.task.id} to ${l.holder}: lease ${l.id}, expires ${l.expires_at}; task state ${receipt.task.state}\n`;
+  const s = receipt.previous_holder;
+  const sd = !s ? '' : (s.how === 'failed' || s.how === 'no_channel') ? `WARNING: previous holder ${s.worker_id} could not be stood down (${s.because}${s.error ? `; ${s.error.message}` : ''}); it may still be writing: stop it with belay worker kill ${s.worker_id} (by exact pid). Task ${receipt.task.id} is leased to ${l.holder}, which this command does not message: once ${s.worker_id} has stopped, the orchestrator's task_assign of ${receipt.task.id} to ${l.holder} sends it the task\n` : `previous holder ${s.worker_id}: ${s.how}${s.because ? ` (${s.because})` : ''}${s.also_stopped ? `; ${s.note}` : ''}${s.shares_tree ? `; it goes on with ${s.shares_tree.still_holds.join(', ')} in ${s.shares_tree.path}, the directory ${l.holder} works in` : ''}\n`;
+  return `assigned task ${receipt.task.id} to ${l.holder}: lease ${l.id}, expires ${l.expires_at}; task state ${receipt.task.state}\n${sd}`;
 }
 
 // The last run row this data dir knows of, when there is no live owner to ask task.get through — same
@@ -55,6 +58,24 @@ async function lastRunRow(core) {
     const r = runs[0];
     return { id: r.id, epoch: r.epoch, ended_at: r.ended_at, exit_reason: r.exit_reason };
   } catch { return null; }
+}
+
+// The worker the assignment took the task from stands down: told, and a running turn cut, over the adapter's pipe (stand-down.cjs). The CLI
+// never sends the new holder the task (the orchestrator's task_assign does), so there is nothing to withhold; a worker that could not be stood down
+// is the exit code. Null: no worker held it.
+async function standDownOld(core, dataDir, result, taskId, newHolder) {
+  const SD = require('../run/stand-down.cjs');
+  const old = SD.supersededWorker(result.old_lease, newHolder);
+  if (!old) return null;
+  let w = null;
+  try { w = await core.worker.get({ worker_id: old }); } catch { /* the pipe below names a worker it cannot reach */ }
+  if (w && (w.state === 'dead' || w.state === 'stopped' || w.state === 'forgotten')) return { worker_id: old, task_id: taskId, how: 'not_running', because: `its row says ${w.state}` };
+  // The run manager does the stand-down (stand-down.cjs): background tasks, the notice, the wait for the notice turn, the stop. The pipe carries one call.
+  const caller = { role: 'operator', run_id: 'cli', pid: process.pid };
+  const r = await callWorkerAdapter(core, dataDir, { workerId: old, method: 'worker.standDown', params: { worker_id: old, task_id: taskId, kind: 'reassigned', to: newHolder, caller }, boundMs: 4 * 5000 + stopBoundMs(10000) });
+  if (!r.success) return { worker_id: old, task_id: taskId, how: 'failed', because: r.reason, remedy: `belay worker kill ${old} (by exact pid)`, ...(r.error ? { error: r.error } : {}) };
+  const { success: _s, channel: _c, established_by: _e, ...sd } = r;
+  return sd;
 }
 
 async function runAssign(ctx) {
@@ -100,12 +121,14 @@ async function runAssign(ctx) {
       return { code: 1, text: renderText(receipt), json: receipt };
     }
     const ms = Date.now() - t0;
+    const stood_down = await standDownOld(core, dataDir, result, taskId, workerId);
     const receipt = {
       assigned: true, run_id: runId, run_id_source: 'task row',
       task: result.task, old_lease: result.old_lease, new_lease: result.new_lease, paused_worker: result.paused_worker,
+      ...(stood_down ? { previous_holder: stood_down } : {}),
       established_by: `task.assign over the owner pipe answered in ${ms} ms`,
     };
-    return { code: 0, text: renderText(receipt), json: receipt };
+    return { code: stood_down && (stood_down.how === 'failed' || stood_down.how === 'no_channel') ? 1 : 0, text: renderText(receipt), json: receipt };
   } finally {
     await core.close();
   }
@@ -119,4 +142,4 @@ async function run(ctx) {
   return runAssign({ ...ctx, argv: ctx.argv.slice(1) });
 }
 
-module.exports = { run };
+module.exports = { run, renderText };
