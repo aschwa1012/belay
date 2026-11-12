@@ -84,7 +84,7 @@ test('the exact live call, previewed: the figures, the plans and the named worke
   assert.strictEqual(out.tasks[0].start, 'now');
   assert.match(out.tasks[3].start, /^after one/);
   assert.deepStrictEqual([out.agents.builders, out.agents.reviewers], [4, 4]);
-  assert.deepStrictEqual(out.agents.per_follow_up, { builders: 1, reviewers: 1 });
+  assert.deepStrictEqual(out.agents.per_follow_up, { builders: 0, reviewers: 0 });
   assert.strictEqual(typeof out.agents.live_workers, 'number');
   assert.deepStrictEqual(out.merge_checks, { would_set: CHECKS }, 'the checks are validated and echoed as what would be set');
   assert.deepStrictEqual(await state(r), before, 'a preview writes no row, no file, no branch and no tree');

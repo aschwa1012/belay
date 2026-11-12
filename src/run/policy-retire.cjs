@@ -3,19 +3,24 @@
 
 const PW = require('./policy-wakes.cjs');
 
+const FUP = require('./policy-follow-up.cjs');
+
 const merged = (t) => !!(t.integration && t.integration.state === 'merged');
 // The work a plan-spawned worker was spawned for needs it no more: cancelled, merged with no failed check (itself, or through a merged fix of it: the core's fact), or a plan that merges nothing whose review holds.
-const workFinished = (w, plan) => w.state === 'cancelled' || (merged(w) && w.integration.passed !== false && w.integration.checks_passed !== false) || (!plan.integrate && w.state === 'done' && !!w.review && w.review.state === 'holds');
+const finishedBy = (w, plan) => w.state === 'cancelled' || (merged(w) && w.integration.passed !== false && w.integration.checks_passed !== false) || (!plan.integrate && w.state === 'done' && !!w.review && w.review.state === 'holds');
+// With `rows` (the run's tasks) the work also has no follow-up in hand: the builder takes a follow-up in the work's tree and the reviewer that raised the findings re-checks it,
+// so neither is closed between the work's merge and the follow-up's own merge (policy-follow-up.cjs pending); `halted`: the ids a task takes no step on, past which nothing is in hand.
+const workFinished = (w, plan, rows = null, runId = null, halted = undefined) => finishedBy(w, plan) && (!rows || w.state === 'cancelled' || !FUP.pending(w, plan, rows, runId, (t, byId) => finishedBy(t, PW.policyOf(t, byId) || {}), halted));
 
 // The workers the plans of the run's unfinished tasks name (build.worker, review.worker, and a spawn's worker_id), whether or not the task can be built yet: the
 // orchestrator plans ahead and names a worker for a later task, and stopping it now would make that step an exception at once.
-function namedByPlans(rows, runId) {
+function namedByPlans(rows, runId, halted) {
   const byId = new Map(rows.map((t) => [t.id, t]));
   const out = new Set();
   for (const t of rows) {
     if (t.run_id !== runId || t.state === 'cancelled') continue;
     const plan = PW.policyOf(t, byId);
-    if (!plan || workFinished(t, plan)) continue;
+    if (!plan || workFinished(t, plan, rows, runId, halted)) continue;
     for (const part of [plan.build, plan.review]) {
       if (!part || typeof part !== 'object') continue;
       if (typeof part.worker === 'string') out.add(part.worker);
@@ -32,15 +37,15 @@ function createRetire({ spawnedFor, retired, read, g, stopWorker, log, errText, 
   // re-reviews. A worker holding a lease on any unfinished task is left alone. Once per worker.
   // The pass's rows pick the candidates; a candidate is stopped only on rows read just now (the pass's rows are older than its steps' writes and the orchestrator's
   // hand assigns, and a worker handed a task since must not be stopped). The fresh read happens only when a candidate exists.
-  async function retire(passTasks, queued = new Set()) {
+  async function retire(passTasks, queued = new Set(), halted = new Set()) {
     const pausedNow = async (id) => { try { return (((await g.worker.list({})) || {}).workers || []).some((w) => w.id === id && w.state === 'paused'); } catch (e) { log(`policy retire ${id}: could not read the worker rows, so it is not stopped this pass: ${errText(e)}`); return true; } }; // read when a worker is about to be stopped; a failed read means do not stop it now
     const candidates = (rows) => {
       const byId = new Map(rows.map((t) => [t.id, t]));
-      const named = namedByPlans(rows, runId);
+      const named = namedByPlans(rows, runId, halted);
       return [...spawnedFor].filter(([wid, taskId]) => {
         if (retired.has(wid) || queued.has(wid) || named.has(wid)) return false; // a worker a step due in this pass, or any unfinished task's plan, names is still wanted
         const w = byId.get(taskId);
-        return !!w && workFinished(w, PW.policyOf(w, byId) || {});
+        return !!w && workFinished(w, PW.policyOf(w, byId) || {}, rows, runId, halted);
       });
     };
     if (!candidates(passTasks).length) return;

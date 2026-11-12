@@ -36,19 +36,20 @@ test('holds / refuted / holds with should-fix: the first merges at once, the sec
   const workers = [{ id: 'b1', state: 'idle', pid_alive: true }, { id: 'b2', state: 'idle', pid_alive: true }, { id: 'b3', state: 'idle', pid_alive: true }, { id: 'rv', state: 'idle', pid_alive: true }];
   const s = store({ tasks: [A, B, C, R], workers });
   const e = s.exec();
-  assert.deepStrictEqual(pairs(await e.tick()), [['fix', 'B', 'done'], ['follow_up', 'C', 'done'], ['integrate', 'A', 'done'], ['integrate', 'C', 'done']], JSON.stringify(s.exceptions()));
+  assert.deepStrictEqual(pairs(await e.tick()), [['fix', 'B', 'done'], ['integrate', 'A', 'done'], ['integrate', 'C', 'done']], JSON.stringify(s.exceptions()));
   assert.deepStrictEqual(s.calls.filter((c) => c.m === 'integration.merge').map((c) => c.args), [{ task_ids: ['A'] }, { task_ids: ['C'] }], 'the held works merge at once; the refuted one is not merged');
   assert.deepStrictEqual(s.calls.filter((c) => c.m === 'task.fixFromReview' && !c.args.follow_up).map((c) => c.args), [{ review_id: 'R', repairs: 'B' }], 'one fix, for the refuted task only');
   assert.deepStrictEqual(s.calls.filter((c) => c.m === 'task.assign').map((c) => c.args), [{ task_id: 'F-B', worker_id: 'b2' }], 'to B\'s own builder');
-  assert.deepStrictEqual(s.calls.filter((c) => c.m === 'task.fixFromReview' && c.args.follow_up).map((c) => c.args), [{ review_id: 'R', follow_up: true, repairs: 'C' }], 'C alone has a should-fix finding of its own: A holds with nothing to follow up, and the blocking finding of B is not a follow-up');
+  assert.deepStrictEqual(s.calls.filter((c) => c.m === 'task.fixFromReview' && c.args.follow_up), [], 'a follow-up follows a merged work: none is made in the pass that merges C');
   // A and C are on the branch; the fix of B is done and is re-reviewed by the same reviewer.
   A.integration = { state: 'merged', passed: true }; C.integration = { state: 'merged', passed: true };
   const FB = task('F-B', { state: 'done', repairs: 'B', depends_on: ['B'], answers: ['R'], handoff: by('b2'), results: rel(), acted_by: 'policy' });
   s.tasks.push(FB);
   s.script.create = (a) => { const t = task('RR1', { state: 'assigned', depends_on: a.depends_on, acceptance: { verdict: true }, policy_made: true, lease: { id: 'L-RR1', holder: 'rv' } }); s.tasks.push(t); return { id: 'RR1', seq: t.seq }; };
-  assert.deepStrictEqual(pairs(await e.tick()), [['re_review', 'B', 'done']], JSON.stringify(s.exceptions()));
+  assert.deepStrictEqual(pairs(await e.tick()), [['follow_up', 'C', 'done'], ['re_review', 'B', 'done']], JSON.stringify(s.exceptions()));
+  assert.deepStrictEqual(s.calls.filter((c) => c.m === 'task.fixFromReview' && c.args.follow_up).map((c) => c.args), [{ review_id: 'R', follow_up: true, same_tree: true, repairs: 'C' }], 'once C has merged, in its own tree for its own idle builder: C alone has a should-fix finding of its own (A holds with nothing to follow up, and the blocking finding of B is not a follow-up)');
   assert.deepStrictEqual(s.calls.find((c) => c.m === 'task.create').args.depends_on, ['F-B']);
-  assert.strictEqual(s.calls.filter((c) => c.m === 'task.assign').pop().args.worker_id, 'rv', 'the re-review goes to the reviewer who refuted B');
+  assert.strictEqual(s.calls.filter((c) => c.m === 'task.assign' && c.args.task_id === 'RR1').pop().args.worker_id, 'rv', 'the re-review goes to the reviewer who refuted B');
   // The re-review holds: B merges (through its fix) and the review of the three does not come back.
   const RR = s.tasks.find((t) => t.id === 'RR1');
   Object.assign(RR, { state: 'done', lease: null, handoff: by('rv'), results: rel({ passed: true, checks: [{ kind: 'verdict', executable: true, passed: true, detail: { verdict: 'holds', summary: 's', findings: [] } }] }) });

@@ -5,8 +5,10 @@
 // `builders` counts the tasks whose plan spawns a builder that has not run yet (the task is open and unleased); `reviewers` the tasks whose plan
 // spawns a reviewer and that have no review standing. A plan naming any worker spawns nothing (a dead named worker is an exception, not a spawn). A
 // review task, a fix (repairs) and a follow-up are not counted: the plan never builds or reviews them (policy-exec.cjs). `per_follow_up` is present
-// when a counted plan has follow_up: "plan": a follow-up takes the work's plan, so each one adds the builder and reviewer that plan spawns
-// (`varies: true` when the plans of the call differ). On an amend the figure is the total of that task under the new plan, not the change from the
+// when a counted plan has follow_up: "plan": by default a follow-up is worked, once the work has merged, by the builder that wrote the work, in the
+// work's tree, and re-checked by the reviewer that raised the findings, so each one adds 0 builders and 0 reviewers. {0,0} is that default case only: a builder that is
+// gone (not brought back), or a work with no belay tree to share (its build names a worker), leaves the follow-up to the plan's own build step, and a reviewer that is gone
+// leaves the re-check to its review step; those spawn what the plan says. That is a fact of the run, not of the plan, so the figure does not count it. On an amend the figure is the total of that task under the new plan, not the change from the
 // old one. `pending_spawns` is what the plans of the run's OTHER tasks still have to spawn (created earlier, not yet spawned), so the orchestrator
 // sees the total it has committed to. `live_workers` are alive ones (and a resting Codex worker); `parked_workers` are paused ones, which hold the
 // run open and relaunch.
@@ -39,7 +41,7 @@ function ahead(tasks, reviewed, leased) {
     const spawnsBuild = !!(p.build && p.build.spawn), spawnsReview = !!(p.review && p.review.spawn);
     if (spawnsBuild && t.state === 'open' && !leased.has(t.id)) builders++;
     if (spawnsReview && !reviewed.has(t.id)) reviewers++;
-    if (p.follow_up === 'plan') shapes.push([spawnsBuild ? 1 : 0, spawnsReview ? 1 : 0]);
+    if (p.follow_up === 'plan') shapes.push([0, 0]);
   }
   return { builders, reviewers, shapes };
 }
@@ -63,7 +65,7 @@ function of(store, tasks, runId) {
   const w = workersOf(store, runId);
   return {
     builders: mine.builders, reviewers: mine.reviewers,
-    ...(per && (per.builders || per.reviewers) ? { per_follow_up: per } : {}),
+    ...(per ? { per_follow_up: per } : {}),
     live_workers: w.live, ...(w.parked ? { parked_workers: w.parked } : {}),
     ...(others.builders || others.reviewers ? { pending_spawns: { builders: others.builders, reviewers: others.reviewers } } : {}),
   };

@@ -10,6 +10,7 @@
 //   { outcome: 'exception', error, row_ref? }  a refusal, a worker that cannot take the task, a failed hand-over: not retried (decision 6)
 // Nothing here reads a message. The named worker is the id the store recorded on a hand-back (`handoff.by`), checked live and idle.
 
+const FUP = require('./policy-follow-up.cjs'); // a same-tree follow-up: who raised its findings, and the review text that names the commit it starts from
 const LIVE = new Set(['starting', 'running', 'idle']);
 const errText = (e) => `${(e && e.code) || 'E_INTERNAL'}: ${String((e && e.message) || e).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 800)}`;
 const exception = (error, row_ref) => ({ outcome: 'exception', error, ...(row_ref ? { row_ref } : {}) });
@@ -124,33 +125,42 @@ async function review(c, env) {
   if (there) return { outcome: 'superseded', row_ref: `task:${there.id}` }; // the orchestrator made the review first
   const work = tasks.find((t) => t.id === c.task_id);
   if (!work || work.state !== 'done') return { outcome: 'skipped', error: `${c.task_id} is no longer done` };
-  const spawn = c.review && c.review.spawn ? c.review.spawn : null;
+  let spawn = c.review && c.review.spawn ? c.review.spawn : null;
+  let reviewer = c.worker; // the one who judges: the plan's, or for a follow-up in the work's tree the reviewer that raised the findings (policy-follow-up.cjs)
+  if (c.fallback_review) { // that reviewer is waited for while it is busy or paused, and replaced by the plan's reviewer only when it is gone
+    const out = await unavailableOutcome(c, env, c.worker, 'reviewer');
+    if (out && out.outcome !== 'exception') return out;
+    if (out) { spawn = c.fallback_review.spawn || null; reviewer = c.fallback_review.worker || (spawn && spawn.worker_id) || null; }
+  }
   let tree = null;
   if (spawn) {
     if (!env.spawn) return exception('the plan spawns its reviewer and this run has no spawn path');
     tree = await reviewTree(env, c);
     if (!tree) return exception(`the work ${c.task_id} has no belay worktree to start a reviewer in, so nothing was spawned`);
-  } else {
-    const out = await unavailableOutcome(c, env, c.worker, 'reviewer');
+  } else if (!c.fallback_review || reviewer !== c.worker) {
+    const out = await unavailableOutcome(c, env, reviewer, 'reviewer');
     if (out) return out;
   }
   // The pause gate comes before the first write: a refusal writes nothing, and the claim is reopened at the resume.
   const run = env.core.run ? ((await env.core.run.get({})) || {}).run : null;
   if (run && run.paused_at != null) return paused('the run is paused');
+  const delta = FUP.sameTree(work) && work.base ? `
+
+This is a follow-up worked in the work's own tree, after the work was reviewed and merged. Judge only what changed since commit ${work.base} (git diff ${work.base}..HEAD): the work up to that commit is already reviewed and merged.` : '';
   const made = left || await env.core.task.create({
     spec: `Review ${c.task_id}: judge whether its work meets its acceptance.${work.spec ? `
 
-${work.spec}` : ''}`,
+${work.spec}` : ''}${delta}`,
     acceptance: { verdict: true }, depends_on: [c.task_id], ...(work.memory_queries && work.memory_queries.length ? { memory_queries: work.memory_queries } : {}), // the work's search lines
   });
   const ref = `task:${made.id}`;
   if (made !== left && made.existing === true) return { outcome: made.superseded === true ? 'superseded' : 'done', row_ref: ref }; // a review of the work stands: it is not assigned or spawned for again
-  if (!spawn) return handOver(env, { task_id: made.id, worker_id: c.worker }, ref, true); // a pause between the gate above and this assignment is a retake, as it is for a spawn
+  if (!spawn) return handOver(env, { task_id: made.id, worker_id: reviewer }, ref, true); // a pause between the gate above and this assignment is a retake, as it is for a spawn
   let row;
-  try { row = await env.spawn({ substrate: 'claude-code', worktree: tree, task_id: made.id, agent_type: spawn.agent_type, worker_id: c.worker }); } catch (e) { if (e && e.code === 'E_PAUSED') return paused(`the run was paused as the reviewer was spawned; review task ${made.id} stands unassigned and the retake assigns it`); return exception(`the reviewer could not be spawned: ${errText(e)}${c.review.spawn.worker_id ? `; the plan names spawn.worker_id ${c.review.spawn.worker_id}, and a reviewer shared by several works is review: { worker: <id> }, not a spawn` : ''}`, ref); }
+  try { row = await env.spawn({ substrate: 'claude-code', worktree: tree, task_id: made.id, agent_type: spawn.agent_type, worker_id: reviewer || undefined }); } catch (e) { if (e && e.code === 'E_PAUSED') return paused(`the run was paused as the reviewer was spawned; review task ${made.id} stands unassigned and the retake assigns it`); return exception(`the reviewer could not be spawned: ${errText(e)}${spawn.worker_id ? `; the plan names spawn.worker_id ${spawn.worker_id}, and a reviewer shared by several works is review: { worker: <id> }, not a spawn` : ''}`, ref); }
   const held = ((await env.core.task.get({ task_id: made.id })) || {}).lease;
   if (!held || held.holder !== (row && row.id)) return exception(`spawned ${row && row.id}, but it holds no lease on ${made.id}`, ref);
-  return { outcome: 'done', row_ref: ref };
+  return { outcome: 'done', row_ref: ref, ...(c.fallback_review && row ? { worker_id: row.id, spawned: row.id } : {}) }; // a replacement for the raiser is named on the step and retired like any reviewer a step spawns
 }
 
 // build: an open work task, its dependencies done, is given to the plan's worker (live and idle) or to a coder belay spawns with the plan's
@@ -205,17 +215,33 @@ async function integrate(c, env) {
   return { outcome: 'done', row_ref: ref }; // a conflict is a finished step too: the integration row says so and the exception wake carries it
 }
 
-// follow_up: a held review's should-fix findings become a follow-up task (ADR 0064: its own tree from the judged head, counted against
-// max_follow_ups, never a fix round). The step makes it and assigns nothing: a worker's directory is fixed at spawn, so the builder of the
-// work cannot take a task in another tree. The follow-up is written by the step, so it takes the work's plan, and the plan's build step
-// dispatches it like any open task (a coder spawned in its tree). A refusal (the cap reached since the claim) is an exception that halts the work.
+// follow_up: a held review's should-fix findings become a follow-up task (ADR 0064, counted against max_follow_ups, never a fix round). By default
+// the builder that wrote the work takes it in the work's own tree, as it takes a fix, once the work has merged (policy-follow-up.cjs owed: a plan that merges owes
+// it only then, so no commit of it can reach the integration branch unreviewed, and the work's merge is never held back); the follow-up is a second, small merge. The
+// plan's review step then sends it to the reviewer that raised the findings, who is left where it is while a dead builder is brought back. A builder that cannot take it
+// (gone and not brought back, or none recorded) leaves today's follow-up: a tree of its own cut at the judged head, built by the plan's build step like
+// any open task; the digest says so. A builder that is only busy or being restarted is waited for. The follow-up is written by the step, so it takes
+// the work's plan. A refusal (the cap reached since the claim) is an exception that halts the work.
 async function followUp(c, env) {
   const cur = await env.core.task.get({ task_id: c.task_id });
   if (!cur.review || cur.review.state !== 'holds' || cur.review.review_id !== c.review_id) return { outcome: 'skipped', error: `the review of ${c.task_id} is no longer ${c.review_id} holding` };
-  const made = await env.core.task.fixFromReview({ review_id: c.review_id, follow_up: true, ...(c.judged ? { repairs: c.judged } : {}) });
+  const RR = require('./policy-rounds-run.cjs');
+  let b = null; // the builder to give it to; null: the follow-up is made in a tree of its own
+  if (c.worker) { // c.worker is named only where belay merges the work first (the plan has an integrate step); otherwise the follow-up is made in a tree of its own
+    const r = await RR.readyWorker(c, env, c.task_id, 'builder'); // a builder already dead is brought back (policy-rounds-run.cjs)
+    if (r.res && r.res.outcome !== 'exception') return r.res;
+    if (r.worker) b = r;
+  }
+  const made = await env.core.task.fixFromReview({ review_id: c.review_id, follow_up: true, ...(b ? { same_tree: true } : {}), ...(c.judged ? { repairs: c.judged } : {}) });
   const ref = `task:${made.id}`;
-  if (made.existing === true) return { outcome: made.superseded === true ? 'superseded' : 'done', row_ref: ref };
-  return { outcome: 'done', row_ref: ref };
+  if (made.existing === true) {
+    // One an earlier try of this step made in the work's tree and never gave to anyone is the step's to give; any other stands (the orchestrator's, or another tree's).
+    const row = await env.core.task.get({ task_id: made.id });
+    if (!(b && row && row.state === 'open' && !row.lease && row.worktree && row.worktree.inherited_from != null)) return { outcome: made.superseded === true ? 'superseded' : 'done', row_ref: ref };
+    return RR.giveTask(c, env, b, { taskId: made.id, ref, written: true });
+  }
+  if (!b) return { outcome: 'done', row_ref: ref };
+  return RR.giveTask(c, env, b, { taskId: made.id, ref, written: true }); // the claim names the worker that took it
 }
 
 const RUNNERS = { build, review, fix, re_review: reReview, integrate, follow_up: followUp, relaunch: (c, env) => require('./policy-relaunch.cjs').run(c, env), restart_silent: (c, env) => require('./policy-silent.cjs').run(c, env) };

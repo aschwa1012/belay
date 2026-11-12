@@ -95,7 +95,9 @@ async function targetsOf(E, tasks, repo) {
   const targets = new Map();
   for (const t of tasks) {
     const own = t.state !== 'done' && J.judgedOf(t) ? [t] : []; // a forced task not done is judged on what its own failing evaluation recorded
-    const on = [...J.onBranch(E, t), ...own].sort((a, b) => Number(a.results.evaluated_at) - Number(b.results.evaluated_at));
+    // A follow-up worked in the work's own tree (and a fix of one) is never part of another task's merge target: it has its own review and its own merge. The work's merge takes only the work and its fixes, and a follow-up's merge only its own chain, never a sibling follow-up's.
+    const FU = require('./methods-follow-up.cjs'), inChain = FU.followUpOf(E, t) != null;
+    const on = [...J.onBranch(E, t).filter((s) => s.id === t.id || FU.followUpOf(E, s) == null || (inChain && FU.followUpOf(E, s) === FU.followUpOf(E, t))), ...own].sort((a, b) => Number(a.results.evaluated_at) - Number(b.results.evaluated_at));
     const by = on[on.length - 1];
     const h = await G.run(repo, ['rev-parse', '--verify', `refs/heads/${t.worktree.branch}^{commit}`]);
     if (!h.ok) continue;

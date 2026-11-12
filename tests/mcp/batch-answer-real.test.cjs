@@ -48,7 +48,7 @@ test('a batch task_create answers agents and the merge_checks echo beside its ta
   assert.deepStrictEqual(out.tasks.map((x) => x.id), ['one', 'two', 'three', 'four']);
   assert.ok(out.agents, 'agents is in the answer the orchestrator reads: ' + Object.keys(out));
   assert.deepStrictEqual([out.agents.builders, out.agents.reviewers], [4, 4], 'the default plan spawns a builder and a reviewer for each of the four');
-  assert.deepStrictEqual(out.agents.per_follow_up, { builders: 1, reviewers: 1 });
+  assert.deepStrictEqual(out.agents.per_follow_up, { builders: 0, reviewers: 0 });
   assert.strictEqual(typeof out.agents.live_workers, 'number');
   assert.deepStrictEqual(out.merge_checks, CHECKS, 'the orchestrator is told its merge check was set');
   assert.ok(out.tasks[0].start && out.tasks[3].start.startsWith('after'), 'each row still says when it can start');

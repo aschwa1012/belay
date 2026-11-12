@@ -40,6 +40,15 @@ function integrationText(i) {
   return null;
 }
 
+// A follow-up is given to the work's builder in the work's tree, or, when that builder could not take it, made in a tree of its own and said so.
+function followUpText(row, id, r) {
+  const base = `made follow-up ${displayId(id)}`;
+  if (!row || !row.worktree) return base;
+  if (row.worktree.inherited_from != null) return r.worker_id ? `${base}, given to ${r.worker_id} in the work's tree` : base;
+  // the step's own, not one the orchestrator made first. The fact that the builder is gone comes first: the digest's short form cuts the end of the line, and the id is the long part.
+  return r.worker_id && row.policy_made === true ? `builder ${r.worker_id} is gone: ${base} in its own tree` : `${base} in its own tree`;
+}
+
 // -> the result text of one finished step, or null (the line then shows the step's own outcome). Never throws.
 async function resultOf(core, r) {
   if (!r || r.outcome !== 'done') return null;
@@ -47,7 +56,7 @@ async function resultOf(core, r) {
     if (REVIEWS.has(r.step)) { const id = idOf(r.row_ref, 'task'); return id ? reviewText(await core.task.get({ task_id: id }), r) : null; }
     if (r.step in HANDED) return r.worker_id ? `${HANDED[r.step]}handed to ${r.worker_id}` : null;
     if (r.step === 'integrate') { const id = idOf(r.row_ref, 'integration'); return id ? integrationText(await core.integration.get({ id })) : null; }
-    if (r.step === 'follow_up') { const id = idOf(r.row_ref, 'task'); return id ? `made follow-up ${displayId(id)}` : null; } // the new task is the follow-up; the line already names the work it follows (`#seq follow_up <work>: ...`)
+    if (r.step === 'follow_up') { const id = idOf(r.row_ref, 'task'); return id ? followUpText(await Promise.resolve().then(() => core.task.get({ task_id: id })).catch(() => null), id, r) : null; } // an unreadable row keeps the plain line // the new task is the follow-up; the line already names the work it follows (`#seq follow_up <work>: ...`)
     if (r.step === 'build') return r.worker_id ? `given to ${r.worker_id}` : null;
     if (r.step === 'note_flaky') return 'flaky check noted';
     if (r.step === 'restart_silent') return r.worker_id ? `restarted ${r.worker_id}, running again` : null; // ADR 0074 amendment 17: the worker's row showed a new process, running and no longer silent

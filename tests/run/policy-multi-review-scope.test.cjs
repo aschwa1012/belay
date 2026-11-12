@@ -56,7 +56,9 @@ test('a follow-up carries the should-fix findings that concern its work, and the
     const findings = [{ severity: 'should-fix', clause: 'a', file: `${a.tree}/a.txt`, note: 'A-ONLY tidy the loop' }];
     await review(e, [a.work.id, b.work.id], { verdict: 'holds', summary: 'ok', findings });
     const { due } = require('../../src/run/policy-exec.cjs');
-    const steps = due({ runId: 'test-run', tasks: await tasksNow(e), integrations: [], steps: [] }).filter((c) => c.step === 'follow_up');
+    const ids = [a.work.id, b.work.id]; // a follow-up is due once its work has merged
+    const merged = (await tasksNow(e)).map((t) => (ids.includes(t.id) ? { ...t, integration: { state: 'merged', passed: true } } : t));
+    const steps = due({ runId: 'test-run', tasks: merged, integrations: [], steps: [] }).filter((c) => c.step === 'follow_up');
     assert.deepStrictEqual(steps.map((c) => [c.task_id, c.judged]), [[a.work.id, a.work.id]], 'only the work whose tree the finding names');
   } finally { await e.close(); }
 });

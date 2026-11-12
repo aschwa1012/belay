@@ -3,7 +3,8 @@
 // carries no `repairs` and no `answers`, so max_fix_rounds never counts it and it never answers a refutation. Its own record is
 // `follows_up: { review_id, review_ids, task_id, root }`, written only here, and its own cap is the run's max_follow_ups, counted
 // per root work. It depends on the judged task and works in a tree of its own, cut from the judged head, so nothing shares a branch
-// with the work it follows: the judged task stays done and integrable, and a fix of the follow-up gates only the follow-up.
+// with the work it follows: the judged task stays done and integrable, and a fix of the follow-up gates only the follow-up. A policy step may
+// instead work it in the work's own tree (`same_tree`, ADR 0064 amendment 2), once the work has merged: it then starts at the commit the work's merge took.
 
 const { err } = require('./errors.cjs');
 const rows = require('./rows.cjs');
@@ -80,6 +81,8 @@ async function judgedCommit(judged, rec) {
 async function followUp(E, caller, args) {
   const T = require('./methods-task.cjs'), F = require('./methods-task-fix.cjs'), RS = require('./review-state.cjs');
   if (!args.review_id || typeof args.review_id !== 'string') throw err('E_ARGS', 'task.fixFromReview with follow_up needs the review_id of a review that held');
+  if (args.same_tree !== undefined && typeof args.same_tree !== 'boolean') throw err('E_ARGS', 'task.fixFromReview same_tree must be a boolean');
+  if (args.same_tree === true && !require('./policy-stamp.cjs').openClaim(E, caller)) throw err('E_ARGS', "task.fixFromReview same_tree is the plan's: only a policy step works a follow-up in the work's own tree; for a tree of its own call without same_tree, then task_assign the task to the worker you choose");
   const review = rows.current(E.store, 'task', args.review_id);
   if (!review) throw err('E_NOT_FOUND', `no task row exists for ${args.review_id}`, { review_id: args.review_id });
   if (!RS.isReview(review)) throw err('E_ARGS', `task ${review.id} is not a review task (its acceptance has no verdict: true); pass the id of the review task that judged the work`, { review_id: review.id });
@@ -124,8 +127,21 @@ async function followUp(E, caller, args) {
   }
   const reviewIds = [review.id, ...quoted.map((q) => q.review.id).filter((id) => id !== review.id)];
   // Its own tree and branch, cut from the head the work was judged at (the tree-making of task.create, removed again if the write is refused).
+  // `same_tree` (a policy step's, made only once the work has merged): the follow-up is worked in the work's own tree and branch by the builder that wrote it. Its
+  // `base` is the commit the work's merge took, so its review and its files check see only the follow-up's own change. The judged commit is found first, so a work with none is refused as before.
   const rec = F.inheritedTree(judged);
-  const cut = rec ? await judgedCommit(judged, rec) : null;
+  let cut = rec ? await judgedCommit(judged, rec) : null;
+  // A same-tree follow-up starts at the commit the newest merge in the tree took: the work's (a conflict fix's, when the work merged through one) or, for a later follow-up, the
+  // merged earlier follow-up's (the plan makes the next one only after that merge), so the diff its reviewer is told to read is only the follow-up.
+  if (args.same_tree === true && rec) {
+    const IP = require('./integration-policy.cjs');
+    const TD = require('./task-derived.cjs'), ctx = TD.context(E);
+    const merged = all.filter((t) => t.follows_up && t.state !== 'cancelled' && t.follows_up.root === root && t.worktree && t.worktree.inherited_from != null && (TD.of(t, ctx).integration || {}).state === 'merged').sort((a, b) => Number(b.seq) - Number(a.seq));
+    const last = merged[0] || rows.current(E.store, 'task', root);
+    const taken = (await IP.targetsOf(E, [last], rec.repo)).get(last.id);
+    if (taken && taken.sha) cut = taken.sha;
+  }
+  const shared = args.same_tree === true && rec ? rec : null;
   let row;
   try {
     row = await T.create(E, caller, {
@@ -134,9 +150,9 @@ async function followUp(E, caller, args) {
       files_owned: F.ownedSet(args.files_owned, judged, rec),
       depends_on: [judged.id],
       ...(judged.memory_queries ? { memory_queries: judged.memory_queries } : {}),
-      ...(cut ? { worktree: cut } : {}),
+      ...(shared ? { base: cut } : cut ? { worktree: cut } : {}),
       ...(args.id ? { id: args.id } : {}),
-    }, { follows_up: { review_id: review.id, review_ids: reviewIds, task_id: judged.id, root } });
+    }, { follows_up: { review_id: review.id, review_ids: reviewIds, task_id: judged.id, root }, ...(shared ? { worktree: shared } : {}) });
   } catch (e) {
     const id = e && e.code === 'E_EXISTS' && e.detail && e.detail.follow_up_existing;
     const again = id && rows.current(E.store, 'task', id);
@@ -147,4 +163,14 @@ async function followUp(E, caller, args) {
   return reply(row, {});
 }
 
-module.exports = { followUp, checkCap, shouldFix, rootOf };
+// The id of the follow-up `s` is or repairs (a fix of a follow-up, however deep), or null: the chain a task belongs to when it is worked in a follow-up's tree.
+function followUpOf(E, s) {
+  let t = s;
+  for (let i = 0; i < 100 && t; i++) {
+    if (t.follows_up) return t.id;
+    t = t.repairs ? rows.current(E.store, 'task', t.repairs) : null;
+  }
+  return null;
+}
+
+module.exports = { followUp, checkCap, shouldFix, rootOf, followUpOf };

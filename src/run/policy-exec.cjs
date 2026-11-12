@@ -24,6 +24,7 @@ const BUD = require('./policy-budget.cjs');
 const KM = require('../core/kill-mark.cjs');
 const RF = require('./policy-rounds.cjs');
 const { markStale } = require('./policy-stale.cjs');
+const FUP = require('./policy-follow-up.cjs'); // when a follow-up is due, and who works and re-checks it
 const RT = require('./review-trigger.cjs'); // the claim key of a step on one work through a review (one per covered work when the review judged several)
 const crypto = require('node:crypto');
 
@@ -33,7 +34,7 @@ const keyOf = BG.keyOf;
 const isRelease = BG.isRelease; // the plan's own evaluation of a hand-back (build-gate.cjs: one definition for the pass and the readers)
 const RESTART_GRACE_MS = 150000; // a restart claim younger than this may still be coming up: no other worker is started for its step
 const MAX_PARALLEL_BUILDS = 4; // the default cap on builds in flight when the run states none (the standing four-writers rule)
-const SENDS = new Set(['build', 'review', 'fix', 're_review', 'relaunch', 'restart_silent', ...RF.SENDING]); // the steps that send a worker work (the budget rule); integrate and follow_up send none
+const SENDS = new Set(['build', 'review', 'fix', 're_review', 'follow_up', 'relaunch', 'restart_silent', ...RF.SENDING]); // the steps that send a worker work (the budget rule); integrate sends none
 const leftOver0 = STEPS.leftOver; // a review a paused step made and did not hand over (never leased, never evaluated: policy-steps-run.cjs)
 const isReviewTask = (t) => !!(t.acceptance && t.acceptance.verdict === true);
 
@@ -138,7 +139,8 @@ function due(snap) {
     if (rsl) out.push(rsl);
     // review: the work is done on a release evaluation, nothing reviews it, and the plan names who does (a worker, or a spawn).
     if (!x.repairs && plan.review && x.state === 'done' && isRelease(x) && !(rf && RF.commitHeld(x, rf)) && !(reviewsOf.get(x.id) || []).filter((r) => !leftOver(r)).length && !(x.review && x.review.review_id && !leftOver(byId.get(x.review.review_id)))) { // a review a paused step made and did not hand over does not count: the retake hands it over
-      out.push({ step: 'review', task_id: x.id, trigger: tref(x), policy_rev: rev, review: plan.review, worker: plan.review.worker || (plan.review.spawn && plan.review.spawn.worker_id) || null });
+      const rv = FUP.raiser(x, byId); // a follow-up in the work's tree is re-checked by the reviewer that raised the findings; the plan's reviewer takes it when that one is gone
+      out.push({ step: 'review', task_id: x.id, trigger: tref(x), policy_rev: rev, review: rv ? { worker: rv } : plan.review, ...(rv ? { fallback_review: plan.review } : {}), worker: rv || plan.review.worker || (plan.review.spawn && plan.review.spawn.worker_id) || null });
     }
     // fix: the work's review is refuted (belay's own evaluation) and a round is left; the fix goes to the one who built what was judged.
     // A fix the orchestrator made with fix_from_review for this refutation (answers names it) that nobody holds is assigned by the same step, to the same builder, as a round the plan makes (the step finds it as the live fix).
@@ -158,14 +160,10 @@ function due(snap) {
       out.push({ step: 're_review', task_id: root.id, trigger: tref(x), policy_rev: rev, worker: handBy(R), ...(plan.review ? { review: plan.review } : {}), fix_id: x.id, review_id: R ? R.id : null });
     }
     // follow_up (B1, ADR 0064): the work's review holds with should-fix findings, no follow-up answers that review yet and the run's
-    // max_follow_ups leaves one; the step makes the follow-up and the build step dispatches it. Past the cap nothing is due: the work
+    // max_follow_ups leaves one; the step makes the follow-up and gives it to the work's builder in the work's tree (policy-follow-up.cjs). Past the cap nothing is due: the work
     // integrates on its hold, and the findings are named in the done wake. The judged task stays done and integrable either way.
-    if (!x.repairs && !x.follows_up && plan.follow_up === 'plan' && x.review && x.review.state === 'holds' && x.review.follow_ups_left !== 0) {
-      const R = byId.get(x.review.review_id);
-      const facts = R && R.run_id === runId && isRelease(R) ? require('./review-wake.cjs').reviewOf(RT.viewOf(R, x, byId, PW.rootOf)) : null;
-      const answered = all.some((t) => t.follows_up && (t.follows_up.review_id === (R && R.id) || (Array.isArray(t.follows_up.review_ids) && t.follows_up.review_ids.includes(R && R.id))) && (!RT.many(R) || t.follows_up.root === x.id)); // a review over several tasks is answered per work
-      if (facts && facts.should_fix.n > 0 && !answered && (!RT.many(R) || RT.shouldFixFor(R, x, byId, PW.rootOf))) out.push({ step: 'follow_up', task_id: x.id, trigger: RT.trigger(R, x), policy_rev: rev, review_id: R.id, ...(RT.many(R) ? { judged: RT.judgedOf(R, x, byId, PW.rootOf) } : {}) });
-    }
+    const fu = FUP.due(x, plan, rev, { runId, byId, all });
+    if (fu) out.push(fu);
     // integrate: the work's review holds, the work is done and not on the branch, and every task it depends on has landed.
     // After a merge-side fix (fix_conflict, fix_checks) is done, the merge is tried again with that fix in the unit; its trigger is the fix.
     const mf = rf ? RF.mergeFixOf(rf, x.id) : null;
@@ -432,7 +430,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
       settled(await take(cw, out.steps));
     } } finally { await Promise.allSettled(beside); if (beside.length) merging = false; } // the pass ends when its merges have, so a caller of tick() reads every step the pass took
     await Promise.all(beside);
-    if (stopWorker && !stopped()) await retire(tasks, new Set(dueNow.map((d) => d.worker).filter(Boolean)));
+    if (stopWorker && !stopped()) await retire(tasks, new Set(dueNow.map((d) => d.worker).filter(Boolean)), halted);
     return out;
   }
 

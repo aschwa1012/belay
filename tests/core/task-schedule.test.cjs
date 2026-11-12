@@ -92,11 +92,11 @@ test('the answer says how many builders and reviewers the plans in the call spaw
   const one = await orch.task.create({ id: 'ag-1', spec: 'a', acceptance: ACC, files_owned: ['ag/1'], policy: REV });
   const { live_workers: live, pending_spawns: _p, parked_workers: _k, ...counts } = one.agents;
   assert.ok(Number.isInteger(live) && live >= 0);
-  assert.deepStrictEqual(counts, { builders: 1, reviewers: 1, per_follow_up: { builders: 1, reviewers: 1 } });
+  assert.deepStrictEqual(counts, { builders: 1, reviewers: 1, per_follow_up: { builders: 0, reviewers: 0 } }, 'the work\'s builder takes the follow-up and the reviewer that raised the findings re-checks it: none is added');
   const named = await orch.task.create({ id: 'ag-n', spec: 'n', acceptance: ACC, files_owned: ['ag/n'], policy: { build: { worker: 'w-x' }, review: { worker: 'r-x' }, follow_up: 'plan' } });
-  assert.deepStrictEqual([named.agents.builders, named.agents.reviewers, 'per_follow_up' in named.agents], [0, 0, false], 'named workers spawn nothing, and neither does their follow-up');
+  assert.deepStrictEqual([named.agents.builders, named.agents.reviewers, named.agents.per_follow_up], [0, 0, { builders: 0, reviewers: 0 }], 'named workers spawn nothing, and neither does their follow-up');
   const half = await orch.task.create({ id: 'ag-h', spec: 'h', acceptance: ACC, files_owned: ['ag/h'], policy: { build: { spawn: { agent_type: 'coder' } }, follow_up: 'plan' } });
-  assert.deepStrictEqual(half.agents.per_follow_up, { builders: 1, reviewers: 0 });
+  assert.deepStrictEqual(half.agents.per_follow_up, { builders: 0, reviewers: 0 });
   const batch = await orch.task.create({ tasks: [
     { id: 'ag-2', spec: 'b', acceptance: ACC, files_owned: ['ag/2'], policy: PLAIN },
     { id: 'ag-3', spec: 'c', acceptance: ACC, files_owned: ['ag/3'], policy: { build: { worker: 'w-named' }, review: { spawn: { agent_type: 'reviewer' } } } },

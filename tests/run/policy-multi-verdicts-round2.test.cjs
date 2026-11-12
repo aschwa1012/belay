@@ -62,9 +62,12 @@ test('top-level findings beside a verdicts map reach every task they concern: a 
     const R = await handBack(e, [a, b], { summary: 's', findings: SHOULD, verdicts: { [a]: { verdict: 'holds' }, [b]: { verdict: 'holds' } } });
     const done = await e.h.task.evaluate({ task_id: R.id, worktree: e.dir, trigger: 'release' });
     assert.strictEqual(done.state, 'done');
-    const steps = due(await snap(e));
-    assert.deepStrictEqual(steps.filter((s) => s.step === 'follow_up').map((s) => s.task_id).sort(), [a, b].sort(), 'no path: the finding concerns both tasks');
+    const now = await snap(e);
+    const steps = due(now);
     assert.deepStrictEqual(steps.filter((s) => s.step === 'integrate').map((s) => s.task_id).sort(), [a, b].sort());
+    assert.deepStrictEqual(steps.filter((s) => s.step === 'follow_up'), [], 'a follow-up follows a merged work');
+    const merged = due({ ...now, tasks: now.tasks.map((t) => ([a, b].includes(t.id) ? { ...t, integration: { state: 'merged', passed: true } } : t)) });
+    assert.deepStrictEqual(merged.filter((s) => s.step === 'follow_up').map((s) => s.task_id).sort(), [a, b].sort(), 'no path: the finding concerns both tasks');
   } finally { await e.close(); }
 });
 

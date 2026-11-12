@@ -21,8 +21,9 @@ const errText = (e) => `${(e && e.code) || 'E_INTERNAL'}: ${String((e && e.messa
 // rows, not by leases: a worker with an expired lease in a long tool call, one a hand spawn started with a prompt only, and a parked one that a resume relaunches there are all in the tree.
 // Two workers never write in one git worktree, so a worker is not started in a tree where one of these is. A reviewer's change to the tree it judges is flagged at its hand-back, but nothing
 // flags one in a tree it only lives in, so it counts too, except a worker whose only unreleased lease is a review of a task whose tree is not `dir`: it is working elsewhere.
-// `except`: a worker being replaced that is idle between turns (a Codex builder), not counted.
-async function writersIn(env, dir, except = null, workId = null, idleKin = null) {
+// `except`: a worker being replaced that is idle between turns (a Codex builder), not counted. `keep`: an idle worker of the work that is wanted where it is (the reviewer that
+// raised a follow-up's findings, who re-checks it): not counted and not collected into `idleKin`, so the stop that clears the tree for a fresh worker leaves it alone.
+async function writersIn(env, dir, except = null, workId = null, idleKin = null, keep = null) {
   const { under } = require('../core/methods-worktree.cjs');
   const related = (p) => typeof p === 'string' && p && (under(p, dir) || under(dir, p));
   const ws = ((await env.core.worker.list({})) || {}).workers || [];
@@ -38,7 +39,7 @@ async function writersIn(env, dir, except = null, workId = null, idleKin = null)
     if (x.state === 'idle' && !under(x.worktree, dir) && !tasks.some((t) => t.lease && t.lease.holder === x.id)) return false;
     if (x.id === except || !['starting', 'running', 'idle', 'paused', 'stopping'].includes(x.state) || !related(x.worktree)) return false;
     if (x.pid_alive === false && x.substrate !== 'codex' && x.state !== 'paused') return false; // a process that is gone and does not resume
-    if (kin.has(x.id) && x.state === 'idle' && !tasks.some((t) => t.lease && t.lease.holder === x.id)) { if (idleKin && x.id !== except) idleKin.push(x); return false; }
+    if (kin.has(x.id) && x.state === 'idle' && !tasks.some((t) => t.lease && t.lease.holder === x.id)) { if (idleKin && x.id !== except && x.id !== keep) idleKin.push(x); return false; }
     const held = tasks.filter((t) => t.lease && t.lease.holder === x.id);
     return !(held.length > 0 && held.every(elsewhere));
   });
@@ -86,7 +87,7 @@ async function readyWorker(c, env, treeTask, role = 'builder', label = role) { /
   // The restart brings the worker back into its own directory, so it is behind the same guard as a fresh worker: nobody else is working there.
   if (env.restart && w && typeof w.worktree === 'string' && w.worktree) {
     const idleKin = [];
-    const inTree = await writersIn(env, w.worktree, c.worker, treeTask, idleKin);
+    const inTree = await writersIn(env, w.worktree, c.worker, treeTask, idleKin, c.raised || null);
     if (inTree.length) return { res: S.exception(`${label} ${c.worker} is ${w.state}, and ${inTree.map((x) => x.id).join(', ')} is in ${w.worktree}, so it is not restarted into the same tree`) };
     const unsettledKin = await settleKin(env, idleKin, w.worktree); // the work's other idle workers there are stopped first, as before a fresh worker
     if (unsettledKin) return { res: unsettledKin };
@@ -111,7 +112,7 @@ async function readyWorker(c, env, treeTask, role = 'builder', label = role) { /
   const spawn = spec && spec.spawn ? spec.spawn : null;
   const wt = spawn && env.spawn && w.substrate !== 'codex' ? ((await env.core.task.get({ task_id: treeTask })) || {}).worktree : null;
   const idleKin = [];
-  const busyIn = wt && wt.path && !wt.removed_at ? await writersIn(env, wt.path, null, treeTask, idleKin) : [];
+  const busyIn = wt && wt.path && !wt.removed_at ? await writersIn(env, wt.path, null, treeTask, idleKin, c.raised || null) : [];
   if (busyIn.length) return { res: S.exception(`${label} ${c.worker} is ${w.state === 'dead' || w.state === 'stopped' ? w.state : 'gone'}, and ${busyIn.map((x) => x.id).join(', ')} is in ${wt.path}, so no second worker is started there`) };
   if (!wt || !wt.path || wt.removed_at) return { res: S.exception(`${label} ${c.worker} is ${w.state === 'dead' || w.state === 'stopped' ? w.state : 'gone'}: ${w.substrate === 'codex' ? 'a Codex worker is not replaced by a Claude Code one' : !spawn ? `the plan has no ${role === 'refuter' ? 'review' : 'build'} spawn to start another` : !env.spawn ? 'this run has no spawn path' : `${treeTask} has no belay worktree to start a ${role === 'refuter' ? 'reviewer' : 'coder'} in`}; ${tried.slice(1).join('; ')}`) };
   const unsettled = await settleKin(env, idleKin, wt.path);

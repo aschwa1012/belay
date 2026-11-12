@@ -31,13 +31,15 @@ async function reviewed(e, work, tree, verdict, findings, judge = 'rv') {
 async function withProject(e, tree) { const common = git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir'); await e.orch.run.attach({ adapter_pid: process.pid, project_dir: path.dirname(common).split('\\').join('/') }); }
 const exceptions = async (e) => PW.derive({ runId: RUN, tasks: (await e.h.task.list({})).tasks, integrations: [], steps: (await e.h.policy.list({})).rows, failures: [] });
 
-test('a hold with should-fix findings is a follow-up, not a wake, and the build step dispatches it in its own tree', async () => {
+test('a hold with should-fix findings is a follow-up, not a wake; with its builder gone it is built in a tree of its own by the plan build step', async () => {
   const e = await env('follow-up', { max_follow_ups: 1 });
   try {
     const { work, tree } = await workDone(e, { ...PLAN, build: { spawn: { agent_type: 'coder' } } });
     await withProject(e, tree);
+    await e.orch.worker.write({ id: 'builder-1', substrate: 'claude-code', pid: null, state: 'dead', session_id: 's-builder-1', last_event_at: Date.now(), worktree: tree }); // the builder that wrote the work is gone: today's own-tree follow-up (policy-follow-up-same-tree.test.cjs has the default)
     const r = await reviewed(e, work, tree, 'holds', SHOULD);
     assert.deepStrictEqual((await exceptions(e)).filter((x) => x.exception === 'E7'), [], 'no E7 under follow_up: plan');
+    assert.ok(!(await e.exec().tick()).steps.some((s) => s.step === 'follow_up'), 'the work merges first: a follow-up is made once it has');
     const steps = (await e.exec().tick()).steps;
     const fu = steps.find((s) => s.step === 'follow_up');
     assert.ok(fu && fu.outcome === 'done', JSON.stringify(steps));

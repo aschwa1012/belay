@@ -79,7 +79,7 @@ test('follow_up: a hold with should-fix findings over A and B makes a follow-up 
   const s = store({ tasks: [A, B, review('R', ['A', 'B'], { holds: true, findings: SHOULD })] });
   const out = await s.exec().tick();
   assert.deepStrictEqual(pairs(out), [['follow_up', 'A', 'done'], ['follow_up', 'B', 'done']], JSON.stringify(s.exceptions()));
-  assert.deepStrictEqual(s.calls.filter((c) => c.m === 'task.fixFromReview').map((c) => c.args), [{ review_id: 'R', follow_up: true, repairs: 'A' }, { review_id: 'R', follow_up: true, repairs: 'B' }]);
+  assert.deepStrictEqual(s.calls.filter((c) => c.m === 'task.fixFromReview').map((c) => c.args), [{ review_id: 'R', follow_up: true, same_tree: true, repairs: 'A' }, { review_id: 'R', follow_up: true, same_tree: true, repairs: 'B' }]);
   const U = task('U-A', { follows_up: { review_id: 'R', review_ids: ['R'], task_id: 'A', root: 'A' } });
   const later = due({ runId: RUN, tasks: [...s.tasks, U], integrations: [], steps: [] }).filter((c) => c.step === 'follow_up').map((c) => c.task_id);
   assert.deepStrictEqual(later, ['B'], 'a follow-up of A answers A\'s findings only');

@@ -70,6 +70,7 @@ function depBlock(id, ctx) {
 // Null when the executor may build it now (a free slot is a further condition, the caller's).
 function buildBlock(x, plan, ctx) {
   if (x.repairs) return { code: 'fix_task', text: 'a fix task: the step that made it assigns its builder' };
+  if (x.follows_up && x.worktree && x.worktree.inherited_from != null) return { code: 'follow_up_task', text: "a follow-up in its work's own tree: the step that made it gives it to the work's builder" };
   if (!plan) return { code: 'no_plan', text: 'carries no plan: the orchestrator assigns it (task_assign)' };
   if (!plan.build) return { code: 'no_build_step', text: 'its plan has no build step: the orchestrator assigns it (task_assign)' };
   if (x.state !== 'open') return { code: 'not_open', text: `is ${x.state}, not open` };
