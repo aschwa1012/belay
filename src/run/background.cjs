@@ -11,6 +11,9 @@ const crypto = require('node:crypto');
 
 const TERMINAL_TASK_STATUSES = ['completed', 'killed', 'failed', 'stopped'];
 
+// A task that is over: a terminal status, or `gone` (dropped from the substrate's list with none seen).
+const ended = (status) => TERMINAL_TASK_STATUSES.includes(status) || status === 'gone';
+
 function resolveBgTaskWaiters(w, taskId) {
   const arr = w.bgTaskWaiters.get(taskId);
   if (!arr) return;
@@ -60,7 +63,8 @@ function runningTasks(w) {
 // line). Resolves at once if it already has.
 function waitTaskTerminal(w, taskId, ms) {
   return new Promise((res) => {
-    if (TERMINAL_TASK_STATUSES.includes((w.bgTasks.get(taskId) || {}).status)) return res(null);
+    const cur = w.bgTasks.get(taskId);
+    if (!cur || TERMINAL_TASK_STATUSES.includes(cur.status)) return res(null); // gone from the substrate's own list (noteBgTask 'list'): nothing is left to wait for
     const fn = () => { clearTimeout(t); res(null); };
     const t = setTimeout(() => {
       const arr = w.bgTaskWaiters.get(taskId);
@@ -71,6 +75,13 @@ function waitTaskTerminal(w, taskId, ms) {
     if (!w.bgTaskWaiters.has(taskId)) w.bgTaskWaiters.set(taskId, []);
     w.bgTaskWaiters.get(taskId).push(fn);
   });
+}
+
+// The task's last known status. One dropped from the substrate's list keeps the terminal status seen before it went; a drop with none
+// seen is gone (not running), never the stale running status of the snapshot taken when the stop began.
+function statusAfter(w, task) {
+  const st = (w.bgTasks.get(task.task_id) || task).status;
+  return w.bgTasks.has(task.task_id) || ended(st) ? st : 'gone';
 }
 
 async function stopOne(w, task, boundMs, t0) {
@@ -95,7 +106,7 @@ async function stopOne(w, task, boundMs, t0) {
     task_id: task.task_id, description: task.description, request_id: requestId, sent,
     response_subtype: controlEv ? controlEv.subtype : null,
     response_error: controlEv ? controlEv.error : null,
-    status_after: (w.bgTasks.get(task.task_id) || task).status,
+    status_after: statusAfter(w, task),
   };
 }
 
@@ -109,4 +120,4 @@ async function stopTasks(w, { boundMs }) {
   return Promise.all(running.map((t) => stopOne(w, t, boundMs, t0)));
 }
 
-module.exports = { TERMINAL_TASK_STATUSES, noteBgTask, runningTasks, stopTasks };
+module.exports = { TERMINAL_TASK_STATUSES, ended, noteBgTask, runningTasks, stopTasks };
