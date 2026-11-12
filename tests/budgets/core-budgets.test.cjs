@@ -75,6 +75,10 @@ test('budgets: status.get adds under 100 ms in process on a real store with no o
     await o.run.attach({ adapter_pid: process.pid });
     await o.worker.write({ id: 'w1', substrate: 'claude-code', pid: process.pid, state: 'running' });
     for (let i = 0; i < 50; i++) await o.memory.store({ namespace: 'bulk', text: `row ${i}`, embedding: [i, 1], embedding_model: 'm', dim: 2 });
+    // A run told it is done: status reads its run_done receipt and counts the run's tasks and integrations on every call (done-log.cjs), so the gate measures that path.
+    for (let i = 0; i < 20; i++) await o.task.create({ id: `bud-t${i}`, spec: 'x' });
+    const big = { works: 300, basis: { tasks: 20, integrations: 0 }, not_merged: Array.from({ length: 300 }, (_, i) => ({ id: `readable-task-name-${i}`.padEnd(64, 'x'), why: 'no plan' })), follow_ups: [], should_fix_open: { findings: 0, tasks: [] } };
+    await o.memory.recordEvent({ kind: 'run_done', key: 'seed@1', message: JSON.stringify(big) });
   } finally {
     await o.shutdownOwner();
     await o.close();
@@ -82,6 +86,7 @@ test('budgets: status.get adds under 100 ms in process on a real store with no o
   const before = fs.readdirSync(dir).sort();
   const c = await openCore({ dataDir: dir, caller: caller('operator'), embed: false });
   try {
+    assert.ok((await c.status.get({})).last_done, 'the measured status carries last_done');
     const r = await interleavedInProcess({
       floor: noop,
       subject: async () => { const t0 = process.hrtime.bigint(); await c.status.get({}); return ms(t0); },

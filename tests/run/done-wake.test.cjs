@@ -20,9 +20,9 @@ test('done: every task done, every planned work reviewed and merged, the newest 
   assert.ok(d, 'done');
   assert.strictEqual(d.n, 2);
   assert.strictEqual(d.key, 'i1@20');
-  assert.match(d.text, /^belay: implementation done: 2 planned tasks done, reviewed and merged into belay\/integrate\/r1 at 0123456789ab, checks passed\. Decide whether you are done\.$/);
-  assert.ok(Buffer.byteLength(d.text) <= PW.WAKE_TEXT_MAX, 'one wake line inside the wake cap');
-  assert.deepStrictEqual(wakeOf(RUN, d), { event: 'policy_done', worker_id: `done:${RUN}`, turn: 0, seq: null, key: 'i1@20', text: d.text });
+  assert.match(d.text, /^belay: implementation done: 2 works merged \(2 planned\) at 01234567, checks passed\. Fix tasks 0, conflict 0\. Reviews 2 held, 0 refuted\./);
+  assert.ok(Buffer.byteLength(d.text) <= PW.WAKE_TEXT_MAX - 15, 'one wake line inside the wake cap, with room for the delivery ref');
+  assert.deepStrictEqual(wakeOf(RUN, d), { event: 'policy_done', worker_id: `done:${RUN}`, turn: 0, seq: null, key: 'i1@20', text: d.text, summary: d.summary });
 });
 
 test('not done, clause by clause', () => {
@@ -54,7 +54,7 @@ test('the watcher sends the done wake once per state; a later merge makes a new 
   s = snap({ integrations: [merged(), merged({ id: 'i2', seq: 40, head_sha: 'feedfacecafe0000' })] });
   const again = dones(await w.poll());
   assert.strictEqual(again.length, 1);
-  assert.match(again[0].text, /at feedfacecafe/);
+  assert.match(again[0].text, /at feedface,/);
   assert.strictEqual(require('../../src/run/wake.cjs').wakeText(again[0]), again[0].text, 'the wake text is passed through as written');
   assert.ok(require('../../src/run/digest-wake.cjs').ridesDigest(again[0]), 'the digest follows the done wake');
 });
@@ -76,7 +76,7 @@ test('the run branch only; a merge whose checks were not run is done and says so
   const notRun = doneOf(snap({ integrations: [merged({ passed: null })] }));
   assert.ok(notRun);
   assert.strictEqual(notRun.checks, 'not_run');
-  assert.match(notRun.text, /checks not run on the merged head\./);
+  assert.match(notRun.text, /checks not run\./);
   assert.ok(doneOf(snap({ integrations: [merged({ state: 'evaluated' })] })), 'evaluated: merged, then checked');
   // A plan without integrate: reviews hold and tasks are done; no merge is needed.
   const noMerge = { ...PLAN }; delete noMerge.integrate;
@@ -84,7 +84,9 @@ test('the run branch only; a merge whose checks were not run is done and says so
   const d = doneOf({ runId: RUN, tasks, integrations: [], steps: [] });
   assert.ok(d);
   assert.strictEqual(d.checks, 'none');
-  assert.match(d.text, /1 planned task done and reviewed; the plan merges nothing\./);
+  assert.match(d.text, /1 planned work done; the plan merges nothing\./);
+  assert.doesNotMatch(d.text, /Unmerged/, 'a plan that merges nothing is said once, in the head');
+  assert.deepStrictEqual(d.summary.not_merged, [{ id: 'A', why: 'plan merges nothing' }], 'the summary names it; the line does not repeat the plan');
 });
 
 test('a refuted review a later review settled does not hold done back; an undecided one does', () => {
@@ -101,19 +103,230 @@ test('should-fix findings left on a follow-up\'s own review are named in the don
   const d = doneOf(snap({ tasks }));
   assert.ok(d, 'done');
   assert.deepStrictEqual(d.should_fix_left, ['F'], 'A\'s findings were followed up by F; F\'s own were left');
-  assert.match(d.text, /Should-fix findings left on 1 task \(see its review\)\./);
+  assert.match(d.text, /Should-fix 1 on 1\./);
+  assert.deepStrictEqual(d.summary.should_fix_open, { findings: 1, tasks: ['F'] });
 });
 
 test('a halt on a finished task does not hold the done wake back, and the wake names it; a halt on work still open does', () => {
   const E1 = [{ exception: 'E1', task_id: 'A', field: 're_review', lifted: false }];
   const d = doneOf(snap(), E1);
   assert.ok(d, 'every task is done, reviewed and merged: the halt on A holds nothing back');
-  assert.match(d.text, /1 (finished task still halted by an unlifted exception|halt unlifted)\./);
-  assert.ok(Buffer.byteLength(d.text) <= PW.WAKE_TEXT_MAX);
+  assert.match(d.text, /Halted 1\./);
+  assert.ok(Buffer.byteLength(d.text) <= PW.WAKE_TEXT_MAX - 15);
   const open = snap({ tasks: [work('A'), review('R-A', 'A'), work('B', { state: 'open' })] });
   assert.strictEqual(doneOf(open, [{ exception: 'E1', task_id: 'B', lifted: false }]), null, 'work still open: no done wake');
   assert.strictEqual(doneOf(open, E1), null, 'and a halt elsewhere does not make it done');
   assert.strictEqual(doneOf(snap(), [{ exception: 'E1', task_id: 'A', field: 'review', lifted: false }]), null, 'a missing review is work the plan never did: it holds');
   assert.strictEqual(doneOf(snap(), [{ exception: 'E8', task_id: 'A', field: 'fix', lifted: false }]), null, 'a failed step holds');
   assert.strictEqual(doneOf(snap({ steps: [{ run_id: RUN, seq: 5, step: 'integrate', outcome: 'started' }] }), E1), null, 'a step in flight still holds it back');
+});
+
+// Ids as the store makes them (uuids): nothing below may depend on a short readable id.
+const U = (n) => `${String(n).repeat(8)}-aaaa-4bbb-8ccc-${String(n).repeat(12)}`;
+const DS = require('../../src/run/done-summary.cjs');
+const sfReview = (id, of, n = 1) => ({ ...review(id, of), results: { trigger: 'release', evaluated_at: 9, executable: true, passed: true, checks: [{ kind: 'verdict', executable: true, passed: true, detail: { verdict: 'holds', summary: 's', findings: Array.from({ length: n }, (_, i) => ({ severity: 'should-fix', title: `tidy ${i}` })) } }] } });
+const withBuilder = (t, by) => ({ ...t, handoff: { by } });
+const bare = (id, over = {}) => ({ ...work(id), policy: null, review: null, depends_on: [], integration: null, ...over });
+const fix = (id, of, extra = {}) => ({ ...work(id), repairs: of, policy: null, review: null, integration: null, ...extra });
+
+// The run shape the operator saw: 4 planned works, one with a should-fix finding that a follow-up answered, and the follow-up merged too (5 merged works).
+function fiveMerged(over = {}) {
+  const F = work('F', { follows_up: { review_id: 'R-A', review_ids: ['R-A'], task_id: 'A', root: 'A' }, depends_on: ['A'], review: { review_id: 'R-F', state: 'holds' } });
+  return snap({ tasks: [withBuilder(work('A'), 'b1'), sfReview('R-A', 'A'), withBuilder(work('B'), 'b2'), review('R-B', 'B'), withBuilder(work('C'), 'b3'), review('R-C', 'C'), withBuilder(work('D'), 'b4'), review('R-D', 'D'),
+    withBuilder(F, 'b5'), review('R-F', 'F'), fix('B-fix', 'B'), fix('C-cf', 'C', { conflict_fix: true })], ...over });
+}
+
+test('the done wake names every merged work (5 for 4 planned and a follow-up) and how each got there; the whole result is in the summary', () => {
+  const d = doneOf(fiveMerged(), [], { spawned: 11, cost_usd: 3.456 });
+  assert.ok(d, 'done');
+  const s = d.summary;
+  assert.deepStrictEqual(s.merged, { total: 5, planned: 4, follow_ups: 1, other: 0, via_fix: 1, via_conflict_fix: 1 });
+  assert.deepStrictEqual(s.follow_ups, [{ id: 'F', state: 'done', merged: true }]);
+  assert.deepStrictEqual(s.fix_tasks, { fix: 1, conflict: 1 });
+  assert.deepStrictEqual(s.reviews, { held: 5, refuted: 0, unjudged: 0 });
+  assert.deepStrictEqual(s.agents, { builders: 5, reviewers: 1, spawned: 11 });
+  assert.strictEqual(s.workers_cost_usd, 3.46);
+  assert.deepStrictEqual(s.not_merged, []);
+  assert.match(d.text, /^belay: implementation done: 5 works merged \((4 planned, 1 follow-up\) )?/);
+  assert.match(d.text, /5 works merged/);
+  assert.ok(Buffer.byteLength(d.text) <= 206, `${Buffer.byteLength(d.text)} bytes: inside the wake cap less the ref`);
+  assert.match(d.text, / See status last_done #[0-9a-f]{6}\.$/, 'a fact was left out of the line: the pointer says where the whole result is, and which one');
+});
+
+test('the facts the orchestrator acts on are counts that always come first: 3 not merged with uuid ids, by reason, none dropped', () => {
+  const tasks = [withBuilder(work(U(1)), 'b1'), review(`R-${U(1)}`, U(1)), bare(U(2)), bare(U(3), { integration: { state: 'conflict' } }), { ...work(U(4)), state: 'cancelled', integration: null }];
+  const d = doneOf(snap({ tasks }), [], { spawned: 3, cost_usd: 1 });
+  assert.ok(d, 'unplanned and cancelled work does not hold the done wake back');
+  assert.deepStrictEqual(d.summary.not_merged, [{ id: U(2), why: 'no plan' }, { id: U(3), why: 'conflict' }, { id: U(4), why: 'cancelled' }]);
+  assert.match(d.text, /^belay: implementation done: 1 work merged/);
+  assert.match(d.text, / Unmerged 3 \(no plan 1, conflict 1, cancelled 1\)\./);
+  assert.match(d.text, /Ids: unmerged 2222, 3333, 4444\./, 'short prefixes that differ, in the room that is left');
+  assert.ok(Buffer.byteLength(d.text) <= 206, `${Buffer.byteLength(d.text)} bytes`);
+});
+
+test('1 not merged and 2 should-fix findings on 2 tasks: the should-fix count is never the clause that gives way', () => {
+  const tasks = [withBuilder(work(U(1)), 'b1'), sfReview(`R-${U(1)}`, U(1), 1), withBuilder(work(U(2)), 'b2'), sfReview(`R-${U(2)}`, U(2), 1), bare(U(3), { integration: { state: 'failed' } })];
+  const d = doneOf(snap({ tasks }), [], { spawned: 3, cost_usd: 1 });
+  assert.ok(d);
+  assert.match(d.text, / Unmerged 1 \(failed 1\)\. Should-fix 2 on 2\./);
+  assert.deepStrictEqual(d.summary.should_fix_open.tasks, [U(1), U(2)]);
+});
+
+test('the worst case fits: every reason present with large counts, should-fix and halted, in the 206-byte body', () => {
+  const reasons = ['conflict', 'failed', 'cancelled', 'no plan', 'abandoned'];
+  const not_merged = reasons.flatMap((why) => Array.from({ length: 99 }, (_, i) => ({ id: `${why}-${i}-0000000000000000`, why })));
+  const s = { works: 99, planned_works: 99, merged: { total: 99, planned: 90, follow_ups: 5, other: 4, via_fix: 9, via_conflict_fix: 9 }, follow_ups: [], fix_tasks: { fix: 99, conflict: 99 }, reviews: { held: 99, refuted: 99, unjudged: 99 },
+    should_fix_open: { findings: 99, tasks: Array.from({ length: 99 }, (_, i) => `sf-${i}-00000000000000`) }, not_merged, agents: { builders: 99, reviewers: 99, spawned: 199 }, workers_cost_usd: 123.45, plan_merges: true };
+  const text = DS.textOf(s, { own: 'belay/integrate/some-run', sha: '0123456789abcdef'.slice(0, 8), checks: 'checks not run', integrates: true, finished: 99 });
+  assert.ok(Buffer.byteLength(text) <= 206, `${Buffer.byteLength(text)} bytes: ${text}`);
+  assert.match(text, / Unmerged 495 \(conflict 99, failed 99, cancelled 99, no plan 99, other 99\)\. Should-fix 99 on 99\. Halted 99\./);
+  assert.match(text, / See status last_done\.$/);
+  // and with a no-merge plan
+  const text2 = DS.textOf({ ...s, not_merged: not_merged.map((x) => ({ ...x, why: x.why === 'cancelled' ? 'cancelled' : x.why })) }, { own: null, sha: null, checks: null, integrates: false, finished: 99 });
+  assert.ok(Buffer.byteLength(text2) <= 206, `${Buffer.byteLength(text2)} bytes`);
+});
+
+test('the reason is the plan\'s unless the merge itself failed: a no-merge plan whose tasks have trees is not "not_merged"', () => {
+  const noMerge = { ...PLAN }; delete noMerge.integrate;
+  const tasks = [work('A', { policy: noMerge, integration: { state: 'not_merged' } }), review('R-A', 'A'), work('B', { policy: noMerge, integration: { state: 'not_merged' } }), review('R-B', 'B')];
+  const d = doneOf({ runId: RUN, tasks, integrations: [], steps: [] });
+  assert.ok(d);
+  assert.deepStrictEqual(d.summary.not_merged, [{ id: 'A', why: 'plan merges nothing' }, { id: 'B', why: 'plan merges nothing' }]);
+  assert.match(d.text, /^belay: implementation done: 2 planned works done; the plan merges nothing\./);
+  assert.doesNotMatch(d.text, /Unmerged|not_merged/);
+  // a merge that conflicted keeps its own word
+  const c = doneOf(snap({ tasks: [...fiveMerged().tasks, bare('H', { integration: { state: 'conflict' } })] }));
+  assert.deepStrictEqual(c.summary.not_merged, [{ id: 'H', why: 'conflict' }]);
+});
+
+test('reviews are counted by verdict: a review that could not judge is neither held nor refuted', () => {
+  const unjudged = { ...review('R-old', 'A'), state: 'released', results: { trigger: 'release', evaluated_at: 5, executable: false, passed: false, checks: [] } };
+  const refuted = { ...review('R-ref', 'A'), state: 'released', results: { trigger: 'release', evaluated_at: 6, executable: true, passed: false, checks: [{ kind: 'verdict', executable: true, passed: false }] } };
+  const d = doneOf(snap({ tasks: [work('A'), unjudged, refuted, review('R-A', 'A')] }));
+  assert.ok(d);
+  assert.deepStrictEqual(d.summary.reviews, { held: 1, refuted: 1, unjudged: 1 });
+  assert.match(d.text, /Reviews 1 held, 1 refuted, 1 unjudged\./);
+});
+
+test('a work merged through a conflict fix with a dependent merged after it, and a follow-up refuted then fixed, count as before', () => {
+  const dep = { ...work('D2'), depends_on: ['C'], handoff: { by: 'b9' } };
+  const F = work('F', { follows_up: { review_id: 'R-A', review_ids: ['R-A'], task_id: 'A', root: 'A' }, depends_on: ['A'], review: { review_id: 'R-F2', state: 'holds' } });
+  const refutedF = { ...review('R-F1', 'F'), state: 'released', results: { trigger: 'release', evaluated_at: 5, executable: true, passed: false, checks: [{ kind: 'verdict', executable: true, passed: false }] } };
+  const tasks = [work('A'), sfReview('R-A', 'A'), work('C'), review('R-C', 'C'), fix('C-cf', 'C', { conflict_fix: true }), dep, review('R-D2', 'D2'), F, refutedF, fix('F-fix', 'F'), review('R-F2', 'F-fix')];
+  const d = doneOf(snap({ tasks }));
+  assert.ok(d);
+  assert.deepStrictEqual(d.summary.merged, { total: 4, planned: 3, follow_ups: 1, other: 0, via_fix: 1, via_conflict_fix: 1 });
+  assert.deepStrictEqual(d.summary.reviews, { held: 4, refuted: 1, unjudged: 0 });
+});
+
+test('the agents line says what it knows: the count carries a plus when the worker list was not read, and the cost says it is the workers\' or unread', () => {
+  const d = doneOf(fiveMerged(), [], { missing: ['workers'] });
+  assert.deepStrictEqual(d.summary.unread, ['workers']);
+  assert.strictEqual(d.summary.agents.spawned, null);
+  assert.strictEqual(d.summary.workers_cost_usd, null);
+  const simple = doneOf(snap(), [], { spawned: 3, cost_usd: 1.234 });
+  assert.match(simple.text, /Agents 3 \(0 builders, 1 reviewer\), workers \$1\.23\./);
+  const unread = doneOf(snap(), [], { missing: ['workers'] });
+  assert.match(unread.text, /Agents 1\+ \(0 builders, 1 reviewer\), cost unread\./);
+});
+
+test('the watcher reads the workers once, records the whole result as a run_done receipt, and says a failed read in the summary', async () => {
+  const recorded = [];
+  const mk = (workerList) => ({
+    task: { list: async () => ({ tasks: snap().tasks }) }, integration: { list: async () => ({ integrations: snap().integrations }) }, policy: { list: async () => ({ rows: [], last_seq: 0 }) },
+    memory: { events: async () => ({ events: [] }), recordEvent: async (a) => { recorded.push(a); return {}; } }, worker: { list: workerList }, run: { get: async () => ({ run: { id: RUN } }) },
+  });
+  const w = PW.createPolicyWatcher({ core: mk(async () => ({ workers: [{ id: 'b1', run_id: RUN, cost_usd: 1.25 }, { id: 'rv', run_id: RUN, cost_usd: 0.5 }, { id: 'old', run_id: 'other', cost_usd: 99 }] })), runId: RUN, enabled: true });
+  const ev = (await w.poll()).find((e) => e.event === 'policy_done');
+  assert.ok(ev);
+  assert.match(ev.text, /Agents 2 \(.*\), workers \$1\.75\./);
+  assert.strictEqual(recorded.length, 1);
+  assert.strictEqual(recorded[0].kind, 'run_done');
+  assert.deepStrictEqual(JSON.parse(recorded[0].message), JSON.parse(JSON.stringify(ev.summary)));
+  const w2 = PW.createPolicyWatcher({ core: mk(async () => { throw new Error('boom'); }), runId: RUN, enabled: true });
+  const ev2 = (await w2.poll()).find((e) => e.event === 'policy_done');
+  assert.deepStrictEqual(ev2.summary.unread, ['workers']);
+});
+
+test('ids: whole when the clause fits, else the shortest prefix that tells them apart, never two equal names', () => {
+  const names = ['billable-followup-1', 'billable-fix-report'];
+  assert.strictEqual(DS.idsText(names, 3, 'full'), 'billable-followup-1, billable-fix-report');
+  const pre = DS.idsText(names, 3, 'pre').split(', ');
+  assert.strictEqual(new Set(pre).size, 2, pre.join('|'));
+  assert.ok(pre.every((p, i) => names[i].startsWith(p)) && pre.every((p) => p.length >= 4), pre.join('|'));
+  assert.strictEqual(pre[0], 'billable-fo', 'the shortest that is unique');
+  // in a line: two unmerged hand-made works named like that (nothing else to crowd them out)
+  const tasks = [withBuilder(work('A'), 'b1'), review('R-A', 'A'), bare('billable-followup-1'), bare('billable-fix-report')];
+  const d = doneOf(snap({ tasks }), [], { spawned: 2, cost_usd: 0 });
+  assert.ok(d);
+  assert.match(d.text, /Ids: unmerged billable-followup-1, billable-fix-report\./);
+  // squeezed (a long head and every optional fact), the prefixes stand in and still differ
+  const s = { works: 40, planned_works: 40, merged: { total: 40, planned: 30, follow_ups: 5, other: 5, via_fix: 3, via_conflict_fix: 2 }, follow_ups: [], fix_tasks: { fix: 7, conflict: 2 }, reviews: { held: 40, refuted: 3, unjudged: 0 },
+    should_fix_open: { findings: 0, tasks: [] }, not_merged: names.map((id) => ({ id, why: 'no plan' })), agents: { builders: 9, reviewers: 4, spawned: 14 }, workers_cost_usd: 12.5, plan_merges: true };
+  const text = DS.textOf(s, { own: 'belay/integrate/a-long-run-name-here', sha: '0123456789abcdef'.slice(0, 8), checks: 'checks passed', integrates: true, ref: 'abc123' });
+  assert.ok(Buffer.byteLength(text) <= 206, text);
+  const shown = /Ids: unmerged ([^.]*)\./.exec(text);
+  if (shown) { const parts = shown[1].split(', '); assert.strictEqual(new Set(parts).size, parts.length, text); }
+});
+
+test('the three action counts and the pointer survive any count: 3- and 4-digit counts, both with a merge and without', () => {
+  const reasons = ['conflict', 'failed', 'cancelled', 'no plan', 'abandoned'];
+  for (const per of [99, 999, 9999]) {
+    const not_merged = reasons.flatMap((why) => Array.from({ length: per }, (_, i) => ({ id: `${why}-${i}-0000000000000000`, why })));
+    const s = { works: per, planned_works: per, merged: { total: per, planned: per, follow_ups: 0, other: 0, via_fix: per, via_conflict_fix: per }, follow_ups: [], fix_tasks: { fix: per, conflict: per }, reviews: { held: per, refuted: per, unjudged: per },
+      should_fix_open: { findings: per, tasks: Array.from({ length: per }, (_, i) => `sf-${i}-00000000000000`) }, not_merged, agents: { builders: per, reviewers: per, spawned: per }, workers_cost_usd: 1234.56, plan_merges: true };
+    for (const integrates of [true, false]) {
+      const text = DS.textOf(s, { own: 'belay/integrate/some-run', sha: '01234567', checks: 'checks not run', integrates, finished: per, ref: 'abc123' });
+      assert.ok(Buffer.byteLength(text) <= 206, `${per} ${integrates}: ${Buffer.byteLength(text)} bytes: ${text}`);
+      assert.ok(text.includes(` Unmerged ${per * 5} (conflict ${per}, failed ${per}, cancelled ${per}, no plan ${per}, other ${per}).`), text);
+      assert.ok(text.includes(` Should-fix ${per} on ${per}.`) && text.includes(` Halted ${per}.`), text);
+      assert.ok(text.endsWith(' See status last_done #abc123.'), text);
+    }
+  }
+});
+
+test('a record that could not be written is not pointed to; a second watcher, or a restarted one, writes no second row for the same key', async () => {
+  const recorded = [];
+  const mk = (over = {}) => ({
+    task: { list: async () => ({ tasks: fiveMerged().tasks }) }, integration: { list: async () => ({ integrations: snap().integrations }) }, policy: { list: async () => ({ rows: [], last_seq: 0 }) },
+    memory: { events: async (a) => ({ events: recorded.filter((r) => (a.kinds || []).includes(r.kind)) }), recordEvent: async (a) => { recorded.push(a); return {}; } }, worker: { list: async () => ({ workers: [] }) }, run: { get: async () => ({ run: { id: RUN } }) },
+    ...over,
+  });
+  // 1. the write fails: the line points nowhere
+  const failing = mk({ memory: { events: async () => ({ events: [] }), recordEvent: async () => { throw new Error('store busy'); } } });
+  const evFail = (await PW.createPolicyWatcher({ core: failing, runId: RUN, enabled: true }).poll()).find((e) => e.event === 'policy_done');
+  assert.ok(evFail);
+  assert.doesNotMatch(evFail.text, /See status/, 'nothing was recorded, so nothing is pointed to');
+  // 2. a write: one row, and the line carries the key\'s short form
+  const ev1 = (await PW.createPolicyWatcher({ core: mk(), runId: RUN, enabled: true }).poll()).find((e) => e.event === 'policy_done');
+  assert.strictEqual(recorded.length, 1);
+  assert.match(ev1.text, / See status last_done #[0-9a-f]{6}\.$/);
+  assert.ok(ev1.text.endsWith(`#${require('../../src/core/done-log.cjs').refOf(recorded[0].key)}.`), 'the ref on the line is the ref status returns');
+  // 3. another watcher (a restart resets its memory of what it sent) finds the row and writes nothing
+  const ev2 = (await PW.createPolicyWatcher({ core: mk(), runId: RUN, enabled: true }).poll()).find((e) => e.event === 'policy_done');
+  assert.ok(ev2);
+  assert.strictEqual(recorded.length, 1, 'one row per done key');
+  assert.match(ev2.text, / See status last_done #/, 'and the line still points to the row that exists');
+});
+
+test('a prefix is shown only if it names one task among ALL the run\'s tasks; otherwise the ids are left out and the counts stand', () => {
+  const shown = ['billable-followup-1', 'billable-fix-report'];
+  // unique among the shown ones ("billable-fo", "billable-fi"), but "billable-fix-other" shares the second's prefix: it must be longer
+  const everyone = [...shown, 'billable-fix-other', 'billable-follow-x'];
+  const pre = DS.idsText(shown, 3, 'pre', everyone);
+  assert.ok(pre, pre);
+  const parts = pre.split(', ');
+  for (const [i, p] of parts.entries()) assert.strictEqual(everyone.filter((a) => a.startsWith(p)).length, 1, `"${p}" names one task`);
+  assert.ok(shown[0].startsWith(parts[0]) && shown[1].startsWith(parts[1]));
+  // a prefix that cannot be made to name one task (an id that is a prefix of another is shown whole or not at all)
+  assert.strictEqual(DS.idsText(['aaaa-1', 'aaaa-1-b'], 3, 'pre', ['aaaa-1', 'aaaa-1-b']), 'aaaa-1, aaaa-1-', 'a whole id is its own name; the other is the prefix that names it alone');
+  const longer = DS.idsText(['xxxx-1a', 'xxxx-1b'], 3, 'pre', ['xxxx-1a', 'xxxx-1b', 'xxxx-1a-copy']).split(', ');
+  assert.deepStrictEqual(longer.map((p) => ['xxxx-1a', 'xxxx-1b'].some((n) => n.startsWith(p))), [true, true]);
+  assert.ok(longer.every((p) => ['xxxx-1a', 'xxxx-1b', 'xxxx-1a-copy'].filter((a) => a.startsWith(p)).length === 1 || ['xxxx-1a', 'xxxx-1b'].includes(p)), longer.join('|'));
+  // "Ids: unmerged bill +2" cannot occur: through the line, with other tasks that share the head of every name
+  const names = ['billable-1', 'billable-2', 'billable-3'];
+  const tasks = [withBuilder(work('A'), 'b1'), review('R-A', 'A'), ...names.map((n) => bare(n)), bare('billable-4'), bare('billable-5')];
+  const d = doneOf(snap({ tasks }), [], { spawned: 1, cost_usd: 0 });
+  const ids = /Ids: unmerged ([^.]*(?:\.\d)?[^.]*)\./.exec(d.text);
+  if (ids) for (const p of ids[1].replace(/ \+\d+$/, '').split(', ')) assert.strictEqual(tasks.filter((t) => t.id.startsWith(p)).length, 1, `"${p}" names one task: ${d.text}`);
 });

@@ -65,7 +65,7 @@ test('past max_follow_ups nothing is due and nothing wakes; the done wake names 
     const d = doneOf({ runId: RUN, tasks: merged, integrations: [{ id: 'i1', seq: 99, run_id: RUN, state: 'merged', passed: true, into_branch: `belay/integrate/${RUN}`, head_sha: 'abcdef0123456789' }], steps: [] });
     assert.ok(d, 'done');
     assert.deepStrictEqual(d.should_fix_left, [work.id]);
-    assert.match(d.text, /Should-fix findings left on 1 task \(see its review\)\./);
+    assert.match(d.text, /Should-fix \d+ on \d+\./);
   } finally { await e.close(); }
 });
 

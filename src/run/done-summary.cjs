@@ -1,0 +1,166 @@
+'use strict';
+// done-summary.cjs — the result a done wake reports, from store rows only: which works merged and how they got there, the follow-ups, the fix tasks made,
+// the reviews, the should-fix findings left, the tasks not merged and why, the agents and the cost. `summaryOf` builds the whole object (the watcher records it
+// as the run's `last_done`, which `status` returns); `textOf` renders as much of it as the wake line holds.
+//
+// The line is bounded twice over: the interactive mod caps a wake at 221 bytes (release-eval.cjs WAKE_TEXT_MAX) and a claimed wake carries ` (ref xxxxxxxx)`
+// (15 bytes, wake-ref.cjs) that is never cut, so the body holds 206. One text serves the headless and the interactive wake.
+// What the orchestrator acts on is never dropped and comes first, as counts: not merged (by reason), should-fix left, halted. Short ids follow in the room
+// that is left. What may go, last first: the ids, the branch, agents and cost, fix tasks and reviews, the planned/follow-up split, how the works merged.
+// A line that lost a fact ends with a pointer to `last_done` in `status`, which can be read at any time and claims nothing.
+
+const PW = require('./policy-wakes.cjs');
+
+const REF_TAIL = 15;
+const BODY_MAX = 221 - REF_TAIL;
+const bytes = (s) => Buffer.byteLength(s, 'utf8');
+const isReview = (t) => !!(t.acceptance && t.acceptance.verdict === true);
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const sid = (id) => String(id).slice(0, 8);
+const ids = (list, k) => list.slice(0, k).map(sid).join(', ') + (list.length > k ? ` +${list.length - k}` : '');
+// A merge that did not land says so itself; otherwise the plan says why belay did not merge it.
+const INTEGRATION_WHY = new Set(['conflict', 'failed', 'abandoned', 'merging']);
+const LABEL = { conflict: 'conflict', failed: 'failed', cancelled: 'cancelled', 'no plan': 'no plan' };
+const labelOf = (why) => LABEL[why] || 'other';
+
+// -> the summary object. `a`: { runId, all (every task row), byId, tasks (the run's tasks that are not cancelled), shouldFix: [{ id, n }], integrates, extra }.
+// `extra` (read by the caller): { spawned, cost_usd, missing: [what could not be read] }.
+function summaryOf(a) {
+  const { runId, all, byId, tasks, shouldFix = [], integrates, extra = {} } = a;
+  const works = tasks.filter((t) => !isReview(t) && !t.repairs);
+  const fixes = tasks.filter((t) => t.repairs);
+  const conflictFixes = fixes.filter((t) => t.conflict_fix === true);
+  const plainFixes = fixes.filter((t) => t.conflict_fix !== true);
+  const rootIds = (list) => new Set(list.map((t) => (PW.rootOf(t, byId) || t).id));
+  const viaFix = rootIds(plainFixes), viaConflict = rootIds(conflictFixes);
+  const isMerged = (t) => !!(t.integration && t.integration.state === 'merged');
+  const merged = works.filter(isMerged);
+  const planned = (t) => !t.follows_up && !!PW.policyOf(t, byId);
+  const reviews = tasks.filter(isReview);
+  const verdictOf = (t) => {
+    const r = t.results;
+    if (!r || !r.executable || !(r.checks || []).some((c) => c && c.kind === 'verdict')) return 'unjudged';
+    return r.passed ? 'held' : 'refuted';
+  };
+  const verdicts = reviews.map(verdictOf);
+  const notMerged = works.filter((t) => !isMerged(t)).map((t) => {
+    const state = t.integration && t.integration.state;
+    if (state && INTEGRATION_WHY.has(state)) return { id: t.id, why: state };
+    const plan = PW.policyOf(t, byId);
+    return { id: t.id, why: !plan ? 'no plan' : !plan.integrate ? 'plan merges nothing' : state || 'not integrated' };
+  });
+  const cancelled = all.filter((t) => t.run_id === runId && t.state === 'cancelled' && !isReview(t) && !t.repairs).map((t) => ({ id: t.id, why: 'cancelled' }));
+  const by = (list) => new Set(list.map((t) => t.handoff && t.handoff.by).filter((x) => typeof x === 'string' && x));
+  const builders = by(tasks.filter((t) => !isReview(t))), reviewers = by(reviews);
+  return {
+    works: works.length,
+    planned_works: works.filter(planned).length,
+    merged: { total: merged.length, planned: merged.filter(planned).length, follow_ups: merged.filter((t) => t.follows_up).length, other: merged.filter((t) => !planned(t) && !t.follows_up).length, via_fix: merged.filter((t) => viaFix.has(t.id)).length, via_conflict_fix: merged.filter((t) => viaConflict.has(t.id)).length },
+    follow_ups: works.filter((t) => t.follows_up).map((t) => ({ id: t.id, state: t.state, merged: isMerged(t) })),
+    fix_tasks: { fix: plainFixes.length, conflict: conflictFixes.length }, // tasks, not the rounds the plan counts (fix_eval and fix_run steps are rounds too)
+    reviews: { held: verdicts.filter((v) => v === 'held').length, refuted: verdicts.filter((v) => v === 'refuted').length, unjudged: verdicts.filter((v) => v === 'unjudged').length },
+    should_fix_open: { findings: shouldFix.reduce((s, x) => s + x.n, 0), tasks: shouldFix.map((x) => x.id) },
+    not_merged: [...notMerged, ...cancelled],
+    agents: { builders: builders.size, reviewers: reviewers.size, spawned: extra.spawned != null ? extra.spawned : null },
+    workers_cost_usd: extra.cost_usd != null ? Math.round(extra.cost_usd * 100) / 100 : null, // the workers' cost; the orchestrator's is written when the run ends
+    ...(extra.missing && extra.missing.length ? { unread: extra.missing } : {}),
+    plan_merges: integrates,
+  };
+}
+
+// A list of ids as the line writes it: the ids whole (up to k), or the shortest prefixes (at least 4 characters) that tell the shown ones apart, so the line never
+// shows two equal names ("billable", "billable"). null: nothing to show.
+function idsText(list, k, mode, allIds = list) {
+  if (!k || !list.length) return null;
+  const shown = list.slice(0, k);
+  let names = shown;
+  if (mode === 'pre') {
+    // A prefix is shown only if it names one task among ALL the run's tasks (an id that is shown whole is its own name); otherwise the ids are left out and the counts stand.
+    const longest = Math.max(...shown.map((x) => x.length));
+    names = null;
+    for (let n = 4; n <= longest && !names; n += 1) {
+      const ps = shown.map((x) => x.slice(0, n));
+      if (ps.every((p, i) => p.length === shown[i].length || allIds.filter((a) => a.startsWith(p)).length === 1)) names = ps;
+    }
+    if (!names) return null;
+  }
+  return names.join(', ') + (list.length > k ? ` +${list.length - k}` : '');
+}
+
+// -> the wake body: the first of the stages, fullest first, that fits. `opts.ref` is the short form of the done key, so a line can be matched to the record
+// `status` returns; `opts.pointer: false` (the record could not be written) leaves the pointer out, since there is nothing to see.
+function textOf(s, { own, sha, checks, integrates, finished = 0, ref = null, pointer = true, allIds = null }) {
+  const m = s.merged;
+  const how = [];
+  if (m.planned) how.push(`${m.planned} planned`);
+  if (m.follow_ups) how.push(plural(m.follow_ups, 'follow-up'));
+  if (m.other) how.push(`${m.other} other`);
+  const via = [];
+  if (m.via_fix) via.push(`${m.via_fix} fix`);
+  if (m.via_conflict_fix) via.push(`${m.via_conflict_fix} conflict fix`);
+  const nm = s.not_merged.filter((x) => x.why !== 'plan merges nothing');
+  const byLabel = new Map();
+  for (const x of nm) byLabel.set(labelOf(x.why), (byLabel.get(labelOf(x.why)) || 0) + 1);
+  const sf = s.should_fix_open;
+  const ag = s.agents;
+  const spawned = ag.spawned != null ? String(ag.spawned) : `${ag.builders + ag.reviewers}+`;
+  const cost = s.workers_cost_usd != null ? `, workers $${s.workers_cost_usd.toFixed(2)}` : ', cost unread';
+  const rv = s.reviews;
+  const nmIds = nm.map((x) => x.id);
+  const must = (ids) => {
+    let t = '';
+    if (nm.length) t += ` Unmerged ${nm.length} (${[...byLabel].map(([l, n]) => `${l} ${n}`).join(', ')}).`;
+    if (sf.tasks.length) t += ` Should-fix ${sf.findings} on ${sf.tasks.length}.`;
+    if (finished) t += ` Halted ${finished}.`;
+    const idList = [];
+    const every = allIds || [...nmIds, ...sf.tasks];
+    const u = idsText(nmIds, ids.k, ids.mode, every), f = idsText(sf.tasks, ids.k, ids.mode, every);
+    if (u) idList.push(`unmerged ${u}`);
+    if (f) idList.push(`should-fix ${f}`);
+    return t + (idList.length ? ` Ids: ${idList.join('; ')}.` : '');
+  };
+  const heads = integrates
+    ? (o) => [`belay: implementation done: ${plural(m.total, 'work')} merged${o.detail ? ` (${how.join(', ')})` : ''}${o.branch ? ` into ${own}` : ''} at ${sha}, ${checks}.`,
+      `belay: implementation done: ${plural(m.total, 'work')} merged at ${sha}.`, `belay: implementation done: ${plural(m.total, 'work')} merged.`, `belay: done: ${m.total} merged.`][o.head]
+    : (o) => [`belay: implementation done: ${plural(s.planned_works, 'planned work')} done; the plan merges nothing.`, `belay: implementation done: ${plural(s.planned_works, 'planned work')} done; the plan merges nothing.`,
+      `belay: implementation done: ${plural(s.planned_works, 'planned work')} done.`, `belay: done: ${s.planned_works} planned.`][o.head];
+  const tailOf = (lostAny) => (lostAny && pointer ? ` See status last_done${ref ? ` #${ref}` : ''}.` : '');
+  const draft = (o) => {
+    let t = heads(o);
+    if (o.via && via.length) t += ` Merged via ${via.join(', ')}.`;
+    t += must(o.ids);
+    if (o.rounds) t += ` Fix tasks ${s.fix_tasks.fix}, conflict ${s.fix_tasks.conflict}. Reviews ${rv.held} held, ${rv.refuted} refuted${rv.unjudged ? `, ${rv.unjudged} unjudged` : ''}.`;
+    if (o.agents) t += ` Agents ${spawned} (${plural(ag.builders, 'builder')}, ${plural(ag.reviewers, 'reviewer')})${cost}.`;
+    return t;
+  };
+  const most = Math.max(nm.length, sf.tasks.length);
+  const lost = (o) => o.agents === false || o.rounds === false || o.detail === false || o.via === false || o.head > 0 || (most > 0 && (!o.ids.k || o.ids.k < Math.min(3, most)));
+  const full = { ids: { k: 3, mode: 'full' }, head: 0, branch: true, detail: true, via: true, rounds: true, agents: true };
+  const bare = { ...full, branch: false, agents: false, rounds: false, detail: false, via: false };
+  // Each stage drops one more thing: the branch, agents and cost, fix tasks and reviews, the split, how the works merged; then the ids (whole, then the shortest
+  // prefixes that stay distinct, fewer of them, none); last the head's checks and head, and only then a count could be at risk, which the test of the worst case rules out.
+  const stages = [full, { ...full, branch: false }, { ...full, branch: false, agents: false }, { ...full, branch: false, agents: false, rounds: false },
+    { ...full, branch: false, agents: false, rounds: false, detail: false }, bare,
+    { ...bare, ids: { k: 3, mode: 'pre' } }, { ...bare, ids: { k: 2, mode: 'pre' } }, { ...bare, ids: { k: 1, mode: 'pre' } }, { ...bare, ids: { k: 0, mode: 'pre' } },
+    { ...bare, ids: { k: 0, mode: 'pre' }, head: 1 }, { ...bare, ids: { k: 0, mode: 'pre' }, head: 2 }, { ...bare, ids: { k: 0, mode: 'pre' }, head: 3 }];
+  for (const o of stages) {
+    const t = draft(o) + tailOf(lost(o));
+    if (bytes(t) <= BODY_MAX) return t;
+  }
+  return draft(stages[stages.length - 1]) + tailOf(true);
+}
+
+
+// The facts the task rows do not hold, read once when the done wake is sent: the workers this run spawned and what they cost. The orchestrator's own cost is written when
+// the run ends (cmd-agents.cjs), so it is not here. A read that fails is named in `missing`, never read as zero.
+async function extraOf(core, runId) {
+  const extra = { missing: [] };
+  try {
+    const ws = (((await core.worker.list({})) || {}).workers || []).filter((w) => w.run_id === runId);
+    extra.spawned = ws.length;
+    extra.cost_usd = ws.reduce((s, w) => s + (Number(w.cost_usd) || 0), 0);
+  } catch { extra.missing.push('workers'); }
+  return extra;
+}
+
+module.exports = { summaryOf, textOf, extraOf, idsText, BODY_MAX };

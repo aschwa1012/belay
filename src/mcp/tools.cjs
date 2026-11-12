@@ -141,8 +141,8 @@ const BOTH = [
   },
   {
     name: 'status',
-    description: 'The liveness ladder: each rung, whether it held and what established it, the run, and per worker pid_alive, last-event age, turns, tokens and cost.',
-    inputSchema: S({ deep: bool('Also query the substrate registry; slower') }),
+    description: 'The liveness ladder: each rung, whether it held and what established it, the run, and per worker pid_alive, last-event age, turns, tokens and cost. last_done: the done wake\'s result.',
+    inputSchema: S({ deep: bool('Also query the substrate registry; slower'), done_full: bool('Whole last_done') }),
   },
   {
     name: 'task_list',

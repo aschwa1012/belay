@@ -169,7 +169,7 @@ function createRunWait({ core, runId, dataDir, armed = () => true, settled = nul
     return {
       worker_id: null, event: list.length ? 'exception' : doneWake ? 'done' : null, timed_out: !list.length && !doneWake, waited_ms: clock.now() - t0, watched: [],
       ...(list.length ? { exceptions: list } : doneWake ? {} : { busy: busyOf(workers) }),
-      ...(doneWake ? { done: { text: doneWake.text, ref: shortRef(uidOf(doneWake)) } } : {}),
+      ...(doneWake ? { done: { text: doneWake.text, ref: shortRef(uidOf(doneWake)), ...(doneWake.summary ? { summary: doneWake.summary } : {}) } } : {}),
       ...(digest ? { digest: { n: digest.n, text: digest.text, steps: digest.lines.length, dropped: digest.dropped.count } } : {}),
       ...(digestError ? { digest_error: digestError } : {}),
       ...(capNote || {}), ...idle,

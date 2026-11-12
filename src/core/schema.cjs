@@ -351,6 +351,8 @@ const MEMORY_INDEXES = [
   'CREATE INDEX IF NOT EXISTS ix_entries_status ON memory_entries(status)',
   'CREATE INDEX IF NOT EXISTS ix_entries_ns_created ON memory_entries(namespace, created_at)',
   'CREATE INDEX IF NOT EXISTS ix_usage_turn ON usage(run_id, turn, worker_id)', // 0.4.0: the policy step log prices a turn through it; an older store gains it on open
+  'CREATE INDEX IF NOT EXISTS ix_task_run ON task(run_id, id)', // 0.5.0: status counts a run's tasks and integrations to say whether last_done is current (done-log.cjs); an older store gains them on open
+  'CREATE INDEX IF NOT EXISTS ix_integration_run ON integration(run_id, id)',
 ];
 
 // build step 6b: 'forgotten' is the state worker.forget appends over a dead worker's rows, always last

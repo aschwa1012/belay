@@ -33,7 +33,8 @@ test('the run wait returns at the done wake, answered as done, and once', async 
   const r = await rw.wait({ ms: 5000, t0: 0, workers: [] });
   assert.strictEqual(r.event, 'done');
   assert.strictEqual(r.timed_out, false);
-  assert.match(r.done.text, /^belay: implementation done: 1 planned task done, reviewed and merged/);
+  assert.match(r.done.text, /^belay: implementation done: 1 work merged \(1 planned\)/);
+  assert.strictEqual(r.done.summary.merged.total, 1, 'the whole result rides the answer');
   assert.strictEqual(r.exceptions, undefined);
   const again = await rw.wait({ ms: 200, t0: 0, workers: [] });
   assert.strictEqual(again.done, undefined, 'once');

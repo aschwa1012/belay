@@ -439,8 +439,25 @@ function createPolicyWatcher({ core, runId, enabled = false, dataDir = null }) {
     last = derive(snap);
     const out = [];
     for (const e of last) if (!sent.has(e.uid)) { sent.add(e.uid); out.push(wakeOf(e)); }
-    const done = require('./done-wake.cjs').doneOf(snap, last); // ADR 0074 amendment 4: the one routine wake, when every planned task has gone the whole way
-    if (done && !sent.has(`done:${done.key}`)) { sent.add(`done:${done.key}`); out.push(require('./done-wake.cjs').wakeOf(runId, done)); }
+    let done = require('./done-wake.cjs').doneOf(snap, last); // ADR 0074 amendment 4: the one routine wake, when every planned task has gone the whole way
+    if (done && !sent.has(`done:${done.key}`)) {
+      sent.add(`done:${done.key}`);
+      const extra = await require('./done-summary.cjs').extraOf(core, runId); // the agents spawned and the cost so far, read once, when it is sent
+      done = require('./done-wake.cjs').doneOf(snap, last, extra) || done;
+      // The whole result stays readable after the wake is delivered: `status` returns it as last_done (done-log.cjs). One row per key: a watcher that restarted, or another process's, finds it and writes nothing.
+      // When the row cannot be written the line does not point to it.
+      let recorded = false;
+      try {
+        if (core.memory && typeof core.memory.recordEvent === 'function') {
+          let have = false;
+          try { have = (((await core.memory.events({ kinds: ['run_done'], run_id: runId })) || {}).events || []).some((ev) => ev.key === done.key); } catch { /* unknown: write it */ }
+          if (!have) await core.memory.recordEvent({ kind: 'run_done', key: done.key, message: JSON.stringify(done.summary) });
+          recorded = true;
+        }
+      } catch { recorded = false; }
+      if (!recorded) done = require('./done-wake.cjs').doneOf(snap, last, extra, { pointer: false }) || done;
+      out.push(require('./done-wake.cjs').wakeOf(runId, done));
+    }
     return out;
   }
   // The done wake went and the rows still read done: the orchestrator's last word from belay is that wake, and nothing has moved since.

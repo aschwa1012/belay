@@ -41,7 +41,7 @@ test('refuted, fixed, re-reviewed and merged: the done wake comes once, and not 
     assert.deepStrictEqual((await e.tick()).steps.map((s) => [s.step, s.outcome]), [['integrate', 'done']]);
     const d = dones(await e.poll());
     assert.strictEqual(d.length, 1, 'implementation done, once');
-    assert.match(d[0].text, /^belay: implementation done: 1 planned task done, reviewed and merged into belay\/integrate\/[^ ]+ at [0-9a-f]{12}, checks passed\. Decide whether you are done\.$/);
+    assert.match(d[0].text, /^belay: implementation done: 1 work merged \(1 planned\) (into belay\/integrate\/[^ ]+ )?at [0-9a-f]{8}, checks passed\. Merged via 1 fix\. Fix tasks 1, conflict 0\. Reviews 1 held, 1 refuted\./);
     assert.deepStrictEqual(dones(await e.poll()), [], 'and not again for the same state');
   } finally { await e.close(); }
 });
