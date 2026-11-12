@@ -202,7 +202,7 @@ test('display state (worker): a no-pid starting row is starting, a Codex idle ro
   assert.match(st({ state: 'mystery', pid: 4242, pid_alive: true }).display_state_established_by, /not one this derivation knows/);
 });
 
-test('mode: the launcher marker names an interactive run; the receipt answers only for this run and epoch; a stream with no marker is headless; otherwise null with the reason', () => {
+test('mode: the launcher marker names an interactive run; the receipt answers only for this run and epoch; the recorded run_mode of the run row answers first; a stream with no record is never taken for headless', () => {
   const dir = sandbox();
   const run = { id: RUN, epoch: 2, started_at: T0 };
   const fresh = { first_ts_ms: T0 + 1000, birthtime_ms: T0 + 1000 };
@@ -212,9 +212,12 @@ test('mode: the launcher marker names an interactive run; the receipt answers on
   try {
     assert.strictEqual(D.modeOf(dir, run, null).mode, null);
     assert.match(D.modeOf(dir, run, null).mode_source, /run-start\.json does not exist.*run\.json does not exist.*no orchestrator stream/);
-    const headless = D.modeOf(dir, run1, fresh);
-    assert.strictEqual(headless.mode, 'headless');
-    assert.match(headless.mode_source, /epoch 1; a stream exists.*run-start\.json does not exist.*inferred from the absence of a launch marker/);
+    const unrecorded = D.modeOf(dir, run1, fresh); // a stream and nothing recorded: not told apart, never guessed
+    assert.strictEqual(unrecorded.mode, null);
+    assert.match(unrecorded.mode_source, /records no run_mode.*run-start\.json does not exist/);
+    assert.deepStrictEqual(['headless', 'interactive'].map((m) => D.modeOf(dir, { ...run, run_mode: m }, null).mode), ['headless', 'interactive']);
+    assert.match(D.modeOf(dir, { ...run, run_mode: 'headless' }, null).mode_source, /run row's run_mode/);
+    assert.strictEqual(D.modeOf(dir, { ...run, run_mode: 'sideways' }, null).mode, null); // a value the launcher never writes is not a mode
     put('run.json', receipt({}));
     assert.deepStrictEqual([D.modeOf(dir, run, null).mode, D.modeOf(dir, run, fresh).mode], ['headless', 'headless']);
     put('run.json', receipt({ mode: 'interactive' }));
@@ -223,15 +226,13 @@ test('mode: the launcher marker names an interactive run; the receipt answers on
     const old = D.modeOf(dir, run, null);
     assert.strictEqual(old.mode, null);
     assert.match(old.mode_source, /epoch 1\/1 does not match the run row's epoch 2/);
-    const shared = D.modeOf(dir, run, fresh); // epoch 2: the appended stream cannot show it
-    assert.strictEqual(shared.mode, null);
-    assert.match(shared.mode_source, /shared across epochs.*cannot show epoch 2's mode; the launch marker is the source/);
+    assert.strictEqual(D.modeOf(dir, run, fresh).mode, null); // epoch 2: the appended stream shows nothing
     put('run.json', receipt({ run_id: 'other-run', mode: 'interactive' }));
     assert.match(D.modeOf(dir, run, null).mode_source, /names another run/);
     put('run.json', '{not json');
     assert.match(D.modeOf(dir, run, null).mode_source, /run\.json is unreadable/);
     put('run-start.json', { run_id: 'other-run', mode: 'interactive', started_at: 1, launcher_pid: 1 });
-    assert.strictEqual(D.modeOf(dir, run1, fresh).mode, 'headless');
+    assert.strictEqual(D.modeOf(dir, run1, fresh).mode, null);
     put('run-start.json', { run_id: RUN, epoch: 1, mode: 'interactive', started_at: 1, launcher_pid: 1 });
     assert.strictEqual(D.modeOf(dir, run, null).mode, 'interactive'); // the launcher's attach is epoch 1; the adapter's attach bumps the row past it
     put('run-start.json', { run_id: RUN, epoch: 3, mode: 'interactive', started_at: 1, launcher_pid: 1 });
@@ -338,17 +339,13 @@ test('agents: task, display_state and cache per worker and the run mode, through
   }
 });
 
-test('mode: a stream that predates this epoch is not headless (first line timestamp, else birthtime, against the run row\'s started_at)', () => {
+test('mode: no stream, of any age, makes a run headless; the first line timestamp is still read', () => {
   const dir = sandbox();
   const run1 = { id: RUN, epoch: 1, started_at: T0 };
   try {
-    const stale = D.modeOf(dir, run1, { first_ts_ms: T0 - 1000, birthtime_ms: T0 + 5000 });
-    assert.strictEqual(stale.mode, null); // the first line's timestamp wins over a newer birthtime
-    assert.match(stale.mode_source, /may predate this run \(first line timestamp/);
-    assert.strictEqual(D.modeOf(dir, run1, { first_ts_ms: null, birthtime_ms: T0 - 1 }).mode, null);
-    const born = D.modeOf(dir, run1, { first_ts_ms: null, birthtime_ms: T0 });
-    assert.strictEqual(born.mode, 'headless');
-    assert.match(born.mode_source, /file birthtime/);
+    for (const st of [{ first_ts_ms: T0 - 1000, birthtime_ms: T0 + 5000 }, { first_ts_ms: null, birthtime_ms: T0 - 1 }, { first_ts_ms: null, birthtime_ms: T0 }, { first_ts_ms: T0 + 1000, birthtime_ms: T0 + 1000 }]) {
+      assert.strictEqual(D.modeOf(dir, run1, st).mode, null);
+    }
     const file = `${dir}/stream.jsonl`;
     fs.writeFileSync(file, asst(T0 - 5000, h1) + asst(T0 + 9000, h1));
     assert.strictEqual(D.streamStart(file).first_ts_ms, T0 - 5000);
@@ -402,7 +399,7 @@ test('task: a worker holding two unreleased leases shows the newest grant', asyn
   }
 });
 
-test('mode: with epochs from the real core, epoch 2 reading epoch 1\'s appended stream is null, never headless; epoch 1 with that stream is headless', async () => {
+test('mode: with epochs from the real core, epoch 1 and epoch 2 reading the appended stream are both null; the recorded run_mode answers in both', async () => {
   const dir = sandbox();
   const dataDir = `${dir}/.belay`;
   let orch;
@@ -421,10 +418,9 @@ test('mode: with epochs from the real core, epoch 2 reading epoch 1\'s appended 
     const file = `${dir}/stream.jsonl`;
     fs.writeFileSync(file, asst(e1.started_at + 5, h1)); // epoch 1's stream, appended to by epoch 2
     const stream = D.streamStart(file);
-    assert.strictEqual(D.modeOf(dir, e1, stream).mode, 'headless');
-    const second = D.modeOf(dir, e2, stream);
-    assert.strictEqual(second.mode, null);
-    assert.match(second.mode_source, /shared across epochs/);
+    assert.strictEqual(D.modeOf(dir, e1, stream).mode, null);
+    assert.strictEqual(D.modeOf(dir, e2, stream).mode, null);
+    assert.deepStrictEqual([e1, e2].map((r) => D.modeOf(dir, { ...r, run_mode: 'headless' }, stream).mode), ['headless', 'headless']);
   } finally {
     if (orch) { await orch.shutdownOwner(); await orch.close(); }
     cleanup(dir);

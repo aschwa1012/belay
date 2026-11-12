@@ -91,3 +91,52 @@ test('a launch that cannot remove the earlier marker fails loudly and names the 
     assert.match(`${r.stdout}${r.stderr}`, /run-start\.json/);
   } finally { rm(dir); }
 });
+
+// The mode of a run is a fact the launching belay run states at its attach (run.run_mode), not a guess from the files around it.
+const agentsJson = (dir, runId, orchDir) => {
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: `${dir}/claude-config` };
+  const a = spawnSync(process.execPath, [CLI, 'agents', runId, '--dir', orchDir, '--data', `${dir}/.belay`, '--json'], { cwd: dir, env, encoding: 'utf8', windowsHide: true, timeout: 60000 });
+  assert.strictEqual(a.status, 0, a.stderr);
+  return JSON.parse(a.stdout);
+};
+
+test('a headless run reports mode headless, on its first life and on a re-run of the same run id', () => {
+  const dir = mk();
+  try {
+    fs.mkdirSync(`${dir}/wt`);
+    fs.writeFileSync(`${dir}/prompt.txt`, 'hi\n');
+    const runId = `runmode-${Date.now()}`;
+    for (const n of [1, 2]) {
+      const r = headless(dir, runId);
+      assert.strictEqual(r.status, 0, (r.stderr || '').slice(-600));
+      const j = agentsJson(dir, runId, `${dir}/orch`);
+      assert.strictEqual(j.mode, 'headless', `launch ${n}: ${j.mode_source}`);
+      assert.match(j.mode_source, /run_mode/);
+    }
+  } finally { rm(dir); }
+});
+
+test('mode from the row alone: interactive reads interactive, a run that recorded nothing stays null with the reason', async () => {
+  const { openCore } = require('../../src/core/index.cjs');
+  const dir = mk();
+  const cores = [];
+  const open = async (runId, role = 'operator') => { const c = await openCore({ dataDir: `${dir}/.belay`, caller: { role, run_id: runId, pid: process.pid }, embed: false }); cores.push(c); return c; };
+  try {
+    const a = await open('rm-a');
+    await a.run.attach({ adapter_pid: process.pid, run_mode: 'interactive' });
+    const b = await open('rm-b');
+    await b.run.attach({ adapter_pid: process.pid });
+    assert.strictEqual(agentsJson(dir, 'rm-a', `${dir}/none`).mode, 'interactive');
+    const c = await open('rm-c', 'orchestrator'); // the live case: the launcher states headless (epoch 1), the adapter attaches (epoch 2), no receipt yet
+    const l = await open('rm-c', 'operator');
+    await l.run.attach({ adapter_pid: process.pid, run_mode: 'headless' });
+    const att = await c.run.attach({ adapter_pid: process.pid });
+    assert.strictEqual((att.run || att).epoch, 2);
+    const live = agentsJson(dir, 'rm-c', `${dir}/none`);
+    assert.strictEqual(live.mode, 'headless', live.mode_source);
+    assert.match(live.mode_source, /carried by later attaches/);
+    const k = agentsJson(dir, 'rm-b', `${dir}/none`);
+    assert.strictEqual(k.mode, null);
+    assert.match(k.mode_source, /records no run_mode/);
+  } finally { for (const c of cores) { try { await c.shutdownOwner(); } catch { /* the first close stops the owner */ } await c.close(); } rm(dir); }
+});

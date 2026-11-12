@@ -204,12 +204,14 @@ function streamStart(file) {
   } catch { return null; }
 }
 
-// The run's mode, in this order. (1) `<orchestrator_dir>/run-start.json`, to be written by the interactive
-// launcher (ADR 0037 wave 2) as { run_id, epoch, mode, started_at, launcher_pid }, whose run_id
-// and epoch are this run's: interactive. (2) `run.json`, the closing receipt, whose
-// run_id and epoch are this run's (an earlier epoch's receipt never answers): its mode. (3) No marker and
-// an orchestrator stream in that directory, only in epoch 1 (the stream is appended to across epochs and started_at is inherited), that began at or after the run row's started_at: headless. (4) Otherwise null, with the reason.
+// The run's mode, from a fact a launcher recorded, in this order. (1) The run row's `run_mode`, which the launching
+// `belay run` states at its own run.attach ('headless' or 'interactive'; ADR 0067) and which an attach in the same life carries.
+// (2) `<orchestrator_dir>/run-start.json`, written by the interactive launcher (ADR 0037 wave 2) as { run_id, epoch, mode,
+// started_at, launcher_pid }, whose run_id and epoch are this run's: interactive. (3) `run.json`, the closing receipt, whose run_id and
+// epoch are this run's (an earlier epoch's receipt never answers): its mode. (4) Otherwise null with the reasons: a run started by a
+// version that recorded none is not told apart, and a stream's presence is never taken for a headless launch.
 function modeOf(orchDir, run, stream) {
+  if (run && (run.run_mode === 'headless' || run.run_mode === 'interactive')) return { mode: run.run_mode, mode_source: `the run row's run_mode, recorded by the launching belay run at its attach and carried by later attaches (the row is at epoch ${run.epoch})` };
   const marker = readJson(`${orchDir}/run-start.json`);
   if (marker.state === 'ok' && require('./transcript-usage.cjs').markerMatches(marker.value, run)) return { mode: 'interactive', mode_source: `${orchDir}/run-start.json run_id ${run.id} epoch ${marker.value.epoch} (the row is at epoch ${run.epoch})` };
   const why = [marker.state === 'ok' ? `${orchDir}/run-start.json names another run or epoch` : marker.why];
@@ -223,14 +225,7 @@ function modeOf(orchDir, run, stream) {
     else if (v.mode === 'headless' || v.mode === 'interactive') return { mode: v.mode, mode_source: `${orchDir}/run.json mode, run_id and epoch ${run.epoch} match the run row` };
     else why.push(`${orchDir}/run.json records no mode`);
   } else why.push(rec.why);
-  if (stream && run.epoch !== 1) {
-    why.push(`the stream in ${orchDir} is shared across epochs (it is appended to, and the run row's started_at is inherited), so it cannot show epoch ${run.epoch}'s mode; the launch marker is the source`);
-  } else if (stream) {
-    const began = stream.first_ts_ms != null ? stream.first_ts_ms : stream.birthtime_ms;
-    const by = stream.first_ts_ms != null ? 'first line timestamp' : 'file birthtime';
-    if (began != null && run.started_at != null && began >= run.started_at) return { mode: 'headless', mode_source: `epoch 1; a stream exists in ${orchDir} that began at or after the run row's started_at (${by}); ${why.join('; ')}; headless is inferred from the absence of a launch marker, not recorded` };
-    why.push(`the stream in ${orchDir} may predate this run (${by} ${began == null ? 'not known' : began}, run row started_at ${run.started_at})`);
-  }
+  why.unshift('the run row records no run_mode (no launcher stated one: an older version, or only an adapter has attached so far)');
   return { mode: null, mode_source: `not told apart: ${why.join('; ')}${stream ? '' : `; no orchestrator stream in ${orchDir}`}` };
 }
 
