@@ -128,11 +128,11 @@ test('re_review: a review of the fix that already exists is the orchestrator\'s,
   const W = work('W', { state: 'pending', review_id: 'R', rounds_left: 1 });
   const F = task('F1', { state: 'done', repairs: 'W', acted_by: 'policy', depends_on: ['W'], handoff: by('b1'), results: rel(), answers: ['R'] });
   const mine = task('RX', { state: 'open', depends_on: ['F1'], acceptance: { verdict: true } });
-  // the review appears after the pass read the list: the halt check before the claim is the third read; the claim is taken, then the fresh read finds it
+  // the review appears after the pass read the list: the pass's read is the first, the recheck after the claim the second; the claim is taken, then the step's own fresh read (the third) finds it
   const s = store({ tasks: [W, review('R', 'W'), F] });
   const list = s.core.task.list;
   let n = 0;
-  s.core.task.list = async (a) => { const r = await list(a); n += 1; if (n <= 3) return r; return { tasks: [...r.tasks, mine] }; };
+  s.core.task.list = async (a) => { const r = await list(a); n += 1; if (n <= 2) return r; return { tasks: [...r.tasks, mine] }; };
   const reads = s.core.policyAs;
   s.core.policyAs = (seq) => { const v = reads(seq); return Object.freeze({ ...v, task: { ...v.task, list: s.core.task.list } }); };
   const out = await s.exec().tick();
@@ -236,6 +236,16 @@ test('halt: a halt that fails to be re-read before a claim leaves the pass going
   s.core.policy.list = async (a) => { n += 1; if (n === 2) throw err('E_STORE', 'read failed'); return list(a); }; // the 2nd read is the halt re-read before the claim
   const out = await s.exec().tick();
   assert.deepStrictEqual(out.steps.map((x) => [x.step, x.outcome]), [['fix', 'done']]);
+});
+
+test('recheck: a fix routed to the work\'s builder by the pass\'s rows is reopened when the rows now name another builder, with the same trigger', async () => {
+  const s = refutedWork({ workers: [idle('b1'), idle('b2'), idle('rv')] });
+  const claim = s.core.policy.claim;
+  s.core.policy.claim = async (a) => { const r = await claim(a); s.tasks[0] = { ...s.tasks[0], handoff: by('b2') }; return r; }; // the work was handed back again by b2: the same review version, another builder
+  const out = await s.exec().tick();
+  assert.deepStrictEqual(out.steps.map((x) => [x.step, x.outcome]), [['fix', 'skipped']]);
+  assert.match(s.row(1).error, /^E_NOT_NOW: the worker for fix on task:R changed from b1 to b2 after the claim/);
+  assert.strictEqual(s.calls.filter((c) => c.m === 'task.fixFromReview').length, 0, 'no fix was made for the old builder');
 });
 
 test('halt: a halt recorded between the halt re-read and the claim skips the step as not now, and writes nothing', async () => {

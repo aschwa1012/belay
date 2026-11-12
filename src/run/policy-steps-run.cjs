@@ -17,6 +17,7 @@ const exception = (error, row_ref) => ({ outcome: 'exception', error, ...(row_re
 // Why the named worker cannot take a task now: { text: null } when it can; `busy` is set when the only reason is a lease it holds on another task
 // (a live worker that will free); no id recorded, no live row, or a stopped or dead worker is a reason that does not pass by itself.
 async function availability(env, id, role) {
+  const recheck = env.recheckTasks; env.recheckTasks = null;
   if (!id) return { text: `no ${role} is recorded for this task`, busy: null };
   const ws = ((await env.core.worker.list({})) || {}).workers || [];
   const w = ws.find((x) => x.id === id);
@@ -30,7 +31,7 @@ async function availability(env, id, role) {
     return { text: `${role} ${id} is paused by ${by}`, busy: { task_id: held ? held.id : '-', dir: typeof w.worktree === 'string' ? w.worktree : null, paused_by: by } };
   }
   if (!LIVE.has(w.state) || (w.pid_alive === false && w.substrate !== 'codex')) return { text: `${role} ${id} is ${w.state}${w.pid_alive === false ? ' and its pid is gone' : ''}`, busy: null };
-  const tasks = ((await env.core.task.list({})) || {}).tasks || [];
+  const tasks = recheck || ((await env.core.task.list({})) || {}).tasks || []; // the rows the executor read moments ago for its recheck after the claim: used once, by the first check (no step write has happened since)
   const busy = tasks.find((t) => t.lease && t.lease.holder === id && !t.lease.expired && t.state !== 'done' && t.state !== 'cancelled');
   return busy ? { text: `${role} ${id} is busy with task ${busy.id}`, busy: { task_id: busy.id, dir: typeof w.worktree === 'string' ? w.worktree : null } } : { text: null, busy: null };
 }

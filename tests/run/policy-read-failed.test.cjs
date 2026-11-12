@@ -95,7 +95,7 @@ test('a non-read throw while the step is rechecked stays an exception', async ()
     await e.orch.task.create({ spec: 'w', acceptance: PASS, policy: { build: { worker: 'b1' }, ...REST } });
     await e.worker('b1');
     let n = 0;
-    const bug = { ...e.h, task: { ...e.h.task, list: async (a) => { const r = await e.h.task.list(a); return ++n === 3 ? { tasks: Object.assign(r.tasks.slice(), { filter() { throw new Error('bug in due'); } }) } : r; } } };
+    const bug = { ...e.h, task: { ...e.h.task, list: async (a) => { const r = await e.h.task.list(a); return ++n === 2 ? { tasks: Object.assign(r.tasks.slice(), { filter() { throw new Error('bug in due'); } }) } : r; } } };
     const out = await e.exec({}, bug).tick();
     assert.deepStrictEqual(out.steps.map((s) => [s.step, s.outcome]), [['build', 'exception']]);
     assert.match(stepRows(e)[0].error, /bug in due/);
@@ -128,7 +128,7 @@ test('a read that keeps failing after the claim is reopened four times, then one
     await e.orch.task.create({ spec: 'w', acceptance: PASS, policy: { build: { worker: 'b1' }, ...REST } });
     await e.worker('b1');
     let n = 0;
-    const down = { ...e.h, task: { ...e.h.task, list: async (a) => { if (++n === 3) throw Object.assign(new Error('store busy'), { code: 'E_BUSY' }); return e.h.task.list(a); } } }; // the third call of a pass is the recheck after the claim
+    const down = { ...e.h, task: { ...e.h.task, list: async (a) => { if (++n === 2) throw Object.assign(new Error('store busy'), { code: 'E_BUSY' }); return e.h.task.list(a); } } }; // the second call of a pass is the recheck after the claim (the pass's own read is the first; the halt check shares the recheck's rows)
     const x = e.exec({}, down);
     const outcomes = [];
     for (let i = 0; i < 5; i++) { n = 0; outcomes.push((await x.tick()).steps.map((s) => s.outcome)[0]); }
@@ -145,7 +145,7 @@ test('a recheck that reads again resets the count: four failures, one good read,
     await e.worker('b1');
     let n = 0; let r = 0; let mode = 'fail';
     const flaky = { ...e.h,
-      task: { ...e.h.task, list: async (a) => { if (++n === 3 && mode === 'fail') throw Object.assign(new Error('store busy'), { code: 'E_BUSY' }); return e.h.task.list(a); } },
+      task: { ...e.h.task, list: async (a) => { if (++n === 2 && mode === 'fail') throw Object.assign(new Error('store busy'), { code: 'E_BUSY' }); return e.h.task.list(a); } },
       run: { ...e.h.run, get: async (a) => { const x = await e.h.run.get(a); return ++r === 3 && mode === 'pause' ? { run: { ...x.run, paused_at: 1 } } : x; } } }; // the recheck reads, and the run is paused: skipped, not a failed read
     const x = e.exec({}, flaky);
     const outcomes = [];

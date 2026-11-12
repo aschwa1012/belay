@@ -80,6 +80,7 @@ function due(snap) {
   // build is still listed, `capped: true`, so a reader sees the task is carried by the plan and the executor takes it once a slot frees.
   const built = new Map((snap.steps || []).filter((s) => s.run_id === runId && s.step === 'build' && (s.outcome === 'done' || s.outcome === 'started' || s.outcome === 'superseded')).map((s) => [s.task_id, s.outcome]));
   const ints = new Map((snap.integrations || []).map((i) => [i.id, i]));
+  const taken = BG.claimedMap(snap.steps || []); // a build whose claim ended `exception` (or `skipped` and not reopened) is listed again but the pass never takes it: it spends no slot
   const gateCtx = { byId, built, ints, runId }; // build-gate.cjs: the gates, shared with the readers that say what holds a task
   const rf = snap.rounds ? RF.ctxOf({ runId, now: snap.now, tasks: all, steps: snap.roundSteps || snap.steps, failures: snap.failures, caps: snap.rounds.caps, integrations: snap.integrations }) : null; // failures the plan carries as rounds (policy-rounds.cjs)
   let slots = Number.isInteger(snap.maxBuilds) ? snap.maxBuilds - buildsInFlight({ runId, tasks: all, steps: snap.steps }).size : Infinity;
@@ -126,7 +127,8 @@ function due(snap) {
     // A task the orchestrator assigned has a lease and is skipped; a fix is made and assigned by its own step. A follow-up the follow_up step
     // made is open in its own tree, and is built here like any other planned task.
     if (BG.buildBlock(x, plan, gateCtx) === null) {
-      const capped = slots <= 0; if (!capped) slots -= 1;
+      const spent = taken.has(keyOf('build', tref(x))) || !!(snap.halted && snap.halted.has(x.id)); // a claimed or halted candidate will not be taken this pass: it does not hold a slot
+      const capped = slots <= 0 && !spent; if (!capped && !spent) slots -= 1;
       out.push({ step: 'build', task_id: x.id, trigger: tref(x), policy_rev: rev, build: plan.build, worker: plan.build.worker || (plan.build.spawn && plan.build.spawn.worker_id) || null, from_run: (Array.isArray(x.depends_on) ? x.depends_on : []).some((d) => merged(byId.get(d) || {})), ...(capped ? { capped: true } : {}) });
     }
     // relaunch (E4): a builder the plan gave this task died and its row is dead; the plan restarts it once (policy-relaunch.cjs), under the build cap.
@@ -197,6 +199,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   // life's; one whose claimant is alive, this process's own or another adapter's, is never swept.
   let own = identity ? Promise.resolve(identity) : null;
   const ownId = () => own || (own = PROC.createdOf(process.pid).then((r) => ({ pid: process.pid, created: r && r.created != null ? String(r.created) : null }), () => ({ pid: process.pid, created: null })));
+  const maxBuildsOf = (run) => (Number.isInteger(run.max_parallel_builds) && run.max_parallel_builds > 0 ? run.max_parallel_builds : MAX_PARALLEL_BUILDS);
   const staleMarked = (list) => markStale(list, { ownerInfo, ownCreated: async () => (await ownId()).created }); // a reused pid on a merging row (policy-stale.cjs)
   const alive = aliveBy || (async (pid, created) => { if (created == null) return PROC.pidAlive(pid); const r = await PROC.createdOf(pid).catch(() => null); return !!r && String(r.created) === String(created); });
   const stopped = () => closed || gate.aborted || closing();
@@ -233,11 +236,24 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     return out;
   }
 
-  // The halted task ids as the store holds them now: the policy rows, tasks, integrations and plan revisions read again and the exceptions derived from them.
-  async function haltedNow(run) {
-    const [st, tk, ig] = [await readSteps(), await read(g.task.list, 'tasks', []), await read(g.integration.list, 'integrations', [])];
-    return PW.haltedIds(PW.derive({ runId, tasks: tk, integrations: ig, steps: st, revisions: await PW.readRevisions(g.policy, runId, tk), ...(await extras(tk, run)) }), tk);
+  // One pass reads the task list once, and the halt check before each claim runs on that snapshot with a fresh read of the step log (the cheap read: from the
+  // cursor, plus the few open rows). A task.list is the largest payload over the owner's pipe, and a step used to cost three. The snapshot goes stale as the pass
+  // takes steps and as the orchestrator and workers write, so it decides nothing that is not rechecked on fresh rows after the claim (stillDue): the halt before
+  // the claim only spares a claim that would be reopened as E_NOT_NOW. The build cap and the named worker's availability are rechecked there too (stillDue passes maxBuilds;
+  // the step's first availability check reuses the recheck's rows). What still runs on the pass's own rows: which candidates exist (due above, level-triggered: a missed
+  // one is taken next pass), and `settled`, which adds the halt scope of a step that failed this pass: the scope follows repairs links, which a task never gains after it
+  // is created, and every candidate of this pass existed at its start, so a task made since cannot be one. retire reads fresh rows before it stops anyone.
+  // What a halt is derived from, read together. `pre`: rows the caller already holds.
+  async function factsNow(run, pre = {}) {
+    const steps = pre.steps || await readSteps();
+    const tasks = pre.tasks || await read(g.task.list, 'tasks', []);
+    const integrations = pre.integrations || await staleMarked(await read(g.integration.list, 'integrations', []));
+    const revisions = 'revisions' in pre ? pre.revisions : await PW.readRevisions(g.policy, runId, tasks); // an amend lifts a halt, and the fixes' creation order (policy-wakes derive)
+    const ex = pre.ex || await extras(tasks, run);
+    return { steps, tasks, integrations, revisions, ex };
   }
+  // The halted task ids the snapshot's rows show; `steps` swaps in a newer step log.
+  const haltsOf = (f, steps = f.steps) => PW.haltedIds(PW.derive({ runId, tasks: f.tasks, integrations: f.integrations, steps, revisions: f.revisions, ...f.ex }), f.tasks);
 
   // After the claim and just before the step's first write: the run is not paused or ended, and the step is still due on fresh rows at the plan
   // revision it was claimed at (the pass's snapshot can be minutes old after an integrate). -> a reason to skip, or null.
@@ -247,7 +263,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   // A read that keeps failing reopens the same claim each pass: after this many in a row it is one exception (E8) that names the read.
   const readFails = new Map(); // keyOf(step, trigger) -> consecutive failures
   const READ_FAIL_MAX = 5;
-  async function stillDue(c, seq, seen) {
+  async function stillDue(c, seq, seen, named = c.worker) { // `named`: the worker the pass's rows gave the step (a spawn's generated id is not one)
     const run = (await rd(() => g.run.get({}), 'run.get')).run;
     seen.run = run;
     if (!run || run.ended_at != null) return 'the run has ended after the step was claimed';
@@ -256,10 +272,18 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     seen.tasks = tasks;
     const integrations = c.step === 'integrate' || c.step === 'build' || c.trigger.table === 'integration' ? await rd(async () => staleMarked(await read(g.integration.list, 'integrations', [])), 'integration.list') : [];
     const rl = c.step === 'relaunch' || c.step === 'restart_silent' ? { steps: (await rd(() => readSteps(), 'policy.list')).filter((r) => !(r.step === c.step && r.outcome === 'started' && r.trigger_table === c.trigger.table && r.trigger_id === c.trigger.id && Number(r.trigger_seq) === c.trigger.seq)), workers: await rd(() => read(g.worker.list, 'workers', []), 'worker.list') } : {}; // this claim is not a used relaunch
-    const roundSteps = (await rd(() => readSteps(), 'policy.list')).filter((r) => r.seq !== seq); // the rounds read the step log, without this step's own claim
-    const same = due({ runId, tasks, integrations, roundSteps, ...rl, ...(await rd(() => extras(tasks, run), 'run.get or failures')), ...(dataDir ? { isKilled: (w) => KM.isKilled(dataDir, w.id, w.pid, w.pid_created) } : {}) }).find((d) => keyOf(d.step, d.trigger) === keyOf(c.step, c.trigger));
-    if (same && (await rd(() => haltedNow(run), 'task.list or policy.list')).has(c.task_id)) return `E_NOT_NOW: ${c.task_id} was halted after the step was claimed; the claim is reopened and the step retaken if the halt is lifted`;
+    const stepLogNow = await rd(() => readSteps(), 'policy.list');
+    const roundSteps = stepLogNow.filter((r) => r.seq !== seq); // the rounds read the step log, without this step's own claim
+    const ex = await rd(() => extras(tasks, run), 'run.get or failures');
+    // The halts are judged on the very rows the due check uses (one task.list, one instant), plus the integrations and revisions they also derive from; a halted task holds no build slot.
+    // Only the integration read is a store read that marks the claim for a retake; plan revisions fail soft (readRevisions answers undefined), and a throw from a derivation is a bug.
+    const forHalts = c.step === 'integrate' || c.step === 'build' || c.trigger.table === 'integration' ? integrations : await rd(async () => staleMarked(await read(g.integration.list, 'integrations', [])), 'integration.list');
+    const halts = haltsOf(await factsNow(run, { steps: stepLogNow, tasks, ex, integrations: forHalts }));
+    const same = due({ runId, tasks, integrations, roundSteps, ...rl, ...ex, halted: halts, maxBuilds: maxBuildsOf(run), steps: stepLogNow.filter((r) => r.seq !== seq), ...(dataDir ? { isKilled: (w) => KM.isKilled(dataDir, w.id, w.pid, w.pid_created) } : {}) }).find((d) => keyOf(d.step, d.trigger) === keyOf(c.step, c.trigger));
+    if (same && halts.has(c.task_id)) return `E_NOT_NOW: ${c.task_id} was halted after the step was claimed; the claim is reopened and the step retaken if the halt is lifted`;
+    if (same && same.capped) return `E_NOT_NOW: no build slot is free after the claim (max_parallel_builds ${maxBuildsOf(run)}); the claim is reopened and the step retaken when one is`;
     if (!same) return `E_NOT_NOW: the plan or the facts changed after the claim: ${c.step} on ${c.trigger.table}:${c.trigger.id} is no longer due; the claim is reopened and the step retaken if it is due again`;
+    if (named && same.worker && same.worker !== named) return `E_NOT_NOW: the worker for ${c.step} on ${c.trigger.table}:${c.trigger.id} changed from ${named} to ${same.worker} after the claim; the claim is reopened and the step retaken with the new one`;
     if ((same.policy_rev ?? null) !== (c.policy_rev ?? null)) return `E_NOT_NOW: the plan moved from rev ${c.policy_rev} to rev ${same.policy_rev} after the claim; the claim is reopened and the step retaken`;
     return null;
   }
@@ -324,14 +348,14 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     try {
       const rk = keyOf(c.step, c.trigger);
       const seen = { run: null, tasks: [] };
-      const why = await stillDue(c, row.seq, seen).then((w) => { readFails.delete(rk); return w; }, (e) => {
+      const why = await stillDue(c, row.seq, seen, c0.worker).then((w) => { readFails.delete(rk); return w; }, (e) => {
         if (!(e && e.stillDueRead)) throw e;
         const n = (readFails.get(rk) || 0) + 1; readFails.set(rk, n);
         if (n >= READ_FAIL_MAX) { readFails.delete(rk); throw Object.assign(new Error(`the ${e.stillDueRead} read failed ${n} times in a row after the claim: ${errText(e)}`), { code: 'E_READ_FAILED' }); }
         return `E_NOT_NOW: the facts could not be read after the claim (${errText(e)}); the claim is reopened and the step retaken`;
       });
       const over = why ? null : await budgetRefusal(c, seen);
-      res = why ? { outcome: 'skipped', error: why } : over ? { outcome: c.step === 'relaunch' || c.step === 'restart_silent' ? 'skipped' : 'exception', error: over } : await STEPS.run(c, { core: stepCore, runId, assign: assignFor(stepCore), spawn: spawnFor ? spawnFor(stepCore) : null, restart: restartWorker, restartOnce: (step) => restartOnce(step, row.seq), restartTried, stop: stopWorker, dataDir });
+      res = why ? { outcome: 'skipped', error: why } : over ? { outcome: c.step === 'relaunch' || c.step === 'restart_silent' ? 'skipped' : 'exception', error: over } : await STEPS.run(c, { core: stepCore, runId, recheckTasks: seen.tasks, assign: assignFor(stepCore), spawn: spawnFor ? spawnFor(stepCore) : null, restart: restartWorker, restartOnce: (step) => restartOnce(step, row.seq), restartTried, stop: stopWorker, dataDir });
     } catch (e) { res = { outcome: 'exception', error: errText(e) }; }
     if (res && res.outcome === 'exception' && !res.row_ref && /^E_PAUSED/.test(res.error || '')) res = { outcome: 'skipped', error: res.error }; // the core refused it for the pause: nothing was written
     if (!res || !res.outcome) res = { outcome: 'exception', error: 'the step returned no outcome' };
@@ -366,11 +390,12 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     const integrations = await staleMarked(await read(g.integration.list, 'integrations', []));
     const revisions = await PW.readRevisions(g.policy, runId, tasks); // an amend lifts a halt, and the fixes' creation order (policy-wakes derive)
     const ex = await extras(tasks, run);
-    const halted = PW.haltedIds(PW.derive({ runId, tasks, integrations, steps, revisions, ...ex }), tasks);
+    const snap = await factsNow(run, { steps, tasks, integrations, revisions, ex }); // the pass's one snapshot
+    const halted = haltsOf(snap);
     const allSteps = readSteps; // the busy gate looks its own wait row up in the whole log
     const claimed = BG.claimedMap(steps); // a step whose (step, trigger) already has a claim is not taken again (build-gate.cjs, the readers' filter too)
     const workers = (require('./policy-relaunch.cjs').mayNeed(tasks.filter((t) => t.run_id === runId), steps, runId, (t) => PW.rootOf(t, new Map(tasks.map((r) => [r.id, r])))) || require('./policy-silent.cjs').mayNeed(tasks, runId)) && g.worker && g.worker.list ? await read(g.worker.list, 'workers', []) : undefined; // worker rows only while a task a builder may have left open exists
-    const dueNow = due({ runId, tasks, integrations, steps, workers, ...ex, ...(dataDir ? { isKilled: (w) => KM.isKilled(dataDir, w.id, w.pid, w.pid_created) } : {}), maxBuilds: Number.isInteger(run.max_parallel_builds) && run.max_parallel_builds > 0 ? run.max_parallel_builds : MAX_PARALLEL_BUILDS });
+    const dueNow = due({ runId, tasks, integrations, steps, workers, halted, ...ex, ...(dataDir ? { isKilled: (w) => KM.isKilled(dataDir, w.id, w.pid, w.pid_created) } : {}), maxBuilds: maxBuildsOf(run) });
     if (readFails.size) { const keys = new Set(dueNow.map((d) => keyOf(d.step, d.trigger))); for (const k of readFails.keys()) if (!keys.has(k)) readFails.delete(k); } // a claim no longer due has no count
     const beside = []; // the integrate step runs beside the rest of the pass: a build, review or fix for another task is not held behind a merge's checks
     try { for (const c of dueNow) {
@@ -380,7 +405,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
       if (halted.has(c.task_id) || claimed.has(keyOf(c.step, c.trigger))) continue;
       const now = (await g.run.get({})).run; // a pause that began during this pass stops the next claim
       if (!now || now.ended_at != null || now.paused_at != null) { out.held = now && now.ended_at == null ? 'paused' : 'ended'; break; }
-      try { for (const id of await haltedNow(run)) halted.add(id); } catch (e) { log(`policy halt re-read: ${errText(e)}`); } // a read that fails leaves the halts the pass already has
+      try { for (const id of haltsOf(snap, await readSteps())) halted.add(id); } catch (e) { log(`policy halt re-read: ${errText(e)}`); } // a read that fails leaves the halts the pass already has // the halts the step log shows now (a side pass's exception, a detached step's) on the snapshot's other rows
       if (halted.has(c.task_id)) continue;
       if (c.step === 'integrate' && merging && !beside.length) continue; // checked again with no await before the set: a side pass and this one cannot both start a chain
       const settled = (res) => { if (res && res.outcome === 'exception' && !/^E_BUDGET/.test(res.error || '')) for (const id of PW.haltScope(c.task_id, tasks)) halted.add(id); };
