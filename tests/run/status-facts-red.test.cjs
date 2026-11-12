@@ -66,7 +66,7 @@ test('a step waiting for a busy named worker reads as the reason of the task, wi
   const snap = snapOf([t]);
   const cand = due(snap).find((d) => d.step === 'build');
   const since = snap.now - 12 * 60000;
-  const row = { seq: 6, run_id: RUN, step: 'build', trigger_table: cand.trigger.table, trigger_id: cand.trigger.id, trigger_seq: cand.trigger.seq, task_id: 't', outcome: 'skipped', error: 'E_NOT_NOW: waiting for reviewer rv-x, busy with task T2 (since ' + since + '); the claim is reopened and the step retaken once it is free', at: since };
+  const row = { seq: 6, run_id: RUN, step: 'build', trigger_table: cand.trigger.table, trigger_id: cand.trigger.id, trigger_seq: cand.trigger.seq, task_id: 't', outcome: 'skipped', error: 'E_NOT_NOW: waiting for reviewer rv-x, busy with task T2, waiting since ' + since + '; the claim is reopened and the step retaken once it is free', at: since };
   const why = GF.blockedBy({ ...snap, steps: [row] }).get('t');
   assert.strictEqual(why.code, 'waiting_now');
   assert.match(why.text, /^waiting for reviewer rv-x, busy with task T2, 12 min: the claim is reopened/);

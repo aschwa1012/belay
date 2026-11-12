@@ -71,7 +71,7 @@ function blockedBy(snap, { runAlive = null } = {}) {
       else if (!b) out.set(x.id, pass(x, ['integrate'], 'merge'));
     }
   }
-  // A step the plan tried and put back (a skip it reopens): the cause is on the step row, e.g. "E_NOT_NOW: waiting for reviewer rv-1, busy with task T (since 40000 ms)", "E_NOT_NOW: b1 is starting and is not up yet".
+  // A step the plan tried and put back (a skip it reopens): the cause is on the step row, e.g. "E_NOT_NOW: waiting for reviewer rv-1, busy with task T, waiting since 40000", "E_NOT_NOW: b1 is starting and is not up yet".
   for (const d of dueNow) {
     const row = latest.get(BG.keyOf(d.step, d.trigger));
     if (!row || row.outcome !== 'skipped' || !/^E_NOT_NOW/.test(row.error || '')) continue;
@@ -79,7 +79,7 @@ function blockedBy(snap, { runAlive = null } = {}) {
     if (cur && cur.code !== 'ready') continue;
     const ago = row.finished_at || row.at ? ` ${Math.max(0, Math.round((snap.now - Number(row.finished_at || row.at)) / 1000))}s ago` : '';
     const busy = require('./run-digest.cjs').waitOf(row); // a step that names a busy worker (policy-steps-run.cjs busyOutcome), read as the digest line reads it
-    const what = busy ? `waiting for ${busy.role} ${busy.worker}, busy with task ${busy.busy}, ${Math.max(0, Math.round((snap.now - busy.since) / 60000))} min: the claim is reopened and the step retaken once it is free` : `the plan tried ${d.step}${ago} and put it back: ${clean(row.error, 200)}; it is retaken on a later pass`;
+    const what = busy ? `waiting for ${busy.role} ${busy.worker}, busy with task ${busy.busy}${busy.paused_by ? ` (paused by ${busy.paused_by})` : ''}, ${Math.max(0, Math.round((snap.now - busy.since) / 60000))} min: the claim is reopened and the step retaken once it is free` : `the plan tried ${d.step}${ago} and put it back: ${clean(row.error, 200)}; it is retaken on a later pass`;
     out.set(d.task_id, { for: d.step, code: 'waiting_now', text: what });
   }
   return out;

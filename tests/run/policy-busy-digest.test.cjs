@@ -7,7 +7,6 @@ require('../helpers/tmp.cjs');
 const { test: nodeTest } = require('node:test');
 const assert = require('node:assert');
 const { guarded, makeRepo, write, commit } = require('../core/worktree-helpers.cjs');
-const STEPS = require('../../src/run/policy-steps-run.cjs');
 const D = require('../../src/run/run-digest.cjs');
 const PW = require('../../src/run/policy-wakes.cjs');
 const { env, workDone, wakesOf, PASS, REST } = require('./policy-review-env.cjs');
@@ -47,7 +46,7 @@ test('a wait is one line on the next digest that a real step carries, shown once
   } finally { await e.close(); }
 });
 
-test('the wait row is found in a step log of more than 500 rows: not claimed every pass, and the hour still ends it', async () => {
+test('the wait row is found in a step log of more than 500 rows: not claimed every pass, however long it waits', async () => {
   const e = await env('busy-long-log');
   try {
     const store = e.orch.owner.engine.store;
@@ -62,9 +61,10 @@ test('the wait row is found in a step log of more than 500 rows: not claimed eve
     const before = JSON.stringify(waits());
     assert.deepStrictEqual((await x.tick()).steps, [], 'not claimed again');
     assert.strictEqual(JSON.stringify(waits()), before);
-    const old = Date.now() - STEPS.WAIT_BUSY_MAX_MS - 60000;
-    store.p("UPDATE policy_step SET error = replace(error, substr(error, instr(error, '(since ') + 7, 13), ?) WHERE outcome = 'skipped'").run(String(old));
-    assert.deepStrictEqual((await x.tick()).steps.map((s) => s.outcome), ['exception'], 'the bound still ends it');
+    const old = Date.now() - 3 * 24 * 60 * 60 * 1000;
+    store.p("UPDATE policy_step SET error = replace(error, substr(error, instr(error, 'waiting since ') + 14, 13), ?) WHERE outcome = 'skipped'").run(String(old));
+    assert.deepStrictEqual((await x.tick()).steps, [], 'three days on, still queued: no bound');
+    assert.strictEqual(waits().length, 1, 'one row');
   } finally { await e.close(); }
 });
 

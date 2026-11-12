@@ -104,7 +104,7 @@ test('a lease that runs out under a park: the task still names its holder, the b
   } finally { await e.close(); }
 });
 
-test('a plan step that has to hand a paused builder a task (the fix round) ends in an exception naming the pause; nothing is assigned', async () => {
+test('a plan step that has to hand a paused builder a task (the fix round) waits for the resume, naming the pause; nothing is assigned, and it is taken after the resume', async () => {
   const e = await env('pause-plan-fix');
   try {
     const repo = makeRepo(e.dir);
@@ -120,10 +120,15 @@ test('a plan step that has to hand a paused builder a task (the fix round) ends 
     const assigns = [];
     const out = await e.exec({ assignFor: (c) => async (args) => { assigns.push(args); return c.task.assign(args); } }).tick();
     const fixes = out.steps.filter((s) => s.step === 'fix_eval');
-    assert.deepStrictEqual(fixes.map((s) => s.outcome), ['exception'], JSON.stringify(out.steps));
+    assert.deepStrictEqual(fixes.map((s) => s.outcome), ['skipped'], JSON.stringify(out.steps));
     const row = stepRows(e).find((s) => s.step === 'fix_eval');
-    assert.match(row.error, /builder b1 is paused/, 'the exception says the builder is paused, not dead');
+    assert.match(row.error, new RegExp(`^E_NOT_NOW: waiting for builder b1, busy with task - \\(paused by ${BY}\\), waiting since \\d+;`), 'the wait says the builder is paused, and by whom');
     assert.deepStrictEqual(assigns, [], 'nothing was assigned to the paused worker');
+    // The resume: the same step is taken, by the same builder.
+    await e.orch.worker.write({ id: 'b1', substrate: 'claude-code', state: 'idle', pid: process.pid, session_id: 's-b1', paused_at: null, paused_by: null });
+    const again = await e.exec({ assignFor: (c) => async (args) => { assigns.push(args); return c.task.assign(args); } }).tick();
+    assert.deepStrictEqual(again.steps.filter((s) => s.step === 'fix_eval').map((s) => s.outcome), ['done'], JSON.stringify(again.steps));
+    assert.deepStrictEqual(assigns.map((a) => a.worker_id), ['b1'], 'handed to the builder that was paused');
   } finally { await e.close(); }
 });
 

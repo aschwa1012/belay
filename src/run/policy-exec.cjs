@@ -285,7 +285,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   // A step that names a live worker busy with another task waits (policy-steps-run.cjs busyOutcome): once the wait is recorded for the reason it stands on, the pass
   // does not claim the step again until the worker is free or the bound passes. -> null (take the step), { skip: true }, or the wait's { since, exceeded }.
   // The step's own wait row is looked up in the whole step log, paged (policy.list alone returns the oldest 500 rows, and a long run's newer rows are past them).
-  // A round (a fix, a re-review, a merge fix) waits only ROUND_BUSY_WAIT_MS for its busy worker, then is one exception (busyOutcome); a named review or build waits the hour.
+  // The wait has no time bound (policy-steps-run.cjs): it ends when the worker frees, or in an exception when the worker is dead, stopped or silent (availability).
   async function busyGate(c, allRows, tasks) {
     const spawns = (c.step === 'build' && c.build && c.build.spawn) || (c.step === 'review' && c.review && c.review.spawn);
     if (!c.worker || spawns || !SENDS.has(c.step) || c.step === 'relaunch') return null;
@@ -293,10 +293,9 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     if (!a.busy) return null;
     const t = c.trigger;
     const prev = (await allRows()).find((s) => s.step === c.step && s.trigger_table === t.table && s.trigger_id === t.id && (Number(s.trigger_seq) || 0) === (Number(t.seq) || 0) && s.outcome === 'skipped' && STEPS.WAIT_RE.test(s.error || ''));
-    const m = prev && /\(since (\d+)\)/.exec(prev.error);
-    const since = m ? Number(m[1]) : Date.now();
-    const exceeded = Date.now() - since > (STEPS.isRoundStep(c.step) ? STEPS.ROUND_BUSY_WAIT_MS : STEPS.WAIT_BUSY_MAX_MS);
-    return { since, exceeded, skip: !!prev && !exceeded && prev.error.includes(`busy with task ${a.busy.task_id} `) };
+    const m = prev && STEPS.parseWait(prev.error);
+    const since = m ? m.since : Date.now();
+    return { since, skip: !!m && m.busy === a.busy.task_id && (m.paused_by || null) === (a.busy.paused_by || null) }; // the row is rewritten only when the worker's task or pause changes
   }
 
   // Whether a restart was already started for this step's claim (the `restart` claim restartOnce makes), read-only: the retake of a reopened silent-worker claim asks it.
@@ -385,7 +384,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
       const settled = (res) => { if (res && res.outcome === 'exception' && !/^E_BUDGET/.test(res.error || '')) for (const id of PW.haltScope(c.task_id, tasks)) halted.add(id); };
       const wait = c.step === 'integrate' ? null : await busyGate(c, allSteps, tasks); // integrate names no worker
       if (wait && wait.skip) continue; // already waiting for this worker, on this task: nothing to claim until it frees
-      const cw = wait ? { ...c, waitSince: wait.since, ...(wait.exceeded ? { waitExceeded: true } : {}) } : c;
+      const cw = wait ? { ...c, waitSince: wait.since } : c;
       claimed.set(keyOf(c.step, c.trigger), true);
       if (c.step === 'integrate') {
         merging = true; // this pass's merges are chained, each after the one before it; the rest of the pass does not wait for them
@@ -412,6 +411,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   // re-reviews. A worker holding a lease on any unfinished task is left alone. Once per worker.
   async function retire(tasks) {
     const byId = new Map(tasks.map((t) => [t.id, t]));
+    const pausedNow = async (id) => { try { return (((await g.worker.list({})) || {}).workers || []).some((w) => w.id === id && w.state === 'paused'); } catch (e) { log(`policy retire ${id}: could not read the worker rows, so it is not stopped this pass: ${errText(e)}`); return true; } }; // read when a worker is about to be stopped; a failed read means do not stop it now
     for (const [wid, taskId] of spawnedFor) {
       if (retired.has(wid)) continue;
       const w = byId.get(taskId);
@@ -420,6 +420,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
       const finished = workFinished(w, plan);
       if (!finished) continue;
       if (tasks.some((t) => t.lease && t.lease.holder === wid && !t.lease.expired && t.state !== 'done' && t.state !== 'cancelled')) continue;
+      if (await pausedNow(wid)) continue; // a pause (the operator's, a run's or the orchestrator's) holds it: a stop would let a queued round revive it and lift the pause by another route; retried once it is resumed
       retired.add(wid);
       try { await stopWorker(wid); } catch (e) { log(`policy retire ${wid}: ${errText(e)}`); } // the stop is recorded on the worker row as stopped_by 'retire' (policy-wire.cjs), which a later round step reads
     }

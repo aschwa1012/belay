@@ -303,7 +303,7 @@ test('a fix for a builder busy with another task waits: skipped, no fix made, no
   const e = s.exec();
   const out = await e.tick();
   assert.strictEqual(out.steps[0].outcome, 'skipped');
-  assert.match(s.row(1).error, /^E_NOT_NOW: waiting for builder b1, busy with task T9 \(since \d+\)/);
+  assert.match(s.row(1).error, /^E_NOT_NOW: waiting for builder b1, busy with task T9, waiting since \d+;/);
   assert.strictEqual(s.calls.filter((c) => c.m === 'task.fixFromReview').length, 0);
   const n = s.writes().length;
   await e.tick();
@@ -338,34 +338,82 @@ test('close: no claim after it, and a step still in flight sends no further call
   assert.strictEqual(await e.tick(), null);
 });
 
-// A round whose worker was re-tasked waits a few minutes, then is ONE exception that names the busy worker and what to do. No other worker takes its place, spawn plan or not.
-test('a fix whose builder is busy on another task waits ROUND_BUSY_WAIT_MS, then is one E8; no fresh coder, even with a spawn plan', async () => {
-  const STEPS = require('../../src/run/policy-steps-run.cjs');
-  const mk = (plan) => {
-    const s = store({ workers: [{ ...idle('b1'), worktree: 'C:/elsewhere/b1' }, idle('rv')], tasks: [work('W', refuted(), { policy: plan, worktree: { path: 'C:/wt/W' } }), review('R', 'W'), task('T9', { state: 'open', lease: { id: 'L', holder: 'b1', expired: false } })] });
+// A round whose worker was re-tasked waits for it with no time bound (a queue), never writing a row per pass, and raises ONE exception only when that worker
+// is dead, stopped or silent. No other worker takes its place, spawn plan or not.
+test('a fix whose builder is busy on another task queues for it however long it takes; a dead or silent builder is one E8 naming the worker; no fresh coder', async () => {
+  const mk = (plan, worker = {}) => {
+    const s = store({ workers: [{ ...idle('b1'), worktree: 'C:/elsewhere/b1', ...worker }, idle('rv')], tasks: [work('W', refuted(), { policy: plan, worktree: { path: 'C:/wt/W' } }), review('R', 'W'), task('T9', { state: 'open', lease: { id: 'L', holder: 'b1', expired: false } })] });
     s.spawned = [];
     s.exec2 = () => s.exec({ spawnFor: () => async (a) => { s.spawned.push(a); return { id: a.worker_id }; } });
     return s;
   };
-  const age = (s, ms) => { const r = s.row(1); r.error = r.error.replace(/\(since \d+\)/, `(since ${Date.now() - ms})`); };
+  const age = (s, ms) => { const r = s.row(1); r.error = r.error.replace(/waiting since \d+/, `waiting since ${Date.now() - ms}`); };
   for (const plan of [{ ...PLAN, build: { spawn: { agent_type: 'coder' } } }, PLAN]) {
     const s = mk(plan);
     const e = s.exec2();
     assert.strictEqual((await e.tick()).steps[0].outcome, 'skipped', 'first it waits');
-    age(s, STEPS.ROUND_BUSY_WAIT_MS - 60000);
+    assert.match(s.row(1).error, /^E_NOT_NOW: waiting for builder b1, busy with task T9, waiting since \d+;/);
+    age(s, 24 * 60 * 60 * 1000); // a day later: no bound
     const writes = s.writes().length;
-    await e.tick();
-    assert.strictEqual(s.writes().length, writes, 'not yet, and not claimed again');
-    age(s, STEPS.ROUND_BUSY_WAIT_MS + 60000);
-    const out = await e.tick();
-    assert.deepStrictEqual(out.steps.map((x) => x.outcome), ['exception']);
-    assert.match(s.row(1).error, /^builder b1 is busy with task T9 for 5 min and the fix for W waits\. b1 runs in C:\/elsewhere\/b1, and another worker put there while it lives would be a second writer, so belay starts none\. Wait, or stop b1 \(worker_stop\) and make the fix with fix_from_review \(review_id R\) and task_assign it$/);
+    for (let i = 0; i < 3; i++) assert.deepStrictEqual((await e.tick()).steps, [], 'still queued, nothing claimed again');
+    assert.strictEqual(s.writes().length, writes, 'no row and no write per pass');
+    assert.strictEqual(s.rows.length, 1);
+    assert.deepStrictEqual(s.rows.filter((r) => r.outcome === 'exception'), []);
     assert.strictEqual(s.spawned.length, 0);
     assert.strictEqual(s.calls.filter((c) => c.m === 'task.fixFromReview').length, 0);
-    const n = s.writes().length;
-    await e.tick();
-    assert.strictEqual(s.writes().length, n, 'one exception, not retried');
+    s.tasks.find((t) => t.id === 'T9').lease = null; // b1 frees: the queued step is taken
+    assert.deepStrictEqual((await e.tick()).steps.map((x) => [x.step, x.outcome]), [['fix', 'done']]);
   }
+  for (const [what, worker, why] of [['dead', { state: 'dead', pid_alive: false }, /^builder b1 is dead/], ['stopped', { state: 'stopped', pid_alive: false, stopped_by: 'operator' }, /^builder b1 stopped by operator/]]) {
+    const s = mk(PLAN, worker);
+    const out = await s.exec2().tick();
+    assert.deepStrictEqual(out.steps.map((x) => x.outcome), ['exception'], what);
+    assert.match(s.row(1).error, why, what);
+    assert.strictEqual(s.spawned.length, 0, 'no fresh coder in its place');
+  }
+});
+
+// Silence is not a reason to stop queuing: the silent restart and its wake are the only voice. The step is taken once the worker is working again and free.
+test('a queued fix stays queued while its worker is silent, raises no exception and leaves nothing halted, and is taken once the silence clears and the worker frees', async () => {
+  const PW = require('../../src/run/policy-wakes.cjs');
+  const s = store({ workers: [{ ...idle('b1'), worktree: 'C:/elsewhere/b1' }, idle('rv')], tasks: [work('W', refuted(), { worktree: { path: 'C:/wt/W' } }), review('R', 'W'), task('T9', { state: 'open', lease: { id: 'L', holder: 'b1', expired: false } })] });
+  const e = s.exec();
+  assert.strictEqual((await e.tick()).steps[0].outcome, 'skipped');
+  Object.assign(s.workers[0], { state: 'running', pid_alive: true, silent_since: Date.now() - 400000 });
+  assert.deepStrictEqual((await e.tick()).steps, [], 'silent: still queued');
+  assert.deepStrictEqual(s.rows.filter((r) => r.outcome === 'exception'), []);
+  assert.deepStrictEqual([...PW.haltedIds(PW.derive({ runId: RUN, tasks: s.tasks, integrations: [], steps: s.rows }), s.tasks)], [], 'nothing halted');
+  s.workers[0].silent_since = null; // the silent restart (or the next stream event) recovered it
+  s.tasks.find((t) => t.id === 'T9').lease = null;
+  assert.deepStrictEqual((await e.tick()).steps.map((x) => [x.step, x.outcome]), [['fix', 'done']], 'taken after the silence cleared');
+});
+
+// A worker paused by the operator, a run pause or the orchestrator holds its work: the step waits and is taken after the resume.
+test('a step queued behind a paused worker waits, says who paused it, hands the step to nobody else, and is taken after the resume; a paused worker that is then stopped is the exception', async () => {
+  const PW = require('../../src/run/policy-wakes.cjs');
+  const mk = () => store({ workers: [{ ...idle('b1'), worktree: 'C:/elsewhere/b1', state: 'paused', paused_by: 'operator', pid_alive: false }, idle('rv')], tasks: [work('W', refuted(), { worktree: { path: 'C:/wt/W' } }), review('R', 'W'), task('T9', { state: 'open', lease: { id: 'L', holder: 'b1', expired: false } })] });
+  const s = mk();
+  s.spawned = [];
+  const e = s.exec({ spawnFor: () => async (a) => { s.spawned.push(a); return { id: a.worker_id }; } });
+  assert.strictEqual((await e.tick()).steps[0].outcome, 'skipped');
+  assert.match(s.row(1).error, /^E_NOT_NOW: waiting for builder b1, busy with task T9 \(paused by operator\), waiting since \d+;/);
+  const rows = s.rows.length;
+  assert.deepStrictEqual((await e.tick()).steps, [], 'queued, not claimed again');
+  assert.strictEqual(s.rows.length, rows);
+  assert.deepStrictEqual(s.rows.filter((r) => r.outcome === 'exception'), []);
+  assert.deepStrictEqual([...PW.haltedIds(PW.derive({ runId: RUN, tasks: s.tasks, integrations: [], steps: s.rows }), s.tasks)], [], 'a pause halts nothing');
+  assert.strictEqual(s.spawned.length, 0);
+  assert.strictEqual(s.tasks.find((t) => t.id === 'T9').lease.holder, 'b1', 'its task stays its');
+  Object.assign(s.workers[0], { state: 'idle', paused_by: null, pid_alive: true }); // resumed; its task is handed back
+  s.tasks.find((t) => t.id === 'T9').lease = null;
+  assert.deepStrictEqual((await e.tick()).steps.map((x) => [x.step, x.outcome]), [['fix', 'done']], 'taken after the resume');
+  const t = mk();
+  const x = t.exec();
+  await x.tick();
+  Object.assign(t.workers[0], { state: 'stopped', stopped_by: 'operator' });
+  const out = await x.tick();
+  assert.deepStrictEqual(out.steps.map((y) => y.outcome), ['exception'], 'a pause that ends in a stop is the exception');
+  assert.match(t.row(1).error, /^builder b1 stopped by operator/);
 });
 
 test('an expired lease is still held while its holder\'s process lives: the orchestrator\'s own evaluation of it is not the plan\'s, but is once the holder is gone', () => {
@@ -378,17 +426,4 @@ test('an expired lease is still held while its holder\'s process lives: the orch
   assert.strictEqual(steps(own({ lease: { id: 'L', holder: 'b1', expired: true }, holder_pid_alive: false })), 1, 'its holder is gone');
 });
 
-test('the busy E8 names the right call for each round, says where the worker runs and why none is started, and its first words fit the wake', () => {
-  const STEPS = require('../../src/run/policy-steps-run.cjs');
-  const text = (c) => STEPS.busyOutcome({ task_id: 'W', waitExceeded: true, ...c }, 'b1', 'builder', { task_id: 'T9', dir: 'C:/wt/W' }).error;
-  assert.match(text({ step: 'fix', review_id: 'R' }), /make the fix with fix_from_review \(review_id R\) and task_assign it$/);
-  for (const step of ['fix_eval', 'fix_run', 'reask']) assert.match(text({ step }), /and task_assign task W$/, step);
-  assert.match(text({ step: 're_review' }), /create the review \(task_create, acceptance verdict true, depends_on the fix\) and task_assign it$/);
-  for (const step of ['fix_conflict', 'fix_checks', 'fix_commit']) assert.match(text({ step }), /task_create the fix \(repairs W, tree_of W\) and task_assign it$/, step); // W is done: a new fix task, never W again
-  assert.match(text({ step: 'fix_conflict', conflict_task: 'F2' }), /\(repairs W, tree_of F2\)/, 'the tree of the conflicting task where it differs from the root');
-  const t = text({ step: 'fix', review_id: 'R' });
-  assert.match(t, /b1 runs in C:\/wt\/W, and another worker put there while it lives would be a second writer, so belay starts none\. Wait, or stop b1 \(worker_stop\) and /);
-  assert.ok(Buffer.byteLength(t.slice(0, 110)) <= 110 && /^builder b1 is busy with task T9 for 5 min and the fix for W waits\./.test(t), 'cause and worker lead');
-  // The named review and build keep the hour and their own wording.
-  assert.match(STEPS.busyOutcome({ step: 'review', task_id: 'W', waitExceeded: true }, 'rv', 'reviewer', { task_id: 'T9' }).error, /after 60 minutes of waiting; the plan stops waiting/);
-});
+

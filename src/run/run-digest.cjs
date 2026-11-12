@@ -27,13 +27,12 @@ const finished = (r) => !!r && Number.isInteger(Number(r.seq)) && !!r.outcome &&
 
 // A step waiting for a busy named worker (policy-steps-run.cjs busyOutcome): not finished, but the orchestrator should see it once per wait, on a digest that a real wake
 // or a wait carries (never one of its own: a digest with only waits claims nothing). A wait is the row's seq and its start, so a later outcome of the same row is not hidden by it.
-const WAIT_ROW = /^E_NOT_NOW: waiting for (\S+) (\S+), busy with task (\S+) \(since (\d+)\)/;
-const waitOf = (r) => { const m = r && r.outcome === 'skipped' && WAIT_ROW.exec(r.error || ''); return m ? { role: m[1], worker: m[2], busy: m[3], since: Number(m[4]), key: `w${Number(r.seq)}@${m[4]}` } : null; };
+const waitOf = (r) => { const m = r && r.outcome === 'skipped' ? require('./policy-steps-run.cjs').parseWait(r.error) : null; return m ? { ...m, key: `w${Number(r.seq)}@${m.since}` } : null; };
 
 // One step as one line: ids, states and counts. The error is belay's own text (an E_ code and its message), cut short.
 function lineOf(r, short = false, now = Date.now()) {
   const w = waitOf(r);
-  if (w) return `#${r.seq} ${scrub(r.step, 24)} ${scrub(r.task_id || '-', 40)}: waiting for ${scrub(w.role, 12)} ${scrub(w.worker, 40)}, busy with ${scrub(w.busy, 40)}, ${Math.max(0, Math.round((now - w.since) / 60000))} min`;
+  if (w) return `#${r.seq} ${scrub(r.step, 24)} ${scrub(r.task_id || '-', 40)}: waiting for ${scrub(w.role, 12)} ${scrub(w.worker, 40)}, busy with ${scrub(w.busy, 40)}${w.paused_by ? ` (paused by ${scrub(w.paused_by, 20)})` : ''}, ${Math.max(0, Math.round((now - w.since) / 60000))} min`;
   // `result` is what the step came to, read from the row it made (digest-result.cjs); a step with none keeps its outcome word
   if (short) return `#${r.seq} ${scrub(r.step, 24)} ${scrub(r.task_id || '-', 40)}${r.result ? `: ${scrub(r.result, 70)}` : ` ${scrub(r.outcome, 12)}`}`;
   if (r.result) return `#${r.seq} ${scrub(r.step, 24)} ${scrub(r.task_id || '-', 40)}: ${scrub(r.result, 160)}${r.row_ref ? ` -> ${scrub(r.row_ref, 60)}` : ''}${r.worker_id && !String(r.result).includes(r.worker_id) ? ` by ${scrub(r.worker_id, 40)}` : ''}`;
