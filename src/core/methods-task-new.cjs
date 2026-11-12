@@ -19,6 +19,7 @@ function standingReview(E, caller, acceptance, deps) {
   const PS = require('./policy-stamp.cjs');
   if (PS.stepOf(caller) === null) return null;
   const claim = PS.openClaim(E, caller);
+  if (claim.trigger_table === 'run') return null; // a further reviewer of a panel (run/review-panel.cjs): an earlier review does not stand for it
   const there = rows.currentAll(E.store, 'task').find((t) => t.run_id === caller.run_id && t.state !== 'cancelled' && t.state !== 'done' && t.results == null
     && t.acceptance && t.acceptance.verdict === true && Array.isArray(t.depends_on) && t.depends_on.length === 1 && t.depends_on[0] === deps[0]
     && (!PS.byPolicy(E.store, 'task', t.id) || PS.madeUnder(E.store, 'task', t.id, claim) || PS.madeForSame(E.store, 'task', t.id, claim)));
@@ -73,7 +74,11 @@ function one(E, caller, args, own, runTop) {
   let reviewNotice = null;
   if (acceptance && acceptance.verdict === true && deps && deps.length === 1) {
     const others = rows.currentAll(E.store, 'task').filter((t) => t.run_id === caller.run_id && t.state !== 'cancelled' && t.acceptance && t.acceptance.verdict === true && Array.isArray(t.depends_on) && t.depends_on.length === 1 && t.depends_on[0] === deps[0] && (t.state === 'done' || t.results == null));
-    if (others.length) reviewNotice = `task ${deps[0]} now has ${others.length + 1} reviews that must all hold before it is held or merged (${others.map((t) => t.id).join(', ')} and this one)`;
+    const depPlan = (rows.current(E.store, 'task', deps[0]) || {}).policy;
+    const listed = require('./review-entries.cjs').entries(depPlan && depPlan.review);
+    if (listed.length > 1 && require('./policy-stamp.cjs').stepOf(caller) === null) { // a review made by hand is an extra one beside a list's, unless it is the work of a listed reviewer (run/review-panel.cjs handSatisfied)
+      reviewNotice = require('./review-notice.cjs').listNotice(E, caller, rows.current(E.store, 'task', deps[0]), listed, others, { policy: args.policy });
+    } else if (others.length) reviewNotice = `task ${deps[0]} now has ${others.length + 1} reviews that must all hold before it is held or merged (${others.map((t) => t.id).join(', ')} and this one)`;
   }
 
   // ADR 0031 amendment 3: a fix task names its work; core refuses one only past the user's fix_hard_cap (none by default), and past max_fix_rounds the row carries a fix_notice.
@@ -113,6 +118,7 @@ function one(E, caller, args, own, runTop) {
   if (own.follows_up) require('./methods-follow-up.cjs').checkCap(E, caller, id, own.follows_up); // ADR 0064 decision 5: its own cap, never a fix round
 
   const plan = require('./policy-plan.cjs').forCreate(rows.current(E.store, 'run', caller.run_id), args, { repairs, follows_up: own.follows_up, acceptance }); // ADR 0071: checked before the append, so a refused plan writes nothing
+  require('./review-share.cjs').refuseClash(E.store, caller.run_id, plan.policy);
   let overlaps = [];
   if (filesOwned && filesOwned.length) {
     // ADR 0046 decision 1: only a task that holds its files (its run is live) can refuse this one. ADR 0059 decision 4: a new

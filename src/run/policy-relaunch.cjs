@@ -68,7 +68,7 @@ function due(x, plan, rev, snap, rootId) {
   const w = wid && snap.workers.find((r) => r.id === wid);
   if (!w || w.state !== 'dead') return null;
   if (typeof snap.isKilled === 'function' && snap.isKilled(w)) return null;
-  return { step: 'relaunch', task_id: x.id, root_id: rootId, trigger: { table: 'task', id: x.id, seq: Number(x.seq) || 0 }, policy_rev: rev, worker: wid, role: isReview(x) ? 'review' : 'build', cfg: isReview(x) ? plan.review : plan.build, ...(isReview(x) ? { tree_task: (Array.isArray(x.depends_on) ? x.depends_on : [])[0] || x.id } : {}) };
+  return { step: 'relaunch', task_id: x.id, root_id: rootId, trigger: { table: 'task', id: x.id, seq: Number(x.seq) || 0 }, policy_rev: rev, worker: wid, role: isReview(x) ? 'review' : 'build', cfg: isReview(x) ? require('./review-panel.cjs').entryOf(plan, snap.steps, snap.tasks, wid) : plan.build, ...(isReview(x) ? { tree_task: (Array.isArray(x.depends_on) ? x.depends_on : [])[0] || x.id } : {}) };
 }
 // Whether the pass need read worker rows at all: some task is open, unleased, and was given to a worker by the plan.
 const mayNeed = (tasks, steps, runId, rootOf) => tasks.some((x) => x.run_id === runId && builderToRelaunch(x, { build: true, review: true }, steps, runId, x.repairs ? rootOf(x).id : x.id));

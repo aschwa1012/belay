@@ -18,7 +18,7 @@ const BUILD_SUBSTRATES = ['claude-code', 'codex'];
 // field -> the one value (or shape) v1 accepts. `review` is a shape; the rest are a single word.
 const V1_ACCEPTS = Object.freeze({
   build: 'a worker id ({ worker }) or a spawn ({ spawn: { agent_type, worker_id?, substrate? } }; substrate claude-code or codex): who builds an open task once its dependencies are done',
-  review: 'a worker id ({ worker }) or a spawn ({ spawn: { agent_type, worker_id? }, share?: <label> }; tasks with one share label use one spawned reviewer)',
+  review: 'a worker id ({ worker }) or a spawn ({ spawn: { agent_type, worker_id? }, share?: <label> }; tasks with one share label use one spawned reviewer), or a list of up to 4 of these, each making its own review of the work',
   fix: Object.freeze(['builder']),
   re_review: Object.freeze(['refuter']),
   integrate: Object.freeze(['on_hold']),
@@ -29,7 +29,7 @@ const notAccepted = (path, value, accepted) => err('E_ARGS', `${path}${value ===
 
 function checkReview(v, where) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw err('E_ARGS', `${where} must be an object: { worker: <id> } or { spawn: { agent_type, worker_id? } }`, { field: where });
-  const isReview = where === 'review' || where.endsWith('.review');
+  const isReview = /(^|\.)review(\[\d+\])?$/.test(where);
   const keys = Object.keys(v).filter((x) => x !== 'share');
   if (v.share !== undefined && !isReview) throw notAccepted(`${where}.share`, undefined, 'worker, spawn');
   if (keys.length !== 1) throw err('E_ARGS', `${where} names exactly one of worker or spawn${isReview ? ' (a spawn may add share: <label>)' : ''}`, { field: where });
@@ -54,6 +54,30 @@ function checkReview(v, where) {
   return { spawn: { agent_type: s.agent_type, ...(s.worker_id !== undefined ? { worker_id: s.worker_id } : {}), ...(s.substrate !== undefined ? { substrate: s.substrate } : {}) }, ...(v.share !== undefined ? { share: v.share } : {}) };
 }
 
+// A list of review steps. One entry is that step (the same plan as an object), so a list of one reads and acts as the object does. Two entries naming the same worker or
+// the same share label would make one reviewer judge the work twice, which is not a second opinion: refused.
+function checkPanel(list, where) {
+  const { MAX_ENTRIES } = require('./review-entries.cjs');
+  if (!list.length || list.length > MAX_ENTRIES) throw err('E_ARGS', `${where} lists 1 to ${MAX_ENTRIES} review steps, each { worker: <id> } or { spawn: {...} }; leave it as one object for a single reviewer`, { field: where });
+  const out = list.map((v, i) => checkReview(v, `${where}[${i}]`));
+  const seen = new Set();
+  for (const [i, e] of out.entries()) {
+    for (const key of [e.worker !== undefined ? `worker:${e.worker}` : null, e.spawn && e.spawn.worker_id !== undefined ? `worker:${e.spawn.worker_id}` : null, e.share !== undefined ? `share:${e.share}` : null].filter(Boolean)) {
+      if (seen.has(key)) throw err('E_ARGS', `${where}[${i}] repeats ${key.replace(':', ' ')}: each entry is a different reviewer, so name another or drop it`, { field: `${where}[${i}]` });
+      seen.add(key);
+    }
+  }
+  return out.length === 1 ? out[0] : out;
+}
+
+// A list that names the task's own builder as a reviewer: a worker never reviews its own work, so the plan can never be carried out.
+function checkSelfReview(out, where) {
+  const b = out.build && out.build.worker;
+  if (!b || !Array.isArray(out.review)) return;
+  const i = out.review.findIndex((e) => e.worker === b);
+  if (i >= 0) throw err('E_ARGS', `${where}.review[${i}] names ${b}, who builds this task in the same plan: a worker never reviews its own work, so name another reviewer`, { field: `${where}.review[${i}]` });
+}
+
 // The plan as stated: an object whose fields are in V1_ACCEPTS with accepted values. Returns a fresh normalised object; throws E_ARGS and writes
 // nothing. A null field is valid and kept (the step is the orchestrator's; `policy: null` is the whole-plan hand-back); an empty object is a valid plan that says nothing.
 // `where` names the source in the message (`policy`, `spec policy`, or the config path).
@@ -65,10 +89,12 @@ function check(policy, where = 'policy') {
     if (!Object.prototype.hasOwnProperty.call(V1_ACCEPTS, k)) throw notAccepted(`${where}.${k}`, undefined, Object.keys(V1_ACCEPTS).join(', '));
     if (v === null) { out[k] = null; continue; } // the step stays the orchestrator's: stored as null, so the default does not fill it and the executor skips it
     if (v === undefined) throw err('E_ARGS', `${where}.${k} is undefined: leave a field out to take the run's plan, or set it to null to keep the step`, { field: `${where}.${k}` });
+    if (k === 'review' && Array.isArray(v)) { out[k] = checkPanel(v, `${where}.review`); continue; } // a list of review steps, each as one step is
     if (k === 'review' || k === 'build') { out[k] = checkReview(v, `${where}.${k}`); continue; } // the same shape: a named worker or a spawn
     if (!V1_ACCEPTS[k].includes(v)) throw notAccepted(`${where}.${k}`, JSON.stringify(v), V1_ACCEPTS[k].map((x) => JSON.stringify(x)).join(', '));
     out[k] = v;
   }
+  checkSelfReview(out, where);
   return out;
 }
 
@@ -93,6 +119,7 @@ const takesDefault = (t) => !(t && (t.repairs || t.follows_up || (t.acceptance &
 // null is "no plan" and takes none. The stored plan is the resolved one, so each step reads the same plan for the task's life.
 function forCreate(runRow, args, task) {
   if (args.policy === null) return { policy: null, policy_rev: null };
+  require('./review-made.cjs').refuseList(args.policy, task);
   const own = args.policy === undefined ? null : check(args.policy);
   const defaults = takesDefault(task) && runRow ? parseDefault(runRow.policy_default) : null;
   const policy = resolve(own, defaults);
@@ -106,6 +133,7 @@ function forAmend(runRow, task, statedPolicy) {
   const rev = (Number(task.policy_rev) || 0) + 1;
   if (statedPolicy === null) return { policy: null, policy_rev: rev };
   const defaults = takesDefault(task) && runRow ? parseDefault(runRow.policy_default) : null;
+  require('./review-made.cjs').refuseList(statedPolicy, task);
   const policy = resolve(check(statedPolicy), defaults);
   require('./review-made.cjs').refuseOtherSteps(policy, task);
   return { policy, policy_rev: rev };
@@ -117,7 +145,7 @@ function tag(policy) {
   const parts = [];
   const who = (x) => (x.worker !== undefined ? x.worker : `spawn(${x.spawn.agent_type}${x.spawn.substrate === 'codex' ? ',codex' : ''})`);
   if (policy.build) parts.push(`b:${who(policy.build)}`);
-  if (policy.review) parts.push(`r:${who(policy.review)}${policy.review.share !== undefined ? `~${policy.review.share}` : ''}`);
+  if (policy.review) parts.push(`r:${require('./review-entries.cjs').entries(policy.review).map((e) => `${who(e)}${e.share !== undefined ? `~${e.share}` : ''}`).join('+')}`);
   if (policy.fix) parts.push(`f:${policy.fix}`);
   if (policy.re_review) parts.push(`rr:${policy.re_review}`);
   if (policy.integrate) parts.push(`i:${policy.integrate}`);

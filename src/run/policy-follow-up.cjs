@@ -52,6 +52,13 @@ function raiser(x, byId) {
   return w && w !== handBy(x) ? w : null;
 }
 
+// Every reviewer whose findings a same-tree follow-up carries (the deciding review's first), each of whom re-checks it; never the builder of the follow-up.
+function raisers(x, byId) {
+  if (!sameTree(x)) return [];
+  const ids = [x.follows_up.review_id, ...(Array.isArray(x.follows_up.review_ids) ? x.follows_up.review_ids : [])];
+  return [...new Set(ids.map((id) => handBy(byId.get(id))).filter((w) => w && w !== handBy(x)))];
+}
+
 // Whether work `w` still has follow-up work in hand: one owed, or one made and not yet finished (`finished(t)`: merged, or cancelled). The workers a step
 // spawned for `w` are kept until then, since the builder takes the follow-up and the reviewer re-checks it. Nothing is in hand once it can no longer
 // go on without the orchestrator: `halted` (the ids a task takes no step on) holds the work, or the follow-up; or the follow-up stands refuted at its fix cap.
@@ -64,4 +71,4 @@ function pending(w, plan, rows, runId, finished, halted = new Set()) {
   return rows.some((t) => t.follows_up && t.run_id === runId && t.state !== 'cancelled' && (t.follows_up.task_id === w.id || t.follows_up.root === w.id) && !finished(t, byId) && !stuck(t));
 }
 
-module.exports = { owed, due, raiser, pending, sameTree, handBy };
+module.exports = { owed, due, raiser, raisers, pending, sameTree, handBy };

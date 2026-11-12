@@ -285,7 +285,7 @@ function derive(snap) {
 
   // E8 (and E2 when the fix was refused for the cap): a policy step finished `exception`. Sent once, whenever it is read; it halts the task until a
   // task row the orchestrator wrote after the step (`lifted` says so), so the wake does not depend on how soon the orchestrator acts.
-  for (const s of snap.steps || []) {
+  for (const s of [...(snap.steps || []), ...require('./review-panel.cjs').cancelledEntries(snap.steps, byId, runId)]) { // a panel entry's review the operator cancelled is a failed entry too
     if (s.run_id !== runId || s.outcome !== 'exception' || !s.task_id) continue;
     const t = byId.get(s.task_id);
     const trigger = { table: s.trigger_table, id: s.trigger_id, seq: Number(s.trigger_seq) || 0 };

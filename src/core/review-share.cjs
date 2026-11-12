@@ -5,9 +5,25 @@
 // (task-agents.cjs, task-preview.cjs, status.get). Facts only.
 
 const parsePlan = (p) => { if (p && typeof p === 'object') return p; try { const v = typeof p === 'string' ? JSON.parse(p) : null; return v && typeof v === 'object' ? v : null; } catch { return null; } };
-const labelOf = (plan) => { const r = plan && plan.review; return r && typeof r === 'object' && typeof r.share === 'string' ? r.share : null; };
+const labelOf = (plan) => { const r = plan && plan.review; return r && typeof r === 'object' && !Array.isArray(r) && typeof r.share === 'string' ? r.share : null; }; // a single step's label; a panel's are labelsOf
+const labelsOf = (plan) => require('./review-entries.cjs').labelsOf(plan);
 // A work task's own label, or a review the orchestrator made with its own review step. A fix, a follow-up and a review a plan step made are steps of another task's plan, never the first review of a label.
-const labelOfTask = (t) => (t && !t.repairs && !t.follows_up && t.policy_made !== true ? labelOf(parsePlan(t.policy)) : null);
+const own = (t) => !!t && !t.repairs && !t.follows_up && t.policy_made !== true;
+const labelOfTask = (t) => (own(t) ? labelOf(parsePlan(t.policy)) : null);
+const labelsOfTask = (t) => (own(t) ? labelsOf(parsePlan(t.policy)) : []);
+
+// A list of review steps in which a label already has its reviewer and another entry names that same worker: both entries would be that one worker, which is not two opinions.
+// Refused at the create or amend with the way on; a label that has no reviewer yet is met at the step (an exception, run/policy-steps-run.cjs). `plan`: the resolved plan.
+function refuseClash(store, runId, plan) {
+  const es = require('./review-entries.cjs').entries(plan && plan.review);
+  if (es.length < 2) return;
+  const served = serving(store, runId);
+  es.forEach((e, i) => {
+    const w = typeof e.share === 'string' && served.has(e.share) ? served.get(e.share).worker : null;
+    const j = w ? es.findIndex((o, n) => n !== i && (o.worker === w || (o.spawn && o.spawn.worker_id === w))) : -1;
+    if (j >= 0) throw require('./errors.cjs').err('E_ARGS', `policy.review[${i}] share ${e.share} is already served by ${w}, whom policy.review[${j}] names: one worker is never two of a work's reviews, so name another reviewer in one of them or drop an entry`, { field: `policy.review[${i}]` });
+  });
+}
 
 // -> Map label -> { worker, outcome } from review claims (oldest first by seq): the lowest-seq claim made under that label (the claim's own `share`, so an amend of a
 // plan later changes nothing) that is `started` or `done` and names a worker. `started`: the reviewer is being spawned now; `done`: it exists.
@@ -35,4 +51,4 @@ function admit(spawning, label, cand, out) {
   if (cand.trigger.seq < prev.trigger.seq) { out[out.indexOf(prev)] = cand; spawning.set(label, cand); }
 }
 
-module.exports = { labelOf, labelOfTask, fromSteps, serving, admit };
+module.exports = { labelOf, labelsOf, labelOfTask, labelsOfTask, fromSteps, serving, admit, refuseClash };

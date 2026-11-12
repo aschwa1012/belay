@@ -32,6 +32,20 @@ function workersOf(store, runId) {
 
 const isReview = (t) => !!(t && t.acceptance && t.acceptance.verdict === true);
 
+// The entries of a plan's review that have no review yet. `holders`: [{ w: who holds each review the task has (null while unassigned), plan: a plan step made it }]. A review stands for the
+// entry whose worker holds it; a review a plan step made for a spawning entry stands for the first entry still without one; of a LIST, a review the orchestrator made by anyone else is an
+// extra one and stands for none (the executor's rule, run/review-panel.cjs handSatisfied); of a single step, it stands for it.
+function unreviewed(entries, holders) {
+  const left = holders.slice(), done = new Set();
+  entries.forEach((e, i) => {
+    const w = e.worker || (e.spawn && e.spawn.worker_id);
+    const at = w ? left.findIndex((h) => h.w === w) : -1;
+    if (at >= 0) { left.splice(at, 1); done.add(i); }
+  });
+  for (const h of left) { if (entries.length > 1 && !h.plan) continue; const i = entries.findIndex((e, j) => !done.has(j)); if (i >= 0) done.add(i); }
+  return entries.filter((e, i) => !done.has(i));
+}
+
 // The spawns the plans of `tasks` still have ahead of them, and the follow-up shapes of those plans.
 function ahead(tasks, reviewed, leased, labels) {
   let builders = 0, reviewers = 0;
@@ -41,10 +55,10 @@ function ahead(tasks, reviewed, leased, labels) {
     if (!p || typeof p !== 'object' || t.repairs || t.follows_up || t.state === 'cancelled') continue;
     const made = isReview(t); // a review the orchestrator made with a spawned reviewer of its own: one reviewer for the one review, not yet spawned while it is open and held by no one
     if (made && (!require('./review-made.cjs').isMade(t) || t.state !== 'open' || leased.has(t.id) || t.handoff != null)) continue;
-    const spawnsBuild = !made && !!(p.build && p.build.spawn), spawnsReview = !!(p.review && p.review.spawn);
+    const spawnsBuild = !made && !!(p.build && p.build.spawn);
     if (spawnsBuild && t.state === 'open' && !leased.has(t.id)) builders++;
-    if (spawnsReview && (made || !reviewed.has(t.id))) {
-      const l = RS.labelOf(p);
+    for (const e of unreviewed(require('./review-entries.cjs').entries(p.review), reviewed.get(t.id) || []).filter((x) => x.spawn)) { // a panel spawns for each of its entries that spawns and has no review yet (a made review is one entry with no review of its own)
+      const l = typeof e.share === 'string' ? e.share : null;
       if (!l) reviewers++;
       else if (!labels.has(l)) { labels.add(l); reviewers++; } // one reviewer for a label, and none when it already exists
     }
@@ -55,12 +69,15 @@ function ahead(tasks, reviewed, leased, labels) {
 
 function of(store, tasks, runId) {
   const all = rows.currentAll(store, 'task');
-  const reviewed = new Set();
+  // Each task's newest lease: one query for the run, not one per task. `leased`: those not released; `holderOf`: who held it.
+  const newest = store.p('SELECT l.task_id AS id, l.holder AS holder, l.released_at AS released_at FROM lease l JOIN (SELECT task_id, MAX(seq) AS m FROM lease GROUP BY task_id) x ON l.seq = x.m').all();
+  const leased = new Set(newest.filter((r) => r.released_at == null).map((r) => r.id));
+  const holderOf = new Map(newest.map((r) => [r.id, r.holder]));
+  const reviewed = new Map(); // task id -> who holds each review it has (null while unassigned)
+  const made = require('./policy-stamp.cjs').policyMadeIds(store);
   for (const o of all) {
-    if (isReview(o) && o.state !== 'cancelled') for (const d of Array.isArray(o.depends_on) ? o.depends_on : []) reviewed.add(d);
+    if (isReview(o) && o.state !== 'cancelled') for (const d of Array.isArray(o.depends_on) ? o.depends_on : []) reviewed.set(d, (reviewed.get(d) || []).concat([{ w: (o.handoff && o.handoff.by) || holderOf.get(o.id) || require('./review-made.cjs').intendedWorker(o), plan: made.has(o.id) }]));
   }
-  // Tasks whose newest lease is unreleased: one query for the run, not one per task.
-  const leased = new Set(store.p('SELECT l.task_id AS id FROM lease l JOIN (SELECT task_id, MAX(seq) AS m FROM lease GROUP BY task_id) x ON l.seq = x.m WHERE l.released_at IS NULL').all().map((r) => r.id));
   const labels = new Set(RS.serving(store, runId).keys()); // a label whose reviewer exists or is being spawned adds none
   const ids = new Set(tasks.map((t) => t.id));
   const others = ahead(all.filter((t) => t.run_id === runId && !ids.has(t.id)), reviewed, leased, labels); // first: a label the run's other tasks already carry is spawned for them, and these tasks join it

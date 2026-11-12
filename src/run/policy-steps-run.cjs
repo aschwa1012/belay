@@ -160,7 +160,9 @@ async function review(c, env) {
   const tasks = ((await env.core.task.list({})) || {}).tasks || [];
   const reviews = tasks.filter((t) => t.state !== 'cancelled' && t.acceptance && t.acceptance.verdict === true && (t.depends_on || []).includes(c.task_id));
   const left = reviews.find((t) => leftOver(t)); // a review an earlier try of this step made and a pause kept from being handed over
-  const there = left ? null : reviews[0];
+  // A panel's step looks for its own review (its reviewer's), and the first yields only to one the orchestrator made.
+  const there = left ? null : c.panel ? reviews.find((t) => t.policy_made && c.worker && require('./review-panel.cjs').byWorker(t, c.worker)) : reviews[0];
+  if (there && c.panel) return exception(`entry ${c.entry} resolves to ${c.worker}, who already reviews ${c.task_id} as ${there.id} for another entry: one worker is never two of a work's reviews, so amend the plan's review list to name another reviewer for it`, `task:${there.id}`);
   if (there) return { outcome: 'superseded', row_ref: `task:${there.id}` }; // the orchestrator made the review first
   const work = tasks.find((t) => t.id === c.task_id);
   if (!work || work.state !== 'done') return { outcome: 'skipped', error: `${c.task_id} is no longer done` };
@@ -169,7 +171,19 @@ async function review(c, env) {
   if (c.fallback_review) { // that reviewer is waited for while it is busy or paused, and replaced by the plan's reviewer only when it is gone
     const out = await unavailableOutcome(c, env, c.worker, 'reviewer');
     if (out && out.outcome !== 'exception') return out;
-    if (out) { spawn = c.fallback_review.spawn || null; reviewer = c.fallback_review.worker || (spawn && spawn.worker_id) || null; }
+    if (out) {
+      let back = c.fallback_review;
+      if (c.alternatives) { // a panel: the entry that replaces a raiser who is gone is one whose reviewer is live and is neither the follow-up's builder nor another raiser
+        back = null;
+        for (const e of c.alternatives) {
+          const w = e.worker || (e.spawn && e.spawn.worker_id) || null;
+          if (w && (c.exclude || []).includes(w)) continue;
+          if (e.spawn || !((await unavailableOutcome(c, env, w, 'reviewer')))) { back = e; break; }
+        }
+        if (!back) return out; // none: the exception stands, and no review task is made to stay unassigned
+      }
+      spawn = back.spawn || null; reviewer = back.worker || (spawn && spawn.worker_id) || null;
+    }
   }
   let tree = null;
   if (spawn) {
@@ -180,6 +194,7 @@ async function review(c, env) {
     const out = c.review && c.review.share ? await require('./review-share-run.cjs').ready(c, env, reviewer, c.task_id) : await namedReady(c, env, reviewer, c.task_id, 'refuter', 'reviewer'); // a label's reviewer: the same, with the way on in a refusal (review-share-run.cjs)
     if (out) return out;
   }
+  if (c.panel && !spawn && reviewer) { const refused = await refusedAnyway(c, env, reviewer, c.task_id, 'refuter'); if (refused) return refused; } // a panel entry that names the work's own builder: refused before a review task is made to stay unassigned
   // The pause gate comes before the first write: a refusal writes nothing, and the claim is reopened at the resume.
   const run = env.core.run ? ((await env.core.run.get({})) || {}).run : null;
   if (run && run.paused_at != null) return paused('the run is paused');

@@ -48,6 +48,7 @@ function doneOf(snap, exceptions = [], extra = {}, opts = {}) {
   for (const t of work) {
     const plan = PW.policyOf(t, byId);
     if (plan.review && !(t.review && t.review.state === 'holds')) return null;
+    if (plan.review && require('./review-panel.cjs').shortOf(t, plan, byId, PW)) return null; // a plan that lists reviewers is done only with as many different reviewers holding it
     if (plan.integrate) { integrates = true; if (!(t.integration && t.integration.state === 'merged')) return null; }
   }
   const own = `belay/integrate/${runId}`;

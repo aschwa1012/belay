@@ -111,7 +111,7 @@ function due(snap) {
       if (made) MR.candidate(x, planOf(x, byId).rev, { byId, runId, spawning, taken, halted: snap.halted, out, shares: () => shares || (shares = RS.fromSteps(snap.steps)), driven: () => driven || (driven = MR.drivenIds(snap.steps)) });
       const pr = rf && x.state === 'released' ? planOf(x, byId) : null;
       const a = pr ? RF.action(x, pr.plan, rf) : null;
-      if (a && a.step) out.push({ step: a.step, task_id: x.id, trigger: tref(x), policy_rev: pr.rev, worker: a.worker, prompt: a.prompt, root_id: PW.rootOf(byId.get((Array.isArray(x.depends_on) ? x.depends_on : [])[0]) || x, byId).id, ...(pr.plan.review ? { review: pr.plan.review } : {}) });
+      if (a && a.step) out.push({ step: a.step, task_id: x.id, trigger: tref(x), policy_rev: pr.rev, worker: a.worker, prompt: a.prompt, root_id: PW.rootOf(byId.get((Array.isArray(x.depends_on) ? x.depends_on : [])[0]) || x, byId).id, ...(pr.plan.review && PP.entryOf(pr.plan, snap.steps, all, a.worker) ? { review: PP.entryOf(pr.plan, snap.steps, all, a.worker) } : {}) });
       const wk = byId.get((Array.isArray(x.depends_on) ? x.depends_on : [])[0]); // a reviewer the plan gave this review died: relaunched once, like a builder (policy-relaunch.cjs)
       const wp = made ? planOf(x, byId) : wk && planOf(wk, byId);
       const rr = wp ? require('./policy-relaunch.cjs').due(x, wp.plan, wp.rev, snap, PW.rootOf(wk, byId).id) : null;
@@ -146,14 +146,16 @@ function due(snap) {
     const rsl = require('./policy-silent.cjs').due(x, plan, rev, snap, root.id); // a builder the plan gave this task went silent: restarted once (policy-silent.cjs)
     if (rsl) out.push(rsl);
     // review: the work is done on a release evaluation, nothing reviews it, and the plan names who does (a worker, or a spawn).
-    if (!x.repairs && plan.review && x.state === 'done' && isRelease(x) && !(rf && RF.commitHeld(x, rf)) && !(reviewsOf.get(x.id) || []).filter((r) => !leftOver(r)).length && !(x.review && x.review.review_id && !leftOver(byId.get(x.review.review_id)))) { // a review a paused step made and did not hand over does not count: the retake hands it over
-      const rv = FUP.raiser(x, byId); // a follow-up in the work's tree is re-checked by the reviewer that raised the findings; the plan's reviewer takes it when that one is gone
-      const sh = RS.labelOf(plan);
+    if (!x.repairs && plan.review && x.state === 'done' && isRelease(x) && !(rf && RF.commitHeld(x, rf))) for (const it of PP.reviewItems(x, plan, PP.raisersFor(x, plan, byId), reviewsOf.get(x.id) || [], rev, snap.steps)) { // a follow-up in the work's tree is re-checked by each reviewer that raised the findings; the plan's reviewer takes it when that one is gone
+      const mine = reviewsOf.get(x.id) || [];
+      if (it.panel ? !PP.stepOwed(it) : mine.filter((r) => !leftOver(r)).length || (x.review && x.review.review_id && !leftOver(byId.get(x.review.review_id)))) continue; // a review a paused step made and did not hand over does not count: the retake hands it over
+      const { rv, cfg, trigger } = it;
+      const sh = typeof cfg.share === 'string' ? cfg.share : null;
       const lw = sh && !rv ? (shares || (shares = RS.fromSteps(snap.steps))).get(sh) : null; // the label's reviewer, once its first review step has one
       const shared = lw ? { worker: lw.worker, share: sh } : null;
       if (!lw || lw.outcome === 'done') { // a reviewer still being spawned for the label is waited for: the next pass hands this review to it
-        const takeable = !(snap.halted && snap.halted.has(x.id)) && !taken.has(keyOf('review', tref(x))); // only a task the pass can take may be elected to spawn: a failed or halted one must not strand the label
-        if (takeable || !sh || rv || lw) RS.admit(spawning, sh && !rv && !lw ? sh : null, { step: 'review', task_id: x.id, trigger: tref(x), policy_rev: rev, review: rv ? { worker: rv } : shared || plan.review, ...(rv ? { fallback_review: plan.review } : {}), worker: rv || (shared && shared.worker) || plan.review.worker || (plan.review.spawn && plan.review.spawn.worker_id) || null }, out);
+        const takeable = !(snap.halted && snap.halted.has(x.id)) && !taken.has(keyOf('review', trigger)); // only a task the pass can take may be elected to spawn: a failed or halted one must not strand the label
+        if (takeable || !sh || rv || lw) RS.admit(spawning, sh && !rv && !lw ? sh : null, { step: 'review', task_id: x.id, trigger, policy_rev: rev, review: rv ? { worker: rv } : shared || cfg, ...(rv ? { fallback_review: cfg, ...(it.alternatives ? { alternatives: it.alternatives, exclude: it.exclude } : {}) } : {}), worker: rv || (shared && shared.worker) || cfg.worker || (cfg.spawn && cfg.spawn.worker_id) || null, ...(it.panel ? { panel: true, entry: it.k } : {}) }, out);
       }
     }
     // fix: the work's review is refuted (belay's own evaluation) and a round is left; the fix goes to the one who built what was judged.
@@ -170,7 +172,7 @@ function due(snap) {
     }
     // re_review: a fix task is done on belay's own evaluation and nothing reviews it yet; the review goes to the one who refuted.
     if (x.repairs && x.state === 'done' && plan.re_review === 'refuter' && isRelease(x) && !(rf && RF.isMergeFix(rf, x))) { // a fix that resolved a merge is checked by the retried merge, not re-reviewed
-      for (const c of PP.reReviews(x, root, byId, reviewsOf.get(x.id) || [], snap.steps)) out.push({ step: 're_review', task_id: root.id, trigger: c.trigger, policy_rev: rev, worker: c.worker, ...(plan.review ? { review: plan.review } : {}), fix_id: x.id, review_id: c.review_id, ...(c.panel ? { panel: c.panel } : {}) }); // one per refuter the fix answers
+      for (const c of PP.reReviews(x, root, byId, reviewsOf.get(x.id) || [], snap.steps)) out.push({ step: 're_review', task_id: root.id, trigger: c.trigger, policy_rev: rev, worker: c.worker, ...(plan.review && PP.entryOf(plan, snap.steps, all, c.worker) ? { review: PP.entryOf(plan, snap.steps, all, c.worker) } : {}), fix_id: x.id, review_id: c.review_id, ...(c.panel ? { panel: c.panel } : {}) }); // one per refuter the fix answers
     }
     // follow_up (B1, ADR 0064): the work's review holds with should-fix findings, no follow-up answers that review yet and the run's
     // max_follow_ups leaves one; the step makes the follow-up and gives it to the work's builder in the work's tree (policy-follow-up.cjs). Past the cap nothing is due: the work

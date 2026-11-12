@@ -24,8 +24,9 @@ function namedWorkers(E, list, shared) {
   const out = [], seen = new Set();
   for (const t of list) {
     const p = t && t.policy;
-    for (const role of ['build', 'review']) {
-      const id = p && p[role] && p[role].worker;
+    const named = [...(p && p.build ? [['build', p.build]] : []), ...require('./review-entries.cjs').entries(p && p.review).map((e) => ['review', e])];
+    for (const [role, step] of named) {
+      const id = step.worker;
       if (!id || seen.has(`${role}:${id}`)) continue;
       seen.add(`${role}:${id}`);
       const w = rows.current(E.store, 'worker', id);
@@ -51,6 +52,7 @@ function answer(E, shaped, list, single) {
     id: list[i].given || list[i].derived ? r.id : null,
     ...Object.fromEntries(Object.entries(r).filter(([k, v]) => !ROW.has(k) && v !== undefined)),
     ...(RS.labelOf(r.policy) ? { share: { label: RS.labelOf(r.policy), reviewer: (shared.get(RS.labelOf(r.policy)) || {}).worker || null } } : {}),
+    ...(Array.isArray(r.policy && r.policy.review) && RS.labelsOf(r.policy).length ? { share: RS.labelsOf(r.policy).map((label) => ({ label, reviewer: (shared.get(label) || {}).worker || null })) } : {}), // a panel: one per entry that carries a label
     plan: PP.tag(r.policy),
     tree: !!list[i].tree && r.existing !== true,
   }));

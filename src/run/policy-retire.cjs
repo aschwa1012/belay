@@ -27,9 +27,8 @@ function namedByPlans(rows, runId, halted, shareOf = new Map()) {
     if (t.run_id !== runId || t.state === 'cancelled') continue;
     const plan = PW.policyOf(t, byId);
     if (!plan || workFinished(t, plan, rows, runId, halted)) continue;
-    const own = RS.labelOfTask(t); // a work task's own label: its review, fix and follow-up tasks inherit its plan and are not further tasks that can reach review
-    if (own) labels.add(own);
-    for (const part of [plan.build, plan.review]) {
+    for (const own of RS.labelsOfTask(t)) labels.add(own); // a work task's own labels: its review, fix and follow-up tasks inherit its plan and are not further tasks that can reach review
+    for (const part of [plan.build, ...require('../core/review-entries.cjs').entries(plan.review)]) {
       if (!part || typeof part !== 'object') continue;
       if (typeof part.worker === 'string') out.add(part.worker);
       if (part.spawn && typeof part.spawn.worker_id === 'string') out.add(part.spawn.worker_id);

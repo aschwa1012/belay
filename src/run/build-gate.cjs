@@ -83,6 +83,13 @@ function buildBlock(x, plan, ctx) {
   return null;
 }
 
+// The words for a work held back by a list: who still owes a review (a review by anyone else holds on top and fills no place), so the remedy is one that works.
+function shortText(s) {
+  const by = s.missing.length ? s.missing.join(', ') : 'the reviewer its plan spawns';
+  const owed = s.kind === 'raisers' ? `this follow-up is owed ${s.need} reviews, by ${s.who.join(', ')},` : `its plan lists ${s.need} reviewers`;
+  return `${owed} and only ${s.have} different ${s.have === 1 ? 'reviewer holds' : 'reviewers hold'} it: it still needs a review by ${by} (one by anyone else fills no place), or amend the plan's review list`;
+}
+
 // The integrate step's gate for a done work task whose plan merges on a hold. `ctx`: { byId, ints, rf, mf (the merge-side fix done for it),
 // merging (an integration of the run is merging), red ({ integration, root } or null), RF (policy-rounds) }. Null when the executor may
 // merge it now. A task already on the branch with no merge fix pending is `merged`, which is no hold.
@@ -93,6 +100,8 @@ function mergeBlock(x, ctx) {
   const missing = x.review.panel && x.review.panel.pending ? `; waiting for review ${x.review.panel.pending.join(', ')}, which ${x.review.panel.pending.length === 1 ? 'has' : 'have'} not answered` : ''; // a work with several reviews holds when every one holds
   if (x.review.state !== 'holds') return { code: 'review_not_holding', text: `${x.review.state === 'refuted' ? 'its review refuted it: its builder fixes it first' : `its review is ${x.review.state}`}${missing}` };
   if (isMerged(x) && !(mf && !isMerged(mf))) return { code: 'merged', text: 'merged' };
+  const short = require('./review-panel.cjs').shortOf(x, PW.policyOf(x, ctx.byId), ctx.byId, PW); // a plan that lists reviewers: never fewer holding reviews by different workers than it lists, whatever the claims say
+  if (short) return { code: 'reviews_short', text: shortText(short) };
   const R = ctx.byId.get(x.review.review_id);
   if (!(R && R.run_id === ctx.runId && isRelease(R))) return { code: 'review_row', text: 'the review row that holds it is not a released review of this run, so the plan does not merge it' };
   if (merging) return { code: 'merge_busy', text: `another merge into the run's branch is in progress (integration ${merging.id || '?'}: its row says merging and its owner pid was alive when last read; a reused pid is not ruled out by a reader); one merge at a time` };
