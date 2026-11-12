@@ -85,7 +85,7 @@ test('no hard cap: max_fix_rounds 2 makes two fixes, then the derived E2 wakes',
 });
 
 test('hard cap 5, max_fix_rounds 2: two fixes, then the plan stops and E2 wakes; the hard cap is not the limit', async () => {
-  const r = await capCase({ max_fix_rounds: 2, fix_hard_cap: 5 });
+  const r = await capCase({ max_fix_rounds: 2, fix_hard_cap: 5, fix_hard_cap_source: 'run spec' });
   assert.deepStrictEqual(r.fixSteps.map((s) => s.outcome), ['done', 'done']);
   assert.strictEqual(r.fixRows.length, 2);
   assert.strictEqual(r.e2.length, 1);
@@ -93,14 +93,14 @@ test('hard cap 5, max_fix_rounds 2: two fixes, then the plan stops and E2 wakes;
 });
 
 test('max_fix_rounds 0 with a hard cap: no fix is made and the refuted review wakes E2', async () => {
-  const r = await capCase({ max_fix_rounds: 0, fix_hard_cap: 5 });
+  const r = await capCase({ max_fix_rounds: 0, fix_hard_cap: 5, fix_hard_cap_source: 'run spec' });
   assert.deepStrictEqual(r.fixSteps, []);
   assert.strictEqual(r.fixRows.length, 0);
   assert.strictEqual(r.e2.length, 1);
 });
 
 test('max_fix_rounds at or above the hard cap: E2 at rounds_left 0 after the last allowed fix', async () => {
-  const r = await capCase({ max_fix_rounds: 3, fix_hard_cap: 2 });
+  const r = await capCase({ max_fix_rounds: 3, fix_hard_cap: 2, fix_hard_cap_source: 'run spec' });
   assert.deepStrictEqual(r.fixSteps.map((s) => s.outcome), ['done', 'done']);
   assert.strictEqual(r.fixRows.length, 2);
   assert.strictEqual(r.e2.length, 1);
@@ -110,7 +110,7 @@ const VERDICT_HOLDS = { verdict: 'holds', summary: 'ok', findings: [] };
 
 test('defaults 2 and 5: the plan stops and wakes E2; the orchestrator takes one more round with fix_from_review and the plan carries it on (re_review, a hold, integrate)', async () => {
   let made = null; let first = null; let second = null; const after = {};
-  const r = await capCase({ max_fix_rounds: 2, fix_hard_cap: 5 }, async ({ orch, handIn, reviewId, x }) => {
+  const r = await capCase({ max_fix_rounds: 2, fix_hard_cap: 5, fix_hard_cap_source: 'run spec' }, async ({ orch, handIn, reviewId, x }) => {
     made = await orch.task.fixFromReview({ review_id: reviewId });
     await handIn('builder', { id: made.id }, { branch: 'b', head: 'h9' });
     first = await x.tick();
@@ -131,7 +131,7 @@ test('defaults 2 and 5: the plan stops and wakes E2; the orchestrator takes one 
 
 test('the orchestrator\'s extra round refuted again: E2 wakes again at 3 used of 2, naming what the hard cap still allows', async () => {
   let refutedPlans = null; let made = null;
-  const r = await capCase({ max_fix_rounds: 2, fix_hard_cap: 5 }, async ({ orch, handIn, reviewId, x }) => {
+  const r = await capCase({ max_fix_rounds: 2, fix_hard_cap: 5, fix_hard_cap_source: 'run spec' }, async ({ orch, handIn, reviewId, x }) => {
     made = await orch.task.fixFromReview({ review_id: reviewId });
     await handIn('builder', { id: made.id }, { branch: 'b', head: 'h9' });
     const rr = (await x.tick()).steps.find((z) => z.step === 're_review');
@@ -176,7 +176,7 @@ test('only a fix that answers the deciding refutation of planned work in the sam
 });
 
 test('the orchestrator makes a fix past max_fix_rounds and cancels it: no further step runs', async () => {
-  const r = await capCase({ max_fix_rounds: 1, fix_hard_cap: 5 }, async ({ orch, reviewId }) => {
+  const r = await capCase({ max_fix_rounds: 1, fix_hard_cap: 5, fix_hard_cap_source: 'run spec' }, async ({ orch, reviewId }) => {
     const made = await orch.task.fixFromReview({ review_id: reviewId });
     await orch.task.cancel({ task_id: made.id });
   });
@@ -185,7 +185,7 @@ test('the orchestrator makes a fix past max_fix_rounds and cancels it: no furthe
 
 test('a fix the orchestrator made and did not assign: the plan assigns it to its builder, as it does a round it made', async () => {
   let made = null;
-  const r = await capCase({ max_fix_rounds: 2, fix_hard_cap: 5 }, async ({ orch, reviewId }) => { made = await orch.task.fixFromReview({ review_id: reviewId }); });
+  const r = await capCase({ max_fix_rounds: 2, fix_hard_cap: 5, fix_hard_cap_source: 'run spec' }, async ({ orch, reviewId }) => { made = await orch.task.fixFromReview({ review_id: reviewId }); });
   assert.deepStrictEqual(r.afterTick.steps.map((z) => [z.step, z.outcome]), [['fix', 'done']], 'the tick after the orchestrator made the fix assigns it');
   assert.strictEqual(r.leaseOf(made.id), true, 'a worker holds the fix');
   assert.strictEqual(r.fixRows.length, 3, 'no second fix was made');
@@ -210,7 +210,7 @@ test('a plan with no fix step: the E1 says to make the fix with fix_from_review 
 
 test('the orchestrator names a worker: the fix is leased to it, the plan stands down, and the builder is never sent the task', async () => {
   let made = null;
-  const r = await capCase({ max_fix_rounds: 2, fix_hard_cap: 5 }, async ({ orch, reviewId, dir }) => {
+  const r = await capCase({ max_fix_rounds: 2, fix_hard_cap: 5, fix_hard_cap_source: 'run spec' }, async ({ orch, reviewId, dir }) => {
     made = await orch.task.fixFromReview({ review_id: reviewId });
     await orch.worker.write({ id: 'named', substrate: 'claude-code', pid: process.pid, state: 'idle', session_id: 's-named', last_event_at: Date.now(), worktree: dir });
     await orch.task.assign({ task_id: made.id, worker_id: 'named' });

@@ -17,7 +17,7 @@ const asWorker = new Map();
 before(async () => {
   dir = sandbox();
   orch = await openCore({ dataDir: dir, caller: callerFor('orchestrator'), embed: false });
-  await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 9, fix_hard_cap: 20 });
+  await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 9, fix_hard_cap: 20, fix_hard_cap_source: 'run spec' });
 });
 after(async () => {
   for (const c of closers) await c.close();

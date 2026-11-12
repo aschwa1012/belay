@@ -26,8 +26,8 @@ before(async () => {
   store = new Store(`${dir}/memory.db`, { stamp: true });
   E = new Engine({ dataDir: dir, store, getEmbedder: null, owner: null, establishedBy: 'test' });
   repo = WH.makeRepo(dir);
-  await call(O('ra'), 'run.attach', { adapter_pid: process.pid, project_dir: repo, fix_hard_cap: 3 });
-  await call(O('rb'), 'run.attach', { adapter_pid: process.pid, project_dir: repo, fix_hard_cap: 3 });
+  await call(O('ra'), 'run.attach', { adapter_pid: process.pid, project_dir: repo, fix_hard_cap: 3, fix_hard_cap_source: 'run spec' });
+  await call(O('rb'), 'run.attach', { adapter_pid: process.pid, project_dir: repo, fix_hard_cap: 3, fix_hard_cap_source: 'run spec' });
 });
 after(() => { try { store.close(); } catch { /* closed */ } cleanup(dir); });
 

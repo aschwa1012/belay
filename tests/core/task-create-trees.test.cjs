@@ -28,7 +28,7 @@ before(async () => {
   dir = sandbox();
   repo = makeRepo(dir);
   orch = await openCore({ dataDir: `${dir}/data`, caller: callerFor('orchestrator'), embed: false });
-  await orch.run.attach({ adapter_pid: process.pid, project_dir: repo, max_fix_rounds: 1, fix_hard_cap: 1 });
+  await orch.run.attach({ adapter_pid: process.pid, project_dir: repo, max_fix_rounds: 1, fix_hard_cap: 1, fix_hard_cap_source: 'run spec' });
 });
 
 after(async () => {
@@ -292,7 +292,7 @@ test('a rollback whose branch delete fails is incomplete and names the branch le
 });
 
 test('a batch of two fixes of one work task: the second carries fix_notice past the notice, and fix_hard_cap refuses', async () => {
-  const run0 = await orch.run.attach({ adapter_pid: process.pid, project_dir: repo, max_fix_rounds: 1, fix_hard_cap: 2 });
+  const run0 = await orch.run.attach({ adapter_pid: process.pid, project_dir: repo, max_fix_rounds: 1, fix_hard_cap: 2, fix_hard_cap_source: 'run spec' });
   assert.ok(run0);
   try {
     const work = await orch.task.create({ ...spec(), files_owned: ['fx/a'] });
@@ -303,7 +303,7 @@ test('a batch of two fixes of one work task: the second carries fix_notice past 
     await rejectsCode(orch.task.create({ tasks: [{ ...spec(), repairs: work.id }] }), 'E_FIX_ROUNDS');
     assert.strictEqual(await rowCount(), before0);
   } finally {
-    await orch.run.attach({ adapter_pid: process.pid, project_dir: repo, max_fix_rounds: 1, fix_hard_cap: 1 });
+    await orch.run.attach({ adapter_pid: process.pid, project_dir: repo, max_fix_rounds: 1, fix_hard_cap: 1, fix_hard_cap_source: 'run spec' });
   }
 });
 

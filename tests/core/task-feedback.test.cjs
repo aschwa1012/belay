@@ -15,7 +15,7 @@ const PASS = { commands: [{ argv: [process.execPath, '-e', 'process.exit(0)'], t
 before(async () => {
   dir = sandbox();
   orch = await openCore({ dataDir: dir, caller: callerFor('orchestrator'), embed: false });
-  await orch.run.attach({ adapter_pid: process.pid, fix_hard_cap: 2 });
+  await orch.run.attach({ adapter_pid: process.pid, fix_hard_cap: 2, fix_hard_cap_source: 'run spec' });
 });
 
 after(async () => {

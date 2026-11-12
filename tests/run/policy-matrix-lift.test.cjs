@@ -21,7 +21,7 @@ async function lifted(e, id, plan = M.PLAN) {
 }
 
 test('E2 at cap 1: the final allowed fix runs and is re-reviewed; only that re-review\'s refutation is E2, one wake, halted', async () => {
-  const e = await M.env({ label: 'E2-cap1', attach: { fix_hard_cap: 1 } });
+  const e = await M.env({ label: 'E2-cap1', attach: { fix_hard_cap: 1, fix_hard_cap_source: 'run spec' } });
   try {
     const { task } = await M.workDone(e, 'c');
     const first = await M.reviewed(e, task, 'c', 'refuted');
@@ -44,7 +44,7 @@ test('E2 at cap 1: the final allowed fix runs and is re-reviewed; only that re-r
 });
 
 test('amend lifts E2 at cap 0', async () => {
-  const e = await M.env({ label: 'lift-E2', attach: { fix_hard_cap: 0 } });
+  const e = await M.env({ label: 'lift-E2', attach: { fix_hard_cap: 0, fix_hard_cap_source: 'run spec' } });
   try {
     const { task } = await M.workDone(e, 'a');
     await M.reviewed(e, task, 'a', 'refuted');

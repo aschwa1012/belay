@@ -62,7 +62,7 @@ async function rig(t) {
   const repo = makeRepo(dir);
   const data = `${dir}/data`;
   const op = await openCore({ dataDir: data, caller: callerFor('operator', { run_id: 'live-1' }), embed: false });
-  await op.run.attach({ adapter_pid: process.pid, project_dir: repo, policy_default: PLAN, max_fix_rounds: 1, fix_hard_cap: 5 });
+  await op.run.attach({ adapter_pid: process.pid, project_dir: repo, policy_default: PLAN, max_fix_rounds: 1, fix_hard_cap: 5, fix_hard_cap_source: 'run spec' });
   await op.shutdownOwner(); await op.close();
   plant(data, 'live-1');
   const orch = await openCore({ dataDir: data, caller: callerFor('orchestrator', { run_id: 'live-1' }), embed: false });

@@ -12,7 +12,7 @@ let dir, orch;
 before(async () => {
   dir = sandbox();
   orch = await openCore({ dataDir: dir, caller: callerFor('orchestrator'), embed: false });
-  await orch.run.attach({ adapter_pid: process.pid, fix_hard_cap: 2, max_fix_rounds: 2 });
+  await orch.run.attach({ adapter_pid: process.pid, fix_hard_cap: 2, fix_hard_cap_source: 'run spec', max_fix_rounds: 2 });
 });
 after(async () => {
   try { await orch.shutdownOwner(); } finally { await orch.close(); cleanup(dir); }

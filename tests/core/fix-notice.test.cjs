@@ -33,7 +33,7 @@ test('the default (2): no notice for the first two fixes, then one on each later
 });
 
 test('a run that states neither lever is bounded at 2: the third fix carries the notice, as the derived review reads it', async () => {
-  await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: null, fix_hard_cap: null });
+  await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: null, fix_hard_cap: null, fix_hard_cap_source: null });
   const work = await orch.task.create({ spec: 'wn' });
   const got = await notices(work, 3);
   assert.deepStrictEqual(got.slice(0, 2), [undefined, undefined]);
@@ -47,7 +47,7 @@ test('max_fix_rounds 0: the first fix carries the notice', async () => {
 });
 
 test('a hard cap refuses with nothing written; the notice still comes below it', async () => {
-  await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 1, fix_hard_cap: 3 });
+  await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 1, fix_hard_cap: 3, fix_hard_cap_source: 'run spec' });
   const work = await orch.task.create({ spec: 'wh' });
   const got = await notices(work, 3);
   assert.strictEqual(got[0], undefined);
@@ -63,14 +63,14 @@ test('a hard cap refuses with nothing written; the notice still comes below it',
 });
 
 test('both levers are carried by a reattach that does not name them, and refused if malformed', async () => {
-  await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 1, fix_hard_cap: 2 });
+  await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 1, fix_hard_cap: 2, fix_hard_cap_source: 'run spec' });
   await orch.run.attach({ adapter_pid: process.pid });
   const work = await orch.task.create({ spec: 'wc' });
   await orch.task.create({ spec: 'a', repairs: work.id });
   assert.ok((await orch.task.create({ spec: 'b', repairs: work.id })).fix_notice);
   await assert.rejects(orch.task.create({ spec: 'c', repairs: work.id }), (e) => e.code === 'E_FIX_ROUNDS');
   await assert.rejects(orch.run.attach({ adapter_pid: process.pid, fix_hard_cap: -1 }), (e) => e.code === 'E_ARGS');
-  await orch.run.attach({ adapter_pid: process.pid, fix_hard_cap: null });
+  await orch.run.attach({ adapter_pid: process.pid, fix_hard_cap: null, fix_hard_cap_source: null });
   await orch.task.create({ spec: 'c', repairs: work.id });
 });
 
@@ -102,7 +102,7 @@ test('the default hard cap (5, no run timeout) refuses the sixth fix with a mess
 });
 
 test('a fix task that states policy.build carries plan_notice: the plan builds no task that repairs another', async () => {
-  await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 9, fix_hard_cap: 9 });
+  await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 9, fix_hard_cap: 9, fix_hard_cap_source: 'run spec' });
   const work = await orch.task.create({ spec: 'wp' });
   const fix = await orch.task.create({ spec: 'f', repairs: work.id, policy: { build: { worker: 'b1' } } });
   assert.match(fix.plan_notice, /does not build a task that repairs another.*task_assign.*name re_review and fix in it.*merged with its work/);

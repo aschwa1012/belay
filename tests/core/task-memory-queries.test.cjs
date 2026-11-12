@@ -18,7 +18,7 @@ async function ctx() {
   const dir = sandbox();
   const repo = makeRepo(dir);
   const orch = await openCore({ dataDir: `${dir}/data`, caller: callerFor('orchestrator'), embed: false });
-  await orch.run.attach({ adapter_pid: process.pid, project_dir: repo, fix_hard_cap: 3, max_fix_rounds: 3, max_follow_ups: 2 });
+  await orch.run.attach({ adapter_pid: process.pid, project_dir: repo, fix_hard_cap: 3, fix_hard_cap_source: 'run spec', max_fix_rounds: 3, max_follow_ups: 2 });
   const workers = [];
   toClean.push(async () => { for (const c of workers) await c.close(); try { await orch.shutdownOwner(); } finally { await orch.close(); cleanup(dir); } });
   let k = 0;

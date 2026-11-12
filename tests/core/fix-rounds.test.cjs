@@ -20,7 +20,7 @@ after(async () => {
 const count = async () => (await orch.task.list({})).tasks.length;
 
 test('fix_hard_cap 2: two fix tasks per repaired task, the third is refused and nothing is written', async () => {
-  await orch.run.attach({ adapter_pid: process.pid, fix_hard_cap: 2 });
+  await orch.run.attach({ adapter_pid: process.pid, fix_hard_cap: 2, fix_hard_cap_source: 'run spec' });
   const work = await orch.task.create({ spec: 'work' });
   const other = await orch.task.create({ spec: 'other work' });
   const f1 = await orch.task.create({ spec: 'fix 1', repairs: work.id, depends_on: [work.id] });
@@ -43,7 +43,7 @@ test('fix_hard_cap 0 refuses the first fix task', async () => {
   const d2 = sandbox();
   const c = await openCore({ dataDir: d2, caller: callerFor('orchestrator', { run_id: 'zero' }), embed: false });
   try {
-    await c.run.attach({ adapter_pid: process.pid, fix_hard_cap: 0 });
+    await c.run.attach({ adapter_pid: process.pid, fix_hard_cap: 0, fix_hard_cap_source: 'run spec' });
     const w = await c.task.create({ spec: 'w' });
     await assert.rejects(c.task.create({ spec: 'f', repairs: w.id }), (e) => e.code === 'E_FIX_ROUNDS');
   } finally { try { await c.shutdownOwner(); } finally { await c.close(); cleanup(d2); } }
@@ -55,7 +55,7 @@ test('a reattach without the lever keeps the cap; null lifts it', async () => {
   await orch.task.create({ spec: 'a', repairs: w.id });
   await orch.task.create({ spec: 'b', repairs: w.id });
   await assert.rejects(orch.task.create({ spec: 'c', repairs: w.id }), (e) => e.code === 'E_FIX_ROUNDS');
-  await orch.run.attach({ adapter_pid: process.pid, fix_hard_cap: null });
+  await orch.run.attach({ adapter_pid: process.pid, fix_hard_cap: null, fix_hard_cap_source: null });
   await orch.task.create({ spec: 'c', repairs: w.id });
 });
 

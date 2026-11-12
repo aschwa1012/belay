@@ -16,7 +16,7 @@ const PASS = { commands: [{ argv: [process.execPath, '-e', 'process.exit(0)'], t
 before(async () => {
   dir = sandbox();
   orch = await openCore({ dataDir: dir, caller: callerFor('orchestrator'), embed: false });
-  await orch.run.attach({ adapter_pid: process.pid, fix_hard_cap: 2 });
+  await orch.run.attach({ adapter_pid: process.pid, fix_hard_cap: 2, fix_hard_cap_source: 'run spec' });
 });
 
 after(async () => {
@@ -141,7 +141,7 @@ test('rounds_left across runs: it is what the run of the newest fix would allow 
   // A run's work is its own while it is live: the first run ends before another takes the next round.
   const first = await openCore({ dataDir: dir, caller: callerFor('orchestrator', { run_id: 'run-a' }), embed: false });
   workers.set('run-a', first); first.runId = 'run-a';
-  await first.run.attach({ adapter_pid: process.pid, fix_hard_cap: 2 });
+  await first.run.attach({ adapter_pid: process.pid, fix_hard_cap: 2, fix_hard_cap_source: 'run spec' });
   const w = await first.task.create({ spec: 'work f', acceptance: PASS });
   await doneWork(w, first);
   const f1 = await first.task.fixFromReview({ review_id: (await judge(w, 'refuted', first)).id });
@@ -152,7 +152,7 @@ test('rounds_left across runs: it is what the run of the newest fix would allow 
   // Another run, capped at 1, takes the next round: two rounds in all, none left in that run.
   const other = await openCore({ dataDir: dir, caller: callerFor('orchestrator', { run_id: 'run-b' }), embed: false });
   workers.set('run-b', other); other.runId = 'run-b';
-  await other.run.attach({ adapter_pid: process.pid, fix_hard_cap: 1 });
+  await other.run.attach({ adapter_pid: process.pid, fix_hard_cap: 1, fix_hard_cap_source: 'run spec' });
   const f2 = await other.task.fixFromReview({ review_id: r2.id });
   await doneWork(f2, other); // f2 is run-b's: only run-b's orchestrator assigns and evaluates it
   const r3 = await judge(f2, 'refuted', other);
@@ -238,7 +238,7 @@ test('the review carries the fix rounds this run has used and the limit that sto
   await doneWork(w);
   const r = await judge(w, 'refuted');
   assert.deepStrictEqual([(await reviewFull(w.id)).fix_rounds_used, (await reviewFull(w.id)).max_fix_rounds], [0, 2], 'this file attaches a hard cap only: the plan stops at it');
-  await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 1, fix_hard_cap: 2 });
+  await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 1, fix_hard_cap: 2, fix_hard_cap_source: 'run spec' });
   await orch.task.fixFromReview({ review_id: r.id });
   const got = await reviewFull(w.id);
   assert.deepStrictEqual([got.fix_rounds_used, got.max_fix_rounds, got.rounds], [1, 1, 1]);
@@ -254,7 +254,7 @@ test('the review names the hard cap and where it came from', async () => {
 });
 
 test('one honest counter: at the defaults (max_fix_rounds 2, hard cap 5) two fixes leave none before the plan stops, and the hard cap is named apart', async () => {
-  await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 2, fix_hard_cap: 5, max_conflict_rounds: 3 });
+  await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 2, fix_hard_cap: 5, fix_hard_cap_source: 'run spec', max_conflict_rounds: 3 });
   const w = await orch.task.create({ spec: 'work one counter', acceptance: PASS });
   await doneWork(w);
   let r = await judge(w, 'refuted');

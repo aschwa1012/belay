@@ -15,7 +15,7 @@ const test = guarded(nodeTest);
 const NOFIX = M.without(M.PLAN, 'fix'); // a plan with no fix step: the failures the fix step takes as rounds (policy-rounds.test.cjs) are exceptions
 
 test('E2: a refuted review with no fix rounds left (the run\'s hard cap is 0); one wake, halted, and no fix step is taken', async () => {
-  const e = await M.env({ label: 'E2', attach: { fix_hard_cap: 0 } });
+  const e = await M.env({ label: 'E2', attach: { fix_hard_cap: 0, fix_hard_cap_source: 'run spec' } });
   try {
     const { task } = await M.workDone(e, 'c');
     const { review } = await M.reviewed(e, task, 'c', 'refuted');

@@ -76,6 +76,9 @@ async function attach(E, caller, args) {
   if (hardSrcGiven && args.fix_hard_cap_source !== null && (typeof args.fix_hard_cap_source !== 'string' || args.fix_hard_cap_source.length > 80)) {
     throw err('E_ARGS', 'run.attach fix_hard_cap_source must be null or a short string', { fix_hard_cap_source: args.fix_hard_cap_source });
   }
+  if (hardCapGiven !== hardSrcGiven) { // one fact: a cap without its source, or a source without its cap, is refused whole (nothing guessed, nothing written)
+    throw err('E_ARGS', `run.attach takes fix_hard_cap and fix_hard_cap_source together (a pair, both or neither); got only ${hardCapGiven ? 'fix_hard_cap' : 'fix_hard_cap_source'}, so nothing was changed`, { fix_hard_cap: args.fix_hard_cap, fix_hard_cap_source: args.fix_hard_cap_source });
+  }
   const buildsGiven = args.max_parallel_builds !== undefined;
   if (buildsGiven && args.max_parallel_builds !== null && !(Number.isSafeInteger(args.max_parallel_builds) && args.max_parallel_builds > 0)) {
     throw err('E_ARGS', 'run.attach max_parallel_builds must be null or a positive integer', { max_parallel_builds: args.max_parallel_builds });
@@ -243,8 +246,9 @@ async function attach(E, caller, args) {
     max_fix_rounds: fixCapGiven ? args.max_fix_rounds : (carryPause ? prev.max_fix_rounds : null),
     max_follow_ups: followGiven ? args.max_follow_ups : (carryPause ? prev.max_follow_ups : null), // same carry rule
     max_conflict_rounds: conflictGiven ? args.max_conflict_rounds : (carryPause ? prev.max_conflict_rounds : null), // same carry rule
+    // The cap and its source are one fact: both named (checked above) or neither, which carries both.
     fix_hard_cap_source: hardSrcGiven ? args.fix_hard_cap_source : (carryPause ? prev.fix_hard_cap_source : null),
-    fix_hard_cap: hardCapGiven ? args.fix_hard_cap : (carryPause ? prev.fix_hard_cap : null), // same carry rule
+    fix_hard_cap: hardCapGiven ? args.fix_hard_cap : (carryPause ? prev.fix_hard_cap : null),
     max_parallel_evaluations: parallelGiven ? args.max_parallel_evaluations : (carryPause ? prev.max_parallel_evaluations : null), // same carry rule
     silent_after_ms: silentGiven ? args.silent_after_ms : (carryPause ? prev.silent_after_ms : null), // same carry rule
     allow_commit_attribution: attribGiven ? (args.allow_commit_attribution === true ? 1 : null) : (carryPause ? prev.allow_commit_attribution : null), // same carry rule

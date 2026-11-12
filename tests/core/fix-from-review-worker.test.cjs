@@ -18,7 +18,7 @@ const closers = [];
 before(async () => {
   dir = sandbox();
   orch = await openCore({ dataDir: dir, caller: callerFor('orchestrator'), embed: false });
-  await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 9, fix_hard_cap: 20 });
+  await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 9, fix_hard_cap: 20, fix_hard_cap_source: 'run spec' });
 });
 after(async () => {
   PS.setHooksForTest(null);
@@ -123,7 +123,7 @@ test('a policy step names no worker for a fix, and worker_id must be a string', 
 test('a refusal of the fix itself keeps its own message: at the hard cap the error is the cap\'s, not the worker remedy', async () => {
   const { work, review } = await refutedWork('f');
   await live('taker-f');
-  await orch.run.attach({ adapter_pid: process.pid, fix_hard_cap: 0 });
+  await orch.run.attach({ adapter_pid: process.pid, fix_hard_cap: 0, fix_hard_cap_source: 'run spec' });
   try {
     await assert.rejects(orch.task.fixFromReview({ review_id: review.id, worker_id: 'taker-f' }), (e) => {
       assert.strictEqual(e.code, 'E_FIX_ROUNDS');
@@ -134,5 +134,5 @@ test('a refusal of the fix itself keeps its own message: at the hard cap the err
       return true;
     });
     assert.deepStrictEqual(await fixesOf(work.id), []);
-  } finally { await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 9, fix_hard_cap: 20 }); }
+  } finally { await orch.run.attach({ adapter_pid: process.pid, max_fix_rounds: 9, fix_hard_cap: 20, fix_hard_cap_source: 'run spec' }); }
 });
