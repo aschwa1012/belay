@@ -14,6 +14,7 @@ const { execFileSync } = require('node:child_process');
 const G = require('../../src/mcp/git-read.cjs');
 const PROC = require('../../src/core/process.cjs');
 const { launch, sandboxDir } = require('./rpc.cjs');
+const { settle, removeDir } = require('./rig-teardown.cjs');
 
 const fwd = (p) => String(p).split('\\').join('/');
 
@@ -322,7 +323,7 @@ test('over the wire: the orchestrator adapter runs git_read in its --worktree; a
   const data = sandboxDir('git-wire');
   const o = launch({ role: 'orchestrator', data, extra: ['--worktree', dir] });
   const w = launch({ role: 'worker', data, workerId: 'wk-1' });
-  t.after(async () => { await o.close(); o.kill(); await w.close(); w.kill(); rm(dir); rm(data); });
+  t.after(async () => { await settle(o); await settle(w); removeDir(dir); removeDir(data); });
   await o.initialize();
   await w.initialize();
   assert.ok((await o.list()).some((x) => x.name === 'git_read'));

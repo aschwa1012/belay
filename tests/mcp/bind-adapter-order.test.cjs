@@ -7,9 +7,9 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const net = require('node:net');
-const fs = require('node:fs');
 
 const { launch, sandboxDir } = require('./rpc.cjs');
+const { settle: endAdapter, removeDir } = require('./rig-teardown.cjs');
 const { bindPipeName } = require('../../src/core/lock.cjs');
 
 const RUN = 'run-bind-order';
@@ -48,7 +48,7 @@ test('initialize that arrives while the claim is pending is not answered until t
     bind.release({ role: 'worker', run_id: RUN, worker_id: 'w-order' });
     const r = await init;
     assert.ok(r.result && r.result.serverInfo, `no initialize result after the claim: ${JSON.stringify(r)}`);
-  } finally { await a.close(1500); a.kill(); await bind.close(); t.after(() => { try { fs.rmSync(data, { recursive: true, force: true }); } catch { /* temp sweep */ } }); }
+  } finally { await endAdapter(a, { closeMs: 1500, dir: data }); await bind.close(); t.after(() => { removeDir(data); }); }
 });
 
 test('initialize queued behind a claim that fails is never answered: exit 3 and no MCP byte', { timeout: 60000 }, async (t) => {
@@ -66,7 +66,7 @@ test('initialize queued behind a claim that fails is never answered: exit 3 and 
     const exit = await a.exited;
     assert.strictEqual(exit.code, 3);
     assert.strictEqual(out.bytes, 0, 'a byte of MCP was written by an adapter whose claim failed');
-  } finally { await a.close(1500); a.kill(); await bind.close(); t.after(() => { try { fs.rmSync(data, { recursive: true, force: true }); } catch { /* temp sweep */ } }); }
+  } finally { await endAdapter(a, { closeMs: 1500, dir: data }); await bind.close(); t.after(() => { removeDir(data); }); }
 });
 
 test('control: the same pending claim, released for the wrong identity, still ends the adapter before it answers', { timeout: 60000 }, async (t) => {
@@ -82,5 +82,5 @@ test('control: the same pending claim, released for the wrong identity, still en
     const exit = await a.exited;
     assert.strictEqual(exit.code, 3);
     assert.strictEqual(out.bytes, 0);
-  } finally { await a.close(1500); a.kill(); await bind.close(); t.after(() => { try { fs.rmSync(data, { recursive: true, force: true }); } catch { /* temp sweep */ } }); }
+  } finally { await endAdapter(a, { closeMs: 1500, dir: data }); await bind.close(); t.after(() => { removeDir(data); }); }
 });

@@ -9,6 +9,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 
 const { launch, sandboxDir } = require('./rpc.cjs');
+const { settle, removeDir } = require('./rig-teardown.cjs');
 const { openCore } = require('../../src/core/index.cjs');
 const { releaseCore } = require('../cli/stop-helpers.cjs');
 
@@ -99,8 +100,8 @@ test('keepalive: a real worker adapter with BELAY_KEEPALIVE_TICK_MS renews its w
     console.log(`keepalive real: ${seen.size - 1} renewals seen, first expiry ${first.expires_at}, latest ${latest}, settled ${settled}`);
   } finally {
     if (fresh) clearInterval(fresh);
-    if (adapter) { await adapter.close(); adapter.kill(); }
+    if (adapter) await settle(adapter, { dir: data });
     await releaseCore(core);
-    t.after(() => { try { fs.rmSync(data, { recursive: true, force: true }); } catch { /* left for the OS temp sweep */ } });
+    t.after(() => { removeDir(data); });
   }
 });

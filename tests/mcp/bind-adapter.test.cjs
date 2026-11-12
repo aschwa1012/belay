@@ -6,9 +6,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const fs = require('node:fs');
 
 const { launch, sandboxDir } = require('./rpc.cjs');
+const { settle, removeDir } = require('./rig-teardown.cjs');
 const { Owner } = require('../../src/core/owner.cjs');
 
 const RUN = 'run-bind-adapter';
@@ -22,9 +22,9 @@ async function withBoundOwner(t, fn) {
   const adapter = (opts) => { const a = launch({ run: RUN, data, fake: false, ...opts }); kids.push(a); return a; };
   try { await fn({ owner, data, adapter }); }
   finally {
-    for (const a of kids) { await a.close(1500); a.kill(); }
+    for (const a of kids) await settle(a, { closeMs: 1500, dir: data });
     await owner.stop().catch(() => {});
-    t.after(() => { try { fs.rmSync(data, { recursive: true, force: true }); } catch { /* left for the OS temp sweep */ } });
+    t.after(() => { removeDir(data); });
   }
 }
 

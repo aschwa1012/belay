@@ -9,6 +9,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { launch, sandboxDir } = require('./rpc.cjs');
+const { teardown } = require('./rig-teardown.cjs');
 const { makeRepo, write, commit } = require('../core/worktree-helpers.cjs');
 
 const ok = (r) => { assert.strictEqual(r.isError, false, JSON.stringify(r.structuredContent || r.content)); return r.structuredContent; };
@@ -27,7 +28,7 @@ test('task_worktree, worker_spawn, task_evaluate and integrate drive one task fr
   const repo = makeRepo(box);
   await recordProject(`${box}/data`, 'run-1', repo);
   const a = launch({ role: 'orchestrator', data: `${box}/data`, fake: false });
-  t.after(async () => { await a.close(); a.kill(); fs.rmSync(box, { recursive: true, force: true }); });
+  t.after(() => teardown(a, box));
   await a.initialize();
   const names = (await a.list()).map((x) => x.name);
   assert.ok(names.includes('task_worktree') && names.includes('integrate'));
@@ -68,7 +69,7 @@ test('worker_spawn for a review task starts the reviewer in the reviewed task\'s
   const repo = makeRepo(box);
   await recordProject(`${box}/data`, 'run-1', repo);
   const a = launch({ role: 'orchestrator', data: `${box}/data`, fake: false });
-  t.after(async () => { await a.close(); a.kill(); fs.rmSync(box, { recursive: true, force: true }); });
+  t.after(() => teardown(a, box));
   await a.initialize();
   const work = ok(await a.call('task_create', { spec: 'write a.txt', files_owned: ['a.txt'], acceptance: { files_within_owned: true } }));
   const bare = ok(await a.call('task_create', { spec: 'no tree', files_owned: ['b.txt'], acceptance: { files_within_owned: true } }));
@@ -90,7 +91,7 @@ test('worker_spawn for a review whose reviewed tree was removed says the tree wa
   const repo = makeRepo(box);
   await recordProject(`${box}/data`, 'run-1', repo);
   const a = launch({ role: 'orchestrator', data: `${box}/data`, fake: false });
-  t.after(async () => { await a.close(); a.kill(); fs.rmSync(box, { recursive: true, force: true }); });
+  t.after(() => teardown(a, box));
   await a.initialize();
   const work = ok(await a.call('task_create', { spec: 'write a.txt', files_owned: ['a.txt'], acceptance: { files_within_owned: true } }));
   ok(await a.call('task_worktree', { task_id: work.id, repo }, 60000));

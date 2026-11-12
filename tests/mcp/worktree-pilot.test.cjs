@@ -10,6 +10,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { launch, sandboxDir, ROOT } = require('./rpc.cjs');
+const { teardown } = require('./rig-teardown.cjs');
 const { makeRepo, write, commit } = require('../core/worktree-helpers.cjs');
 
 const FAKE_CLAUDE = `${ROOT}/tests/run/fakes/fake-claude.cjs`;
@@ -35,7 +36,7 @@ test('pilot path: task, worktree, spawn by task_id, evaluate, integrate, remove,
     role: 'orchestrator', data: `${box}/data`, fake: false, noEmbed: true,
     env: { BELAY_FAKE_PATHS: JSON.stringify({ claudeExe: FAKE_CLAUDE, codexExe: FAKE_CLAUDE, userSettings: USER_SETTINGS }) },
   });
-  t.after(async () => { await a.close(); a.kill(); fs.rmSync(box, { recursive: true, force: true }); });
+  t.after(() => teardown(a, box));
   await a.initialize();
 
   const check = (f) => ({ argv: [process.execPath, '-e', `require('fs').accessSync('${f}')`] });

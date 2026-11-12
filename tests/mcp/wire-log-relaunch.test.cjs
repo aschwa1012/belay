@@ -8,6 +8,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 
 const { launch, sandboxDir } = require('./rpc.cjs');
+const { settle, removeDir } = require('./rig-teardown.cjs');
 const { wireLogHasToolsList, rotateWireLog, ROTATE_AT } = require('../../src/run/wire-log.cjs');
 
 const prefilled = (data, bytes) => {
@@ -24,13 +25,13 @@ async function relaunch(data, log, since) {
     await a.initialize();
     await a.list();
     await a.close();
-  } finally { a.kill(); }
+  } finally { await settle(a); }
   return { grew: fs.statSync(log).size - since, hit: wireLogHasToolsList(log, since) };
 }
 
 test('a launch over a log already past the frame cap still logs tools/list past its start offset', async (t) => {
   const data = sandboxDir('a1relaunch');
-  t.after(() => { try { fs.rmSync(data, { recursive: true, force: true }); } catch { /* temp sweep */ } });
+  t.after(() => { removeDir(data); });
   const log = prefilled(data, ROTATE_AT + 10);
   const since = fs.statSync(log).size; // no rotation: the writer's own caps must not depend on the file
   const r = await relaunch(data, log, since);
@@ -40,7 +41,7 @@ test('a launch over a log already past the frame cap still logs tools/list past 
 
 test('rotation at launch moves a large log to .1, replaces an older .1, and the launch reads from a small offset', async (t) => {
   const data = sandboxDir('a1rotate');
-  t.after(() => { try { fs.rmSync(data, { recursive: true, force: true }); } catch { /* temp sweep */ } });
+  t.after(() => { removeDir(data); });
   const log = prefilled(data, ROTATE_AT + 10);
   fs.writeFileSync(`${log}.1`, 'older rotation\n');
   assert.strictEqual(rotateWireLog(log), true);

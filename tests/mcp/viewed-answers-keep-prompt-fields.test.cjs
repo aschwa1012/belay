@@ -16,6 +16,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { launch } = require('./rpc.cjs');
+const { teardown } = require('./rig-teardown.cjs');
 const { openCore } = require('../../src/core/index.cjs');
 const { Store } = require('../../src/core/store.cjs');
 const rowsApi = require('../../src/core/rows.cjs');
@@ -73,7 +74,7 @@ async function rig(t) {
     await orch.task.create({ id: 'pending1', spec: 'made earlier, not spawned yet', acceptance: ACC, files_owned: ['pending1.txt'] }); // the run default plan: a spawn still ahead
   } finally { await orch.shutdownOwner(); await orch.close(); }
   const a = launch({ role: 'orchestrator', run: 'live-1', data, fake: false, noEmbed: true });
-  t.after(async () => { await a.close(); a.kill(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => teardown(a, dir)); // waits for the adapter to exit, then removes the sandbox without ever failing the test on a busy directory
   await a.initialize();
   return a;
 }
