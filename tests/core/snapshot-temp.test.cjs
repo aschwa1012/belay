@@ -11,6 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { pidAlive } = require('../../src/run/process.cjs');
+const { removeDir } = require('../helpers/remove-dir.cjs'); // a held folder is left to the exit sweep, never thrown from a finally
 
 const ID = path.join(__dirname, '..', '..', 'src', 'core', 'proc-identity.cjs').split(path.sep).join('/');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -40,7 +41,7 @@ test('a parent that exits while its snapshot is starting leaves no PowerShell pr
     while (psPids.some((p) => pidAlive(p)) && Date.now() - t0 < 20000) await sleep(100);
     assert.deepStrictEqual(dirs.map(probeFiles).flat(), [], 'a probe file reached the parent\'s TEMP');
     for (const d of dirs) assert.deepStrictEqual(fs.readdirSync(d).filter((n) => n !== 'belay-snapshot'), [], `only belay's own directory in ${d}`);
-  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+  } finally { removeDir(base); }
 });
 
 test('a snapshot sweeps the stale probe files in its own TEMP and keeps a fresh one', { skip: process.platform !== 'win32', timeout: 30000 }, async () => {
@@ -58,7 +59,7 @@ test('a snapshot sweeps the stale probe files in its own TEMP and keeps a fresh 
     assert.ok(!fs.existsSync(stale), 'a probe file older than the sweep age is removed');
     assert.ok(fs.existsSync(fresh), 'a probe file a starting PowerShell may still hold is kept');
     assert.ok(fs.existsSync(other), 'only probe files are swept');
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeDir(dir); }
 });
 
 test('a TEMP moved after the module loads is the one the snapshot directory follows', { skip: process.platform !== 'win32', timeout: 30000 }, async () => {
@@ -70,5 +71,5 @@ test('a TEMP moved after the module loads is the one the snapshot directory foll
     await child(first, `process.env.TEMP=process.env.TMP=${JSON.stringify(moved)};ID.processSnapshot().then(()=>process.exit(0));`);
     assert.ok(fs.existsSync(path.join(moved, 'belay-snapshot')), 'the snapshot directory is made under the TEMP in force at the call');
     assert.deepStrictEqual(fs.readdirSync(first), [], 'nothing is made under the TEMP the module saw when it loaded');
-  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+  } finally { removeDir(base); }
 });

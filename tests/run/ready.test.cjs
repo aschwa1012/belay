@@ -132,8 +132,9 @@ test('a worker that dies between its ready event and the running write is E_NO_R
     const w = m._worker('cz');
     await until(() => w.readyAt && w.pid, 8000, 'the worker to report thread.started');
 
+    const alive = await G.identify(w.pid); // while it runs: a number reused after its death is not this process
     require('../crash.cjs').crash(w.child);
-    assert.equal(await P.waitPidGone(w.pid, { timeoutMs: 5000 }) !== null, true, 'the worker is gone before the write');
+    assert.equal(await G.waitGone(alive, { deadlineMs: 5000 }), true, 'the worker is gone before the write');
     // Its adapter had connected and listed its tools before the worker died, so the ADR 0001 §8
     // check passes and the only thing left standing between a dead worker and a `running` row is
     // the pid check.

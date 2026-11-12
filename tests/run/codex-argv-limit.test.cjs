@@ -15,6 +15,7 @@ const { openCore } = require('../../src/core/index.cjs');
 const { sandbox, cleanup, callerFor } = require('../core/helpers.cjs');
 const P = require('../../src/run/process.cjs');
 const AL = require('../../src/run/argv-limit.cjs');
+const { stillRunning } = require('../helpers/dead-pid.cjs');
 
 const FAKE_CODEX = require('node:path').resolve(__dirname, 'fakes/fake-codex.cjs').replace(/\\/g, '/');
 const USER_SETTINGS = require('node:path').resolve(__dirname, 'fixtures/user-settings.json').replace(/\\/g, '/');
@@ -123,9 +124,11 @@ test('a restart whose own relaunch text is oversized relaunches with the text on
       await m.spawn({ substrate: 'codex', worktree: wt, worker_id: 'c1', task_id: task.id });
       const pid = (await core.worker.get({ worker_id: 'c1' })).pid;
       assert.ok(pid && P.pidAlive(pid), 'the worker runs before the restart');
+      const bornBy = Date.now(); // a live pid created after this is not the old process: the host hands a stopped pid out again
       big.on = true;
       await m.restart({ worker_id: 'c1', first_turn_timeout_ms: 5000, awaitFirstTurn: false });
-      assert.ok(!P.pidAlive(pid), 'the old process was stopped');
+      for (const end = Date.now() + 10000; await stillRunning(pid, bornBy) && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
+      assert.ok(!(await stillRunning(pid, bornBy)), 'the old process was stopped');
       const spec = JSON.parse(fs.readFileSync(`${require('node:path').dirname(wt)}/workers/c1/argv.json`, 'utf8')).spec;
       assert.strictEqual(spec.prompt_via, 'stdin');
       assert.ok(spec.prompt_chars > 40000);

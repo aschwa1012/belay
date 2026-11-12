@@ -17,6 +17,7 @@ const { spawn } = require('node:child_process');
 const P = require('../../src/core/process.cjs');
 const ID = require('../../src/core/proc-identity.cjs');
 const RP = require('../../src/run/process.cjs');
+const G = require('../helpers/proc-gone.cjs'); // gone by identity: the host may hand a killed pid to another process
 const { makeConsole } = require('../../src/run/orchestrator-interactive.cjs');
 const { closeRunWorkers } = require('../../src/cli/run-close.cjs');
 const RI = require('../../src/cli/run-interactive.cjs');
@@ -78,7 +79,8 @@ test('stop vs fast close: the second killer waits, re-snapshots and finds the wo
     if (closeLine.kind === 'absent') assert.ok(consoleSnaps >= 2, 'the close used the snapshot from before the stop\'s signal instead of taking a new one');
     assert.ok(['absent', 'no_budget', 'unverifiable'].includes(out.killed[0].kind), JSON.stringify(out.killed));
     // Both were signalled; their end is the host's, so wait for it rather than assume it was instant.
-    assert.ok(await RP.waitPidGone(w.pid, { timeoutMs: 10000 }) !== null && await RP.waitPidGone(kid, { timeoutMs: 10000 }) !== null, 'the stop did not end the worker and its descendant');
+    const ends = [G.recorded(w.pid, pre.get(w.pid).created), G.recorded(kid, pre.get(kid).created)];
+    assert.ok(await G.waitGone(ends[0], { deadlineMs: 10000 }) && await G.waitGone(ends[1], { deadlineMs: 10000 }), 'the stop did not end the worker and its descendant');
   } finally {
     RP.snapshotShared = realRun; ce.dispose();
     if (stopKill) await stopKill.catch(() => {});

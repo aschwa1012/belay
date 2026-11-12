@@ -20,6 +20,7 @@ const {
   sandbox, cleanup, waitUntil, waitForExit, makeSpec, runCli, receiptOf, connectOrchestratorCore,
   readStoreCopy, runStopSync, releaseCore,
 } = require('./stop-helpers.cjs');
+const { stillRunning } = require('../helpers/dead-pid.cjs');
 
 const ROOT = path.resolve(__dirname, '..', '..').split(path.sep).join('/');
 const FAKE_CLAUDE = `${ROOT}/tests/run/fakes/fake-claude.cjs`;
@@ -55,10 +56,15 @@ async function drive(skew) {
     assert.strictEqual(sr.workers.length, 1, JSON.stringify(sr.workers));
     const w = sr.workers[0];
     assert.strictEqual(w.pid, workerPid);
-    assert.strictEqual(w.pid_alive, false);
+    // The worker is gone when no process created at or before its own creation time holds its pid. The receipt's `pid_alive` is a bare
+    // pid check: Windows hands the pid to a newer process within seconds, and that stranger would read as the worker still alive.
+    assert.ok(await waitUntil(async () => !(await stillRunning(workerPid, made.created)), 10000), `the worker is still running after the stop: ${JSON.stringify(w)}`);
     if (skew) {
-      assert.strictEqual(w.killed, null, `a row naming another process was attributed to the tree kill: ${JSON.stringify(w)}`);
-      assert.match(w.note, /nothing wrote its exit$/, w.note);
+      // The row names another process, so nothing is attributed. The kill is absent or refused as a mismatch / absent identity;
+      // pid_alive_after is true only when a stranger now holds the number, which the check above has ruled out as the worker.
+      const refusedAsOther = !!w.killed && !!w.killed.refused && (w.killed.kind === 'mismatch' || w.killed.kind === 'absent');
+      assert.ok(w.killed === null || refusedAsOther, `a row naming another process was attributed to the tree kill: ${JSON.stringify(w)}`);
+      if (w.killed === null) assert.match(w.note, /nothing wrote its exit$/, JSON.stringify(w));
     } else {
       assert.ok(w.killed && /orchestrator's tree kill/.test(w.killed.by), `the receipt does not attribute the death to the tree kill: ${JSON.stringify(w)}`);
       assert.strictEqual(w.killed.pid, workerPid);

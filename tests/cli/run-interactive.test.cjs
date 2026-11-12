@@ -391,6 +391,7 @@ test('belay stop against an interactive run ends claude by its pid, runs the clo
     core = await require('../helpers/bound-orchestrator.cjs').connectBoundOrchestrator(r.dataDir, r.runId, { waitMs: 15000 });
     assert.ok(await waitUntil(async () => (await core.run.get()).run, 15000));
     const w = sleeper();
+    const wBornBy = Date.now(); // a live pid created after this is not w: the host hands a killed pid out again
     try {
       await core.worker.write({ id: 'w-stop', run_id: r.runId, substrate: 'claude-code', pid: w.pid, pid_image: 'node.exe', state: 'running', turns: 0, started_at: Date.now() });
       const stopped = await cmdStop.run({ argv: [r.runId], cwd: ROOT, dataDir: r.dataDir, json: true });
@@ -399,9 +400,10 @@ test('belay stop against an interactive run ends claude by its pid, runs the clo
       assert.strictEqual(stopped.json.orchestrator.pid, rec.pid);
       const res = await r.done;
       // The kill lands before the run returns, but the process's end is the host's: wait for it, never assume it was instant.
-      assert.ok(await P.waitPidGone(rec.pid, { timeoutMs: 10000 }) !== null, 'claude is still alive after belay stop');
+      // By identity, not by the bare number: the host may already have handed claude's pid to a newer process.
+      assert.ok(await waitUntil(async () => !(await claudeOutlived(dir, rec)), 10000), 'claude is still alive after belay stop');
       // (whether claude's descendant survives is the host's job-object behaviour, not belay's: L4 asserts the kill calls instead)
-      assert.ok(await P.waitPidGone(w.pid, { timeoutMs: 10000 }) !== null, "the run's worker outlived the stop");
+      assert.ok(await waitUntil(async () => !(await stillRunning(w.pid, wBornBy)), 10000), "the run's worker outlived the stop");
       assert.strictEqual(res.json.stop.caller_pid, process.pid);
       assert.match(res.json.ended_by, /^stopped by belay stop \(caller pid \d+\); claude ended by its pid$/);
       assert.match(res.text, /stopped by: pid /);

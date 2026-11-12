@@ -14,6 +14,7 @@ const { createRunManager } = require('../../src/run/index.cjs');
 const { callerFor } = require('../core/helpers.cjs');
 const { openCore } = require('../../src/core/index.cjs');
 const RR = require('../../src/run/policy-rounds-run.cjs');
+const { stillRunning } = require('../helpers/dead-pid.cjs');
 
 const test = guarded(nodeTest);
 const CODEX = path.join(__dirname, 'fakes', 'fake-codex.cjs').split('\\').join('/');
@@ -33,6 +34,8 @@ test('fix_eval to an idle Codex builder with an exited pid is assigned, delivere
   e.mgrs.push(m);
   try {
     await m.spawn({ substrate: 'codex', worktree: wt.path, prompt: 'one', worker_id: 'cx1', task_id: t.id });
+    const cxPid = (await e.orch.worker.get({ worker_id: 'cx1' })).pid;
+    const bornBy = Date.now(); // a live pid created after this is not the first turn process
     const lease = (await e.orch.task.get({ task_id: t.id })).lease;
     const wc = await openCore({ dataDir: `${e.dir}/data`, caller: callerFor('worker', { worker_id: 'cx1', run_id: RUN }), embed: false });
     e.workers.set('cx1', wc);
@@ -44,7 +47,10 @@ test('fix_eval to an idle Codex builder with an exited pid is assigned, delivere
     await w.lastEvaluation.promise;
     await until(async () => ((await e.orch.worker.list({})).workers.find((x) => x.id === 'cx1') || {}).state === 'idle');
     const row = (await e.orch.worker.list({})).workers.find((x) => x.id === 'cx1');
-    assert.deepStrictEqual([row.substrate, row.state, row.pid_alive], ['codex', 'idle', false], 'between turns: idle, its process gone');
+    // The idle row is written on turn.completed, before the process has exited, and the host may hand its pid to another process: so the
+    // process is gone when nothing created before bornBy holds the pid, waited for, not read once from the row bare pid_alive.
+    await until(async () => !(await stillRunning(cxPid, bornBy)), 10000);
+    assert.deepStrictEqual([row.substrate, row.state], ['codex', 'idle'], 'between turns: idle');
     assert.strictEqual((await e.orch.task.get({ task_id: t.id })).state, 'released', 'the failing evaluation left it released');
     const sent = [];
     const penv = {

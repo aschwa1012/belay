@@ -7,21 +7,7 @@
 // exiting, bounded), then remove with a few short retries, and when the directory is still held leave it to the exit sweep of tests/helpers/tmp.cjs
 // (which records every mkdtemp directory and removes it when the test process ends). A teardown never throws for a busy directory.
 
-const fs = require('node:fs');
-
-const BUSY = new Set(['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY']);
-const sleepSync = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* no SAB */ } };
-
-// -> true when removed, false when still held after the retries (the exit sweep takes it).
-function removeDir(dir, { rm = fs.rmSync, tries = 8, wait = sleepSync } = {}) {
-  for (let i = 0; i < tries; i += 1) {
-    try { rm(dir, { recursive: true, force: true }); return true; } catch (e) {
-      if (!e || !BUSY.has(e.code)) throw e;
-      wait(50 * (i + 1));
-    }
-  }
-  return false;
-}
+const { removeDir } = require('../helpers/remove-dir.cjs'); // moved to tests/helpers so a core test need not require from tests/mcp
 
 const say = (opts, line) => (opts.err || ((l) => process.stderr.write(l)))(`${line}\n`);
 

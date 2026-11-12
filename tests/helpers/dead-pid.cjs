@@ -23,7 +23,11 @@ async function stillRunning(pid, startedAt) {
   const { pidAlive } = require('../../src/core/lock.cjs');
   if (!pidAlive(pid)) return false;
   const { readCreated } = require('./created.cjs');
-  const c = await readCreated(pid);
+  let c;
+  try { c = await readCreated(pid); } catch (e) {
+    if (!pidAlive(pid)) return false; // it exited between the check and the read: gone, which is the answer
+    throw e;
+  }
   return c.created <= startedAt;
 }
 
