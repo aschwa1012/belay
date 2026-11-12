@@ -375,7 +375,11 @@ async function merge(E, caller, args) {
 }
 
 async function list(E, caller, args) {
-  const all = rows.currentAll(E.store, 'integration').map(view);
+  // `outcome_at` and `began_seq`: when each integration ended and the order they began in, read as task.list reads them (newestFirst: the last row before a
+  // removal of the tree), so a removal that appended a row with a later `written_at` moves neither.
+  const newest = require('./integration-state.cjs').newestFirst(E.store);
+  const at = new Map(newest.map((o, i) => [o.id, { outcome_at: o.written_at, began_seq: newest.length - i }]));
+  const all = rows.currentAll(E.store, 'integration').map((r) => ({ ...view(r), ...(at.get(r.id) || { outcome_at: r.written_at, began_seq: Infinity }) }));
   return { integrations: args && args.run_id ? all.filter((r) => r.run_id === args.run_id) : all };
 }
 
