@@ -25,7 +25,8 @@ function go(specExtra, json = true) {
   fs.writeFileSync(`${dir}/prompt.txt`, 'hello\n');
   const spec = `${dir}/spec.json`, recv = `${dir}/recv.jsonl`;
   fs.writeFileSync(spec, JSON.stringify({ worktree: `${dir}/wt`, prompt_file: `${dir}/prompt.txt`, run_id: `routing-${Date.now()}`, orchestrator_dir: `${dir}/orch`, poll_ms: 300, startup_timeout_ms: 20000, on_embedder_failure: 'continue', ...specExtra }));
-  const env = { ...process.env, BELAY_CLAUDE_EXE: FAKE, FAKE_SESSION_ID: 'fake-routing', FAKE_RECV_FILE: recv };
+  fs.mkdirSync(`${dir}/no-models`); // an empty model cache: the pin's warm-up fails whatever this machine has cached (scripts/test.cjs does the same for its phase 1)
+  const env = { ...process.env, BELAY_MODEL_CACHE: `${dir}/no-models`, BELAY_CLAUDE_EXE: FAKE, FAKE_SESSION_ID: 'fake-routing', FAKE_RECV_FILE: recv };
   const r = spawnSync(process.execPath, [CLI, 'run', spec, '--data', `${dir}/.belay`, ...(json ? ['--json'] : [])], { cwd: dir, env, encoding: 'utf8', windowsHide: true, timeout: 90000 });
   return { dir, recv, status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
