@@ -13,9 +13,8 @@ const H = require('./git-hooks.cjs');
 const W = require('./methods-worktree.cjs');
 
 const MAX_ITEMS = 10;
-// Trees one call may make: each is a checkout, and the call must fit the adapter's tool timeout.
-// Conservative until the time of one checkout is measured; the deadline below is the guard that holds either way.
-const MAX_BATCH_TREES = 4;
+// No fixed count of trees: each is a checkout and the call must fit the adapter's tool timeout, so the deadline below decides how many
+// this call makes. The items it has no time for are written without a tree (one checkout took about 1 s on a small repository).
 const MARGIN_MS = 5000; // the least a further tree is assumed to need before its add is started
 const TOOL_BUDGET_MS = 120000 - 10000; // the adapter's default MCP tool timeout less 10 s
 const FIELDS = ['spec', 'acceptance', 'files_owned', 'depends_on', 'repairs', 'base', 'tree_of', 'id', 'worktree', 'budget_usd', 'policy', 'memory_queries'];
@@ -107,6 +106,17 @@ async function makeTree(E, caller, top, it, checked, made, undone) {
   return rec;
 }
 
+// An item's tree may be left to the plan's build step only when that step will make it: its own plan spawns its builder (a named worker's build cuts no
+// tree), it repairs nothing (the plan builds no repair) and no item of the call takes its tree (tree_of). Every other item's tree is made in the call.
+function deferrable(row, it, list) {
+  return it.tree === 'HEAD' && !row.repairs && !!(row.policy && row.policy.build && row.policy.build.spawn) && !list.some((o) => o !== it && o.args.tree_of === it.id);
+}
+
+// The answer's word for an item whose tree this call had no time for. M counts the items of this call that asked for a tree.
+function deferredNotice(row, madeCount, askedCount) {
+  return `no tree was made for ${row.id} in this call (${madeCount} of the ${askedCount} trees asked for fit its time); belay makes belay/${row.id}'s tree when its build starts, cut from the repository's head as it is then (the run's integration branch when the task depends on merged work)`;
+}
+
 // Removes what this call made, newest first. Never throws; the receipts name what is left.
 async function removeMade(made, undone) {
   const receipts = [...undone];
@@ -129,7 +139,6 @@ async function createWithTrees(E, caller, args, own, opts = {}) {
 async function createWithTreesOnce(E, caller, args, own, holder, opts) {
   const list = items(args, { E, caller, own, reserve: !opts.preview }); holder.list = list; const single = W.present(args).tasks === undefined;
   const wanted = list.filter((it) => it.tree);
-  if (wanted.length > MAX_BATCH_TREES) throw err('E_ARGS', `task.create makes at most ${MAX_BATCH_TREES} trees in one call; ${wanted.length} were asked for`, { max: MAX_BATCH_TREES });
   if (new Set(list.map((it) => it.id)).size !== list.length) throw err('E_ARGS', 'task.create tasks: two items have the same id');
   const needsRepo = wanted.length || list.some((it) => it.args.tree_of != null);
   const top = needsRepo ? await W.repoOf(E, caller, undefined, 'task.create') : null; // the first await: the rest of the checks are one turn
@@ -166,11 +175,19 @@ async function createWithTreesOnce(E, caller, args, own, holder, opts) {
   }
 
   // 1. every check, with no git: the real writes in a transaction that is rolled back.
-  let collapsed = list.map(() => false); // an item answered with a standing review makes no tree: a tree would be an effect with no row
+  let collapsed = list.map(() => false), dry = []; // an item answered with a standing review makes no tree: a tree would be an effect with no row
   try {
-    E.store.tx(() => { E.assertRunOpen(caller, 'task.create'); collapsed = writeAll(E, caller, list, list.map((it) => (it.tree ? planned(top, it) : null)), top, own).map((r) => r.existing === true); throw DRY; });
+    E.store.tx(() => { E.assertRunOpen(caller, 'task.create'); dry = writeAll(E, caller, list, list.map((it) => (it.tree ? planned(top, it) : null)), top, own); collapsed = dry.map((r) => r.existing === true); throw DRY; });
   } catch (e) { if (e !== DRY) throw e; }
   const treeFor = list.map((it, i) => (it.tree && !collapsed[i] ? it : null));
+  let later = treeFor.map((it, i) => !!it && deferrable(dry[i], it, list)); // true: the plan's build step may make this tree
+  // Step 4 judges a deferred item with no tree. If the checks refuse the batch once every such item has none, the clock could turn an accepted batch into
+  // that refusal, so no item is deferred: the call makes its trees, and what time cannot give is E_TIMEOUT, never a refusal the preview did not give.
+  if (later.some(Boolean)) {
+    try {
+      E.store.tx(() => { E.assertRunOpen(caller, 'task.create'); writeAll(E, caller, list, list.map((it, i) => (it.tree && !later[i] ? planned(top, it) : null)), top, own); throw DRY; });
+    } catch (e) { if (e !== DRY) later = later.map(() => false); }
+  }
 
   // 2. the lock for every new id, then 3. the trees.
   const started = clock();
@@ -181,12 +198,19 @@ async function createWithTreesOnce(E, caller, args, own, holder, opts) {
       for (let i = 0; i < list.length; i++) if (treeFor[i]) checked[i] = await checkTree(top, list[i]); // 3a. every git-only check, before any tree
       const limit = budget();
       let slowest = 0;
-      for (let i = 0; i < list.length; i++) {
+      // The trees no later step can make come first (those that name a ref, then the rest) and the call stops if there is no time for one. Then the items whose
+      // plan's build step makes the tree: one that finds no time is written without a tree (deferred).
+      const rank = (i) => (later[i] ? 2 : list[i].tree === 'HEAD' ? 1 : 0);
+      const order = [...list.keys()].sort((a, b) => rank(a) - rank(b));
+      const asked = treeFor.filter(Boolean).length;
+      const deferred = [];
+      for (const i of order) {
         if (!treeFor[i]) continue;
         const at = clock(), elapsed = at - started, margin = Math.max(MARGIN_MS, slowest);
+        if (made.length && elapsed + margin > limit && later[i]) { deferred.push(i); continue; }
         if (made.length && elapsed + margin > limit) {
           throw err('E_TIMEOUT', `task.create stopped before the tree for ${list[i].id}: ${elapsed} ms spent, a further tree needs about ${margin} ms and the call has ${limit} ms; ${made.length} tree${made.length === 1 ? '' : 's'} made so far ${made.length === 1 ? 'is' : 'are'} removed and nothing was written. Create fewer tasks with trees in one call`,
-            { elapsed_ms: elapsed, margin_ms: margin, budget_ms: limit, trees_made: made.length, trees_wanted: wanted.length });
+            { elapsed_ms: elapsed, margin_ms: margin, budget_ms: limit, trees_made: made.length, trees_wanted: asked });
         }
         trees[i] = await makeTree(E, caller, top, list[i], checked[i], made, undone);
         slowest = Math.max(slowest, clock() - at);
@@ -207,6 +231,7 @@ async function createWithTreesOnce(E, caller, args, own, holder, opts) {
         return w;
       });
       E.noteWrite(); require('./run-budget.cjs').noteRows(E, caller, out);
+      for (const i of deferred) out[i] = { ...out[i], plan_notice: deferredNotice(out[i], made.length, asked) };
       return shape(out);
     } catch (e) {
       const { receipts, left, kept } = await removeMade(made, undone);
@@ -216,4 +241,4 @@ async function createWithTreesOnce(E, caller, args, own, holder, opts) {
   });
 }
 
-module.exports = { createWithTrees, MAX_ITEMS, MAX_BATCH_TREES, seam };
+module.exports = { createWithTrees, MAX_ITEMS, seam };

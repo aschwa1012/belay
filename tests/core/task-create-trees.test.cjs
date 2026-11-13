@@ -68,7 +68,6 @@ test('a bad argument is refused before any git: no tree, no branch, no row', asy
   await rejectsCode(orch.task.create({ tasks: [{ ...spec(), amend: true }] }), 'E_ARGS');
   await rejectsCode(orch.task.create({ tasks: [{ ...spec(), worktree: true }, { acceptance: {} , worktree: true }] }), 'E_ARGS');
   await rejectsCode(orch.task.create({ tasks: [{ ...spec(), id: 'dup-1', worktree: true }, { ...spec(), id: 'dup-1', worktree: true }] }), 'E_ARGS');
-  await rejectsCode(orch.task.create({ tasks: Array.from({ length: BATCH.MAX_BATCH_TREES + 1 }, () => ({ ...spec(), worktree: true })) }), 'E_ARGS');
   assert.deepStrictEqual([trees(), branches().length, await rowCount()], before0);
 });
 
@@ -236,20 +235,56 @@ test('the git-only checks of every item run before any tree: a bad ref on item 3
   assert.deepStrictEqual([trees(), branches(), await rowCount()], before0);
 });
 
-test('the deadline: a call that would pass its budget stops before the next tree, removes the trees made and writes nothing', async () => {
-  const before0 = [trees(), branches(), await rowCount()];
+test('the deadline: a call that would pass its budget stops making trees and writes the other tasks without one, saying so', async () => {
+  const before0 = [trees(), branches().length, await rowCount()];
   let t = 0;
   BATCH.seam.now = () => (t += 30000); // each look at the clock costs 30 s
   BATCH.seam.budgetMs = 100000;
+  let out;
+  try { out = await orch.task.create({ tasks: ['dl-1', 'dl-2', 'dl-3'].map((id) => ({ ...spec(), id, files_owned: [`dl/${id}`], policy: { build: { spawn: { agent_type: 'coder' } } }, worktree: true })) }); }
+  finally { BATCH.seam.now = null; BATCH.seam.budgetMs = null; }
+  assert.deepStrictEqual(out.tasks.map((r) => r.id), ['dl-1', 'dl-2', 'dl-3']);
+  assert.ok(out.tasks[0].worktree.path, 'the first fit the time');
+  for (const r of out.tasks.slice(1)) {
+    assert.ok(!r.worktree, `${r.id} has no tree`);
+    assert.match(r.plan_notice, new RegExp(`^no tree was made for ${r.id} in this call \\(1 of the 3 trees asked for fit its time\\); belay makes belay/${r.id}'s tree when its build starts, cut from the repository's head as it is then`));
+  }
+  assert.strictEqual(out.tasks[0].plan_notice, undefined);
+  assert.deepStrictEqual([trees() - before0[0], branches().length - before0[1], (await rowCount()) - before0[2]], [1, 1, 3], 'one tree and one branch, three rows');
+  // One further call makes the deferred tree, as a tree made in the call would be: branch belay/<id>, cut from HEAD.
+  const later = await orch.task.worktreeCreate({ task_id: 'dl-2' });
+  assert.strictEqual(later.worktree.branch, 'belay/dl-2');
+  assert.strictEqual(later.worktree.base_sha, out.tasks[0].worktree.base_sha);
+});
+
+test('a task that names a ref is cut from it or not at all: with no time for its tree the call stops, removes the trees made and writes nothing', async () => {
+  const before0 = [trees(), branches(), await rowCount()];
+  const head = git(repo, 'rev-parse', 'HEAD');
+  let t = 0;
+  BATCH.seam.now = () => (t += 30000);
+  BATCH.seam.budgetMs = 100000;
   let e;
-  try { e = await rejectsCode(orch.task.create({ tasks: ['dl-1', 'dl-2', 'dl-3'].map((id) => ({ ...spec(), id, worktree: true })) }), 'E_TIMEOUT'); }
+  try { e = await rejectsCode(orch.task.create({ tasks: ['rf-1', 'rf-2', 'rf-3'].map((id) => ({ ...spec(), id, worktree: head })) }), 'E_TIMEOUT'); }
   finally { BATCH.seam.now = null; BATCH.seam.budgetMs = null; }
   assert.strictEqual(e.detail.trees_made, 1);
   assert.strictEqual(e.detail.budget_ms, 100000);
   assert.ok(e.detail.elapsed_ms + e.detail.margin_ms > e.detail.budget_ms);
-  assert.deepStrictEqual(e.detail.rollback.map((r) => r.task_id), ['dl-1']);
+  assert.deepStrictEqual(e.detail.rollback.map((r) => r.task_id), ['rf-1']);
   assert.ok(e.detail.rollback[0].path_gone);
   assert.deepStrictEqual([trees(), branches(), await rowCount()], before0);
+});
+
+test('a batch of ten tasks that each ask for a tree is accepted in one call: no count of trees refuses it', async () => {
+  const before0 = [trees(), branches().length];
+  const out = await orch.task.create({ tasks: Array.from({ length: 10 }, (_, i) => ({ ...spec(), id: `ten-${i}`, files_owned: [`ten/${i}`], worktree: true })) });
+  assert.strictEqual(out.tasks.length, 10);
+  assert.ok(out.tasks.every((r) => r.worktree && r.worktree.path && r.plan_notice === undefined), 'every tree fit the call, so every task has one and no notice');
+  assert.deepStrictEqual([trees() - before0[0], branches().length - before0[1]], [10, 10]);
+});
+
+test('a batch of three that all fit is as it was: three trees, no notice', async () => {
+  const out = await orch.task.create({ tasks: ['t3-1', 't3-2', 't3-3'].map((id) => ({ ...spec(), id, worktree: true })) });
+  assert.deepStrictEqual(out.tasks.map((r) => [r.id, !!(r.worktree && r.worktree.path), 'plan_notice' in r]), [['t3-1', true, false], ['t3-2', true, false], ['t3-3', true, false]]);
 });
 
 test('seams do nothing unless BELAY_TEST_SEAMS is set', async () => {
