@@ -10,6 +10,7 @@
 //   { outcome: 'exception', error, row_ref? }  a refusal, a worker that cannot take the task, a failed hand-over: not retried (decision 6)
 // Nothing here reads a message. The named worker is the id the store recorded on a hand-back (`handoff.by`), checked live and idle.
 
+const NB = require('./review-neighbours.cjs'); // the other work of the run, named in a review the plan makes
 const FUP = require('./policy-follow-up.cjs'); // a same-tree follow-up: who raised its findings, and the review text that names the commit it starts from
 const LIVE = new Set(['starting', 'running', 'idle']);
 const errText = (e) => `${(e && e.code) || 'E_INTERNAL'}: ${String((e && e.message) || e).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 800)}`;
@@ -134,7 +135,7 @@ async function reReview(c, env) {
   const covered = refuted && Array.isArray(refuted.depends_on) && refuted.depends_on.length > 1 ? refuted.depends_on : null; // a review that judged several tasks: this fix is for one of them
   const prompt = b.fresh ? await require('./fresh-reviewer.cjs').promptFor(env.core, { spec: `You refuted it in ${c.review_id};` }) : null; // a reviewer who did not refute it is told who did, and what was found
   const made = await env.core.task.create({
-    spec: `Re-review ${c.task_id} after fix ${c.fix_id}. You refuted it in ${c.review_id}; judge whether the fix answers your findings.${covered ? ` That review judged ${covered.length} tasks (${covered.join(', ')}); this fix is for ${c.task_id} only, so judge it against the findings that concern ${c.task_id}: ${require('../core/finding-scope.cjs').CONCERN}.` : ''}${refuted && refuted.spec ? `\n\n${refuted.spec}` : ''}`,
+    spec: `Re-review ${c.task_id} after fix ${c.fix_id}. You refuted it in ${c.review_id}; judge whether the fix answers your findings.${covered ? ` That review judged ${covered.length} tasks (${covered.join(', ')}); this fix is for ${c.task_id} only, so judge it against the findings that concern ${c.task_id}: ${require('../core/finding-scope.cjs').CONCERN}.` : ''}${refuted && refuted.spec ? `\n\n${NB.strip(refuted.spec)}` : ''}${NB.section(tasks, tasks.find((t) => t.id === c.task_id) || fixRow)}`, // the neighbours are composed afresh: the refuted review's own section is not carried
     acceptance: { verdict: true }, depends_on: [c.fix_id], ...(fixRow.memory_queries && fixRow.memory_queries.length ? { memory_queries: fixRow.memory_queries } : {}),
   });
   const ref = `task:${made.id}`;
@@ -204,7 +205,7 @@ This is a follow-up worked in the work's own tree, after the work was reviewed a
   const made = left || await env.core.task.create({
     spec: `Review ${c.task_id}: judge whether its work meets its acceptance.${work.spec ? `
 
-${work.spec}` : ''}${delta}`,
+${work.spec}` : ''}${delta}${NB.section(tasks, work)}`, // the other work of the run, as data (review-neighbours.cjs)
     acceptance: { verdict: true }, depends_on: [c.task_id], ...(work.memory_queries && work.memory_queries.length ? { memory_queries: work.memory_queries } : {}), // the work's search lines
   });
   const ref = `task:${made.id}`;
