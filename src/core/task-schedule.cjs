@@ -10,7 +10,7 @@ const holds = require('./task-holds.cjs');
 const OPEN = new Set(['open', 'assigned', 'released']);
 const isReview = (t) => !!(t.acceptance && t.acceptance.verdict === true);
 const merges = (t) => !!(t.policy && t.policy.integrate);
-const DEFAULT_BUILDS = 4; // the executor's cap on builds in flight when the run states none (policy-exec.cjs MAX_PARALLEL_BUILDS)
+const DEFAULT_BUILDS = 10; // the executor's cap on builds in flight when the run states none (policy-exec.cjs MAX_PARALLEL_BUILDS)
 
 function startOf(store, t) {
   const waits = [];
@@ -27,7 +27,7 @@ function startOf(store, t) {
   return waits.length ? `after ${waits.join(', ')}` : 'now';
 }
 
-// The builds the plan may run at once: the run's max_parallel_builds, else 4. A task that could start now but is past the cap waits for a slot.
+// The builds the plan may run at once: the run's max_parallel_builds, else 10. A task that could start now but is past the cap waits for a slot.
 function slotNote(store, t, all) {
   if (!(t.policy && t.policy.build) || t.state !== 'open' || t.repairs) return null;
   const run = rows.current(store, 'run', t.run_id);

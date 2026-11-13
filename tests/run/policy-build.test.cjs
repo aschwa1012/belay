@@ -120,7 +120,7 @@ test('a dependent task waits until its dependencies are merged, and its tree is 
 
 test('six ready tasks and a cap of four: four builds now, two carried as capped (not untaken), built as slots free', async () => {
   const { due, MAX_PARALLEL_BUILDS } = require('../../src/run/policy-exec.cjs');
-  assert.strictEqual(MAX_PARALLEL_BUILDS, 4);
+  assert.strictEqual(MAX_PARALLEL_BUILDS, 10, 'the default since 2026-11-12');
   const plan = { build: { worker: 'b' } };
   const open = (i, over = {}) => ({ id: `T${i}`, seq: i, run_id: RUN, state: 'open', policy: plan, policy_rev: 1, depends_on: [], lease: null, acceptance: { commands: [] }, ...over });
   const six = [1, 2, 3, 4, 5, 6].map((i) => open(i));
@@ -144,6 +144,32 @@ test('the executor takes only the uncapped builds: six ready, cap four, four cla
     assert.strictEqual(e.raw("SELECT COUNT(*) AS n FROM policy_step WHERE outcome = 'exception'")[0].n, 0, 'a capped task is not an exception');
     const tasks = (await e.h.task.list({})).tasks;
     assert.deepStrictEqual(PW.derive({ runId: RUN, tasks, integrations: [], steps: (await e.h.policy.list({})).rows, failures: [] }), [], 'and no wake');
+  } finally { await e.close(); }
+});
+
+test('twelve ready tasks and the default cap: ten build now, two wait capped and start as slots free', async () => {
+  const { due, MAX_PARALLEL_BUILDS } = require('../../src/run/policy-exec.cjs');
+  const plan = { build: { worker: 'b' } };
+  const open = (i, over = {}) => ({ id: `T${i}`, seq: i, run_id: RUN, state: 'open', policy: plan, policy_rev: 1, depends_on: [], lease: null, acceptance: { commands: [] }, ...over });
+  const twelve = Array.from({ length: 12 }, (_, i) => open(i + 1));
+  const marks = (ts) => due({ runId: RUN, tasks: ts, maxBuilds: MAX_PARALLEL_BUILDS }).filter((c) => c.step === 'build').map((c) => !!c.capped);
+  assert.deepStrictEqual(marks(twelve), [...Array(10).fill(false), true, true]);
+  const building = twelve.map((x, i) => (i < 10 ? { ...x, state: 'assigned', lease: { id: `L${i}`, holder: `b${i}` } } : x));
+  assert.deepStrictEqual(marks(building), [true, true]);
+  const oneDone = building.map((x, i) => (i === 0 ? { ...x, state: 'done', lease: null } : x));
+  assert.deepStrictEqual(marks(oneDone), [false, true], 'a slot frees and the eleventh goes');
+});
+
+test('the executor with no max_parallel_builds declared starts ten of twelve ready builds and carries two, no exception', async () => {
+  const e = await env('build-cap-default');
+  try {
+    for (let i = 0; i < 12; i++) await e.orch.task.create({ spec: `t${i}`, acceptance: PASS, policy: { build: { worker: `b${i}` } } });
+    for (let i = 0; i < 12; i++) await e.worker(`b${i}`);
+    await e.exec().tick();
+    assert.strictEqual(stepRows(e).filter((s) => s.step === 'build' && s.outcome === 'done').length, 10);
+    assert.strictEqual(e.raw("SELECT COUNT(*) AS n FROM policy_step WHERE outcome = 'exception'")[0].n, 0, 'a capped task is not an exception');
+    const lease = (await e.h.task.list({})).tasks.filter((t) => t.lease || t.state === 'assigned').length;
+    assert.strictEqual(lease, 10, 'two tasks still wait for a slot');
   } finally { await e.close(); }
 });
 

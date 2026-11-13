@@ -89,6 +89,17 @@ test('on a fresh pass the fifth ready task says four tasks ahead of it take the 
   assert.match(why.get('t4').text, /^0 builds in flight and 4 tasks ahead of it take the run's 4 build slots this pass/);
 });
 
+test('the snapshot names ten build slots when the run declares none, and no_slot says the number', async () => {
+  const unset = await GF.extend({ runId: RUN, run: { id: RUN }, tasks: [] }, async () => ({ revisions: [] }));
+  assert.strictEqual(unset.maxBuilds, 10);
+  assert.strictEqual((await GF.extend({ runId: RUN, run: { id: RUN, max_parallel_builds: 4 }, tasks: [] }, async () => ({ revisions: [] }))).maxBuilds, 4, 'a declared value wins');
+  const rows = Array.from({ length: 12 }, (_, i) => task('t' + i));
+  const why = GF.blockedBy(snapOf(rows, { maxBuilds: unset.maxBuilds }));
+  assert.strictEqual(why.get('t9').code, 'ready');
+  assert.strictEqual(why.get('t10').code, 'no_slot');
+  assert.match(why.get('t10').text, /^0 builds in flight and 10 tasks ahead of it take the run's 10 build slots this pass/);
+});
+
 test('a task whose step waits behind a worker with other steps queued says how many wait behind it, counting only steps still due', () => {
   const t = task('t'), u = task('u');
   const snap = snapOf([t, u]);

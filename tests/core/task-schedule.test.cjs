@@ -49,6 +49,7 @@ test('a dependency with no merging plan is waited for until it is done, and a si
 
 test('past the build cap a task that could start now waits for a slot, and a cancelled dependency is never', async () => {
   for (const t of (await orch.task.list({})).tasks) if (t.state === 'open') await orch.task.cancel({ task_id: t.id }); // the earlier tests' open tasks would count
+  await orch.run.attach({ adapter_pid: process.pid, max_parallel_builds: 4 }); // a declared four still caps at four
   const batch = await orch.task.create({ tasks: ['u1', 'u2', 'u3', 'u4', 'u5'].map((id) => ({ id, spec: id, acceptance: ACC, files_owned: ['cap'], policy: PLAIN })) });
   assert.deepStrictEqual(batch.tasks.map((t) => t.start), ['now', 'now', 'now', 'now', 'after a build slot frees (4 builds at a time; 4 of 4 in use or ahead of it)']);
   await orch.task.create({ id: 'k-a', spec: 'a', acceptance: ACC });
@@ -57,8 +58,18 @@ test('past the build cap a task that could start now waits for a slot, and a can
   assert.match(k.start, /^never: k-a is cancelled and a cancelled dependency does not open; cancel this task and create it again without that dependency$/);
 });
 
+test('with no cap declared, ten tasks start now and the rest wait for a slot (10 builds at a time)', async () => {
+  for (const t of (await orch.task.list({})).tasks) if (t.state === 'open') await orch.task.cancel({ task_id: t.id });
+  await orch.run.attach({ adapter_pid: process.pid, max_parallel_builds: null });
+  const ids = Array.from({ length: 12 }, (_, i) => `dflt-${i}`);
+  const mk = (list) => orch.task.create({ tasks: list.map((id) => ({ id, spec: id, acceptance: ACC, files_owned: ['dflt'], policy: PLAIN })) });
+  const batch = { tasks: [...(await mk(ids.slice(0, 10))).tasks, ...(await mk(ids.slice(10))).tasks] }; // a call takes at most ten tasks
+  assert.deepStrictEqual(batch.tasks.map((t) => t.start), [...Array(10).fill('now'), ...Array(2).fill('after a build slot frees (10 builds at a time; 10 of 10 in use or ahead of it)')]);
+});
+
 test('a task created while the run is paused does not say now, and a leased task takes a build slot', async () => {
   for (const t of (await orch.task.list({})).tasks) if (t.state === 'open') await orch.task.cancel({ task_id: t.id });
+  await orch.run.attach({ adapter_pid: process.pid, max_parallel_builds: 4 });
   await orch.run.setPaused({ paused: true, by: 'test' });
   const p = await orch.task.create({ id: 'pz-a', spec: 'a', acceptance: ACC, files_owned: ['pz'], policy: PLAIN });
   assert.strictEqual(p.start, 'after the run resumes (it is paused)');

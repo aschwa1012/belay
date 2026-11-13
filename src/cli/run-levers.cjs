@@ -204,7 +204,7 @@ function parseLevers(spec, opts = {}) {
   if (spec.cross_run_merge === true) out.cross_run_merge = true;
   if (spec.allow_commit_attribution !== undefined && typeof spec.allow_commit_attribution !== 'boolean') return { error: 'allow_commit_attribution must be true or false' };
   if (spec.allow_commit_attribution === true) out.allow_commit_attribution = true;
-  if (spec.max_parallel_builds !== undefined) { // ADR 0074 amendment 4: the cap on a plan's builds in flight; unset, the executor's default (4)
+  if (spec.max_parallel_builds !== undefined) { // ADR 0074 amendment 4: the cap on a plan's builds in flight; unset, the executor's default (10)
     const v = spec.max_parallel_builds;
     if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1) return { error: 'max_parallel_builds must be a positive integer' };
     out.max_parallel_builds = v;
