@@ -293,7 +293,12 @@ async function followUp(c, env) {
     if (r.res && r.res.outcome !== 'exception') return r.res;
     if (r.worker) b = r;
   }
-  const made = await env.core.task.fixFromReview({ review_id: c.review_id, follow_up: true, ...(b ? { same_tree: true } : {}), ...(c.judged ? { repairs: c.judged } : {}) });
+  let made;
+  try { made = await env.core.task.fixFromReview({ review_id: c.review_id, follow_up: true, ...(b ? { same_tree: true } : {}), ...(c.judged ? { repairs: c.judged } : {}) }); } catch (e) {
+    // The work's tree is not clear (core refuses a second follow-up there while anything on the branch can still merge): not now, never an exception. The claim is reopened and the step retaken once it is.
+    if (e && e.code === 'E_PRECONDITION' && e.detail && e.detail.tree_not_clear === true) return { outcome: 'skipped', error: `E_NOT_NOW: the tree of ${c.task_id} is not clear (${String(e.message).slice(0, 200)}); the claim is reopened and the step retaken once it is` };
+    throw e;
+  }
   const ref = `task:${made.id}`;
   if (made.existing === true) {
     // One an earlier try of this step made in the work's tree and never gave to anyone is the step's to give; any other stands (the orchestrator's, or another tree's).

@@ -115,7 +115,7 @@ function one(E, caller, args, own, runTop) {
     if (!conflictFix && cap != null && used >= cap) fixNotice = `task ${root} now has ${used + 1} fix task${used === 0 ? '' : 's'} in this run, past max_fix_rounds ${cap}`;
   }
 
-  if (own.follows_up) require('./methods-follow-up.cjs').checkCap(E, caller, id, own.follows_up); // ADR 0064 decision 5: its own cap, never a fix round
+  if (own.follows_up) require('./methods-follow-up.cjs').checkCap(E, caller, id, own.follows_up, own.worktree && own.worktree.inherited_from != null ? own.worktree : null); // ADR 0064 decision 5: its own cap, never a fix round
 
   const plan = require('./policy-plan.cjs').forCreate(rows.current(E.store, 'run', caller.run_id), args, { repairs, follows_up: own.follows_up, acceptance }); // ADR 0071: checked before the append, so a refused plan writes nothing
   require('./review-share.cjs').refuseClash(E.store, caller.run_id, plan.policy);

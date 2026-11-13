@@ -55,15 +55,18 @@ const capOf = (E, runId) => { const run = rows.current(E.store, 'run', runId); r
 // Called by task.create for a task that follows up, in the turn that writes it: a follow-up already open for the review is
 // reported (E_EXISTS naming it, so the caller returns it), then the cap (decision 5), writing nothing. A run row with no value
 // (an operator's own session, an older store) is not enforced.
-function checkCap(E, caller, id, fu) {
+// `tree` is the work's own tree a same-tree follow-up inherits (null for one given a tree of its own, which this rule does not touch): it is written only while that tree is clear (follow-up-tree.cjs).
+function checkCap(E, caller, id, fu, tree) {
   const open = openFor(E, caller.run_id, fu.task_id, fu.review_id);
   if (open) throw err('E_EXISTS', `a follow-up for review ${fu.review_id} is already open: ${open.id}`, { follow_up_existing: open.id });
   const cap = capOf(E, caller.run_id);
-  if (cap == null) return;
-  const used = usedFor(E, caller.run_id, fu.root);
-  if (used >= cap) {
-    throw err('E_FOLLOW_UPS', `work ${fu.root} already has ${used} follow-up${used === 1 ? '' : 's'} and this run's max_follow_ups is ${cap}; nothing was written. Use task_create for work that should not be counted, or leave the findings open`, { task_id: id, root: fu.root, used, max_follow_ups: cap });
+  if (cap != null) {
+    const used = usedFor(E, caller.run_id, fu.root);
+    if (used >= cap) {
+      throw err('E_FOLLOW_UPS', `work ${fu.root} already has ${used} follow-up${used === 1 ? '' : 's'} and this run's max_follow_ups is ${cap}; nothing was written. Use task_create for work that should not be counted, or leave the findings open`, { task_id: id, root: fu.root, used, max_follow_ups: cap });
+    }
   }
+  if (tree) require('./follow-up-tree.cjs').assertClear(E, id, fu, tree);
 }
 
 // The commit the work was judged at, where integrate merges it (judged.commitOf from the branch tip), never the head an evaluation
