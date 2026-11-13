@@ -45,6 +45,10 @@ async function driveReal(mode, closeGraceMs) {
   const sweep = () => {
     const lines = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
     for (const l of lines) if (l.adapter_pid) pids.add(l.adapter_pid);
+    // The run row may not carry the adapter's creation time, so the fake orchestrator's own read of it (taken while it held the
+    // child handle) is the adapter's identity: a different process that later holds the freed pid is then dropped as reused.
+    const spawned = lines.find((l) => l.ev === 'adapter-spawned'); const read = lines.find((l) => l.ev === 'adapter-created');
+    if (spawned && read && read.created != null) created.set(spawned.adapter_pid, read.created);
     try {
       const rows = readStoreCopy(dataDir, (db) => db.prepare('SELECT pid, pid_created FROM worker').all());
       for (const r of rows || []) if (r.pid) { pids.add(r.pid); if (r.pid_created) created.set(r.pid, r.pid_created); }
