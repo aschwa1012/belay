@@ -74,7 +74,7 @@ test('a plain status call carries a small last_done at 200 tasks (lists cut, tru
   const id = (n) => `readable-task-name-${String(n).padStart(3, '0')}-`.padEnd(64, 'x');
   const all = Array.from({ length: 300 }, (_, i) => ({ id: id(i), run_id: 'test-run', state: 'done', policy: null, depends_on: [], repairs: null, acceptance: { commands: [] }, integration: null, ...(i >= 200 ? { follows_up: { root: id(0) } } : {}) }));
   const byId = new Map(all.map((t) => [t.id, t]));
-  const summary = DS.summaryOf({ runId: 'test-run', all, byId, tasks: all, shouldFix: all.slice(0, 120).map((t) => ({ id: t.id, n: 1 })), integrates: true, extra: { spawned: 12, cost_usd: 5 } });
+  const summary = DS.summaryOf({ runId: 'test-run', all, byId, tasks: all, shouldFix: all.slice(0, 120).map((t, i) => ({ id: t.id, n: 1, review: `${t.id}-review` })), integrates: true, extra: { spawned: 12, cost_usd: 5 } });
   summary.basis = { tasks: 0, integrations: 0 };
   assert.ok(summary.not_merged.length >= 300 && summary.follow_ups.length === 100);
   await orch.memory.recordEvent({ kind: 'run_done', key: 'big@1', message: JSON.stringify(summary) });
@@ -85,6 +85,7 @@ test('a plain status call carries a small last_done at 200 tasks (lists cut, tru
   assert.ok(bytes(plain.last_done) < 8000, `a plain call carries ${bytes(plain.last_done)} bytes of last_done`);
   assert.deepStrictEqual([plain.last_done.not_merged.length, plain.last_done.not_merged_count, plain.last_done.follow_ups.length, plain.last_done.follow_ups_count, plain.last_done.should_fix_open.tasks.length, plain.last_done.should_fix_open.tasks_count], [20, 300, 20, 100, 20, 120]);
   assert.strictEqual(full.last_done.not_merged.length, 300, 'on request, all of it');
+  assert.deepStrictEqual([plain.last_done.should_fix_open.reviews.length, full.last_done.should_fix_open.reviews.length, full.last_done.should_fix_open.reviews[7]], [20, 120, `${id(7)}-review`], 'the review that raised each open finding is named at its task\'s index, cut like the list');
   assert.ok(bytes(plain) < bytes(full) - 15000, 'the rest of status is unchanged');
 });
 

@@ -19,7 +19,7 @@ function compact(s) {
   const cut = (v) => (Array.isArray(v) && v.length > LIST_CAP ? v.slice(0, LIST_CAP) : v);
   if (Array.isArray(s.follow_ups)) { out.follow_ups = cut(s.follow_ups); out.follow_ups_count = s.follow_ups.length; }
   if (Array.isArray(s.not_merged)) { out.not_merged = cut(s.not_merged); out.not_merged_count = s.not_merged.length; }
-  if (s.should_fix_open && Array.isArray(s.should_fix_open.tasks)) out.should_fix_open = { ...s.should_fix_open, tasks: cut(s.should_fix_open.tasks), tasks_count: s.should_fix_open.tasks.length };
+  if (s.should_fix_open && Array.isArray(s.should_fix_open.tasks)) out.should_fix_open = { ...s.should_fix_open, tasks: cut(s.should_fix_open.tasks), tasks_count: s.should_fix_open.tasks.length, ...(Array.isArray(s.should_fix_open.reviews) ? { reviews: cut(s.should_fix_open.reviews) } : {}) };
   return out;
 }
 

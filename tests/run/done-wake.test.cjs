@@ -104,7 +104,7 @@ test('should-fix findings left on a follow-up\'s own review are named in the don
   assert.ok(d, 'done');
   assert.deepStrictEqual(d.should_fix_left, ['F'], 'A\'s findings were followed up by F; F\'s own were left');
   assert.match(d.text, /Should-fix 1 on 1\./);
-  assert.deepStrictEqual(d.summary.should_fix_open, { findings: 1, tasks: ['F'] });
+  assert.deepStrictEqual(d.summary.should_fix_open, { findings: 1, tasks: ['F'], reviews: ['R-F'] }, 'the review that raised the open findings is named at the task\'s index');
 });
 
 test('a halt on a finished task does not hold the done wake back, and the wake names it; a halt on work still open does', () => {

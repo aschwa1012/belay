@@ -65,7 +65,7 @@ function doneOf(snap, exceptions = [], extra = {}, opts = {}) {
   const n = work.length;
   // Should-fix findings a held review left with no follow-up (the run's max_follow_ups was reached, or the plan has no follow_up): named, not waking.
   const RW = require('./review-wake.cjs'), RT = require('./review-trigger.cjs');
-  const left = tasks.filter((t) => !isReview(t) && !t.repairs && PW.policyOf(t, byId)).map((t) => { /* the work and its follow-ups */ const R = byId.get(t.review && t.review.review_id); const f = R ? RW.reviewOf(RT.viewOf(R, t, byId, PW.rootOf)) : null; return f && f.should_fix.n > 0 && !answeredBy(all, R, t) && (!RT.many(R) || RT.shouldFixFor(R, t, byId, PW.rootOf)) ? { id: t.id, n: f.should_fix.n } : null; }).filter(Boolean);
+  const left = tasks.filter((t) => !isReview(t) && !t.repairs && PW.policyOf(t, byId)).map((t) => { /* the work and its follow-ups */ const R = byId.get(t.review && t.review.review_id); const f = R ? RW.reviewOf(RT.viewOf(R, t, byId, PW.rootOf)) : null; return f && f.should_fix.n > 0 && !answeredBy(all, R, t) && (!RT.many(R) || RT.shouldFixFor(R, t, byId, PW.rootOf)) ? { id: t.id, n: f.should_fix.n, review: R.id } : null; }).filter(Boolean);
   const summary = DS.summaryOf({ runId, all, byId, tasks, shouldFix: left, integrates, extra });
   summary.halted_finished = finished.size;
   // What the result was built from, so `status` can say whether it is still the present one (done-log.cjs): how many tasks and integrations the run had. A later write to a row (a worktree removal, a sweep) changes neither.

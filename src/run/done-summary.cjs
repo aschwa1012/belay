@@ -61,7 +61,7 @@ function summaryOf(a) {
     fix_tasks: { fix: plainFixes.length, conflict: conflictFixes.length, ...(pastDefault ? { past_default_cap: pastDefault } : {}) }, // past_default_cap: works whose fixes went past belay's default hard cap (nobody set a cap)
     // tasks, not the rounds the plan counts (fix_eval and fix_run steps are rounds too)
     reviews: { held: verdicts.filter((v) => v === 'held').length, refuted: verdicts.filter((v) => v === 'refuted').length, unjudged: verdicts.filter((v) => v === 'unjudged').length },
-    should_fix_open: { findings: shouldFix.reduce((s, x) => s + x.n, 0), tasks: shouldFix.map((x) => x.id) },
+    should_fix_open: { findings: shouldFix.reduce((s, x) => s + x.n, 0), tasks: shouldFix.map((x) => x.id), reviews: shouldFix.map((x) => x.review || null) }, // reviews: index-aligned with tasks, the review that raised each task's open findings (the id a follow-up request names); one id per task keeps a plain status call within its size bound
     not_merged: [...notMerged, ...cancelled],
     agents: { builders: builders.size, reviewers: reviewers.size, spawned: extra.spawned != null ? extra.spawned : null },
     workers_cost_usd: extra.cost_usd != null ? Math.round(extra.cost_usd * 100) / 100 : null, // the workers' cost; the orchestrator's is written when the run ends
