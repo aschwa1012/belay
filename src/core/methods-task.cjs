@@ -81,6 +81,7 @@ async function assign(E, caller, args, pre = {}) {
   const checkOnly = args.check_only === true;
   if (!args.task_id || (!checkOnly && !args.worker_id)) throw err('E_ARGS', 'task.assign needs a task_id and a worker_id');
   if (args.worktree !== undefined && (!checkOnly || !args.worktree || typeof args.worktree !== 'string')) throw err('E_ARGS', 'task.assign worktree is the directory a spawn will run in, a non-empty string, and only with check_only');
+  if (args.substrate !== undefined && (!checkOnly || !['claude-code', 'codex'].includes(args.substrate))) throw err('E_ARGS', "task.assign substrate is 'claude-code' or 'codex', the substrate a spawn will run, and only with check_only");
   PS.openClaim(E, caller); // a policy step's claim must be open before anything is read or written for it
   const state = { standing: false, snapAt: null }; // standing: the step's lease already stands (ADR 0072 decision 2), nothing is written; snapAt: ADR 0054 amendment 1, a review's worktree, decided inside the transaction and snapshotted after it commits
 
@@ -144,9 +145,10 @@ function assignTx(E, caller, args, { checkOnly, identity, state }) {
     // ADR 0058 amendment 1: a worker runs in one directory for its whole life, so a task with its own worktree goes only to a
     // worker that runs there. A check_only call checks the directory the spawn will run in, when it names one. Checked before
     // the hold, so a worker in the wrong tree is told that, not a hold's remedy (ADR 0059).
-    const { assertTaskTree } = require('./methods-worktree.cjs');
-    if (checkOnly && args.worktree !== undefined) assertTaskTree(task, args.worktree, "the spawn's worktree", SPAWN_THERE);
-    if (worker) assertTaskTree(task, worker.worktree, `worker ${args.worker_id}'s worktree`, SPAWN_THERE);
+    // Proposed ADR 0089 piece 2: a Claude Code worker takes a task in a tree by the tree's work lease (tree-lease.cjs); Codex keeps the folder rule.
+    const TL = require('./tree-lease.cjs');
+    if (checkOnly && (args.worktree !== undefined || args.substrate === 'claude-code')) TL.assertTree(E, task, { id: args.worker_id, worktree: args.worktree, substrate: args.substrate, what: "the spawn's worktree" }, { SPAWN_THERE });
+    if (worker) TL.assertTree(E, task, { id: worker.id, worktree: worker.worktree, substrate: worker.substrate, what: `worker ${args.worker_id}'s worktree` }, { SPAWN_THERE });
     // ADR 0059: the tree the task will be worked in is the worker's, or for a check_only the spawn's directory when it names one.
     const taker = checkOnly ? (typeof args.worktree === 'string' && args.worktree ? { worktree: args.worktree } : null) : worker;
     // A task that owns files moves to the run of the worker that takes it, and a move is a new claim: every overlapping holder refuses it.

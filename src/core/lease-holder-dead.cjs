@@ -81,6 +81,10 @@ function reclaimForRestart(E, caller, task, workerId, ownerOf) {
     const by = cur && cur.id !== mine.id && !cur.released_at ? `${cur.holder_role} ${cur.holder}` : null;
     return { held: false, reason: 'lease_lost', lease_id: mine.id, task_state: task.state, current_holder: by };
   }
+  // One work lease per tree (tree-lease.cjs): another worker took the tree after this one died, so a lease granted back would be a second one.
+  const TH = require('./tree-holder.cjs'), tree = TH.treePath(task);
+  const other = tree && !TH.isReview(task) ? TH.leaseHolders(E, tree, { exceptTask: task.id }).find((x) => x.holder !== workerId) : null;
+  if (other) return { held: false, reason: 'tree_leased', lease_id: mine.id, task_state: task.state, current_holder: null, tree, holder: other.holder, holder_lease_id: other.lease.id, holder_task_id: other.task.id };
   const ownerRun = ownerOf(task);
   const t = Date.now(), by = E.writtenBy(caller), ttl = Number(mine.ttl_ms) > 0 ? Number(mine.ttl_ms) : DEFAULT_LEASE_TTL_MS;
   const lease = rows.append(E.store, 'lease', { ...mine, run_id: ownerRun, released_at: null, released_reason: null, expires_at: t + ttl, ttl_ms: ttl }, by, t);

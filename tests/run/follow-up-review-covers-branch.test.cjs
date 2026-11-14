@@ -18,7 +18,7 @@ const INTO = 'belay/integrate/test-run';
 const anc = (repo, a, b) => spawnSync('git', ['merge-base', '--is-ancestor', a, b], { cwd: repo, encoding: 'utf8' }).status === 0;
 
 // W is built by builder-1 in its own tree; R ('rv') lives in W's tree (the plan spawns its reviewer there) and holds W with a should-fix finding.
-async function scene(e) {
+async function scene(e, { followUp = true } = {}) {
   const repo = makeRepo(e.dir);
   await e.orch.run.attach({ adapter_pid: process.pid, project_dir: repo, max_follow_ups: 4 });
   await e.worker('rv2');
@@ -28,7 +28,8 @@ async function scene(e) {
   write(wt, 'a.txt', 'a\n'); commit(wt, `task ${w.id}`);
   assert.strictEqual((await M.handBack(e, 'builder-1', w, undefined, wt)).state, 'done');
   await M.reviewed(e, w, 'r1', 'holds', { findings: F.should('finding of a'), judge: 'rv' });
-  await e.tick(); await e.tick(); // W merges; the plan makes its same-tree follow-up for builder-1
+  await e.tick(); // W merges
+  if (followUp) await e.tick(); // the plan makes its same-tree follow-up for builder-1
   assert.strictEqual((await M.rowOf(e, w.id)).integration.state, 'merged');
   return { repo, w, wt };
 }
@@ -43,8 +44,8 @@ async function rCommits(e, id, wt, file, { release = true } = {}) {
 }
 
 // The follow-up is handed in by builder-1, the plan makes its review, and R (the raiser) is offered it. -> the facts.
-async function finish(e, repo, wt, fu, sha) {
-  await F.handIn(e, fu.id, wt, `${fu.id.slice(-10)}.txt`);
+async function finish(e, repo, wt, fu, sha, { handedIn = false } = {}) {
+  if (!handedIn) await F.handIn(e, fu.id, wt, `${fu.id.slice(-10)}.txt`);
   await e.tick();
   const rv = await F.reviewOf(e, fu.id);
   const lease = rv ? M.leaseOf(e, rv.id) : null;
@@ -58,6 +59,16 @@ async function finish(e, repo, wt, fu, sha) {
     holder: lease ? lease.holder : null, review: rv, integration: row.integration || null,
     on_head: anc(repo, sha, INTO), steps: M.stepsOf(e), wakes: await e.poll(),
   };
+}
+
+// While builder-1 holds the follow-up, the tree has a work lease: R (whose folder is the tree) is refused any task there, naming builder-1.
+async function refusedWhileHeld(e, taskId) {
+  await assert.rejects(e.orch.task.assign({ task_id: taskId, worker_id: 'rv' }), (err) => {
+    assert.strictEqual(err.code, 'E_PRECONDITION');
+    assert.strictEqual(err.detail.tree_leased, true, JSON.stringify(err.detail));
+    assert.strictEqual(err.detail.holder, 'builder-1');
+    return true;
+  });
 }
 
 // The refusal: R was never given the review, the follow-up did not merge, R's commit is not on the merged head, the review step's exception names
@@ -105,20 +116,50 @@ test('A: a planless sharer built by R after the follow-up is made: R is refused 
     const { repo, w, wt } = await scene(e);
     const [fu] = await F.followUps(e);
     const s = await e.orch.task.create({ spec: 'side work in the follow-up tree', acceptance: M.PASS, tree_of: w.id });
+    await refusedWhileHeld(e, s.id); // builder-1 holds the follow-up's tree: R is not given the sharer there
+    await F.handIn(e, fu.id, wt, `${fu.id.slice(-10)}.txt`); // builder-1 hands the follow-up in first, so its lease is released
     const sha = await rCommits(e, s.id, wt, 's.txt');
     assert.strictEqual((await F.evalIn(e, s.id, wt)).state, 'done');
-    refused(await finish(e, repo, wt, fu, sha), s.id);
+    refused(await finish(e, repo, wt, fu, sha, { handedIn: true }), s.id);
   } finally { await e.close(); }
 });
 
-test('B: a sharer under a plan, built by R and then cancelled: its commit stays on the branch and R is refused', async () => {
-  const e = await M.env({ label: 'fu-cover-b' });
+test('A2: the follow-up is handed in and the review goes to R first; R then builds a sharer while holding the review (a review lease does not block): R\'s verdict does not merge it', async () => {
+  const e = await M.env({ label: 'fu-cover-a2' });
   try {
     const { repo, w, wt } = await scene(e);
     const [fu] = await F.followUps(e);
+    await F.handIn(e, fu.id, wt, `${fu.id.slice(-10)}.txt`);
+    await e.tick();
+    const rv = await F.reviewOf(e, fu.id);
+    const rl = M.leaseOf(e, rv.id);
+    assert.strictEqual(rl.holder, 'rv', 'R took the review first');
+    const s = await e.orch.task.create({ spec: 'side work in the follow-up tree', acceptance: M.PASS, tree_of: w.id });
+    const sha = await rCommits(e, s.id, wt, 's.txt');
+    assert.strictEqual((await F.evalIn(e, s.id, wt)).state, 'done');
+    await (await e.worker('rv')).lease.release({ lease_id: rl.id, reason: 'done', result: { verdict: 'holds', summary: 'ok', findings: [] } });
+    await F.evalIn(e, rv.id, e.dir);
+    await e.tick(); await e.tick();
+    const row = await M.rowOf(e, fu.id);
+    assert.ok(!row.integration || row.integration.state !== 'merged', `the follow-up did not merge on R's verdict: ${JSON.stringify(row.integration)}`);
+    assert.strictEqual(anc(repo, sha, INTO), false, 'the writer\'s commit is not on the merged head');
+    const reask = M.stepsOf(e).find((x) => x.step === 'reask' && x.outcome === 'exception');
+    assert.ok(reask, `the re-ask ended in an exception: ${JSON.stringify(M.stepsOf(e).map((x) => `${x.step}:${x.outcome}`))}`);
+    assert.match(reask.error, /E_SELF_REVIEW/);
+  } finally { await e.close(); }
+});
+
+test('B: a sharer under a plan, built by R and cancelled before the follow-up exists: the follow-up is built on its commit and R is refused', async () => {
+  const e = await M.env({ label: 'fu-cover-b' });
+  try {
+    const { repo, w, wt } = await scene(e, { followUp: false });
     const s = await e.orch.task.create({ spec: 'side work in the follow-up tree', acceptance: M.PASS, tree_of: w.id, policy: F.PLAN });
     const sha = await rCommits(e, s.id, wt, 's.txt', { release: false });
     await e.orch.task.cancel({ task_id: s.id, reason: 'not needed after all' });
+    for (let i = 0; i < 2; i++) await e.tick();
+    const [fu] = await F.followUps(e);
+    assert.ok(fu, `the follow-up is made on top of the cancelled sharer's commit: ${JSON.stringify(M.stepsOf(e).slice(-4))}`);
+    assert.strictEqual(M.leaseOf(e, fu.id).holder, 'builder-1');
     refused(await finish(e, repo, wt, fu, sha), s.id);
   } finally { await e.close(); }
 });
@@ -144,8 +185,10 @@ test('D: a hand fix of the merged work (repairs W, tree_of W, no plan) written b
     const { repo, w, wt } = await scene(e);
     const [fu] = await F.followUps(e);
     const x = await e.orch.task.create({ spec: 'touch up a.txt', acceptance: M.PASS, repairs: w.id, tree_of: w.id });
+    await refusedWhileHeld(e, x.id);
+    await F.handIn(e, fu.id, wt, `${fu.id.slice(-10)}.txt`);
     const sha = await rCommits(e, x.id, wt, 'x.txt');
     assert.strictEqual((await F.evalIn(e, x.id, wt)).state, 'done');
-    refused(await finish(e, repo, wt, fu, sha), x.id, true);
+    refused(await finish(e, repo, wt, fu, sha, { handedIn: true }), x.id, true);
   } finally { await e.close(); }
 });

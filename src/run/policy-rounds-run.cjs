@@ -28,6 +28,8 @@ async function writersIn(env, dir, except = null, workId = null, idleKin = null,
   const related = (p) => typeof p === 'string' && p && (under(p, dir) || under(dir, p));
   const ws = ((await env.core.worker.list({})) || {}).workers || [];
   const tasks = ((await env.core.task.list({})) || {}).tasks || [];
+  // Who is in a tree is also the holder of its unreleased work lease (core/tree-holder.cjs, the one definition), wherever its folder is.
+  const leased = new Set(require('../core/tree-holder.cjs').workLeases(tasks, dir, { around: true }).map((x) => x.holder));
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const elsewhere = (t) => !!(t.acceptance && t.acceptance.verdict === true) && Array.isArray(t.depends_on) && t.depends_on.length > 0
     && t.depends_on.every((d) => { const j = byId.get(d); return !!(j && j.worktree && j.worktree.path && !j.worktree.removed_at && !related(j.worktree.path)); });
@@ -37,7 +39,7 @@ async function writersIn(env, dir, except = null, workId = null, idleKin = null,
   return ws.filter((x) => {
     // Idle, no lease, and its directory only contains the tree (a parent folder, the checkout the tree was cut from): between turns and not in the tree.
     if (x.state === 'idle' && !under(x.worktree, dir) && !tasks.some((t) => t.lease && t.lease.holder === x.id)) return false;
-    if (x.id === except || !['starting', 'running', 'idle', 'paused', 'stopping'].includes(x.state) || !related(x.worktree)) return false;
+    if (x.id === except || !['starting', 'running', 'idle', 'paused', 'stopping'].includes(x.state) || !(related(x.worktree) || leased.has(x.id))) return false;
     if (x.pid_alive === false && x.substrate !== 'codex' && x.state !== 'paused') return false; // a process that is gone and does not resume
     if (kin.has(x.id) && x.state === 'idle' && !tasks.some((t) => t.lease && t.lease.holder === x.id)) { if (idleKin && x.id !== except && x.id !== keep) idleKin.push(x); return false; }
     const held = tasks.filter((t) => t.lease && t.lease.holder === x.id);

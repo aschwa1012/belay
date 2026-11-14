@@ -167,21 +167,9 @@ function unlinkJunctions(junctions) {
   return unlinked;
 }
 
-// A worker row that still works in `dir` or a directory under it: not terminal, and parked (no process, but its session will
-// resume there) or alive by its pid.
+// Who is in a directory (tree-holder.cjs, the one definition): the worker whose folder is it or under it, or the holder of its work lease.
 const under = (p, dir) => { const a = G.fwd(p).replace(/\/+$/, ''), b = G.fwd(dir).replace(/\/+$/, ''); return G.samePath(a, b) || G.samePath(a.slice(0, b.length + 1), `${b}/`); };
-// A directory is compared by its recorded spelling and by real path (tree-guards.cjs); a row whose directory cannot be resolved blocks the
-// tree only when its run is live, and then carries `path_unresolved`.
-function liveWorkerIn(E, dir) {
-  let liveness = null;
-  for (const w of rows.currentAll(E.store, 'worker')) {
-    if (!w.worktree || TERMINAL_WORKER.has(w.state) || !(w.state === 'paused' || (w.pid != null && pidAlive(w.pid)))) continue;
-    const runLive = () => { liveness = liveness || require('./task-holds.cjs').runLiveness(E.store); return !!w.run_id && liveness(w.run_id).live; };
-    const hit = T.workerInTree(w.worktree, dir, runLive);
-    if (hit.match) return hit.unresolved ? { ...w, path_unresolved: true } : w;
-  }
-  return null;
-}
+const liveWorkerIn = (E, dir) => require('./tree-holder.cjs').inTree(E, dir);
 
 // Unlinks the junctions, removes the tree and (unless `keepBranch`, for a branch belay did not make) the branch; never throws,
 // returns what happened.

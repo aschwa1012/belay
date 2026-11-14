@@ -154,11 +154,15 @@ async function restartFirstText(w, branch, { core, ctx, hold }) {
       : 'This is a fresh session replacing an interrupted one. Read resume.md in your worker directory, then continue.') + require('./task-body.cjs').PROCESS_LINE + require('./task-body.cjs').toolsLine(w) + (await currentRule(w, core, hold)); // a new session has not seen the standing line or the hand-back rule (and its required fields)
 }
 
+// A relaunch whose lease was not given back: its death-released lease was taken by another holder (`lease_lost`), or the task's tree has another worker's work
+// lease (`tree_leased`, one work lease per tree). Either way the worker holds no lease on the task and is told so.
+const lostHold = (hold) => !!hold && (hold.reason === 'lease_lost' || hold.reason === 'tree_leased');
+
 // The hand-back rule for the task this worker holds now, rebuilt from the core: the spawn's rule names the spawn task's lease, which a
 // death, a hand-back or a task_assign since has changed. Empty unless a lease on the task is unreleased and held by this worker and the
 // relaunch did not report it lost. The held task is found among the run's tasks (a task_assign moves it; `w.taskId` stays the spawn's).
 async function currentRule(w, core, hold) {
-  if (!w.taskId || (hold && hold.reason === 'lease_lost')) return '';
+  if (!w.taskId || lostHold(hold)) return '';
   try {
     const task = (await heldTask(w, core)) || heldBy(w, await core.task.get({ task_id: w.taskId }));
     if (!task) return '';
@@ -186,18 +190,25 @@ async function holdForLaunch(w, core) {
   LT.noteWorked(w); // before the record follows the lease: a task it leaves is one it may have lost
   if (held && held.id !== w.taskId) w.taskId = held.id; // the record follows the lease before anything reads it (the first text, the bottle, the hold)
   const hold = w.taskId ? await core.task.ensureHold({ task_id: w.taskId, worker_id: w.id, ...(w.resumingFrom ? { after_park: true } : {}) }) : null; // a parked worker's resume: its lease may have run out under the park (core/lease-park.cjs)
-  await LT.apply(w, core, hold && hold.reason === 'lease_lost' ? hold.task_id : null, held ? held.id : (hold && hold.held === true ? hold.task_id : null)); // a task whose lease another holder has now is not this worker's: the record drops it and the first text says so (lost-tasks.cjs); a death-released lease has its own note (leaseNote)
+  if (hold && hold.reason === 'tree_leased') LT.add(w, hold.task_id, { why: `its tree is leased to ${hold.holder}` }); // the released lease reads as the worker's own, so the loss is recorded here: the record drops the task
+  await LT.apply(w, core, lostHold(hold) ? hold.task_id : null, held ? held.id : (hold && hold.held === true ? hold.task_id : null)); // a task whose lease another holder has now is not this worker's: the record drops it and the first text says so (lost-tasks.cjs); a death-released lease has its own note (leaseNote)
   return hold;
 }
 
 // What the relaunch's receipt says about the lease its death released: granted back, or lost. Empty otherwise.
 function leaseField(hold) {
-  if (!hold || !(hold.regranted || hold.reason === 'lease_lost')) return {};
-  return { lease: { task_id: hold.task_id, lease_id: hold.lease_id, regranted: !!hold.regranted, ...(hold.regranted ? {} : { task_state: hold.task_state, current_holder: hold.current_holder, note: 'released when the previous process died; this worker holds no lease and must not hand the task back' }) } };
+  if (!hold || !(hold.regranted || lostHold(hold))) return {};
+  const tree = hold.reason === 'tree_leased';
+  return { lease: { task_id: hold.task_id, lease_id: hold.lease_id, regranted: !!hold.regranted, ...(hold.regranted ? {} : { task_state: hold.task_state, current_holder: tree ? hold.holder : hold.current_holder, ...(tree ? { tree: hold.tree, tree_leased: true } : {}), note: tree ? `released when the previous process died; the task's tree is leased to ${hold.holder} (one work lease per tree), so this worker holds no lease and must not hand the task back` : 'released when the previous process died; this worker holds no lease and must not hand the task back' }) } };
 }
 
 // The line the worker's first text gains when it lost its lease: it must not act as the task's holder.
 function leaseNote(hold) {
+  if (hold && hold.reason === 'tree_leased') {
+    return `
+
+Your lease ${hold.lease_id} on task ${hold.task_id} was released when your previous process died, and the task's tree ${hold.tree} is now leased to ${hold.holder} (lease ${hold.holder_lease_id}, task ${hold.holder_task_id}); a tree has one work lease at a time. You hold no lease on it: do not hand it back (lease_release), write checkpoints for it or write in that tree.`;
+  }
   if (!hold || hold.reason !== 'lease_lost') return '';
   return `
 
