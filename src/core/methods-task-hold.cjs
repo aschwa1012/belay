@@ -97,6 +97,10 @@ function assertNotOwnReview(store, task, workerId) {
   if (!workerId || !task.acceptance || task.acceptance.verdict !== true) return;
   const under = [...(Array.isArray(task.depends_on) ? task.depends_on : []), ...(task.repairs ? [task.repairs] : [])];
   const own = require('./review-cover.cjs').heldOnUnit(store, workerId, under);
+  if (own && own.tree) {
+    throw err('E_SELF_REVIEW', `task ${task.id} is a review of ${own.reviewed_task_id}, and ${require('./review-cover.cjs').treeWhy(own, workerId)}; a worker cannot judge its own work, so give the review to a different worker`,
+      { task_id: task.id, worker_id: workerId, reviewed_task_id: own.reviewed_task_id, held_task_id: own.task_id, lease_id: own.id });
+  }
   if (own) {
     const fix = own.task_id !== own.reviewed_task_id;
     throw err('E_SELF_REVIEW', `task ${task.id} is a review of ${own.reviewed_task_id}, and worker ${workerId} held lease ${own.id} on ${fix ? `${own.task_id}, a fix or follow-on of it` : 'it'}; a worker cannot judge its own work or the fixes of it, so give the review to a different worker`,

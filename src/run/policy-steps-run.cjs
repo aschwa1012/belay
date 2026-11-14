@@ -74,7 +74,12 @@ async function refusedAnyway(c, env, id, treeTask, role) {
     return null;
   }
   // The core's rule (assertNotOwnReview -> review-cover.heldOnUnit): any lease the worker ever held on the work or on anything written to repair it. The same predicate (unitOf) over the rows task.list returns, and the lease history as the run manager reads it.
-  const unit = require('../core/review-cover.cjs').unitOf(((await env.core.task.list({})) || {}).tasks || [], c.cover || [treeTask]); // a review made over several tasks: all of them
+  const cover = require('../core/review-cover.cjs');
+  const rows = ((await env.core.task.list({})) || {}).tasks || [];
+  const ids = c.cover || [treeTask]; // a review made over several tasks: all of them
+  const unit = cover.unitOf(rows, ids);
+  const wrote = cover.treeAuthored(rows, id, ids, unit); // a review hand-back of its own with the reviewed tree changed: the core refuses that too (the newest hand-back of each review is what task.list shows)
+  if (wrote) return exception(`E_SELF_REVIEW: ${cover.treeWhy(wrote, id)}; a worker cannot judge its own work, so give the review to a different worker (${id} was not restarted)`);
   const held = (((await env.core.task.list({ leased_to: id })) || {}).tasks || []).find((t) => unit.has(t.id) && Array.isArray(t.leases_of_worker) && t.leases_of_worker.length > 0);
   return held ? exception(`E_SELF_REVIEW: worker ${id} held a lease on ${held.id}${(c.cover || [treeTask]).includes(held.id) ? '' : `, a fix or follow-on of ${c.cover ? c.cover.join(' or ') : treeTask}`}, which the review judges; a worker cannot judge its own work or the fixes of it, so give the review to a different worker (${id} was not restarted)`) : null;
 }
