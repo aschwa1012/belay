@@ -274,10 +274,19 @@ async function integrate(c, env) {
     throw e;
   }
   const ref = `integration:${row.id}`;
-  if (row.existing === true) return { outcome: row.superseded === true ? 'superseded' : 'done', row_ref: ref };
+  // A retry for merged work (a held fix not on the branch yet) that ends without the fix on it (the core answered with an existing merge, or an entry that does not
+  // cover the fix) would leave the claim finished and the fix still due, and nothing would wake the orchestrator: say so as the step's own exception.
+  const unlanded = async () => {
+    if (!c.retry || row.state === 'failed' || row.state === 'conflict' || row.passed === false) return null;
+    for (const id of c.task_ids.filter((t) => t !== c.task_id)) { const t = await env.core.task.get({ task_id: id }); if (t && t.integration && t.integration.state !== 'merged') return id; }
+    return null;
+  };
+  if (row.existing === true) { const left = await unlanded(); return left ? exception(`integration ${row.id} did not land ${left}; merge it by hand`, ref) : { outcome: row.superseded === true ? 'superseded' : 'done', row_ref: ref }; }
   if (row.state === 'failed') return exception(`integration ${row.id} failed${row.error ? `: ${String(row.error.message || row.error).slice(0, 200)}` : ''}`, ref);
   if (row.state === 'conflict') return { outcome: 'done', row_ref: ref }; // a conflict is a finished step: the row carries passed:false too, but only E3 wakes for it
   if (row.passed === false) return c.fixable ? { outcome: 'done', row_ref: ref } : exception(`integration ${row.id} checks failed`, ref); // fixable: the plan's fix step takes the failed checks as a round (policy-rounds.cjs)
+  const left = await unlanded();
+  if (left) return exception(`integration ${row.id} did not land ${left}; merge it by hand`, ref);
   return { outcome: 'done', row_ref: ref }; // a conflict is a finished step too: the integration row says so and the exception wake carries it
 }
 

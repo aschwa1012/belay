@@ -186,7 +186,9 @@ function due(snap) {
       const R = byId.get(x.review.review_id);
       const underFix = !!R && RT.many(R) && tasks.some((t) => t.repairs && t.run_id === runId && !['done', 'cancelled'].includes(t.state) && PW.rootOf(t, byId).id === x.id); // a review over several tasks judged again does not merge work whose fix is still open
       if (R && !underFix) { // mergeBlock holds the review row's conditions (a released review of this run)
-        const unit = [x].concat(tasks.filter((t) => t.id !== x.id && t.repairs && PW.rootOf(t, byId).id === x.id && t.state === 'done'));
+        const unit = merged(x) // a retry for merged work takes the work, the merge-side fix and exactly the fixes the gate found held and not on the branch: never a fix no review holds
+          ? [x].concat(mf && !merged(mf) ? [mf] : [], BG.unmergedFixesOf(x, gateCtx, mf))
+          : [x].concat(tasks.filter((t) => t.id !== x.id && t.repairs && PW.rootOf(t, byId).id === x.id && t.state === 'done'));
         out.push({ step: 'integrate', task_id: x.id, trigger: mf && !merged(mf) ? tref(mf) : RT.trigger(R, x), policy_rev: rev, task_ids: unit.map((t) => t.id), review_id: R.id, ...(rf && plan.fix === 'builder' ? { fixable: true } : {}), ...(merged(x) ? { retry: true } : {}) });
       }
     }

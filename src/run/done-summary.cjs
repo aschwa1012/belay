@@ -37,7 +37,8 @@ function summaryOf(a) {
   const conflictFixes = fixes.filter((t) => t.conflict_fix === true);
   const plainFixes = fixes.filter((t) => t.conflict_fix !== true);
   const rootIds = (list) => new Set(list.map((t) => (PW.rootOf(t, byId) || t).id));
-  const viaFix = rootIds(plainFixes), viaConflict = rootIds(conflictFixes);
+  const notLanded = (t) => !!(t.integration && t.integration.state !== 'merged'); // a fix with a tree that is not on the branch is not how its work merged
+  const viaFix = rootIds(plainFixes.filter((t) => !notLanded(t))), viaConflict = rootIds(conflictFixes.filter((t) => !notLanded(t)));
   const pastDefault = works.filter((t) => t.fix_past_default_cap > 0).length; // the task view says it, review or not (core review-state.cjs pastDefault)
   const isMerged = (t) => !!(t.integration && t.integration.state === 'merged');
   const merged = works.filter(isMerged);
@@ -57,6 +58,10 @@ function summaryOf(a) {
     const plan = PW.policyOf(t, byId);
     return { id: t.id, why: !plan ? 'no plan' : !plan.integrate ? 'plan merges nothing' : state || 'not integrated' };
   });
+  // A done fix of merged work that did not land (its work is on the branch without it): not merged, with the integration's own state when it has one.
+  const mergedRoots = new Set(merged.map((t) => t.id));
+  const fixesLeft = plainFixes.concat(conflictFixes).filter((t) => t.state === 'done' && !t.follows_up && t.integration && t.integration.state !== 'merged' && mergedRoots.has((PW.rootOf(t, byId) || t).id))
+    .map((t) => ({ id: t.id, why: t.integration && INTEGRATION_WHY.has(t.integration.state) ? t.integration.state : 'not integrated' }));
   const cancelled = all.filter((t) => t.run_id === runId && t.state === 'cancelled' && !isReview(t) && !t.repairs).map((t) => ({ id: t.id, why: 'cancelled' }));
   const unreviewedFixes = works.map((t) => handMergedFix(t, byId)).filter(Boolean).map((f) => f.id);
   const by = (list) => new Set(list.map((t) => t.handoff && t.handoff.by).filter((x) => typeof x === 'string' && x));
@@ -70,7 +75,7 @@ function summaryOf(a) {
     // tasks, not the rounds the plan counts (fix_eval and fix_run steps are rounds too)
     reviews: { held: verdicts.filter((v) => v === 'held').length, refuted: verdicts.filter((v) => v === 'refuted').length, unjudged: verdicts.filter((v) => v === 'unjudged').length },
     should_fix_open: { findings: shouldFix.reduce((s, x) => s + x.n, 0), tasks: shouldFix.map((x) => x.id), reviews: shouldFix.map((x) => x.review || null) }, // reviews: index-aligned with tasks, the review that raised each task's open findings (the id a follow-up request names); one id per task keeps a plain status call within its size bound
-    not_merged: [...notMerged, ...cancelled],
+    not_merged: [...notMerged, ...fixesLeft, ...cancelled],
     ...(unreviewedFixes.length ? { unreviewed_fixes: unreviewedFixes } : {}), // fixes merged by hand with no review of their own: not among the held reviews
 
     agents: { builders: builders.size, reviewers: reviewers.size, spawned: extra.spawned != null ? extra.spawned : null },

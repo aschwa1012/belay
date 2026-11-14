@@ -72,10 +72,13 @@ function reportOf(a) {
     }
   }
   const unreviewedOf = new Map((s.unreviewed_fixes || []).map((id) => [byId.get(id) && topOf(byId.get(id)).id, id]));
+  const fixLeft = new Map(); // a fix of merged work that did not land: its work's line says so, never merged after N fix rounds alone
+  for (const x of s.not_merged || []) { const f = byId.get(x.id); if (f && f.repairs) fixLeft.set(topOf(f).id, x.id); }
   const lines = roots.map((t) => {
     const p = per.get(t.id), merged = isMerged(t);
     let ended = merged ? 'merged' : `not merged: ${why.get(t.id) || 'not integrated'}`;
     if (p.rounds) ended += `${merged ? ' after' : ', after'} ${plural(p.rounds, 'fix round')}${p.sent || p.unrun ? ` (${plural(p.rounds - p.sent - p.unrun, 'fix task')}${p.sent ? `, ${p.sent} sent back: its checks failed` : ''}${p.unrun ? `, ${p.unrun} sent back: its checks could not run or a commit hook refused it` : ''})` : ''}`;
+    if (merged && fixLeft.has(t.id)) ended += `, but fix ${name(fixLeft.get(t.id))} is not merged`;
     if (p.conflicts) ended += `${p.rounds ? ' and' : (merged ? ' after' : ', after')} ${plural(p.conflicts, 'conflict fix', 'conflict fixes')}`;
     if (p.follow.length) {
       const fm = p.follow.filter(isMerged).length;

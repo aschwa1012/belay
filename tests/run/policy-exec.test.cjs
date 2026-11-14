@@ -444,4 +444,17 @@ test('an expired lease is still held while its holder\'s process lives: the orch
   assert.strictEqual(steps(own({ lease: { id: 'L', holder: 'b1', expired: true }, holder_pid_alive: false })), 1, 'its holder is gone');
 });
 
-
+test('integrate retry for merged work: the unit is the work and the fixes a review holds, never a fix with no tree, an unreviewed one, one of another run, or a follow-up that carries repairs', async () => {
+  const F = task('F1', { state: 'done', repairs: 'W', acted_by: 'policy', depends_on: ['W'], integration: { state: 'not_merged', into: null } });
+  const G = task('G1', { state: 'done', repairs: 'W', depends_on: ['W'], integration: null }); // no belay branch: the core would refuse it
+  const H = task('H1', { state: 'done', repairs: 'W', depends_on: ['W'], follows_up: { root: 'W' }, integration: { state: 'not_merged', into: null } }); // a follow-up has its own step
+  const W = work('W', { state: 'holds', review_id: 'R2', rounds_left: 1 }, { integration: { state: 'merged', into: 'belay/integrate/' + RUN } });
+  const J = task('J1', { state: 'done', repairs: 'W', depends_on: ['W'], integration: { state: 'not_merged', into: null } }); // a branch, done, unmerged, and no review holds it: never carried
+  const K = task('K1', { state: 'done', repairs: 'W', depends_on: ['W'], run_id: 'other-run', integration: { state: 'not_merged', into: null } }); // a fix of another run
+  const s = store({ tasks: [W, review('R2', 'F1', 'rv', true), F, G, H, J, K] });
+  s.script.merge = async () => { F.integration = { state: 'merged', into: 'belay/integrate/' + RUN }; return { id: 'I1', state: 'merged', passed: true }; }; // the merge lands the fix
+  const out = await s.exec().tick();
+  assert.deepStrictEqual(out.steps.map((x) => [x.step, x.outcome]), [['integrate', 'done']]);
+  assert.deepStrictEqual(s.calls.find((c) => c.m === 'integration.merge').args, { task_ids: ['W', 'F1'] });
+  s.noneStarted();
+});

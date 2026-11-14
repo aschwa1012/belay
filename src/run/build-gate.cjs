@@ -90,6 +90,25 @@ function shortText(s) {
   return `${owed} and only ${s.have} different ${s.have === 1 ? 'reviewer holds' : 'reviewers hold'} it: it still needs a review by ${by} (one by anyone else fills no place), or amend the plan's review list`;
 }
 
+// A done fix of work that is already on the branch, that the review now deciding the work held (the review judged it), and that is not on the branch:
+// the work is not merged while it is, so the integrate step merges the work and the fix and re-runs the merged head's checks. Not a merge-side fix
+// (`mf`, retried on its own) and not a follow-up. `unmergedFixesOf` is every such fix (the retry's unit is the work and these, never a fix no review holds);
+// `unmergedFixOf` is the first, or null when there is none.
+function unmergedFixesOf(x, ctx, mf) {
+  if (!x.review || x.review.state !== 'holds') return [];
+  const R = ctx.byId.get(x.review.review_id);
+  if (!R) return [];
+  // The fix was judged by the deciding review, or is held by another review of this run (a later review of the work alone decides the work but does not list the fix).
+  const RV = require('../core/review-verdicts.cjs'), RS = require('../core/review-state.cjs');
+  const heldBy = (f) => arr(R.depends_on).includes(f.id) || [...ctx.byId.values()].some((r) => RS.isReview(r) && r.run_id === ctx.runId && r.state !== 'cancelled' && arr(r.depends_on).includes(f.id) && RS.verdictOf(RV.viewFor(r, f.id, ctx.byId)) === 'holds');
+  const out = [];
+  for (const t of ctx.byId.values()) {
+    if (t.repairs && !t.follows_up && t.state === 'done' && t.run_id === ctx.runId && t.integration && !isMerged(t) && t !== mf && !(mf && mf.id === t.id) && PW.rootOf(t, ctx.byId).id === x.id && heldBy(t)) out.push(t);
+  }
+  return out;
+}
+const unmergedFixOf = (x, ctx, mf) => unmergedFixesOf(x, ctx, mf)[0] || null;
+
 // The integrate step's gate for a done work task whose plan merges on a hold. `ctx`: { byId, ints, rf, mf (the merge-side fix done for it),
 // merging (an integration of the run is merging), red ({ integration, root } or null), RF (policy-rounds) }. Null when the executor may
 // merge it now. A task already on the branch with no merge fix pending is `merged`, which is no hold.
@@ -99,7 +118,7 @@ function mergeBlock(x, ctx) {
   if (!x.review) return { code: 'awaiting_review', text: 'waiting for its review' };
   const missing = x.review.panel && x.review.panel.pending ? `; waiting for review ${x.review.panel.pending.join(', ')}, which ${x.review.panel.pending.length === 1 ? 'has' : 'have'} not answered` : x.review.unreviewed_fix ? `; fix ${x.review.unreviewed_fix} has no review: review it (a review that depends_on the fix), or merge by hand` : ''; // a work with several reviews holds when every one holds; a fix made by hand is covered by no review yet
   if (x.review.state !== 'holds') return { code: 'review_not_holding', text: `${x.review.state === 'refuted' ? 'its review refuted it: its builder fixes it first' : `its review is ${x.review.state}`}${missing}` };
-  if (isMerged(x) && !(mf && !isMerged(mf))) return { code: 'merged', text: 'merged' };
+  if (isMerged(x) && !(mf && !isMerged(mf)) && !unmergedFixOf(x, ctx, mf)) return { code: 'merged', text: 'merged' };
   const short = require('./review-panel.cjs').shortOf(x, PW.policyOf(x, ctx.byId), ctx.byId, PW); // a plan that lists reviewers: never fewer holding reviews by different workers than it lists, whatever the claims say
   if (short) return { code: 'reviews_short', text: shortText(short) };
   const R = ctx.byId.get(x.review.review_id);
@@ -120,4 +139,4 @@ function latestMap(steps) {
   return m;
 }
 
-module.exports = { isRelease, buildBlock, mergeBlock, depBlock, claimedMap, claimBlock, keyOf, repairsHeadOf, latestMap };
+module.exports = { isRelease, buildBlock, mergeBlock, unmergedFixOf, unmergedFixesOf, depBlock, claimedMap, claimBlock, keyOf, repairsHeadOf, latestMap };
