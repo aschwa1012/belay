@@ -1,7 +1,7 @@
 'use strict';
 // release-eval.cjs — ADR 0058 decision 5: a worker that released its task with a hand-back has the task evaluated by the run
 // manager once its turn has ended and the turn's row is written, so the orchestrator need not remember to call task_evaluate.
-// The evaluation is the core's task.evaluate in the worker's own worktree, marked `trigger: 'release'` in its results. It runs
+// The evaluation is the core's task.evaluate in the task's tree (task-tree.cjs; the worker's folder only for a task with no tree), marked `trigger: 'release'` in its results. It runs
 // detached: it is never on the worker's queue, so no turn, row, message or lifecycle operation waits on its acceptance commands.
 // A stop, pause, restart or resume (lifecycle.cjs runOp, and so the run's shutdown) cancels it first: the owner kills the command
 // running by its live child handle and the evaluation writes nothing (core evaluate-cancel.cjs). Nothing waits on the cancel.
@@ -131,7 +131,7 @@ async function run(w, ctx, ev) {
           continue;
         }
       }
-      const row = await core.task.evaluate({ task_id: t.id, worktree: w.worktree, trigger: 'release', cancel_key: ev.key });
+      const row = await core.task.evaluate({ task_id: t.id, worktree: await require('./task-tree.cjs').treeFor(core, t.id, w.worktree), trigger: 'release', cancel_key: ev.key });
       out.push(summaryOf(row, await workOf(core, row)));
       // ADR 0058 decision 8: the stop waits for the worker's queue itself, and this is not on it.
       if (row.state === 'done' && ctx.stopIdleOnDone && ctx.manager && !ev.cancelled) { out[out.length - 1].stop_idle_on_done = true; w.idleStopping = ctx.manager.idleStop(row).then((r) => { if (r) w.idleStop = r; }, () => {}); }

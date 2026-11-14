@@ -105,6 +105,8 @@ async function commitFor(w, task, job = newJob()) {
   let head = null;
   const fact = (o) => ({ made: false, branch, head, ...o });
   try {
+    // The commit is made in the task's tree (cwd below). A Codex worker still runs in its tree and writes in ITS folder, so a folder that is not the task's tree
+    // holds changes this commit would not include (and the task's tree holds someone else's): refuse rather than commit the wrong work. A row with no folder is not refused.
     if (w.worktree && norm(w.worktree) !== norm(rec.path)) return fact({ reason: 'tree', error: `worker ${w.id} runs in ${w.worktree}, not in the task's worktree ${rec.path}; nothing was committed` });
     const cwd = rec.path;
     const head0 = await job.git(cwd, ['rev-parse', 'HEAD']);

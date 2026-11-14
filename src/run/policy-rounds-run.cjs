@@ -181,7 +181,7 @@ async function reassign(c, env) {
   return giveTask(c, env, b, { taskId: c.task_id, ref: `task:${c.task_id}`, prompt: await wording(env, b.worker, c.prompt), pausedOk: true });
 }
 
-// The evaluation run again where the worker's own was run (its worktree). A re-run that did not finish writes nothing and ends skipped: the plan
+// The evaluation run again where the worker's own was run (the task's tree, else the worker's folder). A re-run that did not finish writes nothing and ends skipped: the plan
 // goes on to the fix round with the reason, so a re-run is never an exception of its own.
 async function rerun(c, env) {
   const S = steps();
@@ -189,7 +189,7 @@ async function rerun(c, env) {
   if (!cur || cur.state !== 'released' || !cur.handoff) return { outcome: 'skipped', error: `${c.task_id} is no longer a released hand-back` };
   const ws = ((await env.core.worker.list({})) || {}).workers || [];
   const w = ws.find((x) => x.id === cur.handoff.by);
-  const tree = (w && w.worktree) || (cur.worktree && cur.worktree.path && !cur.worktree.removed_at ? cur.worktree.path : null);
+  const tree = require('./task-tree.cjs').ownTree(cur) || (w && w.worktree) || null; // the task's tree first: a worker's folder may be a neutral home
   if (!tree) return { outcome: 'skipped', error: `${c.task_id} has no worktree to evaluate in` };
   let row;
   try { row = await env.core.task.evaluate({ task_id: c.task_id, worktree: tree, trigger: 'release' }); } catch (e) {
