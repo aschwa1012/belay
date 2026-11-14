@@ -68,7 +68,8 @@ function reportOf(a) {
       const t = byId.get(d), p = t && at(t);
       if (!p) continue;
       const v = !hasVerdict(r) ? 'unjudged' : map ? (map[d] && map[d].verdict === 'holds' ? 'held' : 'refuted') : (r.results.passed ? 'held' : 'refuted');
-      p.reviews.push({ v, by });
+      const moved = (r.results.checks || []).some((c) => c && c.kind === 'verdict' && c.detail && c.detail.tree_changed === true); // the reviewer changed the tree it judged: its verdict is suspect
+      p.reviews.push({ v, by, moved });
     }
   }
   const unreviewedOf = new Map((s.unreviewed_fixes || []).map((id) => [byId.get(id) && topOf(byId.get(id)).id, id]));
@@ -84,11 +85,11 @@ function reportOf(a) {
       const fm = p.follow.filter(isMerged).length;
       ended += fm === p.follow.length ? `, ${p.follow.length === 1 ? 'follow-up' : `${p.follow.length} follow-ups`} merged` : `, ${plural(p.follow.length, 'follow-up')}, ${fm} merged`;
     }
-    const shown = p.reviews.slice(0, REVIEWS_NAMED).map((r) => `${r.v} by ${r.by}`).join(', ');
+    const shown = p.reviews.slice(0, REVIEWS_NAMED).map((r) => `${r.v} by ${r.by}${r.moved ? ' (the reviewer changed the tree)' : ''}`).join(', ');
     const unrev = unreviewedOf.get(t.id); // a fix the orchestrator merged by hand, no review of its own: said on the line, never counted among the held reviews
     const reviews = (p.reviews.length ? shown + (p.reviews.length > REVIEWS_NAMED ? `, +${p.reviews.length - REVIEWS_NAMED} more` : '') : 'no review') + (unrev ? `; fix ${name(unrev)} merged with no review of its own` : '');
     // tier 0: not merged, fixed, followed up, or a review that did not hold; 1: merged, its reviews held, open findings (listed apart, in open_findings); 2: clean
-    const plain = merged && !unrev && !p.rounds && !p.conflicts && !p.follow.length && p.reviews.every((r) => r.v === 'held');
+    const plain = merged && !unrev && !p.rounds && !p.conflicts && !p.follow.length && p.reviews.length > 0 && p.reviews.every((r) => r.v === 'held' && !r.moved); // clean = at least one review, every one holding, none with a changed tree: no review at all is not clean
     return { tier: !plain ? 0 : p.findings ? 1 : 2, line: { id: name(t.id), ended, reviews } };
   });
   const ordered = [0, 1, 2].flatMap((k) => lines.filter((x) => x.tier === k));
