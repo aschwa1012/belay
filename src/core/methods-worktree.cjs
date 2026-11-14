@@ -81,15 +81,16 @@ async function assertTreeListed(task) {
 }
 // The other tasks whose recorded, not removed, tree is `dir`: a fix task and the work it fixes share one.
 const sharers = (E, id, dir) => rows.currentAll(E.store, 'task').filter((t) => t.id !== id && active(t) && G.samePath(active(t).path, dir));
-// The first other task that is not done or cancelled and shares `task`'s tree or its branch (a fix works on the work's branch, so
+// `sharing` is every other task on the same tree or branch; openSharer is the first of them that is not done or cancelled, and shares `task`'s tree or its branch (a fix works on the work's branch, so
 // merging or removing either one takes the other's unreviewed commits with it), or null.
-function openSharer(E, task) {
+function sharing(E, task) {
   const rec = task.worktree;
-  if (!rec || !rec.branch) return null;
+  if (!rec || !rec.branch) return [];
   const tree = active(task);
-  return rows.currentAll(E.store, 'task').find((t) => t.id !== task.id && !ENDED_TASK.has(t.state) && t.worktree && (
-    (t.worktree.branch === rec.branch && G.samePath(t.worktree.repo, rec.repo)) || (tree && active(t) && G.samePath(active(t).path, tree.path)))) || null;
+  return rows.currentAll(E.store, 'task').filter((t) => t.id !== task.id && t.worktree && (
+    (t.worktree.branch === rec.branch && G.samePath(t.worktree.repo, rec.repo)) || (tree && active(t) && G.samePath(active(t).path, tree.path))));
 }
+function openSharer(E, task) { return sharing(E, task).find((t) => !ENDED_TASK.has(t.state)) || null; }
 
 function requireTask(E, id, method) {
   if (!id || typeof id !== 'string') throw err('E_ARGS', `${method} needs a task_id`);
@@ -462,4 +463,4 @@ function evaluateTarget(task, args) {
   return rec ? { worktree, base: rec.base_sha, baseSource: 'recorded' } : { worktree, base: undefined, baseSource: undefined };
 }
 
-module.exports = { exclusiveAll, undoAdd, ownBoot, ownBootProbe, worktreeCreate, worktreeRemove, removeTree, removeForSweep, symbolicHead, rollback, makeJunctions, junctionList, repoOf, evaluateTarget, baseArg, assertTaskTree, openSharer, exclusive, active, inheritable, assertTreeListed, present, pathName, liveWorkerIn, strayLinks, under };
+module.exports = { exclusiveAll, undoAdd, ownBoot, ownBootProbe, worktreeCreate, worktreeRemove, removeTree, removeForSweep, symbolicHead, rollback, makeJunctions, junctionList, repoOf, evaluateTarget, baseArg, assertTaskTree, sharing, openSharer, exclusive, active, inheritable, assertTreeListed, present, pathName, liveWorkerIn, strayLinks, under };

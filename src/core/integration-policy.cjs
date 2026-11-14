@@ -68,6 +68,7 @@ async function readTasks(E, ids, force) {
     const open = W.openSharer(E, t);
     if (open) throw err('E_PRECONDITION', `task ${t.id}'s branch ${t.worktree.branch} is shared with task ${open.id} (${open.state}), which is not done; merge once it is done or cancelled`, { task_id: t.id, branch: t.worktree.branch, open_task_id: open.id, open_state: open.state });
   }
+  require('./sharer-held.cjs').assertHeld(E, tasks); // and a done task on the branch whose work is not held would be merged with it
   const repo = tasks[0].worktree.repo;
   const other = tasks.find((t) => !G.samePath(t.worktree.repo, repo));
   if (other) throw err('E_PRECONDITION', `task ${other.id}'s branch is in ${other.worktree.repo}, not ${repo}; integrate each repository's tasks in a call of their own`, { task_id: other.id, repo: other.worktree.repo, expected: repo });

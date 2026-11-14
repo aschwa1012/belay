@@ -370,7 +370,7 @@ function textOf(e) {
     case 'E13': body = ` Task ${d.task} done; its run merge checks did not finish: ${d.commands.slice(0, 2).join('; ')}${d.commands.length > 2 ? `; +${d.commands.length - 2}` : ''}. The merge runs them; if too slow, narrow them.`; break;
     case 'E7': body = ` Review ${d.review} holds with ${d.n} should-fix.${titles}`; break;
     case 'E9': body = ` Step ${d.step} not taken: ${clean(d.error)}.`; break;
-    case 'E8': { const sk = d.step !== 'fix_checks' && /^\S+ (\S+) stopped by (\S+); (worker_restart it or task_assign)/.exec(String(d.error || '')); if (sk) { /* a stop belay does not undo: who stopped it and the way out come first, the id (which can be 64 characters) takes what is left */ const lead0 = ` Step ${d.step} failed: stopped by ${sk[2]}; ${sk[3]}`; const rest = room0 - bytes(lead0) - 1; body = `${lead0}${rest >= 8 ? ` (${endCut(sk[1], rest - 3)})` : ''}.`; break; } const fc = d.step === 'fix_checks'; const lead = fc ? ` ${d.step}: ` : ` Step ${d.step} failed: `; body = `${lead}${fc ? clean(d.error) : endCut(d.error, room0 - bytes(lead) - 1)}.`; break; } // fix_checks writes its deciding fact first (repair's recipe); any other step keeps its code and the END of its cause: a git or check failure names itself last
+    case 'E8': { const sk = d.step !== 'fix_checks' && /^\S+ (\S+) stopped by (\S+); (worker_restart it or task_assign)/.exec(String(d.error || '')); if (sk) { /* a stop belay does not undo: who stopped it and the way out come first, the id (which can be 64 characters) takes what is left */ const lead0 = ` Step ${d.step} failed: stopped by ${sk[2]}; ${sk[3]}`; const rest = room0 - bytes(lead0) - 1; body = `${lead0}${rest >= 8 ? ` (${endCut(sk[1], rest - 3)})` : ''}.`; break; } const sh = d.step === 'integrate' && sharerBody(d.error, room0 - bytes(` Step ${d.step} failed: `) - 1); if (sh) { body = ` Step ${d.step} failed: ${sh}.`; break; } const fc = d.step === 'fix_checks'; const lead = fc ? ` ${d.step}: ` : ` Step ${d.step} failed: `; body = `${lead}${fc ? clean(d.error) : endCut(d.error, room0 - bytes(lead) - 1)}.`; break; } // fix_checks writes its deciding fact first (repair's recipe); any other step keeps its code and the END of its cause: a git or check failure names itself last
     default: body = '';
   }
   const room = WAKE_TEXT_MAX - bytes(head);
@@ -386,6 +386,13 @@ function textOf(e) {
 }
 const clean = (s) => String(s || 'no reason').replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 80);
 // A cause cut to `max` bytes keeping its code and its end (`E_GIT: the integration worktree ... [cut] ... Filename too long`); progress lines are not text.
+// A merge refused for a sharer that is not held (core/sharer-held.cjs) ends its error with `; sharer <id>`. The id, which is as long as a uuid, is whole in the wake and the way out takes what is left.
+function sharerBody(error, room) {
+  const m = /; sharer (\S+)$/.exec(String(error || ''));
+  if (!m) return null;
+  const tiers = [`sharer ${m[1]} not held; fix and re-review it, or list it, then integrate again`, `sharer ${m[1]} not held; fix and re-review it or list it`, `sharer ${m[1]} not held; fix or list it`, `sharer ${m[1]} not held`];
+  return tiers.find((t) => bytes(t) <= room) || tiers[3];
+}
 const endCut = (s, max) => { const t = require('../core/failing-check.cjs').cleanLines(String(s || 'no reason')).join(' ').replace(/[\x00-\x1f\x7f]+/g, ' '); if (bytes(t) <= max) return t; const h = Math.floor(max * 0.55); return `${cut(t, h)}...${cut(t.slice(-Math.max(8, max - h - 3)), max - h - 3)}`; };
 
 const wakeOf = (e) => ({ event: 'evaluated', worker_id: `policy:${e.exception}:${e.field}:${e.task_id}`, turn: 0, seq: e.seq, task_id: e.task_id, exception: e.exception, trigger: `${e.trigger.table}:${e.trigger.id}:${e.trigger.seq}`, field: e.field, key: e.key, text: textOf(e) });
