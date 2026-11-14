@@ -47,6 +47,8 @@ async function move(w, ctx) {
     if (sd.shares_tree) leftover = SD.sharedLine(old, sd.shares_tree);
     w.previousHolder = sd; // the spawn's answer carries it
   }
+  w.treeSentence = require('./tree-line.cjs').treeLine(assigned && assigned.task, w.substrate); // the task's tree, the spawn's first message puts it just before the hand-back rule (manager.cjs)
+  if (assigned && assigned.new_lease) require('./lease-set.cjs').add(w, assigned.new_lease.id, w.taskId, assigned.task);
   w.taskSpec = assigned && assigned.task && typeof assigned.task.spec === 'string' ? assigned.task.spec : ''; // belay sends the spec itself (manager.cjs), so the orchestrator's prompt is only added instructions
   w.handbackRule = require('./handback.cjs').rule(assigned, await require('./handback.cjs').facts((id) => ctx.core.task.get({ task_id: id }), assigned, () => ctx.core.run.get({})), w.substrate); // belay ends the first message with the hand-back rule (a verdict task's carries the Review standard), as task_assign does
   try {

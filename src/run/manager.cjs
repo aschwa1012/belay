@@ -37,6 +37,7 @@ const LC = require('./lifecycle.cjs'); const WT = require('./worker-temp.cjs'); 
 const { createWriteRow } = require('./write-row.cjs');
 const { createStartFail } = require('./start-fail.cjs');
 const SM = require('./spawn-move.cjs');
+const LSET = require('./lease-set.cjs'); // the unreleased leases a worker holds
 // A park's own worst case, the longest one started during a restart's first turn takes to settle (`restart`).
 const PARK_SETTLE_WAIT_MS = INTERRUPT_TIMEOUT_MS + EXIT_TIMEOUT_MS;
 const LIST = require('./list.cjs');
@@ -237,7 +238,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     await writeRow(w, 'starting');
     let first;
     try {
-      first = NR.isJob(w.id) ? prompt : (await MP.preface(w, ctx, prompt)) + require('./task-body.cjs').body(w.taskSpec, prompt) + require('./task-body.cjs').PROCESS_LINE + require('./task-body.cjs').toolsLine(w) + (scratch ? require('./review-scratch.cjs').firstLine(scratch) : '') + require('./review-scratch.cjs').treeLine(w.review) + (w.handbackRule || '') + (await MP.contractTail(ctx, w)) + (await NR.reviewTail(ctx, w)); await LG.refuseIfPaused(ctx.core, ctx.runId, w); // the resume line, then the memory index, against the `starting` row (ADR 0007 §2, 0042 §2); then the paused gate once more, and the pause held for this launch: refused here (the catch drops the worker); a pause after this is parked at ready
+      first = NR.isJob(w.id) ? prompt : (await MP.preface(w, ctx, prompt)) + require('./task-body.cjs').body(w.taskSpec, prompt) + require('./task-body.cjs').PROCESS_LINE + require('./task-body.cjs').toolsLine(w) + (scratch ? require('./review-scratch.cjs').firstLine(scratch) : '') + require('./review-scratch.cjs').treeLine(w.review) + (w.treeSentence || '') + (w.handbackRule || '') + (await MP.contractTail(ctx, w)) + (await NR.reviewTail(ctx, w)); await LG.refuseIfPaused(ctx.core, ctx.runId, w); // the resume line, then the memory index, against the `starting` row (ADR 0007 §2, 0042 §2); then the paused gate once more, and the pause held for this launch: refused here (the catch drops the worker); a pause after this is parked at ready
       await SM.recheck(w, ctx); // the lease granted at the assignment is still the task's, checked again just before the launch (spawn-move.cjs)
     } catch (e) {
       // The task refused the assignment (an open dependency, ADR 0013 §1; the operator's lease; no such
@@ -323,7 +324,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     // ADR 0026 amendment 2 (proposed): from here until launch() has moved w.launches, a death of this worker keeps its lease.
     const { d, hold, firstText, carried } = await RG.relaunching(w, writeRow, async () => {
       await w.queue; // the life before's rows land first (a death meanwhile keeps the lease: relaunch-guard.cjs)
-      const d = decideBranch(w, forceReplace); const hold = await holdForLaunch(w, core); const carried = w.lostPending; // the task's files are held for this run, or nothing is touched; a death-released lease is granted back or reported
+      await LSET.rebuild(w, core); const d = decideBranch(w, forceReplace); const hold = await holdForLaunch(w, core); const carried = w.lostPending; // the task's files are held for this run, or nothing is touched; a death-released lease is granted back or reported
       W.settleHeld(w, ctx, 'pid-check-on-restart'); await w.queue; // a held death gets its dead row, and every row of the life before lands, before the relaunch
       if (w.child && P.pidAlive(w.pid)) PI.refuseIfStillLive(w, await doStop(w, 'graceful', 10000, { by: 'restart' }), 'restart', hold); // a process that did not end is never joined by a second
       // Fix round, should-fix finding: `skipDeadPidKill` (resume, pause.cjs) skips this branch — a park's own
@@ -465,12 +466,14 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     ask: (args) => MP.ask(manager, ctx, args), // ADR 0043 decision 1
     // Read-only handles for tests and for the CLI's own views. Neither writes.
     _worker: (id) => workers.get(id),
+    // Which trees does this worker hold: its unreleased leases [{ lease_id, task_id, tree }], read from the store (lease-set.cjs); dropLease: a reassign or a cancel the adapter made.
+    heldLeases: (id) => (workers.has(id) ? LSET.held(workers.get(id), core) : Promise.resolve([])), dropLease: ({ worker_id, task_id }) => LSET.drop(workers.get(worker_id), { task_id }),
     // A task_assign to this live worker: the task it holds now. Restart, park-resume, death handling, the memory records and the worker
     // row read `taskId`, so it follows the assignment (the spawn's task is no longer the worker's).
-    retask: ({ worker_id, task_id, spec, review, rule }) => {
+    retask: ({ worker_id, task_id, spec, review, rule, lease_id = null, task = null }) => {
       const w = workers.get(worker_id);
       if (!w || !task_id) return false;
-      require('./lost-tasks.cjs').noteWorked(w); w.taskId = task_id; w.taskSpec = typeof spec === 'string' ? spec : ''; w.review = review || null; w.handbackRule = rule || '';
+      require('./lost-tasks.cjs').noteWorked(w); w.taskId = task_id; w.taskSpec = typeof spec === 'string' ? spec : ''; w.review = review || null; w.handbackRule = rule || ''; w.treeSentence = require('./tree-line.cjs').treeLine(task, w.substrate); LSET.add(w, lease_id, task_id, task);
       return true;
     },
     // The note-review brief for a verdict task assigned to this live worker (task_assign appends it, as a spawn does).

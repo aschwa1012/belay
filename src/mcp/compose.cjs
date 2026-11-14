@@ -72,6 +72,7 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
       const nw = manager();
       const sd = await standDownHolder(old, { task_id: coreArgs.task_id, kind: 'reassigned', to: coreArgs.worker_id, to_dir: launchedHere(nw, coreArgs.worker_id) ? nw._worker(coreArgs.worker_id).worktree : null });
       prev = { worker_id: old, sd, leftover: '' };
+      if (launchedHere(nw, old) && typeof nw.dropLease === 'function') nw.dropLease({ worker_id: old, task_id: coreArgs.task_id });
       if (!SD_WITHHOLD.includes(sd.how) && !sd.shares_tree) { // read after the old holder has really stopped; a tree the old holder goes on writing in has no leftovers to list
         const r = manager();
         const u = await SD.uncommitted(raw && raw.task, launchedHere(r, old) ? r._worker(old).worktree : null);
@@ -104,7 +105,7 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
       if (!g.ok) return not(`nothing was sent to ${coreArgs.worker_id}: ${g.reason}. If ${coreArgs.worker_id} should have ${coreArgs.task_id}, call task_assign again`);
     }
     const rule = HB.rule(out, await HB.facts((id) => callCore('task.get', { task_id: id }), out, () => callCore('run.get', {})), launchedHere(r, coreArgs.worker_id) ? (r._worker(coreArgs.worker_id) || {}).substrate : null); // the hand-back rule for this task, sent below and kept for the worker
-    if (launchedHere(r, coreArgs.worker_id) && typeof r.retask === 'function') r.retask({ worker_id: coreArgs.worker_id, task_id: coreArgs.task_id, spec: out && out.task && out.task.spec, review: out && out.review, rule }); // the worker's current task follows the assignment, delivered or not
+    if (launchedHere(r, coreArgs.worker_id) && typeof r.retask === 'function') r.retask({ worker_id: coreArgs.worker_id, task_id: coreArgs.task_id, spec: out && out.task && out.task.spec, review: out && out.review, rule, lease_id: out && out.new_lease ? out.new_lease.id : null, task: out && out.task }); // the worker's current task follows the assignment, delivered or not
     if (deliver === false) return not('deliver was false');
     if (!launchedHere(r, coreArgs.worker_id)) return not(`worker ${coreArgs.worker_id} was not launched by this session, so belay has no channel to it; send the task with worker_message`);
     const lease = out && out.new_lease ? out.new_lease.id : null;
@@ -115,7 +116,7 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
     // note-review brief follows it, as at a spawn (handback.cjs, note-review.cjs).
     let tail = '';
     if (HB.isVerdict(out && out.task) && typeof r.reviewTail === 'function') { try { tail = (await r.reviewTail({ worker_id: coreArgs.worker_id, task_id: coreArgs.task_id })) || ''; } catch { tail = ''; } }
-    const text = `${head}\n\n${prev && prev.leftover ? `${prev.leftover}\n\n` : ''}${prev && prev.sd.shares_tree ? `${SD.sharedLine(prev.worker_id, prev.sd.shares_tree)}\n\n` : ''}${body}${out && out.scratch ? require('../run/review-scratch.cjs').firstLine(out.scratch) : ''}${out && out.review ? require('../run/review-scratch.cjs').treeLine(out.review) : ''}${rule}${tail}`;
+    const text = `${head}\n\n${prev && prev.leftover ? `${prev.leftover}\n\n` : ''}${prev && prev.sd.shares_tree ? `${SD.sharedLine(prev.worker_id, prev.sd.shares_tree)}\n\n` : ''}${body}${out && out.scratch ? require('../run/review-scratch.cjs').firstLine(out.scratch) : ''}${out && out.review ? require('../run/review-scratch.cjs').treeLine(out.review) : ''}${rule}${require('../run/tree-line.cjs').treeLine(out && out.task, (r._worker(coreArgs.worker_id) || {}).substrate)}${tail}`;
     try {
       const m = await r.message({ worker_id: coreArgs.worker_id, text });
       if (sentKey) DELIVERED.add(sentKey);
@@ -228,6 +229,7 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
     const out = await callCore('task.cancel', args);
     const l = out && out.released_lease;
     if (!l || l.holder_role !== 'worker') return { ...out, notified: null };
+    const rr = manager(); if (launchedHere(rr, l.holder) && typeof rr.dropLease === 'function') rr.dropLease({ worker_id: l.holder, task_id: out.task.id });
     const sd = await standDownHolder(l.holder, { task_id: out.task.id, kind: 'cancelled', reason: args && args.reason, lease_id: l.id }); // the worker is told and a running turn is cut; one that does not answer is stopped
     const told = sd.how === 'interrupted' || sd.how === 'told';
     const notified = told ? { sent: !sd.queued, queued: !!sd.queued, how: sd.how }
