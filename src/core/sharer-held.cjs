@@ -33,6 +33,7 @@ function whyNot(E, t, ctx) {
   if (rv) {
     if (rv.state === 'holds') return null;
     if (rv.state === 'refuted') return `its review ${rv.review_id} refuted it and no fix of it has been reviewed since`;
+    if (rv.unreviewed_fix) return `its fix ${rv.unreviewed_fix} has no review (review ${rv.review_id} held before the fix)`;
     return `its review ${rv.review_id} has not answered`;
   }
   const plan = planOf(E, t, ctx);

@@ -71,6 +71,7 @@ function reportOf(a) {
       p.reviews.push({ v, by });
     }
   }
+  const unreviewedOf = new Map((s.unreviewed_fixes || []).map((id) => [byId.get(id) && topOf(byId.get(id)).id, id]));
   const lines = roots.map((t) => {
     const p = per.get(t.id), merged = isMerged(t);
     let ended = merged ? 'merged' : `not merged: ${why.get(t.id) || 'not integrated'}`;
@@ -81,9 +82,10 @@ function reportOf(a) {
       ended += fm === p.follow.length ? `, ${p.follow.length === 1 ? 'follow-up' : `${p.follow.length} follow-ups`} merged` : `, ${plural(p.follow.length, 'follow-up')}, ${fm} merged`;
     }
     const shown = p.reviews.slice(0, REVIEWS_NAMED).map((r) => `${r.v} by ${r.by}`).join(', ');
-    const reviews = p.reviews.length ? shown + (p.reviews.length > REVIEWS_NAMED ? `, +${p.reviews.length - REVIEWS_NAMED} more` : '') : 'no review';
+    const unrev = unreviewedOf.get(t.id); // a fix the orchestrator merged by hand, no review of its own: said on the line, never counted among the held reviews
+    const reviews = (p.reviews.length ? shown + (p.reviews.length > REVIEWS_NAMED ? `, +${p.reviews.length - REVIEWS_NAMED} more` : '') : 'no review') + (unrev ? `; fix ${name(unrev)} merged with no review of its own` : '');
     // tier 0: not merged, fixed, followed up, or a review that did not hold; 1: merged, its reviews held, open findings (listed apart, in open_findings); 2: clean
-    const plain = merged && !p.rounds && !p.conflicts && !p.follow.length && p.reviews.every((r) => r.v === 'held');
+    const plain = merged && !unrev && !p.rounds && !p.conflicts && !p.follow.length && p.reviews.every((r) => r.v === 'held');
     return { tier: !plain ? 0 : p.findings ? 1 : 2, line: { id: name(t.id), ended, reviews } };
   });
   const ordered = [0, 1, 2].flatMap((k) => lines.filter((x) => x.tier === k));

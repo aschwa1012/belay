@@ -21,6 +21,13 @@ const INTEGRATION_WHY = new Set(['conflict', 'failed', 'abandoned', 'merging']);
 const LABEL = { conflict: 'conflict', failed: 'failed', cancelled: 'cancelled', 'no plan': 'no plan' };
 const labelOf = (why) => LABEL[why] || 'other';
 
+// The fix of work `t` that the orchestrator made by hand and merged with no review of its own, when the work's own review held up to it (core review-state.cjs
+// reads `pending` with `unreviewed_fix`); else null. The review that held is the one the work's view names.
+function handMergedFix(t, byId) {
+  const r = t.review, f = r && r.state === 'pending' && r.unreviewed_fix ? byId.get(r.unreviewed_fix) : null, R = f ? byId.get(r.review_id) : null;
+  return f && R && R.state === 'done' && f.integration && f.integration.state === 'merged' ? f : null;
+}
+
 // -> the summary object. `a`: { runId, all (every task row), byId, tasks (the run's tasks that are not cancelled), shouldFix: [{ id, n }], integrates, extra }.
 // `extra` (read by the caller): { spawned, cost_usd, missing: [what could not be read] }.
 function summaryOf(a) {
@@ -51,6 +58,7 @@ function summaryOf(a) {
     return { id: t.id, why: !plan ? 'no plan' : !plan.integrate ? 'plan merges nothing' : state || 'not integrated' };
   });
   const cancelled = all.filter((t) => t.run_id === runId && t.state === 'cancelled' && !isReview(t) && !t.repairs).map((t) => ({ id: t.id, why: 'cancelled' }));
+  const unreviewedFixes = works.map((t) => handMergedFix(t, byId)).filter(Boolean).map((f) => f.id);
   const by = (list) => new Set(list.map((t) => t.handoff && t.handoff.by).filter((x) => typeof x === 'string' && x));
   const builders = by(tasks.filter((t) => !isReview(t))), reviewers = by(reviews);
   return {
@@ -63,6 +71,8 @@ function summaryOf(a) {
     reviews: { held: verdicts.filter((v) => v === 'held').length, refuted: verdicts.filter((v) => v === 'refuted').length, unjudged: verdicts.filter((v) => v === 'unjudged').length },
     should_fix_open: { findings: shouldFix.reduce((s, x) => s + x.n, 0), tasks: shouldFix.map((x) => x.id), reviews: shouldFix.map((x) => x.review || null) }, // reviews: index-aligned with tasks, the review that raised each task's open findings (the id a follow-up request names); one id per task keeps a plain status call within its size bound
     not_merged: [...notMerged, ...cancelled],
+    ...(unreviewedFixes.length ? { unreviewed_fixes: unreviewedFixes } : {}), // fixes merged by hand with no review of their own: not among the held reviews
+
     agents: { builders: builders.size, reviewers: reviewers.size, spawned: extra.spawned != null ? extra.spawned : null },
     workers_cost_usd: extra.cost_usd != null ? Math.round(extra.cost_usd * 100) / 100 : null, // the workers' cost; the orchestrator's is written when the run ends
     ...(extra.missing && extra.missing.length ? { unread: extra.missing } : {}),
@@ -113,8 +123,9 @@ function textOf(s, { own, sha, checks, integrates, finished = 0, ref = null, poi
   const nmIds = nm.map((x) => x.id);
   const must = (ids) => {
     let t = '';
-    if (nm.length) t += ` Unmerged ${nm.length} (${[...byLabel].map(([l, n]) => `${l} ${n}`).join(', ')}).`;
+    if (nm.length) t += ` Unmerged ${nm.length}${ids.labels === false ? '' : ` (${[...byLabel].map(([l, n]) => `${l} ${n}`).join(', ')})`}.`;
     if (sf.tasks.length) t += ` Should-fix ${sf.findings} on ${sf.tasks.length}.`;
+    if (s.unreviewed_fixes) t += ` Unreviewed fix ${s.unreviewed_fixes.length}.`; // a fix merged with no review of its own: never dropped
     if (finished) t += ` Halted ${finished}.`;
     if (mcRemoved) t += ` Merge checks removed ${mcRemoved}.`; // a removal is never dropped
     const idList = [];
@@ -133,14 +144,14 @@ function textOf(s, { own, sha, checks, integrates, finished = 0, ref = null, poi
   const draft = (o) => {
     let t = heads(o);
     if (o.via && via.length) t += ` Merged via ${via.join(', ')}.`;
-    t += must(o.ids);
+    t += must({ ...o.ids, labels: o.labels });
     if (o.rounds) t += ` Fix tasks ${s.fix_tasks.fix}, conflict ${s.fix_tasks.conflict}${s.fix_tasks.past_default_cap ? `, ${plural(s.fix_tasks.past_default_cap, 'work')} past the default cap` : ''}. Reviews ${rv.held} held, ${rv.refuted} refuted${rv.unjudged ? `, ${rv.unjudged} unjudged` : ''}.`;
     if (o.mc !== false && mcN && !mcRemoved) t += ` Merge checks changed ${mcN}x.`;
     if (o.agents) t += ` Agents ${spawned} (${plural(ag.builders, 'builder')}, ${plural(ag.reviewers, 'reviewer')})${cost}.`;
     return t;
   };
   const most = Math.max(nm.length, sf.tasks.length);
-  const lost = (o) => o.agents === false || o.rounds === false || o.detail === false || o.via === false || (o.mc === false && mcN > 0 && !mcRemoved) || o.head > 0 || (most > 0 && (!o.ids.k || o.ids.k < Math.min(3, most)));
+  const lost = (o) => o.agents === false || o.rounds === false || o.detail === false || o.via === false || (o.mc === false && mcN > 0 && !mcRemoved) || o.head > 0 || o.labels === false || (most > 0 && (!o.ids.k || o.ids.k < Math.min(3, most)));
   const full = { ids: { k: 3, mode: 'full' }, head: 0, branch: true, detail: true, via: true, rounds: true, agents: true };
   const bare = { ...full, branch: false, agents: false, rounds: false, detail: false, via: false };
   // Each stage drops one more thing: the branch, agents and cost, fix tasks and reviews, the split, how the works merged; then the ids (whole, then the shortest
@@ -148,7 +159,8 @@ function textOf(s, { own, sha, checks, integrates, finished = 0, ref = null, poi
   const stages = [full, { ...full, branch: false }, { ...full, branch: false, agents: false }, { ...full, branch: false, agents: false, rounds: false },
     { ...full, branch: false, agents: false, rounds: false, detail: false }, bare,
     { ...bare, ids: { k: 3, mode: 'pre' } }, { ...bare, ids: { k: 2, mode: 'pre' } }, { ...bare, ids: { k: 1, mode: 'pre' } }, { ...bare, ids: { k: 0, mode: 'pre' } },
-    { ...bare, ids: { k: 0, mode: 'pre' }, head: 1 }, { ...bare, ids: { k: 0, mode: 'pre' }, head: 2 }, { ...bare, ids: { k: 0, mode: 'pre' }, head: 3 }].map((o, i) => (i < 3 ? o : { ...o, mc: false })); // the count of changes goes after the branch and the agents and before the rest; the removal count is never dropped
+    { ...bare, ids: { k: 0, mode: 'pre' }, head: 1 }, { ...bare, ids: { k: 0, mode: 'pre' }, head: 2 }, { ...bare, ids: { k: 0, mode: 'pre' }, head: 3 },
+    { ...bare, ids: { k: 0, mode: 'pre' }, head: 3, labels: false }].map((o, i) => (i < 3 ? o : { ...o, mc: false })); // the count of changes goes after the branch and the agents and before the rest; the removal count is never dropped; the last stage keeps the unmerged count and drops its split by reason
   for (const o of stages) {
     const t = draft(o) + tailOf(lost(o));
     if (bytes(t) <= BODY_MAX) return t;
@@ -175,4 +187,4 @@ async function extraOf(core, runId) {
   return extra;
 }
 
-module.exports = { summaryOf, textOf, extraOf, idsText, BODY_MAX };
+module.exports = { summaryOf, textOf, extraOf, idsText, handMergedFix, BODY_MAX };

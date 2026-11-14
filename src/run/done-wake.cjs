@@ -54,7 +54,7 @@ function doneOf(snap, exceptions = [], extra = {}, opts = {}) {
   let integrates = false;
   for (const t of work) {
     const plan = PW.policyOf(t, byId);
-    if (plan.review && !(t.review && t.review.state === 'holds')) return null;
+    if (plan.review && !(t.review && (t.review.state === 'holds' || DS.handMergedFix(t, byId)))) return null; // a fix the orchestrator made and merged by hand, no review of its own, is named in the result, never counted held
     if (plan.review && require('./review-panel.cjs').shortOf(t, plan, byId, PW)) return null; // a plan that lists reviewers is done only with as many different reviewers holding it
     if (plan.integrate) { integrates = true; if (!(t.integration && t.integration.state === 'merged')) return null; }
   }

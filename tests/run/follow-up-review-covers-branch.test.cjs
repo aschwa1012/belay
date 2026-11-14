@@ -62,7 +62,7 @@ async function finish(e, repo, wt, fu, sha) {
 
 // The refusal: R was never given the review, the follow-up did not merge, R's commit is not on the merged head, the review step's exception names
 // the task R wrote and the remedy, and the orchestrator was woken with it.
-function refused(f, sTask) {
+function refused(f, sTask, hand = false) {
   assert.strictEqual(f.holder, null, 'the review was not given to the worker that wrote on the branch');
   assert.ok(!f.integration || f.integration.state !== 'merged', `the follow-up did not merge: ${JSON.stringify(f.integration)}`);
   assert.strictEqual(f.on_head, false, 'the writer\'s commit is not on the merged head');
@@ -72,13 +72,19 @@ function refused(f, sTask) {
   assert.ok(step.error.includes('rv'), step.error);
   assert.ok(step.error.includes(sTask), `the exception names the task: ${step.error}`);
   assert.match(step.error, /different worker|another worker|other worker/i, 'it names its remedy');
-  assert.strictEqual(f.wakes.length, 1, `the orchestrator is woken once: ${JSON.stringify(f.wakes)}`);
+  // The review step's failure is one wake. A hand fix nobody reviewed (case D) is a second, true fact of its own: the fix has no review, one E1 naming it.
+  const e8 = f.wakes.filter((w) => w.exception === 'E8'), rest = f.wakes.filter((w) => w.exception !== 'E8');
+  assert.strictEqual(e8.length, 1, `the orchestrator is woken once for the refused review: ${JSON.stringify(f.wakes)}`);
+  if (hand) {
+    assert.strictEqual(rest.length, 1, `and once for the fix nobody reviewed: ${JSON.stringify(f.wakes)}`);
+    assert.strictEqual(rest[0].exception, 'E1'); assert.strictEqual(rest[0].field, 're_review');
+    assert.ok(rest[0].text.includes(sTask) && /Unreviewed fix/.test(rest[0].text), rest[0].text);
+  } else assert.deepStrictEqual(rest, [], `nothing else wakes it: ${JSON.stringify(rest)}`);
   // The wake carries the step's failure in 221 bytes (the task named by the step row above); its remedy survives the cut.
-  assert.strictEqual(f.wakes[0].exception, 'E8');
-  assert.strictEqual(f.wakes[0].field, 'review');
+  assert.strictEqual(e8[0].field, 'review');
   // The wake text cuts the failure in the middle to fit, and the tail (the remedy) survives, one letter short of "different".
-  assert.match(f.wakes[0].text, /Step review failed: [\s\S]*ifferent worker\. Halted\.$/);
-  assert.ok(Buffer.byteLength(f.wakes[0].text) <= 221, `${Buffer.byteLength(f.wakes[0].text)} bytes`);
+  assert.match(e8[0].text, /Step review failed: [\s\S]*ifferent worker\. Halted\.$/);
+  assert.ok(Buffer.byteLength(e8[0].text) <= 221, `${Buffer.byteLength(e8[0].text)} bytes`);
 }
 
 test('Z: the plan\'s own flow, nothing else written in the tree by the raiser: R reviews the follow-up and it merges unchanged', async () => {
@@ -140,6 +146,6 @@ test('D: a hand fix of the merged work (repairs W, tree_of W, no plan) written b
     const x = await e.orch.task.create({ spec: 'touch up a.txt', acceptance: M.PASS, repairs: w.id, tree_of: w.id });
     const sha = await rCommits(e, x.id, wt, 'x.txt');
     assert.strictEqual((await F.evalIn(e, x.id, wt)).state, 'done');
-    refused(await finish(e, repo, wt, fu, sha), x.id);
+    refused(await finish(e, repo, wt, fu, sha), x.id, true);
   } finally { await e.close(); }
 });

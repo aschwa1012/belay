@@ -239,6 +239,13 @@ function derive(snap) {
       if (!x.repairs && !P.review) add('E1', root, tref(x), 'review', { task: x.id }, evOf(x));
       if (x.repairs && !P.re_review) add('E1', root, tref(x), 're_review', { task: x.id }, evOf(x));
     }
+    // E1 re_review, a fix the orchestrator made by hand (task.create with `repairs`: no plan, no answer) done with no review: the work's review is
+    // pending, not held (core review-state.cjs unreviewed_fix), and nothing else would say so. Filed under the work; reviewing the fix clears it.
+    const uf = !x.repairs && !isReviewRow(x) && x.review && x.review.unreviewed_fix ? byId.get(x.review.unreviewed_fix) : null;
+    // Not when the fix carries its own plan naming re_review and its evaluation is the plan's own (the step the executor takes, policy-exec.cjs re_review): the plan
+    // reviews it, so there is nothing to tell. A plan with no re_review is the existing E1 above (same key), and a fix evaluated outside the plan is told here.
+    const reviewedByItsPlan = !!uf && (policyOf(uf, byId) || {}).re_review === 'refuter' && require('./build-gate.cjs').isRelease(uf) && !(snap.steps || []).some((s) => s.step === 're_review' && s.trigger_id === uf.id && (s.outcome === 'done' || s.outcome === 'superseded')); // only while the plan's claim is not finished: its review cancelled, nothing else would retake it
+    if (uf && !reviewedByItsPlan && uf.results && uf.results.evaluated_at != null) add('E1', root, tref(uf), 're_review', { task: uf.id, unreviewed: true }, evOf(uf));
     // The review's verdict, on the work it judges (task.review is derived on the work and its fixes).
     const rv = x.review;
     if (!x.repairs && rv && (rv.state === 'refuted' || rv.state === 'holds')) {
@@ -350,7 +357,7 @@ function textOf(e) {
   const room0 = WAKE_TEXT_MAX - bytes(head) - bytes(halt);
   let body;
   switch (e.exception) {
-    case 'E1': body = e.field === 'outside_plan' ? ' Evaluated outside the plan, before any hand-back or while a worker holds it: review and merge it yourself.' : ` The plan has no ${e.field} step for this.${e.detail && e.detail.review && e.trigger.id !== e.detail.review ? ` Review ${e.detail.review} judged several tasks.` : ''}${e.field === 'fix' ? ' fix_from_review makes the fix; assign it.' : ''}`; break;
+    case 'E1': body = d.unreviewed ? ' Unreviewed fix: review it (depends_on it) or merge.' : e.field === 'outside_plan' ?' Evaluated outside the plan, before any hand-back or while a worker holds it: review and merge it yourself.' : ` The plan has no ${e.field} step for this.${e.detail && e.detail.review && e.trigger.id !== e.detail.review ? ` Review ${e.detail.review} judged several tasks.` : ''}${e.field === 'fix' ? ' fix_from_review makes the fix; assign it.' : ''}`; break;
     case 'E2': {
       if (d.cause) { body = ` ${d.conflict ? 'Conflict bound' : 'Fix cap'} ${d.used}/${d.max}; ${d.cause}${d.last ? `: ${d.last}` : ''}.`; break; }
       const counts = ` Fix cap reached${d.used != null ? ` (${d.used} used${d.max != null ? ` of ${d.max}` : ''})` : ''}.`;

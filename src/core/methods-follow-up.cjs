@@ -111,7 +111,7 @@ async function followUp(E, caller, args) {
   const ix = RS.index(E.store, all);
   const stands = RS.ofTask(judged, ix);
   if (stands && stands.state !== 'holds') {
-    throw err('E_PRECONDITION', `the work's review is ${stands.state}, decided by review ${stands.review_id}; that review decides before this one. Fix or re-judge first`, { review_id: review.id, task_id: judged.id, deciding_review: stands.review_id, state: stands.state });
+    throw err('E_PRECONDITION', `${stands.unreviewed_fix ? `the work's fix ${stands.unreviewed_fix} has no review (review ${stands.review_id} held before it); review that fix first` : `the work's review is ${stands.state}, decided by review ${stands.review_id}; that review decides before this one. Fix or re-judge first`}`, { review_id: review.id, task_id: judged.id, deciding_review: stands.review_id, state: stands.state });
   }
   const root = rootOf(E, judged), cap = capOf(E, caller.run_id);
   const left = () => (cap == null ? null : Math.max(0, cap - usedFor(E, caller.run_id, root)));

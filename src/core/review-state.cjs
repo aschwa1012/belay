@@ -28,6 +28,9 @@ function index(store, tasks, integrations) {
   const CF = require('./conflict-fix.cjs');
   const intState = new Map((integrations || require('./integration-state.cjs').newestFirst(store)).map((r) => [r.id, r.state]));
   const conflictIds = CF.conflictIds(store, (iid) => intState.get(iid));
+  // The fixes a policy step wrote: the stamp is on a task's FIRST version only, a later (evaluated, leased) version carries none.
+  let policyMade = new Set();
+  try { policyMade = new Set(store.p('SELECT t.id AS id FROM task t JOIN (SELECT id, MIN(seq) AS m FROM task GROUP BY id) x ON t.seq = x.m WHERE t.acted_by = \'policy\' AND t.repairs IS NOT NULL').all().map((r) => r.id)); } catch { /* an old store without the column */ }
   const byId = new Map(tasks.map((t) => [t.id, t]));
   // The work a chain of fixes began from: a fix of a fix counts its round on the original work, as the review reads it.
   const rootOf = (t) => { for (let n = 0; t.repairs && byId.has(t.repairs) && n < 100; n++) t = byId.get(t.repairs); return t.id; };
@@ -47,7 +50,7 @@ function index(store, tasks, integrations) {
   const notice = new Map(rows.currentAll(store, 'run').map((r) => [r.id, r.max_fix_rounds == null ? null : Number(r.max_fix_rounds)]));
   const followCaps = new Map(runs.map((r) => [r.id, r.max_follow_ups == null ? null : Number(r.max_follow_ups)]));
   const conflictCaps = new Map(runs.map((r) => [r.id, CF.maxOf(r)]));
-  return { born, rootOf, reviewsOf, fixesOf, followsOf, caps, capSource, defaultCaps, notice, followCaps, byId, conflictIds, conflictCaps };
+  return { born, rootOf, reviewsOf, fixesOf, followsOf, caps, capSource, defaultCaps, notice, followCaps, byId, conflictIds, policyMade, conflictCaps };
 }
 
 const decidedAt = (r) => Number(r.results && r.results.evaluated_at) || 0;
@@ -143,6 +146,31 @@ function panelOf(reviews, fixes, ix, live) {
   return out;
 }
 
+// The newest done fix the orchestrator made by hand (task.create with `repairs`: no plan step wrote it, it answers no refutation) that no review
+// has judged, when no later live member of the chain that shares its tree has a review; else null. Its commits are on the branch but no verdict covers them.
+// A review of a later fix judged that fix's branch: it covers an older member only when the commits were in that branch when the review was made: the same repository and
+// branch (review-cover.cjs keyOf) AND the older member was evaluated done (`results.evaluated_at`) before the covering review was created (its first row's time). Both
+// times are written by the core, never by a worker, and one branch is one worktree, so a hand fix done before the review existed was in the tree the review was given;
+// one done after it was not. A member in a tree of its own is unreviewed. A member with no belay branch of its own has nothing to merge and is covered as before.
+function unreviewedFix(fixes, ix, live) {
+  // "Answers no refutation" reads the recorded `answers` only: a task_create fix has none, and the legacy inference from `depends_on` (answersOf) would call a
+  // hand fix that depends on the work an answer. A row a policy step wrote is excluded by its first row (ix.policyMade), never by the current row's acted_by.
+  const mine = (f) => f.state === 'done' && live.includes(f.id) && !(ix.policyMade && ix.policyMade.has(f.id)) && !(ix.conflictIds && ix.conflictIds.has(f.id)) && !(Array.isArray(f.answers) && f.answers.length);
+  const reviewed = (f) => (ix.reviewsOf.get(f.id) || []).length > 0;
+  const keyOf = require('./review-cover.cjs').keyOf;
+  const doneAt = (f) => Number(f.results && f.results.evaluated_at) || 0;
+  const madeAt = (f) => Math.max(0, ...(ix.reviewsOf.get(f.id) || []).map((r) => (ix.born.get(r.id) || {}).at || 0)); // when the newest review of the member was created
+  const covers = []; // { key, at }: the tree of a newer live member that has a review, and when its newest review was created
+  for (let i = fixes.length - 1; i >= 0; i--) {
+    const f = fixes[i];
+    if (!live.includes(f.id)) continue;
+    if (reviewed(f)) { covers.push({ key: keyOf(f), at: madeAt(f) }); continue; } // a review of a newer member covers the older ones in its tree
+    const k = keyOf(f);
+    if (mine(f) && !covers.some((c) => k == null || (c.key === k && doneAt(f) < c.at))) return f.id;
+  }
+  return null;
+}
+
 function ofTask(task, ix) {
   const root = ix.rootOf(task);
   const fixes = (ix.fixesOf.get(root) || []).slice().sort((a, b) => ix.born.get(a.id).s - ix.born.get(b.id).s);
@@ -161,6 +189,10 @@ function ofTask(task, ix) {
   const out = { state: verdictOf(last), review_id: last.id, rounds: fixes.filter((f) => !isCf(f.id)).length, rounds_left: Math.max(0, limit - used), fix_hard_cap_left: cap == null ? null : Math.max(0, cap - used), fix_rounds_used: used, conflict_rounds_used: conflictUsed, max_conflict_rounds: conflictCap, conflict_rounds_left: conflictCap == null ? null : Math.max(0, conflictCap - conflictUsed), max_fix_rounds: limit, fix_hard_cap: cap, fix_hard_cap_source: ix.capSource ? ix.capSource.get(runId) || null : null };
   const panel = panelOf(reviews, fixes, ix, live);
   if (panel) out.panel = panel;
+  // Only when the earlier hold is the one thing that would have let the work through: a refutation or a review still out already stops it, and
+  // the plan's own fix or the wait for that review carries on without a second reason on top.
+  const uf = out.state === 'holds' ? unreviewedFix(fixes, ix, live) : null;
+  if (uf) { out.unreviewed_fix = uf; out.state = 'pending'; } // no review has seen that fix: the earlier hold does not cover it
   // The default hard cap nobody set refuses nothing; the run's default is named here, the fixes past it by pastDefault.
   const dflt = ix.defaultCaps && ix.defaultCaps.has(runId) ? ix.defaultCaps.get(runId) : null;
   if (dflt != null) out.fix_default_cap = dflt;

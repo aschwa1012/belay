@@ -20,7 +20,7 @@ function assertClear(E, id, fu, tree) {
   const ctx = TD.context(E);
   const stands = RS.ofTask(judged, ctx.reviews);
   if (stands && stands.state !== 'holds') {
-    throw err('E_PRECONDITION', `the work's review is ${stands.state}, decided by review ${stands.review_id}; a follow-up is written only while the work's review holds. Nothing was written. Fix or re-judge first`, { task_id: id, root: fu.root, judged: judged.id, deciding_review: stands.review_id, state: stands.state, tree_not_clear: true });
+    throw err('E_PRECONDITION', `${stands.unreviewed_fix ? `the work's fix ${stands.unreviewed_fix} has no review (review ${stands.review_id} held before it)` : `the work's review is ${stands.state}, decided by review ${stands.review_id}`}; a follow-up is written only while the work's review holds. Nothing was written. Fix or re-judge first`, { task_id: id, root: fu.root, judged: judged.id, deciding_review: stands.review_id, state: stands.state, tree_not_clear: true });
   }
   const onBranch = new Map([[judged.id, judged]]);
   for (const s of W.sharing(E, { id, worktree: tree })) onBranch.set(s.id, s);

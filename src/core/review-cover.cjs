@@ -116,4 +116,4 @@ function treeAuthored(tasks, workerId, ids, unit = unitOf(tasks, ids), history =
 // The refusal text for a `heldOnUnit` hit that is a tree write; `by` is the worker.
 const treeWhy = (own, by) => `worker ${by} wrote in the tree of ${own.reviewed_task_id} during review ${own.task_id} (its hand-back recorded the tree ${own.tree === 'unread' ? 'as unreadable, so a write cannot be ruled out' : 'changed'}), so it is an author of the work on that branch`;
 
-module.exports = { unitOf, heldOnUnit, treeAuthored, treeWhy };
+module.exports = { unitOf, heldOnUnit, treeAuthored, treeWhy, keyOf };
