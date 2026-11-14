@@ -14,6 +14,7 @@ const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 
 const P = require('../../src/run/process.cjs');
+const G = require('../helpers/proc-gone.cjs'); // "gone" by identity: a bare pid may be handed to another process (ADR 0039)
 const {
   sandbox, cleanup, waitForFileLine, waitForExit, makeSpec, runCli,
   connectOrchestratorCore, listRecursive, runStopSync,
@@ -211,7 +212,10 @@ test('status: a live run reads alive, established by a bounded ping and pid chec
     assert.match(ownerAliveAfter.by, /no owner\.lock in the data dir/);
     const w1After = j.workers.find((w) => w.id === 'w1');
     assert.ok(w1After, 'w1 missing from the workers projection after the stop');
-    assert.strictEqual(w1After.pid_alive, false);
+    // The planted worker is killed by exact pid during the stop. Wait for its real exit, then assert the row's state: a bare pid check on
+    // a pid nobody holds any more is not a fact (Windows may have handed the number to another process).
+    assert.ok(await G.childExited(plantedProc), `the planted worker (pid ${plantedPid}) has not exited`);
+    assert.strictEqual(w1After.state, 'dead');
   } finally {
     if (plantedProc && P.pidAlive(plantedProc.pid)) { try { require('../crash.cjs').crash(plantedProc); } catch { /* best effort */ } }
     if (core) { try { await core.close(); } catch { /* best effort */ } }
