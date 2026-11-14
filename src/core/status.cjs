@@ -21,6 +21,12 @@ const RESPONSIVE_WINDOW_MS = 30000;
 const OWNER_PING_TIMEOUT_MS = 300;
 const OWNER_REPING_MS = 1500; // a ping that timed out on a loaded host may be answered by a second, longer request
 const WATCHED = new Set(['starting', 'running']);
+// A row in one of these states is written only after its process is gone (one known exception: a failed start whose kill did not
+// land, src/run/start-fail.cjs), so its recorded pid is a number nobody holds, which the operating system may have handed to an
+// unrelated process: a bare pid check proves nothing. `idle` is deliberately not in the set: a Codex worker's row reads `idle` at
+// turn.completed, before `codex exec` has exited, so an idle row keeps the pid check. This read has no adapter handle to consult.
+const NO_PROCESS_STATES = new Set(['dead', 'stopped', 'paused']);
+const rowPidAlive = (w) => !NO_PROCESS_STATES.has(w.state) && pidAlive(w.pid);
 
 async function get(E, caller, args = {}) {
   const t0 = Date.now();
@@ -185,7 +191,7 @@ async function get(E, caller, args = {}) {
       : null,
     // build step 6b: a forgotten row is hidden here too, the same rule worker.list's default carries.
     workers: allWorkers.filter(w => w.state !== 'forgotten').map(w => ({
-      id: w.id, run_id: w.run_id, substrate: w.substrate, ...(w.agent_type ? { agent_type: w.agent_type } : {}), tasks_done: tasksDone.get(w.id) || 0, state: w.state, pid: w.pid, pid_alive: pidAlive(w.pid),
+      id: w.id, run_id: w.run_id, substrate: w.substrate, ...(w.agent_type ? { agent_type: w.agent_type } : {}), tasks_done: tasksDone.get(w.id) || 0, state: w.state, pid: w.pid, pid_alive: rowPidAlive(w),
       session_id: w.session_id, task_id: workerTasks.has(w.id) ? workerTasks.get(w.id) : w.task_id,
       last_event_age_ms: w.last_event_at == null ? null : Date.now() - Number(w.last_event_at),
       turns: w.turns, input_tokens: w.input_tokens, output_tokens: w.output_tokens, cost_usd: w.cost_usd, ...CE.statusFigures(w), ...require('./inflight-cost.cjs').workerFigures(inFlightPub, w),
