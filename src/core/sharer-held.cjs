@@ -2,7 +2,7 @@
 // sharer-held.cjs -- a merge of a branch takes every commit on it, so it takes the work of every task that committed there: the task itself, a
 // task made with tree_of, a fix of either, a follow-up worked in the same tree. A task listed in the call, and the work and fixes in its own chain, are the caller's to merge as before.
 // Any other done task on the branch must have work that is held, by the same read task.get gives (review-state.cjs, never a second rule):
-// every review of its current head holds. A task with no review is held unless its plan asks for one or would merge it only on a hold. A cancelled task is left to the
+// every review of any live member of its chain holds. A task with no review is held unless its plan asks for one or would merge it only on a hold. A cancelled task is left to the
 // open-sharer rule (a cancelled sharer does not stop a merge). Pure reads: no git, no write.
 
 const { err } = require('./errors.cjs');

@@ -1,6 +1,6 @@
 'use strict';
 // review-panel.cjs — a work that several reviewers judge at once (a panel): the facts the plan's steps need about the others. The derived state
-// (core/review-state.cjs) already holds the rule: the work holds only when every review of its current head holds, one unanswered refutation
+// (core/review-state.cjs) already holds the rule: the work holds only when every review of any live member of its chain holds, one unanswered refutation
 // refutes it, and a refutation is answered once per decided review of its fix. These functions let the steps act on that rule; they decide nothing
 // the state does not. Pure functions on task rows.
 

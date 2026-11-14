@@ -86,25 +86,27 @@ function answered(r, fixes, ix) {
 
 // Which review decides:
 // 1. a refutation not answered (above) wins, the latest decided such one, over any holds;
-// 2. else a review not decided yet that is of the work's current head, or was made after the latest decision (waitingOf): pending, a
-//    judgement is under way: with several reviews of one head, a holds beside one that has not answered is not a hold;
+// 2. else a review not decided yet that is of any live member of the chain, or was made after the latest decision (waitingOf): pending,
+//    a judgement is under way: with several reviews, a holds beside one that has not answered is not a hold;
 // 3. else the latest decision (by when it was made, not when the review was created); else (no review decided) pending.
 // Before all three (ADR 0061): a review whose results went stale under an amend is being judged again, so it decides, pending,
 // and an older holds does not.
-// The reviews not decided yet that keep the work from holding: those of its current head, whenever they were made, and any made after the latest decision.
-function waitingOf(reviews, ix, head) {
+// The reviews not decided yet that keep the work from holding: those of any live member of its chain (the work or a fix not cancelled),
+// whenever they were made, so a fix landing never drops a second review the orchestrator made; and any made after the latest decision.
+// A cancelled review is not in `reviews`.
+function waitingOf(reviews, ix, live) {
   const decided = reviews.filter((r) => verdictOf(r) !== 'pending');
   const last = decided.length ? latest(decided, decidedAt) : null;
-  return reviews.filter((r) => verdictOf(r) === 'pending' && ((r.depends_on || []).includes(head) || !last || ix.born.get(r.id).at > decidedAt(last)));
+  return reviews.filter((r) => verdictOf(r) === 'pending' && ((r.depends_on || []).some((d) => live.includes(d)) || !last || ix.born.get(r.id).at > decidedAt(last)));
 }
 
-function deciding(reviews, fixes, ix, head) {
+function deciding(reviews, fixes, ix, live) {
   const stale = reviews.filter((r) => r.state !== 'done' && r.results && r.results.stale);
   if (stale.length) return latest(stale, (r) => ix.born.get(r.id).s);
   const decided = reviews.filter((r) => verdictOf(r) !== 'pending');
   const open = decided.filter((r) => verdictOf(r) === 'refuted' && !answered(r, fixes, ix));
   if (open.length) return latest(open, decidedAt);
-  const waiting = waitingOf(reviews, ix, head);
+  const waiting = waitingOf(reviews, ix, live);
   if (waiting.length) return latest(waiting, (r) => ix.born.get(r.id).s);
   return decided.length ? latest(decided, decidedAt) : latest(reviews, (r) => ix.born.get(r.id).s);
 }
@@ -128,8 +130,8 @@ const DEFAULT_MAX_FIX_ROUNDS = 2; // as policy-rounds.cjs: a run that states nei
 
 // Where the reviews that count stand, when some does not hold and there are two or more: { of, holds, pending?, refuted? }, the ids of the ones that do not
 // hold. A refutation whose fix is being re-reviewed is stood for by that re-review. A work with one review has none of this: the derived state says where it stands.
-function panelOf(reviews, fixes, ix, head) {
-  const pending = waitingOf(reviews, ix, head);
+function panelOf(reviews, fixes, ix, live) {
+  const pending = waitingOf(reviews, ix, live);
   const reReviewed = (r) => fixes.some((f) => answersOf(f, ix).includes(r.id) && (ix.reviewsOf.get(f.id) || []).some((x) => verdictOf(x) === 'pending'));
   const refuted = reviews.filter((r) => verdictOf(r) === 'refuted' && !answered(r, fixes, ix) && !reReviewed(r));
   const holds = reviews.filter((r) => verdictOf(r) === 'holds');
@@ -147,8 +149,7 @@ function ofTask(task, ix) {
   const reviews = [root, ...fixes.map((f) => f.id)].flatMap((id) => ix.reviewsOf.get(id) || []);
   if (!reviews.length) return null;
   const live = [root, ...fixes.map((f) => f.id)].filter((id) => ix.byId.get(id) && ix.byId.get(id).state !== 'cancelled');
-  const head = live[live.length - 1];
-  const last = deciding(reviews, fixes, ix, head);
+  const last = deciding(reviews, fixes, ix, live);
   const runId = fixes.length ? fixes[fixes.length - 1].run_id : task.run_id;
   const cap = ix.caps.has(runId) ? ix.caps.get(runId) : null;
   const isCf = (id) => !!ix.conflictIds && ix.conflictIds.has(id);
@@ -158,7 +159,7 @@ function ofTask(task, ix) {
   const stated = ix.notice.has(runId) ? ix.notice.get(runId) : null;
   const limit = stated != null ? (cap != null ? Math.min(stated, cap) : stated) : (cap == null ? DEFAULT_MAX_FIX_ROUNDS : cap); // what stops the plan: the run's max_fix_rounds (no more than the hard cap), else 2 when there is no hard cap, else the hard cap
   const out = { state: verdictOf(last), review_id: last.id, rounds: fixes.filter((f) => !isCf(f.id)).length, rounds_left: Math.max(0, limit - used), fix_hard_cap_left: cap == null ? null : Math.max(0, cap - used), fix_rounds_used: used, conflict_rounds_used: conflictUsed, max_conflict_rounds: conflictCap, conflict_rounds_left: conflictCap == null ? null : Math.max(0, conflictCap - conflictUsed), max_fix_rounds: limit, fix_hard_cap: cap, fix_hard_cap_source: ix.capSource ? ix.capSource.get(runId) || null : null };
-  const panel = panelOf(reviews, fixes, ix, head);
+  const panel = panelOf(reviews, fixes, ix, live);
   if (panel) out.panel = panel;
   // The default hard cap nobody set refuses nothing; the run's default is named here, the fixes past it by pastDefault.
   const dflt = ix.defaultCaps && ix.defaultCaps.has(runId) ? ix.defaultCaps.get(runId) : null;
