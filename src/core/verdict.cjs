@@ -54,8 +54,9 @@ function verdictCheck(store, task) {
   if (per && r.verdict !== undefined && r.verdict !== 'holds' && r.verdict !== 'refuted') return notExecutable("handoff result.verdict must be 'holds' or 'refuted' when it is given beside result.verdicts");
   if (!per && (!r || (r.verdict !== 'holds' && r.verdict !== 'refuted'))) return notExecutable("handoff result.verdict must be 'holds' or 'refuted'");
   if (typeof r.summary !== 'string' || !r.summary.trim()) return notExecutable('handoff result.summary must be a non-empty string');
-  const own = heldLeaseOn(store, h.by, dependsOn);
-  if (own) return notExecutable(`worker ${h.by} held lease ${own.id} on ${own.task_id}, a task under review, and a worker cannot judge its own work`);
+  const own = require('./review-cover.cjs').heldOnUnit(store, h.by, dependsOn); // the work and every fix of it, for each task the review covers
+  if (own) return notExecutable(own.task_id === own.reviewed_task_id ? `worker ${h.by} held lease ${own.id} on ${own.task_id}, a task under review, and a worker cannot judge its own work`
+    : `worker ${h.by} held lease ${own.id} on ${own.task_id}, a fix or follow-on of ${own.reviewed_task_id}, a task under review, and a worker cannot judge its own work`);
 
   if (per) { // the check passes when every covered task holds; the per-task map and the findings of all of them ride the detail
     const all = dependsOn.every((id) => per.map[id].verdict === 'holds');

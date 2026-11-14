@@ -222,3 +222,22 @@ test('a worker that built a task that DEPENDS ON the work did not build the work
     assert.deepStrictEqual(calls, ['rv']);
   } finally { await e.close(); }
 });
+
+test('the pre-check covers the fixes of the work: a retired worker that wrote a fix of a fix of the work is refused the review without a restart', async () => {
+  const e = await env('revive-self-fix');
+  try {
+    const { work } = await workDone(e, { review: { worker: 'rv' }, ...REST });
+    const f = await e.orch.task.create({ spec: 'fix the work', acceptance: PASS, repairs: work.id });
+    const ff = await e.orch.task.create({ spec: 'fix the fix', acceptance: PASS, repairs: f.id });
+    const rv = await e.worker('rv', `${e.dir}/wt-rv`);
+    const a = await e.orch.task.assign({ task_id: ff.id, worker_id: 'rv' }); // rv wrote a fix of a fix of the work
+    await rv.lease.release({ lease_id: a.new_lease.id, reason: 'done', result: { branch: 'b', head: 'h' } });
+    await stopRow(e, 'rv', 'retire');
+    const calls = [];
+    const out = await e.exec({ dataDir: `${e.dir}/data`, restartWorker: revive(e, calls), spawnFor: spawnNever }).tick();
+    assert.deepStrictEqual(steps(out), [['review', 'exception']]);
+    assert.match(stepRows(e).find((x) => x.step === 'review').error, new RegExp(`E_SELF_REVIEW: worker rv held a lease on ${ff.id}, a fix or follow-on of ${work.id}.*rv was not restarted`));
+    assert.deepStrictEqual(calls, [], 'no restart before the refusal');
+    assert.strictEqual(reviewsOf(e, work.id).length, 0);
+  } finally { await e.close(); }
+});

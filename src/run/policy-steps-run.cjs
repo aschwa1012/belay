@@ -67,9 +67,10 @@ async function refusedAnyway(c, env, id, treeTask, role) {
     try { await env.core.task.assign({ task_id: c.task_id, worker_id: id, ...(w && typeof w.worktree === 'string' && w.worktree ? { worktree: w.worktree } : {}), check_only: true }); } catch (e) { return exception(`the task could not be assigned: ${errText(e)}; ${id} was not restarted`); }
     return null;
   }
-  // The core's rule (assertNotOwnReview -> verdict.heldLeaseOn): any lease the worker ever held on a task the review depends on, here the work. Read from the same lease history, as the run manager reads it.
-  const held = (((await env.core.task.list({ leased_to: id })) || {}).tasks || []).find((t) => t.id === treeTask && Array.isArray(t.leases_of_worker) && t.leases_of_worker.length > 0);
-  return held ? exception(`E_SELF_REVIEW: worker ${id} held a lease on ${treeTask}, which the review judges; a worker cannot judge its own work, so give the review to a different worker (${id} was not restarted)`) : null;
+  // The core's rule (assertNotOwnReview -> review-cover.heldOnUnit): any lease the worker ever held on the work or on anything written to repair it. The same predicate (unitOf) over the rows task.list returns, and the lease history as the run manager reads it.
+  const unit = require('../core/review-cover.cjs').unitOf(((await env.core.task.list({})) || {}).tasks || [], [treeTask]);
+  const held = (((await env.core.task.list({ leased_to: id })) || {}).tasks || []).find((t) => unit.has(t.id) && Array.isArray(t.leases_of_worker) && t.leases_of_worker.length > 0);
+  return held ? exception(`E_SELF_REVIEW: worker ${id} held a lease on ${held.id}${held.id === treeTask ? '' : `, a fix or follow-on of ${treeTask}`}, which the review judges; a worker cannot judge its own work or the fixes of it, so give the review to a different worker (${id} was not restarted)`) : null;
 }
 
 // A build or review step's named worker, ready to take the task: null when it is, else the step's end. A worker belay itself stopped (stopped_by retire or idle_stop)
