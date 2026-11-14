@@ -61,7 +61,7 @@ function ctxOf(snap) {
 
 const rootIdOf = (rf, id) => { const t = rf.byId.get(id); return t ? rootOf(t, rf.byId).id : id; };
 // The round steps taken for the work a chain began from (started ones count: the round is spent when it is claimed).
-const stepRounds = (rf, rootId) => rf.steps.filter((s) => ROUND_STEPS.has(s.step) && COUNTED.has(s.outcome) && s.task_id && rootIdOf(rf, s.task_id) === rootId).length;
+const stepRounds = (rf, rootId, only) => rf.steps.filter((s) => (only ? s.step === only : ROUND_STEPS.has(s.step)) && COUNTED.has(s.outcome) && s.task_id && rootIdOf(rf, s.task_id) === rootId).length;
 // The fix tasks of the chain, a merge-conflict fix apart from the rest (conflict-fix.cjs): it is not a fix round, and has the run's max_conflict_rounds of its own.
 const chainTasks = (rf, rootId) => rf.tasks.filter((t) => t.repairs && !(t.follows_up && t.follows_up.root) && rootOf(t, rf.byId).id === rootId);
 const isConflictFix = (rf, t) => t.conflict_fix === true; // derived by the core on the task view (conflict-fix.cjs)

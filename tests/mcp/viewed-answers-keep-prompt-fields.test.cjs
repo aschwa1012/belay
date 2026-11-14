@@ -71,7 +71,7 @@ async function rig(t) {
     await orch.worker.write({ id: 'wk-parked', run_id: 'live-1', substrate: 'claude-code', pid: null, state: 'paused', paused_by: 'test', paused_at: Date.now(), agent_type: 'coder' });
     fs.mkdirSync(`${data}/workers/wk-1`, { recursive: true });
     fs.writeFileSync(`${data}/workers/wk-1/stream.jsonl`, JSON.stringify({ type: 'assistant', message: { id: 'm1', role: 'assistant', model: 'claude-sonnet-5-5', content: [{ type: 'text', text: 'x' }], usage: { input_tokens: 5, cache_read_input_tokens: 500, cache_creation_input_tokens: 0, output_tokens: 1 } }, parent_tool_use_id: null }) + '\n');
-    await orch.memory.recordEvent({ kind: 'run_done', key: 'k1', message: JSON.stringify({ works: 1, merged: { total: 1 }, basis: { tasks: 0, integrations: 0 } }) });
+    await orch.memory.recordEvent({ kind: 'run_done', key: 'k1', message: JSON.stringify({ works: 1, merged: { total: 1 }, basis: { tasks: 6, integrations: 0 }, agents: { builders: 1, reviewers: 1, spawned: 2 }, merge_checks: { changes: 1, removed: 0, note: 'changed', last: 'x' } }) });
     await orch.task.create({ id: 'pending1', spec: 'made earlier, not spawned yet', acceptance: ACC, files_owned: ['pending1.txt'] }); // the run default plan: a spawn still ahead
   } finally { await orch.shutdownOwner(); await orch.close(); }
   const a = launch({ role: 'orchestrator', run: 'live-1', data, fake: false, noEmbed: true, env: { BELAY_CLAUDE_EXE: FAKE_CLAUDE } });
@@ -83,6 +83,7 @@ async function rig(t) {
 // Every answer the guard reads, from the real adapter.
 async function answers(a) {
   const call = async (tool, args) => { const r = await a.call(tool, args); assert.strictEqual(r.isError, false, `${tool}: ${JSON.stringify(r.structuredContent)}`); return r.structuredContent; };
+  const closing = await call('status', { done_full: true }); // first: the rig is as planted, so the done record is current and the report is composed
   const preview = await call('task_create', { preview: true, tasks: [
     { id: 'p1', spec: 'one', acceptance: ACC, files_owned: ['pp.txt'], worktree: true, policy: { build: { worker: 'wk-1' } } },
     { id: 'p2', spec: 'two', acceptance: ACC, files_owned: ['pp.txt'], worktree: true },
@@ -100,7 +101,7 @@ async function answers(a) {
   const detail = await call('task_list', { task_ids: ['jw', 'jw-review', 'rw', 'rw-review'] });
   const fix = await call('fix_from_review', { review_id: 'rw-review' });
   const review2 = await call('task_create', { id: 'jw-review-2', spec: 'review jw again', depends_on: ['jw'], acceptance: { verdict: true } }); // a further review of a work that has one: last, so the reads above see the rig as planted
-  return { preview, refused, batch, plain, full, list, open, detail, fix, review2 };
+  return { closing, preview, refused, batch, plain, full, list, open, detail, fix, review2 };
 }
 
 test('the real adapter answers every field the prompts name, for task_create, status, task_list and fix_from_review', async (t) => {

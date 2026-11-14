@@ -32,6 +32,13 @@ function settled(r, byId) {
   return judged.every((j) => { const root = PW.rootOf(j, byId); return root.state === 'cancelled' || j.state === 'cancelled' || ((require('../core/review-verdicts.cjs').mapOf(r) || {})[j.id] || {}).verdict === 'holds' || !!(root.review && root.review.review_id && root.review.review_id !== r.id); }); // every task it judged is cancelled (it needs no verdict), held by it (a verdict for each task), or decided by another review
 }
 
+// The should-fix findings a held review left with no follow-up, one entry per work: { id, n, review }, and `titles` when asked (the closing report quotes them,
+// done-read.cjs; the done record never holds them). `tasks`: the run's tasks that are not cancelled.
+function shouldFixOf(all, tasks, byId, titles = false) {
+  const RW = require('./review-wake.cjs'), RT = require('./review-trigger.cjs');
+  return tasks.filter((t) => !isReview(t) && !t.repairs && PW.policyOf(t, byId)).map((t) => { /* the work and its follow-ups */ const R = byId.get(t.review && t.review.review_id); const f = R ? RW.reviewOf(RT.viewOf(R, t, byId, PW.rootOf)) : null; return f && f.should_fix.n > 0 && !answeredBy(all, R, t) && (!RT.many(R) || RT.shouldFixFor(R, t, byId, PW.rootOf)) ? { id: t.id, n: f.should_fix.n, review: R.id, ...(titles ? { titles: f.should_fix.titles } : {}) } : null; }).filter(Boolean);
+}
+
 // -> { key, text, n, should_fix_left, checks, summary } when the run is done, else null. `text` is the result in as many facts as the wake line holds (done-summary.cjs), `summary` all of them. `snap`: { runId, tasks, integrations, steps }; `exceptions`: derive() of the same rows.
 // `extra` (optional): { spawned, cost_usd }, read by the watcher when the run is done (done-summary.cjs).
 // `opts.pointer: false`: the record the line points to could not be written, so the line points nowhere.
@@ -65,7 +72,7 @@ function doneOf(snap, exceptions = [], extra = {}, opts = {}) {
   const n = work.length;
   // Should-fix findings a held review left with no follow-up (the run's max_follow_ups was reached, or the plan has no follow_up): named, not waking.
   const RW = require('./review-wake.cjs'), RT = require('./review-trigger.cjs');
-  const left = tasks.filter((t) => !isReview(t) && !t.repairs && PW.policyOf(t, byId)).map((t) => { /* the work and its follow-ups */ const R = byId.get(t.review && t.review.review_id); const f = R ? RW.reviewOf(RT.viewOf(R, t, byId, PW.rootOf)) : null; return f && f.should_fix.n > 0 && !answeredBy(all, R, t) && (!RT.many(R) || RT.shouldFixFor(R, t, byId, PW.rootOf)) ? { id: t.id, n: f.should_fix.n, review: R.id } : null; }).filter(Boolean);
+  const left = shouldFixOf(all, tasks, byId);
   const summary = DS.summaryOf({ runId, all, byId, tasks, shouldFix: left, integrates, extra });
   summary.halted_finished = finished.size;
   // What the result was built from, so `status` can say whether it is still the present one (done-log.cjs): how many tasks and integrations the run had. A later write to a row (a worktree removal, a sweep) changes neither.
@@ -79,4 +86,4 @@ function doneOf(snap, exceptions = [], extra = {}, opts = {}) {
 // The wake event, as the exception wakes are: an `evaluated`-shaped event whose text wake.cjs passes through.
 const wakeOf = (runId, d) => ({ event: 'policy_done', worker_id: `done:${runId}`, turn: 0, seq: null, key: d.key, text: d.text, summary: d.summary });
 
-module.exports = { doneOf, wakeOf };
+module.exports = { doneOf, wakeOf, shouldFixOf };

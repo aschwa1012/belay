@@ -78,7 +78,7 @@ test('interactive prompt: says what the mode is', () => {
     '  `mcp__belay__worker_message` to tell it what is missing: that starts a turn. Then end your turn.',
   ], 'the waiting bullets, pinned line for line');
   // The last bullet is the close: the result in order, the landing command and the offer (tests/run/orchestrator-sizing-close.test.cjs pins its facts).
-  assert.ok(T[iWait + 11].startsWith('- When every task is `done`, or when you stop on purpose, tell the operator the result (from the done wake and `last_done`) in this order:'), 'the close follows the waiting bullets');
+  assert.ok(T[iWait + 11].startsWith('- When every task is `done`, or when you stop on purpose, tell the operator the result. At the end, read `status { done_full: true }`:'), 'the close follows the waiting bullets');
   assert.ok(T[iWait + 11].endsWith('Then wait for them.'));
   assert.ok(!/check its work with `task_evaluate`/.test(TWIN), 'a hand-back with a result is evaluated at release; task_evaluate on a done task is refused (E_TASK_DONE)');
   assert.match(TWIN, /stop on purpose, tell the operator the result[^\n]*Then wait for them\./);

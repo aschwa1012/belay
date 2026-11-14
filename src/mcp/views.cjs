@@ -216,7 +216,8 @@ const assignView = (answer) => {
 };
 
 // status: a store with no note held says so by saying nothing (notes_held is 20 keys of zero otherwise).
-function statusView(answer, facts = null) {
+function statusView(answer, facts = null, args = null) {
+  if (args && args.done_full === true) return require('../run/done-read.cjs').closingAnswer(answer, facts && facts.call, args).then((a) => (a && a.closing_report ? a : statusView(a, facts))); // a run that is done now: the closing report, composed from the rows at this read (done-read.cjs); otherwise the whole status
   const h = answer && typeof answer === 'object' ? answer.notes_held : null;
   const out = !h || typeof h !== 'object' || h.total > 0 || h.malformed > 0 ? answer : (({ notes_held, ...rest }) => rest)(answer);
   return facts && facts.dataDir ? require('./status-context.cjs').add(out, facts.dataDir, facts.runId) : out; // the orchestrator's status adds each worker's role and context (status-context.cjs)
@@ -331,7 +332,7 @@ async function viewed(name, args, run, facts = null) { // `facts`: { call, dataD
     if (!Array.isArray(ids) || !ids.length || !answer || !Array.isArray(answer.tasks)) return answer;
     return narrow(answer, ids, (t) => t);
   }
-  if (name !== 'task_list') return shape(answer, facts);
+  if (name !== 'task_list') return shape(answer, facts, rest);
   const out = require('./views-lean.cjs').lean(taskList(answer, { task_ids: ids }), answer, facts && facts.runId); // the plan, search lines, environment facts and run caps are left out of every row (views-lean.cjs); view debug has them
   return facts ? require('./task-facts.cjs').add(out, { ...facts, detail: Array.isArray(ids) && ids.length > 0 }) : out;
 }

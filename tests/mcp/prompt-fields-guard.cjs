@@ -66,13 +66,20 @@ const SPEC = {
   },
   status: {
     anchors: [
-      { start: /The rest of the done result is `last_done` in the answer of `mcp__belay__status`/, end: /returns all of it\./ },
+      { start: /The rest of the done result is `last_done` in the answer of `mcp__belay__status`/, end: /gives the whole record when there is no report\./ },
       { start: /Use `mcp__belay__status` to see what is alive/, end: /shows none\)\./ },
+      { start: /At the end, read `status \{ done_full: true \}`/, end: /any merge-check changes\./ },
     ],
-    notFields: new Set(),
+    notFields: new Set(['status', 'task_list']),
     fields: {
       last_done: { get: ({ plain }) => plain.last_done },
       current: { prose: /its current says whether it is still the present result/, get: ({ plain }) => plain.last_done && plain.last_done.current },
+      closing_report: { get: ({ closing }) => closing.closing_report }, // the answer to `status { done_full: true }` while the run's done record is current
+      no_closing_report: { get: ({ full }) => full.no_closing_report }, // the same call once the run has moved on after its record
+      orchestrator_basis: { get: ({ closing }) => closing.closing_report && closing.closing_report.cost && closing.closing_report.cost.orchestrator_basis },
+      // the third closing sentence: `last_done` beside the report holds the agents and any merge-check changes
+      'closing agents': { prose: /holds the agents and any merge-check changes/, get: ({ closing }) => closing.last_done && closing.last_done.agents },
+      'closing merge checks': { prose: /holds the agents and any merge-check changes/, get: ({ closing }) => closing.last_done && closing.last_done.merge_checks },
       done_full: { get: ({ full }) => full.last_done && full.last_done.merged }, // an input: asked for, the whole record comes back
       'agent type': { prose: /each worker's agent type/, get: ({ plain }) => (plain.workers.find((w) => w.agent_type) || {}).agent_type },
       'tasks done': { prose: /tasks done in this run \(fixes and reviews count\)/, get: ({ plain }) => (plain.workers.find((w) => w.tasks_done !== undefined) || {}).tasks_done },
