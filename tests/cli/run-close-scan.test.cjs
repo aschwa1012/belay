@@ -25,6 +25,7 @@ function seams(child) {
     scans, waited,
     deps: {
       snapshot: async (o) => { scans.push(o && o.kind); return snap; },
+      prepare: async () => ({ runsAs: () => true }), // the row has no creation time: the identity taken from the snapshot above is confirmed by this seam
       waitPidGone: async (pid) => { waited.push(pid); return 1; },
       killProcess: async () => ({ tree: null, pidKill: { signalled: false } }),
     },

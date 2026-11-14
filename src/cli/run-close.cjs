@@ -94,7 +94,23 @@ async function lateAdapterPid(core, handled, ownPid, deps = {}) {
   } catch { return null; } // run.end follows and reports its own failure
 }
 
-async function closeRunWorkersOnce({ core, runId, graceMs, ownPid = process.pid, deps = {}, fast = null, candidatesP = Promise.resolve([]), adapterPid, adapterCreated }) {
+// The identity of the run row's adapter when the row has no creation time (its attach probe had no snapshot yet). One snapshot:
+// the entry with that pid whose parent is the orchestrator and which was created at or after it is the adapter, and its creation
+// time is the identity. A pid with no such entry is not the adapter (another process holds it): { gone: true }. null when it
+// cannot be told (no orchestrator reference, or an unreadable snapshot): the caller keeps its pid check. Reads only; never signals.
+async function adapterIdentity(pid, orchestrator, deps = {}) {
+  try {
+    const ref = typeof orchestrator === 'function' ? await orchestrator() : orchestrator;
+    if (!ref || !Number.isInteger(ref.pid) || ref.created == null) return null;
+    const snap = await (deps.snapshot || ID.processSnapshot)({ kind: 'adapter-identity' });
+    if (!snap) return null;
+    const e = snap.get(pid);
+    if (e && e.ppid === ref.pid && e.created != null && e.created >= ref.created) return { gone: false, created: e.created };
+    return { gone: true };
+  } catch { return null; }
+}
+
+async function closeRunWorkersOnce({ core, runId, graceMs, ownPid = process.pid, deps = {}, fast = null, candidatesP = Promise.resolve([]), adapterPid, adapterCreated, orchestrator }) {
   const { killProcess, waitPidGone, withKillLock } = { ...processDefaults, ...deps };
   const { rowTarget } = processDefaults;
   const cut = { v: false }; // set when the budget's race timer fires or finalizeCut runs: a snapshot landing after it signals nothing
@@ -122,7 +138,14 @@ async function closeRunWorkersOnce({ core, runId, graceMs, ownPid = process.pid,
   if (fast) { fast.progress = { out, unrecorded, cut }; for (const w of before || []) if (claimsLiveProcess(w)) unrecorded.set(w.id, { w, touched: () => false }); }
   const liveCount = before ? before.filter(claimsLiveProcess).length : 0;
   out.adapter_wait_bound_ms = Math.max(graceMs, adapterWaitBoundMs(liveCount, graceMs, SNAPSHOT_TIMEOUT_MS));
-  if (out.adapter_pid != null && out.adapter_pid !== ownPid && await runsAs(out.adapter_pid, adapterBorn, deps)) {
+  // No creation time on the row: take the adapter's identity from the orchestrator's children in one snapshot. A pid that is no
+  // child of the orchestrator is not the adapter, so it is not waited on (and nothing is signalled either way).
+  let notAdapter = false;
+  if (out.adapter_pid != null && out.adapter_pid !== ownPid && adapterBorn == null && pidAlive(out.adapter_pid) && !(fast && fast.requested())) {
+    const id = await adapterIdentity(out.adapter_pid, orchestrator, deps);
+    if (id && id.gone) notAdapter = true; else if (id) adapterBorn = id.created;
+  }
+  if (out.adapter_pid != null && out.adapter_pid !== ownPid && !notAdapter && await runsAs(out.adapter_pid, adapterBorn, deps)) {
     if (fast && fast.requested()) {
       out.adapter_gone = false; out.adapter_wait_ms = 0; out.fast_close = true;
     } else {

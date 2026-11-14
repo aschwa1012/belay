@@ -15,15 +15,24 @@ const IDENTITY = require('../core/proc-identity.cjs');
 // attached; until then it is belay run's own process, which is not the adapter, so it does not count as one.
 // `snap` is the snapshot the capture already took: the register's records are judged against it (a stale record from before the boot, or
 // one whose pid another process holds, is not listed), and the read writes nothing.
-async function ownedProcesses(core, runId, snap = null) {
+// A row with no creation time (the adapter's attach probe had no snapshot yet): the identity is taken from `snap`, the entry with the
+// row's pid whose parent is `root` (the orchestrator, { pid, created }). With no such entry the pid is not the adapter: it is listed
+// with no process to skip, so nothing that belongs to a pid another process holds is spared or taken.
+async function ownedProcesses(core, runId, snap = null, root = null) {
   const row = (((await core.run.list({})) || {}).runs || []).find((r) => r.id === runId) || {};
   const list = require('../core/spawn-register.cjs').list({ snap, persist: false }).map((r) => ({ pid: r.pid, created: r.created }));
-  const adapterKnown = Number.isInteger(row.adapter_pid) && row.adapter_pid !== process.pid && row.adapter_pid_created != null;
-  if (Number.isInteger(row.adapter_pid)) list.push({ pid: row.adapter_pid, created: row.adapter_pid_created == null ? null : row.adapter_pid_created });
+  let created = row.adapter_pid_created == null ? null : row.adapter_pid_created;
+  let gone = false;
+  if (created == null && Number.isInteger(row.adapter_pid) && row.adapter_pid !== process.pid && snap && root && Number.isInteger(root.pid) && root.created != null) {
+    const e = snap.get(row.adapter_pid);
+    if (e && e.ppid === root.pid && e.created != null && e.created >= root.created) created = e.created; else gone = true;
+  }
+  const adapterKnown = Number.isInteger(row.adapter_pid) && row.adapter_pid !== process.pid && (created != null || gone);
+  if (Number.isInteger(row.adapter_pid) && !gone) list.push({ pid: row.adapter_pid, created });
   return { adapterKnown, list };
 }
 
-function createLeftovers({ child, P, state, core, runId, owned = (snap) => ownedProcesses(core, runId, snap) }) {
+function createLeftovers({ child, P, state, core, runId, owned = (snap, root) => ownedProcesses(core, runId, snap, root) }) {
   let taking = null; // the one capture, started by the first close
   let targets = [];
   let why = null;
@@ -34,7 +43,7 @@ function createLeftovers({ child, P, state, core, runId, owned = (snap) => owned
     const root = snap && snap.get(child.pid);
     if (!root || root.created == null) { why = 'the orchestrator\'s own identity could not be read'; return; }
     let own;
-    try { own = await owned(snap); } catch (e) { why = `the processes belay owns could not be read: ${(e && e.message) || e}`; return; }
+    try { own = await owned(snap, { pid: child.pid, created: root.created }); } catch (e) { why = `the processes belay owns could not be read: ${(e && e.message) || e}`; return; }
     if (!own.adapterKnown) { why = 'the run row names no adapter, so the processes belay owns cannot be told from the shell\'s'; return; }
     const skip = new Set();
     for (const o of own.list) {

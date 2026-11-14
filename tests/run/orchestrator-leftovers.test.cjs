@@ -148,6 +148,43 @@ test('a captured stray that exited (absent) or whose pid was reused (mismatch) i
   assert.deepStrictEqual(r.killed, []);
 });
 
+test('a run row with no adapter creation time: the identity comes from the snapshot, the adapter and its subtree are spared, the shell\'s stray is taken', async () => {
+  const child = { pid: process.pid, exitCode: null, signalCode: null };
+  const snap = new Map([[process.pid, { created: 5, ppid: 1 }], [900001, { created: 6, ppid: process.pid }], [900002, { created: 7, ppid: 900001 }], [900003, { created: 8, ppid: process.pid }]]);
+  const killed = [];
+  const fakeP = { snapshotShared: async () => ({ snap }), killMany: async (t) => { killed.push(...t.map((x) => x.pid)); return []; } };
+  const core = { run: { list: async () => ({ runs: [{ id: 'r1', adapter_pid: 900001, adapter_pid_created: null }] }) } };
+  const l = createLeftovers({ child, P: fakeP, state: {}, core, runId: 'r1' });
+  await l.capture(); const r = await l.end();
+  assert.deepStrictEqual(r.found, [900003], 'the adapter 900001 and its child 900002 are not taken');
+  assert.strictEqual(r.not_taken, undefined);
+  assert.deepStrictEqual(killed, [900003]);
+});
+
+test('a run row with no adapter creation time and a pid that is no child of the orchestrator: nothing is spared for it, nothing unrelated is taken', async () => {
+  const child = { pid: process.pid, exitCode: null, signalCode: null };
+  const snap = new Map([[process.pid, { created: 5, ppid: 1 }], [900001, { created: 6, ppid: 4242 }], [900002, { created: 7, ppid: 900001 }], [900003, { created: 8, ppid: process.pid }]]);
+  const killed = [];
+  const fakeP = { snapshotShared: async () => ({ snap }), killMany: async (t) => { killed.push(...t.map((x) => x.pid)); return []; } };
+  const core = { run: { list: async () => ({ runs: [{ id: 'r1', adapter_pid: 900001 }] }) } };
+  const l = createLeftovers({ child, P: fakeP, state: {}, core, runId: 'r1' });
+  await l.capture(); const r = await l.end();
+  assert.deepStrictEqual(r.found, [900003], 'only the orchestrator\'s own descendants; the unrelated 900001 and its child are never listed');
+  assert.deepStrictEqual(killed, [900003]);
+});
+
+test('a run row with no adapter creation time and a pid that is the orchestrator\'s grandchild: not the adapter, so the sweep takes it', async () => {
+  const child = { pid: process.pid, exitCode: null, signalCode: null };
+  const snap = new Map([[process.pid, { created: 5, ppid: 1 }], [900001, { created: 6, ppid: process.pid }], [900002, { created: 7, ppid: 900001 }]]);
+  const killed = [];
+  const fakeP = { snapshotShared: async () => ({ snap }), killMany: async (t) => { killed.push(...t.map((x) => x.pid)); return []; } };
+  const core = { run: { list: async () => ({ runs: [{ id: 'r1', adapter_pid: 900002 }] }) } };
+  const l = createLeftovers({ child, P: fakeP, state: {}, core, runId: 'r1' });
+  await l.capture(); const r = await l.end();
+  assert.deepStrictEqual([...r.found].sort(), [900001, 900002], 'a descendant that is not a direct child is no adapter: it is taken with its parent');
+  assert.deepStrictEqual([...killed].sort(), [900001, 900002]);
+});
+
 test('the register is judged against the snapshot the capture took, and the read writes nothing', async () => {
   const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
   const SRg = require('../../src/core/spawn-register.cjs');
