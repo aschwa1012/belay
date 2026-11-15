@@ -97,7 +97,7 @@ test('interactive prompt: both lever placeholders are present and substituteLeve
   assert.strictEqual(r.substituted.max_fix_rounds, 2);
   assert.strictEqual(r.substituted.fix_cutoff_rule, 1);
   assert.ok(!/\{\{[a-z_]+\}\}/.test(r.text), 'no placeholder left');
-  assert.match(r.text, /after 3 fix rounds the plan makes no more and wakes you \(E2\)\. A fix you create yourself past it is still made/);
+  assert.match(r.text, /after 3 fix rounds the plan makes no more and wakes you \(E2\)\. The limit bounds the plan, not you: past it, make another round with fix_from_review whenever a round is likely to fix it, and stop only when a round is unlikely to fix it or for a reason below\. A fix you create yourself past it is still made/);
 });
 
 test('interactive prompt: apart from four named ranges the twin equals orchestrator.md section for section', () => {

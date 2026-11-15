@@ -201,3 +201,18 @@ test('both orchestrator prompts name worker_pause and worker_resume and say what
     assert.doesNotMatch(text, /must hand it a task ends in an exception/, `${f}: the old, false sentence is gone`);
   }
 });
+
+const PROMPT_FILES = ['orchestrator.md', 'orchestrator-interactive.md'];
+const flat = (f) => lf(fs.readFileSync(path.join(ROOT, 'src/run/prompts', f), 'utf8')).replace(/\s+/g, ' ');
+
+test('both orchestrator prompts say the fix-round limit bounds the plan, not the orchestrator, right after the limit sentence', () => {
+  for (const f of PROMPT_FILES) {
+    assert.ok(flat(f).includes('wakes you (E2). The limit bounds the plan, not you: past it, make another round with fix_from_review whenever a round is likely to fix it, and stop only when a round is unlikely to fix it or for a reason below. A fix you create yourself'), f);
+  }
+});
+
+test('both orchestrator prompts tell the orchestrator to read the code its plan touches before it creates a task, right after the premises check', () => {
+  for (const f of PROMPT_FILES) {
+    assert.ok(flat(f).includes('and tell the user when one is not. Before you create any task, read the code your plan touches yourself: the files each task will change and any belay mechanism you are about to rely on or describe to the user; a plan or an explanation made from the brief alone is a guess. A task can pass'), f);
+  }
+});
