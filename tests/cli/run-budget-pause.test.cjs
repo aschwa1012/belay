@@ -29,6 +29,10 @@ function cli(args, dataDir) {
 }
 
 const pausedRow = (dataDir, runId) => waitUntil(() => { const r = currentRunRow(dataDir, runId); return r && r.paused_at && r.pause_parks ? r : null; }, 30000, 200);
+// The guard writes the pause event after the pause itself has landed (it re-reads the row first), so the row showing the pause is not
+// yet the event: wait for the run row's budget record to carry n pause events, and return the row.
+const pauseEventsOf = (dataDir, runId) => { const r = currentRunRow(dataDir, runId); return r && r.budget ? JSON.parse(r.budget).events.filter((e) => e.type === 'pause') : []; };
+const pauseEvents = (dataDir, runId, n) => waitUntil(() => (pauseEventsOf(dataDir, runId).length >= n ? currentRunRow(dataDir, runId) : null), 30000, 200);
 const record = (core, cost) => core.usage.record({ worker_id: 'w1', substrate: 'claude-code', turn: 1, cost_usd: cost, cost_basis: 'delta-of-cumulative' });
 
 test('a budgeted run pauses at 90 percent, wakes the orchestrator once, and resumes only with a raise or an override', { timeout: 300000 }, async () => {
@@ -48,8 +52,9 @@ test('a budgeted run pauses at 90 percent, wakes the orchestrator once, and resu
     await record(core, 1.0);
     const row = await pausedRow(dataDir, runId);
     assert.ok(row, 'the run never paused');
+    assert.ok(await pauseEvents(dataDir, runId, 1), 'the pause event was never written');
     assert.match(row.paused_by, /^operator:\d+ \[budget \(run, \$9\.50 of \$10\.00 reported\)\]$/);
-    const budget = JSON.parse(row.budget);
+    const budget = JSON.parse(currentRunRow(dataDir, runId).budget);
     const ev = budget.events.find((e) => e.type === 'pause');
     assert.strictEqual(ev.basis, 'reported');
     assert.ok(Math.abs(ev.spent_after_parks - 9.5) < 0.05, `about 9.5 (the headless orchestrator's own cost is counted): ${ev.spent_after_parks}`);
@@ -70,11 +75,11 @@ test('a budgeted run pauses at 90 percent, wakes the orchestrator once, and resu
 
     await record(core, 9.0); // 18.5 of 20: past 90 percent again
     assert.ok(await pausedRow(dataDir, runId), 'a second breach pauses again');
+    assert.ok(await pauseEvents(dataDir, runId, 2), 'the second pause event was never written');
     const over = await cli(['resume', runId, '--over-budget'], dataDir);
     assert.strictEqual(over.status, 0, `${over.stdout} / ${over.stderr}`);
     assert.ok(JSON.parse(currentRunRow(dataDir, runId).budget).events.some((e) => e.type === 'override' && e.override === true));
-    const pauseEvents = () => JSON.parse(currentRunRow(dataDir, runId).budget).events.filter((e) => e.type === 'pause');
-    const pausesBefore = pauseEvents().length;
+    const pausesBefore = pauseEventsOf(dataDir, runId).length;
     await record(core, 100); // past the run limit, which the override no longer enforces
     // The guard checks rows in order on one chain, and an overridden run limit writes nothing, so there is nothing to wait on for this
     // row alone. A later breach that must pause is the ordered marker: a task with its own limit (not covered by the run override), then
@@ -82,7 +87,8 @@ test('a budgeted run pauses at 90 percent, wakes the orchestrator once, and resu
     const limited = await core.task.create({ spec: 'a task with its own limit', budget_usd: 1 });
     await core.usage.record({ worker_id: 'w1', substrate: 'claude-code', turn: 2, task_id: limited.id, cost_usd: 0.95, cost_basis: 'delta-of-cumulative' });
     assert.ok(await pausedRow(dataDir, runId), 'the task limit pauses the run, after the $100 row was checked');
-    const added = pauseEvents().slice(pausesBefore);
+    assert.ok(await pauseEvents(dataDir, runId, pausesBefore + 1), 'the task limit pause event was never written');
+    const added = pauseEventsOf(dataDir, runId).slice(pausesBefore);
     assert.deepStrictEqual(added.map((e) => [e.scope, e.task_id]), [['task', limited.id]], 'the $100 row caused no run-scope pause: the only new pause is the task\'s');
   } finally {
     if (cliProc && cliProc.proc.exitCode === null) { try { await cli(['stop', runId], dataDir); } catch { /* best effort */ } await waitForExit(cliProc.proc, 15000); }
