@@ -49,7 +49,7 @@ function resolveOwner(store, task, candidateRunId, worker, report) {
   const asker = moves ? null : { run_id: ownerRun == null ? task.run_id : ownerRun };
   const mine = holds.treeOf(store, task, worker || null);
   // A dependent of this task that nobody works yet cannot be assigned before this one is done: it is no clash (the plan cuts it its own tree then).
-  const scan = holds.scanOverlaps(store, task.files_owned, task.id, asker, mine).filter((c) => !holds.idleDependentOf(store, c.task, task.id));
+  const scan = holds.scanOverlaps(store, task.files_owned, task.id, asker, mine).filter((c) => !holds.idleDependentOf(store, c.task, task.id) && !holds.idleWaitingOnRepair(store, c.task, task));
   const first = scan.find((c) => c.same_tree);
   if (first) throw filesOverlap(first, treeHint(store, task));
   if (report) report.push(...holds.acrossTrees(scan));

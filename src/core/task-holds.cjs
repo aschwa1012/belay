@@ -137,6 +137,23 @@ function idleDependentOf(store, other, taskId) {
   return isIdle(store, other) && dependencyClosure(store, other.depends_on).has(taskId);
 }
 
+// A fix (it `repairs` a task) and an idle task that waits on the repaired work, through its dependencies: the idle one cannot be
+// assigned before the repaired work is done, and the work is not done until the fix is, so it is no clash for the fix. Without this
+// the idle task holds the fix back (the build gate keeps it until the head is green) and the fix is refused for the idle task. A
+// A fix may name an earlier fix in `repairs`: the chain is walked (bounded) to the root work, and the closure may hold the root or any
+// task on the chain.
+function idleWaitingOnRepair(store, other, fix) {
+  if (!fix.repairs || !isIdle(store, other)) return false;
+  const chain = [], seen = new Set([fix.id]);
+  for (let id = fix.repairs, n = 0; id && !seen.has(id) && n < 100; n++) {
+    seen.add(id); chain.push(id);
+    const t = rows.current(store, 'task', id);
+    id = t && t.repairs;
+  }
+  const closure = dependencyClosure(store, other.depends_on);
+  return chain.some((id) => closure.has(id));
+}
+
 const findClashes = (...a) => scanOverlaps(...a).filter((c) => c.same_tree);
 
 // The overlaps ADR 0059 decision 2 let through, in the shape create and assign report them.
@@ -171,4 +188,4 @@ function activationRun(store, task, candidateRunId) {
   return liveness(task.run_id).live ? task.run_id : null;
 }
 
-module.exports = { activationRun, resumeOverlaps, overlaps, runLiveness, holdOf, findClashes, scanOverlaps, acrossTrees, treeOf, dependencyClosure, idleDependentOf, idleBuildsInOwnTree, isIdle, OPERATOR };
+module.exports = { activationRun, resumeOverlaps, overlaps, runLiveness, holdOf, findClashes, scanOverlaps, acrossTrees, treeOf, dependencyClosure, idleDependentOf, idleWaitingOnRepair, idleBuildsInOwnTree, isIdle, OPERATOR };
