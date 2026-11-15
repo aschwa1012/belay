@@ -67,7 +67,10 @@ function doneOf(snap, exceptions = [], extra = {}, opts = {}) {
   const skipped = exceptions.filter((e) => finishedE1(e) && PW.haltedIds([e], all).size);
   if (PW.haltedIds(exceptions.filter((e) => !finishedE1(e)), all).size) return null;
   const finished = { size: new Set(skipped.map((e) => e.task_id)).size }; // distinct tasks
-  if (due({ runId, tasks: all, integrations: snap.integrations || [], steps: snap.steps || [], rounds: snap.rounds, failures: snap.failures }).length) return null;
+  // due() lists a step whose claim already ended (an exception the orchestrator answered by making the fix itself): the executor never takes it again (build-gate.cjs
+  // claimedMap), so nothing can change it and it holds nothing back. A claim still `started` is checked next.
+  const BG = require('./build-gate.cjs'), claimed = BG.claimedMap(snap.steps || []);
+  if (due({ runId, tasks: all, integrations: snap.integrations || [], steps: snap.steps || [], rounds: snap.rounds, failures: snap.failures }).filter((c) => !claimed.has(BG.keyOf(c.step, c.trigger))).length) return null;
   if ((snap.steps || []).some((s) => s.run_id === runId && s.outcome === 'started')) return null;
   const n = work.length;
   // Should-fix findings a held review left with no follow-up (the run's max_follow_ups was reached, or the plan has no follow_up): named, not waking.
