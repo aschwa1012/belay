@@ -153,7 +153,7 @@ async function fixFromReview(E, caller, args) {
   };
   const standing = (fix) => PS.duplicate(E, caller, 'task', fix.id, { ...fix, from_review: review.id, existing: true });
   // A fix already standing, with a worker named: unleased, it is leased to that worker in one write; held by that worker, it is answered as it is; held by another, the call is refused naming the holder.
-  const standingFor = (fix) => {
+  const standingFor = async (fix) => {
     if (!pre) return standing(fix);
     const cur = rows.currentLeaseForTask(E.store, fix.id);
     const live = !!cur && !cur.released_at && (cur.expires_at == null || Number(cur.expires_at) >= Date.now());
@@ -161,6 +161,7 @@ async function fixFromReview(E, caller, args) {
     if (live) throw err('E_PRECONDITION', `fix task ${fix.id} already stands and ${cur.holder_role} ${cur.holder} holds it; fix_from_review does not move a lease: task_assign it to ${workerId} to move it, or leave it with ${cur.holder}`, { task_id: fix.id, holder: cur.holder, holder_role: cur.holder_role, worker_id: workerId });
     const g = refusing(() => E.store.tx(() => grant(fix.id)), `fix task ${fix.id} stands unleased`);
     E.noteWrite();
+    await require('./work-lease-tree.cjs').afterGrant(E, caller, { new_lease: g.new_lease, task: g.task }); // the fix's work lease snapshots the run's other trees
     return { ...standing({ ...fix, ...g.task }), assigned: { worker_id: workerId, new_lease: g.new_lease } };
   };
   let { refs, existing } = unanswered(E, caller, judged, review, repairs);
@@ -202,6 +203,7 @@ async function fixFromReview(E, caller, args) {
     return { row: { ...made, ...got.task }, lease: got.new_lease };
   }), 'no fix was made');
   E.noteWrite();
+  await require('./work-lease-tree.cjs').afterGrant(E, caller, { new_lease: g.lease, task: g.row });
   require('./run-budget.cjs').noteRows(E, caller, g.row);
   const shown = require('./task-schedule.cjs').annotate(E, g.row);
   return { ...shown, from_review: review.id, assigned: { worker_id: workerId, new_lease: g.lease } };

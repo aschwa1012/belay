@@ -96,7 +96,7 @@ async function assign(E, caller, args, pre = {}) {
   if (!pre.identity) await PS.pause('assign.beforeTx', { task_id: args.task_id, worker_id: args.worker_id, policy_step: PS.stepOf(caller) });
   const out = E.store.tx(() => assignTx(E, caller, args, { checkOnly, identity, state }));
   if (!checkOnly && !state.standing) E.noteWrite();
-  return state.snapAt ? require('./review-tree.cjs').afterGrant(E, caller, out, state.snapAt) : out;
+  return state.snapAt ? require('./review-tree.cjs').afterGrant(E, caller, out, state.snapAt) : !checkOnly && !state.standing ? require('./work-lease-tree.cjs').afterGrant(E, caller, out) : out; // a work lease snapshots the run's other trees (proposed ADR 0092)
 }
 
 // The grant, synchronous: every read it rests on and both writes (the lease, the task row) belong to the transaction the caller opened. task.assign runs it alone; task.fixFromReview runs it in the
@@ -384,7 +384,7 @@ async function releaseNow(E, caller, args) {
   // ADR 0034 amendment 1: under `off` the hand-back's notes are dropped and the lease still releases; the result says so.
   const dropped = got && got.dropped ? { notes_dropped: got.dropped } : null;
   const prep = dropped ? null : got;
-  const RT = require('./review-tree.cjs'), treeNow = await RT.releaseSnapshot(E, args); // ADR 0054 amendment 1: a review's tree at the hand-back
+  const RT = require('./review-tree.cjs'), treeNow = await RT.releaseSnapshot(E, args), foreignNow = await require('./work-lease-tree.cjs').releaseSnapshot(E, args); // ADR 0054 amendment 1: a review's tree at the hand-back; a work lease's other trees
   const out = E.store.tx(() => {
     E.assertRunOpen(caller, 'lease.release'); // the notes were embedded above; run.end may have committed meanwhile (audit D42)
     // Releasing a superseded lease would destroy the current holder's live lease, so the currency rule
@@ -422,7 +422,8 @@ async function releaseNow(E, caller, args) {
       handoff = { result: args.result, by: caller.worker_id, lease_id: l.id, at: t };
       const missing = missingCitations(E, args.result);
       if (missing !== null) handoff.memory_ids_missing = missing;
-      if (l.tree || RT.isReview(task)) Object.assign(handoff, RT.handBack(E.dataDir, caller.run_id, caller.worker_id, l.tree, treeNow && treeNow.worktree === l.tree.worktree ? treeNow : null)); // the tree's change and the scratch size
+      if ((l.tree && !l.tree.foreign) || RT.isReview(task)) Object.assign(handoff, RT.handBack(E.dataDir, caller.run_id, caller.worker_id, l.tree, treeNow && treeNow.worktree === l.tree.worktree ? treeNow : null)); // the tree's change and the scratch size
+      Object.assign(handoff, require('./work-lease-tree.cjs').handBack(E.store, l, foreignNow, t));
     } else if (stood) handoff = { result: null, by: caller.worker_id, lease_id: l.id, at: t, stood_down: stood }; // replaces any earlier hand-back: this lease handed back nothing
     const row = rows.append(E.store, 'task', { ...task, state: task.state === 'done' ? 'done' : 'released', handoff }, by, t);
     const ck = rows.lastCheckpoint(E.store, l.task_id);

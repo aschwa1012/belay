@@ -66,13 +66,16 @@ async function workOf(core, row) {
   } catch { return null; }
 }
 
+// How many trees outside the task's own changed while its work lease was held (handoff.foreign_writes, a fact the core recorded); null when none did.
+const foreignOf = (row) => { const f = row.handoff && row.handoff.foreign_writes; const c = f && Array.isArray(f.changed) ? f.changed : []; return c.length ? { n: c.length, own: c.filter((x) => x.own_holder).length } : null; };
+
 // `forecasts` (optional): the conflict forecasts enrichWakes made, by `<task id>:<hand-back at>` (conflict-forecast.cjs).
 function summaryOf(row, byId, forecasts) {
   const r = row.results || {};
   const fr = fixRoundsOf(row, byId);
   const fc = forecasts && typeof forecasts.get === 'function' && forecasts.get(`${row.id}:${row.handoff && row.handoff.at}`);
   const review = reviewWake.reviewOf(row); // a review whose verdict check was executable: its facts ride on the wake (review-wake.cjs)
-  return { task_id: row.id, state: row.state, passed: !!r.passed, executable: !!r.executable, checks: ((r.checks) || []).length, failing: failedKinds(row), ...(formWhy(row) ? { why: formWhy(row), form: formOf(row) } : {}), ...(review ? { review } : {}), ...(r.flaky ? { flaky: true } : {}), ...(r.uncommitted ? { uncommitted: true } : {}), ...(r.queued ? { queued: r.queued } : {}), ...(fr ? { fix_rounds: fr } : {}), ...(fc ? { forecast: fc } : {}) };
+  return { task_id: row.id, state: row.state, passed: !!r.passed, executable: !!r.executable, checks: ((r.checks) || []).length, failing: failedKinds(row), ...(formWhy(row) ? { why: formWhy(row), form: formOf(row) } : {}), ...(review ? { review } : {}), ...(r.flaky ? { flaky: true } : {}), ...(r.uncommitted ? { uncommitted: true } : {}), ...(r.queued ? { queued: r.queued } : {}), ...(fr ? { fix_rounds: fr } : {}), ...(fc ? { forecast: fc } : {}), ...(foreignOf(row) ? { foreign: foreignOf(row) } : {}) };
 }
 
 const unevaluated = (t, runId, workerId) => t.run_id === runId && t.state === 'released' && t.handoff && t.handoff.by === workerId && !t.handoff.stood_down
@@ -203,6 +206,11 @@ const cut = (s, max) => {
 
 // A forecast conflict as a tail of a passed clause, at most `spare` bytes: the first whole file names, then a count; never part of a name.
 // A clean, unavailable or absent forecast says nothing, and neither does a conflict whose shortest form does not fit.
+// The facts of a write outside the task's tree, as a tail at most `spare` bytes; the paths are in task_list's handoff.
+function foreignTail(e, spare) {
+  const t = e.foreign ? `; ${e.foreign.n} other tree${e.foreign.n === 1 ? '' : 's'} changed${e.foreign.own ? ` (${e.foreign.own} with their own holder)` : ''}` : '';
+  return t && Buffer.byteLength(t, 'utf8') <= spare ? t : '';
+}
 function conflictTail(e, spare) {
   const files = e.state === 'done' && e.forecast && Array.isArray(e.forecast.files) ? e.forecast.files : [];
   const n = files.length;
@@ -219,6 +227,7 @@ function clause(evs, room) {
   const parts = evs.map((e) => `${one(e)}${waited(e)}`);
   // The forecast tails take what room the bare clauses leave (the review render below is given room - 2, so they leave that too).
   let spare = room - 2 - Buffer.byteLength(` ${parts.join('; ')}.`, 'utf8');
+  evs.forEach((e, i) => { const t = foreignTail(e, spare); parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); });
   evs.forEach((e, i) => { const t = conflictTail(e, spare); parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); });
   evs.forEach((e, i) => { if (e.why && e.state !== 'done') { const n = Math.max(1, ...['missing', 'unknown', 'bad'].map((g) => (e.form && Array.isArray(e.form[g]) ? e.form[g].length : 0))); let t = ''; for (let k = n; k >= 0; k -= 1) { const c = ` (${k === n ? e.why : whyOf(e.form, k)})`; if (Buffer.byteLength(c, 'utf8') <= spare) { t = c; break; } } parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); } }); // the ids a per-task form left out, as far as the line has room
   function one(e) { return (e.stood_down ? `task ${e.task_id}: the worker stood down with no result (${e.stood_down}); nothing was evaluated`
