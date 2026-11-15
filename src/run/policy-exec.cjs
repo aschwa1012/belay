@@ -25,6 +25,7 @@ const KM = require('../core/kill-mark.cjs');
 const RF = require('./policy-rounds.cjs');
 const { markStale } = require('./policy-stale.cjs');
 const FUP = require('./policy-follow-up.cjs'); // when a follow-up is due, and who works and re-checks it
+const BSR = require('./build-share-run.cjs'); // tasks whose build spawns carry one `share` label use one plan-spawned builder
 const RS = require('../core/review-share.cjs'); // tasks whose review steps carry one `share` label use one plan-spawned reviewer
 const PP = require('./review-panel.cjs'); // a work several reviewers judge at once: who a fix waits for, who re-reviews it, whose should-fix a follow-up carries
 const RT = require('./review-trigger.cjs'); // the claim key of a step on one work through a review (one per covered work when the review judged several)
@@ -101,6 +102,7 @@ function due(snap) {
   const merging = (snap.integrations || []).find((i) => i.run_id === runId && i.state === 'merging' && i.stale !== true) || null; // `stale` is read from the row: integration.list sets it, and the pass adds a reused pid (policy-stale.cjs)
   const out = [];
   const spawning = new Map(); // share label -> the review candidate of this pass that spawns the label's reviewer (the lowest trigger seq)
+  const bst = { spawning: new Map(), shares: null }; // the pass's build share labels (build-share-run.cjs place)
   let shares = null; // label -> { worker, outcome } of the review claims: read when a task with a label comes due
   let driven = null; // the review tasks a review step already took (made-review.cjs): read when a made review is looked at
   const tref = (t) => ({ table: 'task', id: t.id, seq: Number(t.seq) || 0 });
@@ -137,8 +139,9 @@ function due(snap) {
     // made is open in its own tree, and is built here like any other planned task.
     if (BG.buildBlock(x, plan, gateCtx) === null) {
       const spent = taken.has(keyOf('build', tref(x))) || !!(snap.halted && snap.halted.has(x.id)); // a claimed or halted candidate will not be taken this pass: it does not hold a slot
-      const capped = slots <= 0 && !spent; if (!capped && !spent) slots -= 1;
-      out.push({ step: 'build', task_id: x.id, trigger: tref(x), policy_rev: rev, build: plan.build, worker: plan.build.worker || (plan.build.spawn && plan.build.spawn.worker_id) || null, from_run: (Array.isArray(x.depends_on) ? x.depends_on : []).some((d) => merged(byId.get(d) || {})), ...(plan.integrate ? { integrate: true } : {}), ...(capped ? { capped: true } : {}) });
+      const cand = { step: 'build', task_id: x.id, trigger: tref(x), policy_rev: rev, build: plan.build, worker: plan.build.worker || (plan.build.spawn && plan.build.spawn.worker_id) || null, from_run: (Array.isArray(x.depends_on) ? x.depends_on : []).some((d) => merged(byId.get(d) || {})), ...(plan.integrate ? { integrate: true } : {}) };
+      const at = BSR.place(cand, plan, { spent, steps: snap.steps, st: bst, out }); // a build share label: one task spawns the builder, the others are handed to it (build-share-run.cjs)
+      if (at === 'push') { const capped = slots <= 0 && !spent; if (!capped && !spent) slots -= 1; out.push(capped ? { ...cand, capped: true } : cand); }
     }
     // relaunch (E4): a builder the plan gave this task died and its row is dead; the plan restarts it once (policy-relaunch.cjs), under the build cap.
     const rl = require('./policy-relaunch.cjs').due(x, plan, rev, snap, root.id);
@@ -229,7 +232,8 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   const stepLog = require('./step-log.cjs').createStepLog((a) => g.policy.list(a)); // every row of the run's step log, paged, re-reading only rows that can still change (step-log.cjs)
   const readSteps = () => stepLog.read();
   const shareOf = new Map(); // worker id -> the share label of the review step that spawned it
-  const retire = createRetire({ spawnedFor, shareOf, retired, read, g, stopWorker, log, errText, runId });
+  const buildShareOf = new Map(); // worker id -> the share label of the build step that spawned it
+  const retire = createRetire({ spawnedFor, shareOf, buildShareOf, retired, read, g, stopWorker, log, errText, runId });
   // What policy-rounds.cjs needs beside the rows: the run's fix caps, and the evaluations that ended with no result (read only when a hand-back waits on one).
   const extras = async (tasks, run) => ({ rounds: { caps: RF.capsOf(run) }, failures: tasks.some((t) => t.run_id === runId && t.state === 'released' && t.handoff) ? await RF.readFailures(g, runId) : [] });
 
@@ -303,6 +307,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     if (same && same.capped) return `E_NOT_NOW: no build slot is free after the claim (max_parallel_builds ${maxBuildsOf(run)}); the claim is reopened and the step retaken when one is`;
     if (!same) return `E_NOT_NOW: the plan or the facts changed after the claim: ${c.step} on ${c.trigger.table}:${c.trigger.id} is no longer due; the claim is reopened and the step retaken if it is due again`;
     if (c.step === 'review' && c.review && c.review.spawn && c.review.share && same.review && !same.review.spawn) return `E_NOT_NOW: the label ${c.review.share} has a reviewer since the claim; the claim is reopened and the step retaken to hand the review to it`;
+    const sp = BSR.staleSpawn(c, same); if (sp) return sp;
     if (named && same.worker && same.worker !== named) return `E_NOT_NOW: the worker for ${c.step} on ${c.trigger.table}:${c.trigger.id} changed from ${named} to ${same.worker} after the claim; the claim is reopened and the step retaken with the new one`;
     if ((same.policy_rev ?? null) !== (c.policy_rev ?? null)) return `E_NOT_NOW: the plan moved from rev ${c.policy_rev} to rev ${same.policy_rev} after the claim; the claim is reopened and the step retaken`;
     return null;
@@ -361,7 +366,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     let turn = spawned ? 1 : null;
     if (turn == null && c.worker && turnOf) { try { const t = await turnOf(c.worker); if (Number.isInteger(t) && t > 0) turn = t; } catch { turn = null; } }
     const me = await ownId();
-    const { row, existing } = await g.policy.claim({ claimant_pid: me.pid, ...(me.created != null ? { claimant_created: String(me.created) } : {}), step: c.step, trigger: c.trigger, task_id: c.task_id, ...(c.policy_rev != null ? { policy_rev: c.policy_rev } : {}), ...(c.worker ? { worker_id: c.worker } : {}), ...(turn != null ? { turn } : {}), ...(c.step === 'review' && c.review && c.review.share ? { share: c.review.share } : {}) });
+    const { row, existing } = await g.policy.claim({ claimant_pid: me.pid, ...(me.created != null ? { claimant_created: String(me.created) } : {}), step: c.step, trigger: c.trigger, task_id: c.task_id, ...(c.policy_rev != null ? { policy_rev: c.policy_rev } : {}), ...(c.worker ? { worker_id: c.worker } : {}), ...(turn != null ? { turn } : {}), ...(c.step === 'review' && c.review && c.review.share ? { share: c.review.share } : {}), ...(c.step === 'build' && c.build && c.build.share ? { share: c.build.share } : {}) });
     if (existing) return null;
     const stepCore = gatedCore(g.policyAs(row.seq), gate, 'the policy executor');
     async function finishStep() {
@@ -387,7 +392,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
       try { await g.policy.finish({ seq: row.seq, ...res }); } catch (e2) { log(`policy finish ${row.seq}: ${errText(e2)}`); return { seq: row.seq, step: c.step, outcome: 'started' }; }
     }
     taken.push({ seq: row.seq, step: c.step, task_id: c.task_id, outcome: res.outcome, row_ref: res.row_ref || null });
-    if (res.outcome === 'done' && c.worker && (c.step === 'build' || c.step === 'review') && c[c.step] && c[c.step].spawn) { spawnedFor.set(c.worker, c.task_id); if (c.step === 'review' && c.review.share) shareOf.set(c.worker, c.review.share); }
+    if (res.outcome === 'done' && c.worker && (c.step === 'build' || c.step === 'review') && c[c.step] && c[c.step].spawn) { spawnedFor.set(c.worker, c.task_id); if (c.step === 'review' && c.review.share) shareOf.set(c.worker, c.review.share); if (c.step === 'build' && c.build.share) buildShareOf.set(c.worker, c.build.share); }
     if (res.outcome === 'done' && spawnedId) spawnedFor.set(spawnedId, c.root_id || c.task_id);
     return res;
     }

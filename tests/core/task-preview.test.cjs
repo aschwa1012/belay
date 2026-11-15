@@ -72,3 +72,34 @@ test('only a refusal a create raises on purpose is data; a fault is raised, and 
   assert.deepStrictEqual(Object.keys(g).sort(), ['code', 'message']);
   assert.strictEqual(PREVIEW.refusalOf(null), null);
 });
+
+// A build `share` label: tasks on one label are one builder, queued in turn; a spawn id two tasks name without a label is refused as a real create refuses it.
+const bitem = (id, policy) => ({ id, spec: `work ${id}`, acceptance: { files_within_owned: true }, files_owned: [`${id}.txt`], policy });
+const lab = (label, extra = {}) => ({ build: { spawn: { agent_type: 'coder', ...extra }, share: label } });
+
+test('a preview of tasks on one build label counts one builder, shows the queue, and agrees with the real create', async () => {
+  const batch = { tasks: [bitem('pb1', lab('pool')), bitem('pb2', lab('pool')), bitem('pb3', lab('pool')), bitem('pc1', lab('other'))] };
+  const pre = await orch.task.create({ preview: true, ...batch });
+  assert.ok(!pre.refused, JSON.stringify(pre.refused));
+  assert.strictEqual(pre.agents.builders, 2, 'two labels, two builders');
+  assert.deepStrictEqual(pre.tasks.map((t) => t.start.replace(/\(.*\)/, '()')), ['now', 'after builder share pool is free ()', 'after builder share pool is free ()', 'now']);
+  assert.match(pre.tasks[2].start, /ahead of it: pb1, pb2\)/);
+  assert.deepStrictEqual(pre.tasks.map((t) => t.build_share), [{ label: 'pool', builder: null }, { label: 'pool', builder: null }, { label: 'pool', builder: null }, { label: 'other', builder: null }]);
+  const real = await orch.task.create(batch);
+  assert.deepStrictEqual(real.agents, pre.agents, 'the real create counts what the preview counted');
+  assert.deepStrictEqual(real.tasks.map((t) => t.start), pre.tasks.map((t) => t.start));
+});
+
+test('a preview of a spawn id two tasks name without a label is refused, as the real create is; the same id under one label is one builder', async () => {
+  const dup = { build: { spawn: { agent_type: 'coder', worker_id: 'bld-small' } } };
+  const pre = await orch.task.create({ preview: true, tasks: [bitem('pd1', dup), bitem('pd2', dup)] });
+  assert.strictEqual(pre.refused.code, 'E_ARGS');
+  assert.match(pre.refused.message, /worker_id bld-small is also named by task pd1/);
+  await assert.rejects(() => orch.task.create({ tasks: [bitem('pd1', dup), bitem('pd2', dup)] }), (e) => e.code === 'E_ARGS' && /worker_id bld-small is also named by task pd1/.test(e.message));
+  assert.strictEqual((await orch.task.list({})).tasks.filter((t) => t.id === 'pd1' || t.id === 'pd2').length, 0, 'nothing was written');
+  const ok = await orch.task.create({ preview: true, tasks: [bitem('pd1', lab('s', { worker_id: 'bld-small' })), bitem('pd2', lab('s', { worker_id: 'bld-small' }))] });
+  assert.ok(!ok.refused, JSON.stringify(ok.refused));
+  assert.strictEqual(ok.agents.builders, 1);
+  const mixed = await orch.task.create({ preview: true, tasks: [bitem('pd1', lab('s')), bitem('pd2', { build: { spawn: { agent_type: 'tester' }, share: 's' } })] });
+  assert.match(mixed.refused.message, /share s is also on task pd1 with agent_type coder, not tester/);
+});

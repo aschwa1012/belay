@@ -278,9 +278,9 @@ async function build(c, env) {
     }
     if (!tree) return exception(`task ${c.task_id} has no belay worktree to start a builder in, so nothing was spawned: create it with worktree: true, or assign it yourself`);
   } else {
-    const out = await namedReady(c, env, c.worker, c.task_id, 'builder', 'builder');
+    const out = require('./build-share-run.cjs').worded(await namedReady(c, env, c.worker, c.task_id, 'builder', 'builder'), c);
     if (out) return out;
-    if (c.integrate) { // only a plan that merges needs the tree: a plan that does not hands the task over as it always did
+    if (c.integrate || (c.build && c.build.share)) { // a shared builder is handed each task's own tree, so every task of a label is cut one // only a plan that merges needs the tree: a plan that does not hands the task over as it always did
       const cut = await namedTree(c, env, t); // a task with no tree of its own (or through tree_of) is cut one, as the spawn path does, once the worker is known able to work in it
       if (cut) return cut;
     }

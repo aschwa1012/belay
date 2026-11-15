@@ -39,6 +39,14 @@ function slotNote(store, t, all) {
   return inUse + ahead >= cap ? `after a build slot frees (${cap} build${cap === 1 ? '' : 's'} at a time; ${cap} of ${cap} in use or ahead of it)` : null;
 }
 
+// A task on a build share label waits behind the label's earlier open tasks: one builder takes them in turn (build-share.cjs).
+function queueNote(t, all) {
+  const BS = require('./build-share.cjs');
+  const label = BS.labelOfTask(t);
+  const ahead = label ? BS.queueOf(all, t.run_id, label).filter((o) => o.id !== t.id && Number(o.seq) < Number(t.seq)).map((o) => o.id) : [];
+  return ahead.length ? `after builder share ${label} is free (one builder takes its tasks in turn; ahead of it: ${ahead.slice(0, 4).join(', ')}${ahead.length > 4 ? ` and ${ahead.length - 4} more` : ''})` : null;
+}
+
 function sideBySide(store, t, all) {
   if (!Array.isArray(t.files_owned) || !t.files_owned.length) return null;
   const mine = holds.dependencyClosure(store, t.depends_on);
@@ -63,7 +71,8 @@ function annotate(E, made) {
     const start = startOf(E.store, t);
     const run = rows.current(E.store, 'run', t.run_id);
     const now = run && run.paused_at != null ? 'after the run resumes (it is paused)' : (slotNote(E.store, t, all) || start);
-    return { ...r, start: start === 'now' ? now : start, ...(side ? { side_by_side: side } : {}) };
+    const queued = start === 'now' && now === 'now' ? queueNote(t, all) : null; // one shared builder takes its tasks one after another
+    return { ...r, start: start === 'now' ? queued || now : start, ...(side ? { side_by_side: side } : {}) };
   });
   // What the plans of this call spawn if left as they are (facts for sizing the swarm): on the answer of a batch, on the row of a single create.
   const agents = counted.length ? require('./task-agents.cjs').of(E.store, counted, counted[0].run_id) : null;

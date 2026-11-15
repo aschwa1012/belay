@@ -118,12 +118,13 @@ async function readyWorker(c, env, treeTask, role = 'builder', label = role) { /
     }
   } else if (!env.restart) tried.push('this run has no restart path');
   const spec = role === 'refuter' ? c.review : c.build;
-  const spawn = spec && spec.spawn ? spec.spawn : null;
+  const shared = role !== 'refuter' && !!(spec && spec.share); // a shared builder is the label's one builder: a fresh one in its place would be a second (build-share-run.cjs)
+  const spawn = !shared && spec && spec.spawn ? spec.spawn : null;
   const wt = spawn && env.spawn && w.substrate !== 'codex' ? ((await env.core.task.get({ task_id: treeTask })) || {}).worktree : null;
   const idleKin = [];
   const busyIn = wt && wt.path && !wt.removed_at ? await writersIn(env, wt.path, null, treeTask, idleKin, c.raised || null) : [];
   if (busyIn.length) return { res: S.exception(`${label} ${c.worker} is ${w.state === 'dead' || w.state === 'stopped' ? w.state : 'gone'}, and ${busyIn.map((x) => x.id).join(', ')} is in ${wt.path}, so no second worker is started there`) };
-  if (!wt || !wt.path || wt.removed_at) return { res: S.exception(`${label} ${c.worker} is ${w.state === 'dead' || w.state === 'stopped' ? w.state : 'gone'}: ${w.substrate === 'codex' ? 'a Codex worker is not replaced by a Claude Code one' : !spawn ? `the plan has no ${role === 'refuter' ? 'review' : 'build'} spawn to start another` : !env.spawn ? 'this run has no spawn path' : `${treeTask} has no belay worktree to start a ${role === 'refuter' ? 'reviewer' : 'coder'} in`}; ${tried.slice(1).join('; ')}`) };
+  if (!wt || !wt.path || wt.removed_at) return { res: S.exception(`${label} ${c.worker} is ${w.state === 'dead' || w.state === 'stopped' ? w.state : 'gone'}: ${w.substrate === 'codex' ? 'a Codex worker is not replaced by a Claude Code one' : shared ? `a shared builder is not replaced by a fresh one, which would not be that label's builder; amend the task's plan to a build spawn without share, or name a worker with build: { worker }` : !spawn ? `the plan has no ${role === 'refuter' ? 'review' : 'build'} spawn to start another` : !env.spawn ? 'this run has no spawn path' : `${treeTask} has no belay worktree to start a ${role === 'refuter' ? 'reviewer' : 'coder'} in`}; ${tried.slice(1).join('; ')}`) };
   const unsettled = await settleKin(env, idleKin, wt.path);
   if (unsettled) return { res: unsettled };
   return { fresh: { tree: wt.path, agent_type: spawn.agent_type, id: `${role === 'refuter' ? 'rev' : 'bld'}-${require('node:crypto').randomUUID().slice(0, 8)}` } };

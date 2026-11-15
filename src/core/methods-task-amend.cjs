@@ -50,6 +50,7 @@ async function amend(E, caller, args) {
     const plan = args.policy === undefined ? null : require('./policy-plan.cjs').forAmend(rows.current(E.store, 'run', caller.run_id), task, args.policy); // checked before any write
     if (plan) require('./review-merge-wait.cjs').checkAmend(E, task, plan.policy); // a plan that would deadlock an open review over several tasks is refused
     if (plan) require('./review-share.cjs').refuseClash(E.store, caller.run_id, plan.policy);
+    if (plan) require('./build-share.cjs').refuse(rows.currentAll(E.store, 'task').filter((o) => o.run_id === caller.run_id), task.id, plan.policy);
     if (planOnly) {
       if (args.spec !== undefined && args.spec !== task.spec) throw err('E_ARGS', 'task.create amend: a spec changes with an acceptance; a policy-only amend revises the plan alone', { task_id: task.id, fields: ['spec'] });
       return rows.append(E.store, 'task', { ...task, ...plan, acted_by: null, trigger: null }, E.writtenBy(caller), Date.now());

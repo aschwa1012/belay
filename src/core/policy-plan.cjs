@@ -17,7 +17,7 @@ const BUILD_SUBSTRATES = ['claude-code', 'codex'];
 
 // field -> the one value (or shape) v1 accepts. `review` is a shape; the rest are a single word.
 const V1_ACCEPTS = Object.freeze({
-  build: 'a worker id ({ worker }) or a spawn ({ spawn: { agent_type, worker_id?, substrate? } }; substrate claude-code or codex): who builds an open task once its dependencies are done',
+  build: 'a worker id ({ worker }) or a spawn ({ spawn: { agent_type, worker_id?, substrate? }, share?: <label> }; tasks with one share label use one spawned builder, Claude Code only): who builds an open task once its dependencies are done',
   review: 'a worker id ({ worker }) or a spawn ({ spawn: { agent_type, worker_id? }, share?: <label> }; tasks with one share label use one spawned reviewer), or a list of up to 4 of these, each making its own review of the work',
   fix: Object.freeze(['builder']),
   re_review: Object.freeze(['refuter']),
@@ -30,9 +30,10 @@ const notAccepted = (path, value, accepted) => err('E_ARGS', `${path}${value ===
 function checkReview(v, where) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw err('E_ARGS', `${where} must be an object: { worker: <id> } or { spawn: { agent_type, worker_id? } }`, { field: where });
   const isReview = /(^|\.)review(\[\d+\])?$/.test(where);
+  const isBuild = where.endsWith('.build') || where === 'build';
   const keys = Object.keys(v).filter((x) => x !== 'share');
-  if (v.share !== undefined && !isReview) throw notAccepted(`${where}.share`, undefined, 'worker, spawn');
-  if (keys.length !== 1) throw err('E_ARGS', `${where} names exactly one of worker or spawn${isReview ? ' (a spawn may add share: <label>)' : ''}`, { field: where });
+  if (v.share !== undefined && !isReview && !isBuild) throw notAccepted(`${where}.share`, undefined, 'worker, spawn');
+  if (keys.length !== 1) throw err('E_ARGS', `${where} names exactly one of worker or spawn${isReview || isBuild ? ' (a spawn may add share: <label>)' : ''}`, { field: where });
   const [k] = keys;
   if (v.share !== undefined) {
     if (k === 'worker') throw err('E_ARGS', `${where}.share goes with a spawn: a named worker is shared by naming it, { worker: "${v.worker}" }, on each task`, { field: `${where}.share` });
@@ -45,9 +46,9 @@ function checkReview(v, where) {
   if (k !== 'spawn') throw notAccepted(`${where}.${k}`, undefined, 'worker, spawn');
   const s = v.spawn;
   if (!s || typeof s !== 'object' || Array.isArray(s)) throw err('E_ARGS', `${where}.spawn must be an object with agent_type`, { field: `${where}.spawn` });
-  const isBuild = where.endsWith('.build') || where === 'build';
   for (const sk of Object.keys(s)) if (sk !== 'agent_type' && sk !== 'worker_id' && !(isBuild && sk === 'substrate')) throw notAccepted(`${where}.spawn.${sk}`, undefined, isBuild ? 'agent_type, worker_id, substrate' : 'agent_type, worker_id');
   if (s.substrate !== undefined && !BUILD_SUBSTRATES.includes(s.substrate)) throw err('E_ARGS', `${where}.spawn.substrate must be one of ${BUILD_SUBSTRATES.join(', ')}`, { field: `${where}.spawn.substrate` });
+  if (isBuild && v.share !== undefined && s.substrate === 'codex') throw err('E_ARGS', `${where}.share needs a Claude Code builder: a shared builder is handed each task's own tree, which a Codex worker cannot work in; drop share or the codex substrate`, { field: `${where}.share` });
   if (!AGENT_TYPES.includes(s.agent_type)) throw err('E_ARGS', `${where}.spawn.agent_type must be one of ${AGENT_TYPES.join(', ')}`, { field: `${where}.spawn.agent_type` });
   if (s.worker_id !== undefined && !isPathId(s.worker_id)) throw err('E_ARGS', `${where}.spawn.worker_id: ${pathIdMessage('worker_id', s.worker_id)}`, { field: `${where}.spawn.worker_id` });
   if (s.worker_id !== undefined && isReservedWorkerId(s.worker_id)) throw err('E_ARGS', `${where}.spawn.worker_id: ids starting knowledge-, notereview-, scrub- or archreview- are reserved for belay's own workers`, { field: `${where}.spawn.worker_id`, reason: 'reserved' });
@@ -72,7 +73,7 @@ function checkPanel(list, where) {
 
 // A list that names the task's own builder as a reviewer: a worker never reviews its own work, so the plan can never be carried out.
 function checkSelfReview(out, where) {
-  const b = out.build && out.build.worker;
+  const b = out.build && (out.build.worker || (out.build.share !== undefined && out.build.spawn && out.build.spawn.worker_id));
   if (!b || !Array.isArray(out.review)) return;
   const i = out.review.findIndex((e) => e.worker === b);
   if (i >= 0) throw err('E_ARGS', `${where}.review[${i}] names ${b}, who builds this task in the same plan: a worker never reviews its own work, so name another reviewer`, { field: `${where}.review[${i}]` });

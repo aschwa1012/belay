@@ -61,7 +61,7 @@ test('the orchestrator listing stays inside its 20,480 B cap, and the field cost
   })), 'utf8');
   console.log(`orchestrator listing ${bytes} B (${bytes - without} B for policy), cap ${tools.BUDGET.orchestrator}`);
   assert.ok(bytes <= tools.BUDGET.orchestrator, `${bytes} B`);
-  assert.ok(bytes - without <= 1090, `policy costs ${bytes - without} B`); // 1090 leaves headroom (the review list clause with the review task note is 1080 B measured, +69 B for the list alone, 1056 B measured; ADR 0010 amendment 24, PROPOSED: the review share clause is +94 B, 987 B measured); 910 left headroom for one more clause over the 893 B measured with a null allowed on every field and the no-plan wording; 793 B with the follow_up field, 763 B with the run-plan wording, 776 B with the build field, 421 B for the fields, 565 B with the clause on what the plan saves, 651 B with the directive for every work task
+  assert.ok(bytes - without <= 1116, `policy costs ${bytes - without} B`); // 1116 is measured (ADR 0010 amendment 27, PROPOSED: the build share clause is +36 B); 1090 left headroom (the review list clause with the review task note is 1080 B measured, +69 B for the list alone, 1056 B measured; ADR 0010 amendment 24, PROPOSED: the review share clause is +94 B, 987 B measured); 910 left headroom for one more clause over the 893 B measured with a null allowed on every field and the no-plan wording; 793 B with the follow_up field, 763 B with the run-plan wording, 776 B with the build field, 421 B for the fields, 565 B with the clause on what the plan saves, 651 B with the directive for every work task
 });
 
 test('a listing row shows the plan as a tag; the task\'s own detail shows it whole; a plan-less task shows nothing', () => {

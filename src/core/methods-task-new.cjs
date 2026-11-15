@@ -119,6 +119,7 @@ function one(E, caller, args, own, runTop) {
 
   const plan = require('./policy-plan.cjs').forCreate(rows.current(E.store, 'run', caller.run_id), args, { repairs, follows_up: own.follows_up, acceptance }); // ADR 0071: checked before the append, so a refused plan writes nothing
   require('./review-share.cjs').refuseClash(E.store, caller.run_id, plan.policy);
+  require('./build-share.cjs').refuse(rows.currentAll(E.store, 'task').filter((o) => o.run_id === caller.run_id), id, plan.policy); // a spawn id two tasks both name, or one share label with unlike settings
   let overlaps = [];
   if (filesOwned && filesOwned.length) {
     // ADR 0046 decision 1: only a task that holds its files (its run is live) can refuse this one. ADR 0059 decision 4: a new

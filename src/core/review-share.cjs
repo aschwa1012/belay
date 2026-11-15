@@ -27,19 +27,19 @@ function refuseClash(store, runId, plan) {
 
 // -> Map label -> { worker, outcome } from review claims (oldest first by seq): the lowest-seq claim made under that label (the claim's own `share`, so an amend of a
 // plan later changes nothing) that is `started` or `done` and names a worker. `started`: the reviewer is being spawned now; `done`: it exists.
-function fromSteps(steps) {
+function fromSteps(steps, step = 'review') { // `step`: 'build' reads a builder label's claims (build-share.cjs); a label belongs to one step, so one name for a build and a review is two workers
   const out = new Map();
-  const list = [...(steps || [])].filter((s) => s && s.step === 'review' && s.share && s.worker_id && (s.outcome === 'done' || s.outcome === 'started')).sort((a, b) => Number(a.seq) - Number(b.seq));
+  const list = [...(steps || [])].filter((s) => s && s.step === step && s.share && s.worker_id && (s.outcome === 'done' || s.outcome === 'started')).sort((a, b) => Number(a.seq) - Number(b.seq));
   for (const s of list) if (!out.has(s.share)) out.set(s.share, { worker: s.worker_id, outcome: s.outcome });
   return out;
 }
 
 // The run's labels as the store has them: Map label -> { worker, outcome }; empty when no review claim carries a label.
-function serving(store, runId) {
+function serving(store, runId, step = 'review') {
   if (!runId) return new Map();
   let steps;
-  try { steps = store.p("SELECT seq, step, outcome, worker_id, share FROM policy_step WHERE run_id = ? AND step = 'review' AND share IS NOT NULL ORDER BY seq").all(runId); } catch (e) { if (/no such column/i.test(String(e && e.message))) return new Map(); throw e; }
-  return fromSteps(steps);
+  try { steps = store.p('SELECT seq, step, outcome, worker_id, share FROM policy_step WHERE run_id = ? AND step = ? AND share IS NOT NULL ORDER BY seq').all(runId, step); } catch (e) { if (/no such column/i.test(String(e && e.message))) return new Map(); throw e; }
+  return fromSteps(steps, step);
 }
 
 // Pure: of the review candidates a pass built, one per label may spawn the label's reviewer, the lowest trigger seq; the others wait for it (the next pass hands them to it).

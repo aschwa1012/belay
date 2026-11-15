@@ -14,12 +14,12 @@ const SPAWN = { agent_type: 'reviewer' };
 const share = (label) => ({ review: { spawn: SPAWN, share: label } });
 const item = (id, policy) => ({ id, spec: `piece ${id}`, acceptance: PASS, policy });
 
-test('share goes with a spawn: a named worker, a build and a bad label are refused E_ARGS with the reason, before and after a create', async () => {
+test('share goes with a spawn: a named worker, a named builder and a bad label are refused E_ARGS with the reason, before and after a create', async () => {
   const e = await env('share-refused');
   try {
     for (const [policy, re] of [
       [{ review: { worker: 'rv', share: 'api' } }, /share goes with a spawn: a named worker is shared by naming it/],
-      [{ build: { spawn: { agent_type: 'coder' }, share: 'api' } }, /build\.share is not accepted/],
+      [{ build: { worker: 'b1', share: 'api' } }, /share goes with a spawn: a named worker is shared by naming it/], // a build spawn takes a share label since the build share (tests/run/policy-share-builder.test.cjs); a named builder does not
       [{ review: { spawn: SPAWN, share: 'a b' } }, /share: share "a b" is not a valid id/],
       [{ review: { share: 'api' } }, /names exactly one of worker or spawn/],
     ]) {
