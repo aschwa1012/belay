@@ -275,6 +275,8 @@ async function enrichWakes(core, runId, events, seen, { holdMs = 0, now = Date.n
   const PR = require('./policy-relaunch.cjs');
   const PW = require('./policy-wakes.cjs'); // ADR 0073: a task under a plan wakes on exceptions only, so its routine events are consumed here and not sent
   const polOf = (t) => PW.policyOf(t, byId);
+  const owned = await require('./handback-owned.cjs').ownedSet({ core, tasks, runId, events, seen, polOf });
+  const taken = (t) => polOf(t) && !(t.handoff && owned.has(`${t.id}:${t.handoff.at}`)); // a hand-back of a fix the orchestrator assigned itself is its own, even under a plan (handback-owned.cjs)
   if (tasks.some((t) => t.run_id === runId && polOf(t))) { seen.policyArmed = true; seen.policyTasks = tasks; } // the policy watcher reads these rows this poll
   if (seen.policyArmed || (seen.deathHeld && seen.deathHeld.size)) events = await PR.holdDeaths({ core, runId, events, seen, tasks, byId, polOf, rootOf: (t) => PW.rootOf(t, byId), workers, dataDir, now }); // a dead builder the plan relaunches is not a wake unless the relaunch did not work (policy-relaunch.cjs)
   if (seen.policyArmed || (seen.silentHeld && seen.silentHeld.size)) events = await require('./policy-silent.cjs').holdSilent({ core, runId, events, seen, tasks, polOf, rootOf: (t) => PW.rootOf(t, byId), workers, dataDir, now }); // a silent worker the plan restarts is not a wake unless the restart did not work (policy-silent.cjs)
@@ -341,8 +343,8 @@ async function enrichWakes(core, runId, events, seen, { holdMs = 0, now = Date.n
     for (const t of tasks) {
       if (t.run_id !== runId || !t.handoff || t.handoff.by !== ev.worker_id) continue;
       if (t.handoff.stood_down) { const key = `${t.id}:${t.handoff.at}`; if (!(seen.stood = seen.stood || new Set()).has(key) && t.state === 'released') { seen.stood.add(key); evs.push({ task_id: t.id, stood_down: t.handoff.stood_down }); } continue; } // a stand-down is a fact for the wake, once
-      const pol = polOf(t);
-      if (!pol) { const x = PW.unplannedEscalation(t); if (x && !(seen.escalated = seen.escalated || new Set()).has(x.uid)) { seen.escalated.add(x.uid); out.push(PW.wakeOf(x)); } } // ADR 0074 amendment 4: an escalation wakes for a task under no plan too; a planned one is the policy watcher's
+      const planned = polOf(t), pol = planned && taken(t) ? planned : null;
+      if (!planned) { const x = PW.unplannedEscalation(t); if (x && !(seen.escalated = seen.escalated || new Set()).has(x.uid)) { seen.escalated.add(x.uid); out.push(PW.wakeOf(x)); } } // ADR 0074 amendment 4: an escalation wakes for a task under no plan too; a planned one is the policy watcher's
       if (pol && (landed(t) || unevaluated(t, runId, ev.worker_id))) { sawPolicy = true; took.push(t.id); }
       if (landed(t)) { seen.set(t.id, t.results.evaluated_at); pending.delete(t.id); if (t.state === 'done') kick(t); if (!pol) evs.push(summaryOf(t, byId, forecasts)); } else if (unevaluated(t, runId, ev.worker_id) && failedOf(t, ev.turn)) { const s = failure(failedOf(t, ev.turn)); if (s && !pol) evs.push(s); } else if (unevaluated(t, runId, ev.worker_id)) { pending.set(t.id, { worker_id: ev.worker_id, since: t0, turn: ev.turn }); if (!pol) ing.push(t.id); kick(t); }
     }
@@ -363,13 +365,13 @@ async function enrichWakes(core, runId, events, seen, { holdMs = 0, now = Date.n
     if (t && landed(t)) {
       seen.set(id, t.results.evaluated_at); pending.delete(id);
       if (t.state === 'done') kick(t); // a forecast is kicked for a task under a plan too
-      if (polOf(t)) continue;
+      if (taken(t)) continue;
       if (!follow.has(p.worker_id)) follow.set(p.worker_id, []);
       follow.get(p.worker_id).push(summaryOf(t, byId, forecasts));
     } else if (t && unevaluated(t, runId, p.worker_id) && failedOf(t, p.turn)) {
       pending.delete(id);
       const s = failure(failedOf(t, p.turn));
-      if (s && !polOf(t)) { if (!follow.has(p.worker_id)) follow.set(p.worker_id, []); follow.get(p.worker_id).push(s); }
+      if (s && !taken(t)) { if (!follow.has(p.worker_id)) follow.set(p.worker_id, []); follow.get(p.worker_id).push(s); }
     } else if (!t || !unevaluated(t, runId, p.worker_id) || (t0 - p.since > PENDING_MAX_MS && !(liveWorkers && liveWorkers.has(p.worker_id)))) pending.delete(id);
   }
   for (const [wid, evs] of follow) {

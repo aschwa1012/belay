@@ -25,24 +25,30 @@ const ready = (t, byId, carried = new Set()) => (Array.isArray(t.depends_on) ? t
 // `carried`: the tasks a due or in-flight step names (they are not named) and, for the ready check only, the work a review or fix not yet
 // terminal (done, cancelled or released) is rooted at (PW.rootOf; a review by the work it depends on): the review step ends when it hands the review over, and a fix
 // round has no step in flight between its steps, yet the plan is still carrying the work to its merge.
-function untaken(snap) {
+// `executable` (the time-based stall check, stall-quiet.cjs): the steps due are only those the executor would take, as it filters them (policy-exec.cjs): a step whose
+// (step, trigger) already has a claim that ended, an exception that halts nothing included, is not offered again, and a halted task takes none.
+function carriage(snap, { executable = false } = {}) {
   const { runId } = snap;
   const tasks = snap.tasks || [];
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const named = new Set(PW.haltedIds(PW.derive({ ...snap, failures: snap.failures || [] }), tasks)); // a halted task's exception wake has gone: it is not "no policy step due"
   // The steps go to due() so a task a step already took (a build whose builder then died) is not counted as carried: it is the orchestrator's.
   const carried = new Set();
+  const halted = new Set(named);
   // An integration merging holds every other integrate back in due(); the plan still carries those, so they are listed with the gate off. A stale one (its owner is gone) is no merge in flight and does not gate the integrate either (policy-exec.cjs due()).
-  const firstDue = due({ runId, tasks, integrations: (snap.integrations || []).filter((i) => i.state !== 'merging' || i.stale), steps: snap.steps || [], rounds: snap.rounds, failures: snap.failures, roundSteps: snap.roundSteps, workers: snap.workers, isKilled: snap.isKilled });
+  let firstDue = due({ runId, tasks, integrations: (snap.integrations || []).filter((i) => i.state !== 'merging' || i.stale), steps: snap.steps || [], rounds: snap.rounds, failures: snap.failures, roundSteps: snap.roundSteps, workers: snap.workers, isKilled: snap.isKilled });
+  if (executable) { const BG = require('./build-gate.cjs'), claimed = BG.claimedMap(snap.steps); firstDue = firstDue.filter((c) => !claimed.has(BG.keyOf(c.step, c.trigger)) && !halted.has(c.task_id)); }
   for (const c of firstDue) { carried.add(c.task_id); for (const id of c.task_ids || []) carried.add(id); }
   // A red branch (policy-rounds.cjs redOf) withholds every other integrate in due(), and a work awaiting its commit fix withholds its own. While a round is
   // at work on the holding root (a round step due or in flight on it, or a fix task of its tree not yet terminal) the plan carries those integrates, so
   // what depends on them is not free: asked again with no rounds, due() lists what it withholds. At the fix cap, or once the fix is cancelled, no round
   // is at work on the root, the hold carries nothing, and what waits behind it is named. A round at work on another task's tree silences nothing here.
+  let redHead = null;
   if (snap.rounds) {
     const rf = RF.ctxOf({ runId, now: snap.now, tasks, steps: snap.roundSteps || snap.steps, failures: snap.failures, caps: snap.rounds.caps, integrations: snap.integrations });
     const planFor = (t) => { const plan = PW.policyOf(t, byId); return plan ? { plan, rev: null } : null; };
     const red = RF.redOf(rf, planFor);
+    redHead = red;
     const held = [];
     if (red) held.push({ root: red.root, all: true });
     for (const x of mine(tasks, runId)) if (RF.commitHeld(x, rf)) held.push({ root: x.id, all: false });
@@ -67,7 +73,12 @@ function untaken(snap) {
     if (t.acceptance && t.acceptance.verdict === true) for (const d of Array.isArray(t.depends_on) ? t.depends_on : []) if (byId.get(d)) atWork.add(PW.rootOf(byId.get(d), byId).id);
   }
   const inStep = (t) => stepRoots.has(PW.rootOf(t, byId).id) || (!!t.acceptance && t.acceptance.verdict === true && (Array.isArray(t.depends_on) ? t.depends_on : []).some((d) => byId.get(d) && stepRoots.has(PW.rootOf(byId.get(d), byId).id)));
+  return { runId, tasks, byId, named, atWork, inStep, firstDue, halted, red: redHead };
+}
+
+function untaken(snap) {
+  const { runId, tasks, byId, named, atWork, inStep } = carriage(snap);
   return openOf(tasks, runId).filter((t) => PW.policyOf(t, byId) && !inStep(t) && ready(t, byId, atWork) && !named.has(t.id)).map((t) => t.id).sort();
 }
 
-module.exports = { untaken, mine, openOf, ready };
+module.exports = { untaken, carriage, evalPending, mine, openOf, ready };

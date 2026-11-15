@@ -9,11 +9,18 @@
 //     only when a task row of the run has moved since the last one, so an unchanged state cannot loop. Its write is a pending write: it holds
 //     the close until the orchestrator has read it, bounded by the same expiry as every wake. A close with open tasks left after it is
 //     recorded (`record().closed_open`).
+//   - after a threshold with nothing moving (`timed`, stall-quiet.cjs): a run not done whose workers are all between turns, with no evaluation or
+//     merge running and no step due, that still owes something (open or handed-back tasks nobody is assigned, done work its plan merges that is not merged
+//     with no step or fix round at work on it, a step held on E_NOT_NOW). Once per stall: again only after the run's rows moved and it stalled again. The
+//     clock is injected (`now`); the threshold is idle-remind's 120 s, BELAY_STALL_WAKE_MS in test mode. The close names done-unmerged work as it names open tasks.
+// The time wake's id is made of the stalled rows themselves (a digest of the fingerprint in its worker id), so the same unchanged stall has the same id whoever
+// computes it and after any restart, and a stall after any row moved has another: no counter of the process is in it.
 // The wake's seq is the run's highest task row seq, a store fact, so a restarted interactive publisher does not reuse a delivered id.
 // Facts only: task ids, a worker id, counts. Never an instruction and never a step: what to do with open work is the orchestrator's.
 
 const PW = require('./policy-wakes.cjs');
 const { untaken, mine, openOf, ready } = require('./policy-carried.cjs');
+const SQ = require('./stall-quiet.cjs');
 
 const IDS = 8; // task ids named in one wake; the rest are counted
 const plural = (n) => `${n} open task${n === 1 ? '' : 's'}`;
@@ -30,10 +37,11 @@ const stateOf = (tasks, runId) => mine(tasks, runId).map((t) => `${t.id}:${t.seq
 const isPlanned = (tasks, runId) => { const byId = new Map(tasks.map((t) => [t.id, t])); return mine(tasks, runId).some((t) => PW.policyOf(t, byId)); };
 
 // `planned()`: whether the store shows a plan for the run (planned.cjs), for an idle close with no policy snapshot.
-function createStallWatcher({ core, runId, planned = () => false }) {
+function createStallWatcher({ core, runId, planned = () => false, now = Date.now }) {
   const armed = []; // hand-backs the plan took, not yet settled: { worker_id, task_ids }
   let closeState = null; // the run's task rows (id:seq) when the last close wake was written
   const rec = { raised: [], closed_open: null };
+  const tm = { fp: null, since: null, fired: null }; // the time check: the rows last seen, since when the run has been quiet on them, the rows a wake went for
   const wake = (ids, text, via, tasks) => {
     rec.raised.push({ via, task_ids: ids });
     return { event: 'stalled', worker_id: `${via === 'close' ? 'stall-close' : 'stall'}:${runId}`, turn: 0, seq: maxSeq(tasks, runId), task_ids: ids, text, established_by: via === 'close' ? 'task.list at the idle close' : 'task.list and policy.list after a hand-back the plan took' };
@@ -41,7 +49,10 @@ function createStallWatcher({ core, runId, planned = () => false }) {
 
   // -> [] or [the wake]. `seen`: the release-eval map (absorbed hand-backs, and `pending`, the evaluations still out). `snap`: the policy
   // watcher's snapshot of this poll (null when off, `failed` when its read failed: nothing is decided, the hand-back stays armed).
-  function poll(seen, snap) {
+  function poll(seen, snap, workers) {
+    return handBack(seen, snap).concat(timed(seen, snap, workers));
+  }
+  function handBack(seen, snap) {
     if (seen && Array.isArray(seen.absorbed) && seen.absorbed.length) armed.push(...seen.absorbed.splice(0));
     if (!armed.length || !snap || snap.failed || snap.readFailed || !Array.isArray(snap.tasks)) return [];
     const pending = (seen && seen.pending) || new Map();
@@ -50,7 +61,35 @@ function createStallWatcher({ core, runId, planned = () => false }) {
     armed.length = 0;
     const ids = untaken(snap);
     if (!ids.length) return [];
+    if (SQ.usable(snap)) tm.fired = SQ.fingerprint(snap); // this wake is the stall's one: the time check does not repeat it
     return [wake(ids, fit((l) => `belay: worker ${last.worker_id} handed back ${last.task_ids.join(', ')} and the plan took the hand-back; ${plural(ids.length)} nobody is assigned, no policy step due: ${l}.`, ids), 'hand-back', snap.tasks)];
+  }
+
+  // The time-based check: -> [] or [the wake]. `workers`: the poll's worker rows (without them nothing is known to be idle).
+  function timed(seen, snap, workers) {
+    if (!SQ.usable(snap) || !Array.isArray(workers)) return [];
+    const fp = SQ.fingerprint(snap);
+    if (fp !== tm.fp) { tm.fp = fp; tm.since = null; if (tm.fired !== null && tm.fired !== fp) tm.fired = null; } // the run moved
+    const st = SQ.stallOf(snap, workers, seen);
+    if (!st) { tm.since = null; return []; }
+    const t = now();
+    if (tm.since === null) tm.since = t;
+    if (tm.fired !== null || t - tm.since < SQ.thresholdMs()) return [];
+    tm.fired = fp;
+    const ids = st.open.concat(st.handed, st.unmerged);
+    const secs = Math.round((t - tm.since) / 1000);
+    const build = (k) => {
+      const seg = [];
+      if (st.open.length || st.handed.length) seg.push(`${st.open.length + st.handed.length} open or handed back, nobody assigned (waits on you): ${names(st.open.concat(st.handed), k)}`);
+      if (st.unmerged.length) seg.push(`${st.unmerged.length} done, not merged, no step or fix round at work (waits on you): ${names(st.unmerged, k)}`);
+      if (st.paused.length) seg.push(`step held on E_NOT_NOW, waits on the pause: ${st.paused.slice(0, k).join(', ')}`);
+      if (st.waiting.length) seg.push(`step held on E_NOT_NOW (waits on belay): ${st.waiting.slice(0, k).join(', ')}`);
+      return `belay: stalled ${secs}s, no worker mid-turn, no step due; ${seg.join('; ')}.`;
+    };
+    let k = IDS, text = build(k);
+    while (k > 1 && Buffer.byteLength(text) > PW.WAKE_TEXT_MAX) text = build(--k);
+    rec.raised.push({ via: 'time', task_ids: ids });
+    return [{ event: 'stalled', worker_id: `stall-time:${runId}:${require('node:crypto').createHash('sha1').update(fp).digest('hex').slice(0, 16)}`, turn: 0, seq: SQ.maxSeq(snap), task_ids: ids, text: require('./review-wake.cjs').cut(text, PW.WAKE_TEXT_MAX), established_by: 'task.list, policy.list, integration.list and worker.list: nothing moving past the threshold' }];
   }
 
   // At the idle close, with nothing else holding it: -> the wake to write instead of closing, or null to close. `snap` as for poll; without a
@@ -65,7 +104,8 @@ function createStallWatcher({ core, runId, planned = () => false }) {
     if (!planned() && !isPlanned(tasks, runId)) return null;
     const open = openOf(tasks, runId);
     const ids = open.map((t) => t.id).sort();
-    if (!ids.length) { rec.closed_open = null; return null; }
+    const un = SQ.usable(snap) ? SQ.unmergedOf(snap) : []; // done work its plan merges, not merged, nothing at work on it: only from a whole snapshot, which carries the steps and integrations
+    if (!ids.length && !un.length) { rec.closed_open = null; return null; }
     const now = stateOf(tasks, runId);
     if (now !== closeState) {
       closeState = now;
@@ -73,9 +113,11 @@ function createStallWatcher({ core, runId, planned = () => false }) {
       const readyIds = ids.filter((id) => ready(byId.get(id), byId)), waiting = ids.length - readyIds.length;
       const shown = waiting ? readyIds.concat(ids.filter((id) => !readyIds.includes(id))) : ids; // the ready ones first: those are the ones to start
       const note = waiting ? ` (${readyIds.length ? `${readyIds.length} ready: ${names(readyIds, 4)}; ` : ''}${waiting} waiting on dependencies)` : '';
-      return wake(ids, fit((l) => `belay: stalled: ${plural(ids.length)}, nobody assigned${note}: ${l}. The run closes when you next end a turn with no worker mid-turn, and they stay open.`, shown), 'close', tasks);
+      const tail = un.length ? ` ${un.length} done, not merged, no step or fix round at work: ${names(un, 3)}.` : '';
+      const all = ids.concat(un);
+      return wake(all, fit((l) => `belay: stalled: ${ids.length ? `${plural(ids.length)}, nobody assigned${note}: ${l}.` : ''}${tail} The run closes when you next end a turn with no worker mid-turn, and ${ids.length ? 'they stay open' : 'it stays unmerged'}.`, shown.length ? shown : un), 'close', tasks);
     }
-    rec.closed_open = ids; // told, and the orchestrator ended its turn with nothing changed: the close goes ahead, and the receipt says so
+    rec.closed_open = ids.concat(un); // told, and the orchestrator ended its turn with nothing changed: the close goes ahead, and the receipt says so
     return null;
   }
 
