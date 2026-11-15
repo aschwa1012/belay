@@ -36,7 +36,7 @@ async function availability(env, id, role) {
   const tasks = recheck || ((await env.core.task.list({})) || {}).tasks || []; // the rows the executor read moments ago for its recheck after the claim: used once, by the first check (no step write has happened since)
   const busy = tasks.find((t) => t.lease && t.lease.holder === id && !t.lease.expired && t.state !== 'done' && t.state !== 'cancelled');
   const starting = w.state === 'starting' && w.pid_alive !== false; // a launch still coming up (a restart's relaunch holds the worker's slot): a task assigned now would be refused after its lease is written
-  return busy ? { text: `${role} ${id} is busy with task ${busy.id}`, busy: { task_id: busy.id, dir: typeof w.worktree === 'string' ? w.worktree : null }, starting } : { text: null, busy: null, starting };
+  return busy ? { text: `${role} ${id} is busy with task ${busy.id}`, busy: { task_id: busy.id, dir: typeof w.worktree === 'string' ? w.worktree : null }, starting } : { text: null, busy: null, starting, rows: tasks, worker: w };
 }
 const unavailable = async (env, id, role) => (await availability(env, id, role)).text;
 
@@ -91,7 +91,7 @@ async function refusedAnyway(c, env, id, treeTask, role) {
 async function namedReady(c, env, id, treeTask, role, label) {
   const a = await availability(env, id, label); // the one read a ready worker costs (the pass's read budget); only a worker that is not ready goes on
   if (a.starting && !a.busy) return { outcome: 'skipped', error: `E_NOT_NOW: ${id} is starting and is not up yet; the step is taken again once it is` }; // never assign to a launch still coming up (the same guard as a round's)
-  if (!a.text) return null;
+  if (!a.text) { c.seen = { rows: a.rows, worker: a.worker }; return null; } // the rows and the worker row it read, kept for the step's own check (the pass's read budget)
   if (a.busy) return busyOutcome(c, id, label, a.busy);
   if (id !== c.worker) return exception(a.text); // a replacement reviewer other than the step's own worker is not revived here
   const refused = await refusedAnyway(c, env, id, treeTask, role); // what the assignment would refuse anyway is refused before the worker is woken for it
@@ -229,6 +229,28 @@ async function deliver(c, env, made, ref, { spawn, tree, reviewer }) {
   return { outcome: 'done', row_ref: ref, ...(c.fallback_review && row ? { worker_id: row.id, spawned: row.id } : {}) }; // a replacement for the raiser is named on the step and retired like any reviewer a step spawns
 }
 
+// A named builder's task with no tree: cut it one now, exactly as the spawn path does (from the run's branch when it depends on merged work, else HEAD). The worker is
+// checked first, so a refusal leaves no orphan tree: a worker launched inside a tree, or a Codex worker, cannot work in a tree cut for another task (tree-lease.cjs).
+async function namedTree(c, env, t) {
+  if (t.worktree && t.worktree.path && !t.worktree.removed_at) return null; // its own tree, or one it works in through tree_of
+  if (!env.core.task.worktreeCreate) return null;
+  const seen = c.seen && c.seen.worker && c.seen.worker.id === c.worker ? c.seen : null; // read by namedReady moments ago: no second read
+  const w = seen ? seen.worker : (((await env.core.worker.list({})) || {}).workers || []).find((x) => x.id === c.worker);
+  const norm = (p) => String(p).split(String.fromCharCode(92)).join('/').replace(/\/+$/, '').toLowerCase();
+  const folder = w && typeof w.worktree === 'string' && w.worktree ? norm(w.worktree) : null;
+  const rows = seen && seen.rows ? seen.rows : ((await env.core.task.list({})) || {}).tasks || [];
+  const trees = (live) => !!folder && rows.some((r) => (r.state === 'cancelled') !== live && r.worktree && r.worktree.path && !r.worktree.removed_at && (folder === norm(r.worktree.path) || folder.startsWith(`${norm(r.worktree.path)}/`)));
+  const inTree = trees(true);
+  const why = !w ? null : w.substrate !== 'claude-code' ? 'is not a Claude Code worker' : inTree ? 'was launched inside a tree' : null;
+  if (why) return exception(`task ${c.task_id} needs a tree of its own and ${c.worker} ${why}, which cannot work in a tree cut for another task, so no tree was cut: name a Claude Code worker launched from a home folder, give the plan a spawn for its builder, or make the task with tree_of a task that has a tree`);
+  if (w && w.substrate === 'claude-code' && trees(false)) return null; // a builder left in the tree of a cancelled task is handed the task as it always was, with no tree
+  try { await env.core.task.worktreeCreate({ task_id: c.task_id, ...(c.from_run && env.runId ? { base: `belay/integrate/${env.runId}` } : {}) }); } catch (e) {
+    if (e && e.code === 'E_ARGS' && /records no project directory/.test(String(e.message))) return null; // a run with no repository has no tree to cut: the task goes to the worker as it always did
+    return exception(`task ${c.task_id} has no belay worktree and one could not be made: ${errText(e)}`);
+  }
+  return null;
+}
+
 // build: an open work task, its dependencies done, is given to the plan's worker (live and idle) or to a coder belay spawns with the plan's
 // agent_type, through the same spawn path the review step uses. The spawn starts in the task's own belay worktree; a task without one writes
 // nothing and is an exception naming why (E8), so the orchestrator creates the tree or assigns the task itself. A pause is a retake.
@@ -248,6 +270,10 @@ async function build(c, env) {
   } else {
     const out = await namedReady(c, env, c.worker, c.task_id, 'builder', 'builder');
     if (out) return out;
+    if (c.integrate) { // only a plan that merges needs the tree: a plan that does not hands the task over as it always did
+      const cut = await namedTree(c, env, t); // a task with no tree of its own (or through tree_of) is cut one, as the spawn path does, once the worker is known able to work in it
+      if (cut) return cut;
+    }
   }
   const run = env.core.run ? ((await env.core.run.get({})) || {}).run : null;
   if (run && run.paused_at != null) return paused('the run is paused');
