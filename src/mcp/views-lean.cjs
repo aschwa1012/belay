@@ -29,7 +29,7 @@ const capsOf = (r) => {
   return c;
 };
 
-const ROW_LEFT_OUT = ['policy_rev', 'policy_made', 'memory_queries', 'last_checkpoint_id', 'last_checkpoint_at', 'written_by'];
+const ROW_LEFT_OUT = ['policy_rev', 'policy_made', 'made_for', 'memory_queries', 'last_checkpoint_id', 'last_checkpoint_at', 'written_by'];
 // A passing check on a done row, slimmed to what the prompts tell the orchestrator to read (tests/mcp/lean-task-list-cuts.test.cjs holds the list and
 // checks it against the prompt text): a verdict check stays whole (executable, passed, detail.verdict, detail.tree_changed, detail.tree.changed_paths);
 // a files_within_owned check keeps executable and detail.head_sha; any other check (a command) keeps kind, command, executable, passed, ms, flaky.

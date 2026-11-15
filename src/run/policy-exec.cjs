@@ -175,7 +175,7 @@ function due(snap) {
     }
     // re_review: a fix task is done on belay's own evaluation and nothing reviews it yet; the review goes to the one who refuted.
     if (x.repairs && x.state === 'done' && plan.re_review === 'refuter' && isRelease(x) && !(rf && RF.isMergeFix(rf, x))) { // a fix that resolved a merge is checked by the retried merge, not re-reviewed
-      for (const c of PP.reReviews(x, root, byId, reviewsOf.get(x.id) || [], snap.steps)) out.push({ step: 're_review', task_id: root.id, trigger: c.trigger, policy_rev: rev, worker: c.worker, ...(plan.review && PP.entryOf(plan, snap.steps, all, c.worker) ? { review: PP.entryOf(plan, snap.steps, all, c.worker) } : {}), fix_id: x.id, review_id: c.review_id, ...(c.panel ? { panel: c.panel } : {}) }); // one per refuter the fix answers
+      for (const c of PP.reReviews(x, root, byId, (reviewsOf.get(x.id) || []).filter((r) => !leftOver(r)), snap.steps)) out.push({ step: 're_review', task_id: root.id, trigger: c.trigger, policy_rev: rev, worker: c.worker, ...(plan.review && PP.entryOf(plan, snap.steps, all, c.worker) ? { review: PP.entryOf(plan, snap.steps, all, c.worker) } : {}), fix_id: x.id, review_id: c.review_id, ...(c.panel ? { panel: c.panel } : {}) }); // one per refuter the fix answers
     }
     // follow_up (B1, ADR 0064): the work's review holds with should-fix findings, no follow-up answers that review yet and the run's
     // max_follow_ups leaves one; the step makes the follow-up and gives it to the work's builder in the work's tree (policy-follow-up.cjs). Past the cap nothing is due: the work
@@ -437,7 +437,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
       const settled = (res) => { if (res && res.outcome === 'exception' && !/^E_BUDGET/.test(res.error || '')) for (const id of PW.haltScope(c.task_id, tasks)) halted.add(id); };
       const wait = c.step === 'integrate' ? null : await busyGate(c, allSteps, tasks); // integrate names no worker
       if (wait && wait.skip) continue; // already waiting for this worker, on this task: nothing to claim until it frees
-      const cw = wait ? { ...c, waitSince: wait.since } : c;
+      const cw = await require('./step-wait.cjs').carry(wait ? { ...c, waitSince: wait.since } : c, allSteps, tasks); // a step that waits on a temporary refusal names the task it wrote (step-wait.cjs)
       claimed.set(keyOf(c.step, c.trigger), true);
       if (c.step === 'integrate') {
         merging = true; // this pass's merges are chained, each after the one before it; the rest of the pass does not wait for them

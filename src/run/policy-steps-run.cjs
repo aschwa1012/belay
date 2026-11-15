@@ -101,9 +101,9 @@ async function namedReady(c, env, id, treeTask, role, label) {
 }
 
 // The assignment and the worker told of it: the outcome the step ends with. A throw keeps the row the step already wrote (invariant 5).
-async function handOver(env, args, ref, pausedOk = false) {
+async function handOver(env, args, ref, pausedOk = false, wait = null) { // `wait`: the step, when the task is one it wrote and a temporary refusal is waited out (step-wait.cjs)
   let a;
-  try { a = await env.assign(args); } catch (e) { if (pausedOk && e && e.code === 'E_PAUSED') return paused(`the run was paused as review task ${args.task_id} was assigned; it stands unassigned and the retake assigns it`); return exception(`the task could not be assigned: ${errText(e)}`, ref); }
+  try { a = await env.assign(args); } catch (e) { if (pausedOk && e && e.code === 'E_PAUSED') return paused(`the run was paused as review task ${args.task_id} was assigned; it stands unassigned and the retake assigns it`); const w = wait && require('./step-wait.cjs').outcomeFor(wait, e, args.task_id); if (w) return w; return exception(`the task could not be assigned: ${errText(e)}`, ref); }
   if (a && a.existing === true) return a.superseded === true && a.new_lease ? { outcome: 'superseded', row_ref: `lease:${a.new_lease.id}` } : { outcome: 'done', row_ref: ref };
   const d = a && a.delivered;
   if (d && d.sent !== true && d.queued !== true) return exception(`assigned, but the worker was not told: ${d.reason || d.error || 'no reason'}`, ref);
@@ -132,19 +132,20 @@ async function reReview(c, env) {
   const tasks = ((await env.core.task.list({})) || {}).tasks || [];
   const fixRow = tasks.find((t) => t.id === c.fix_id);
   const there = tasks.find((t) => t.state !== 'cancelled' && t.acceptance && t.acceptance.verdict === true && (t.depends_on || []).includes(c.fix_id) && (!c.panel || require('./review-panel.cjs').byWorker(t, c.worker))); // a fix with several refuters: each one's own review
-  if (there) return { outcome: 'superseded', row_ref: `task:${there.id}` }; // the orchestrator made the review first
+  const mine = there && leftOver(there) ? there : null; // the review an earlier try of this step wrote and could not hand over (step-wait.cjs)
+  if (there && !mine) return { outcome: 'superseded', row_ref: `task:${there.id}` }; // the orchestrator made the review first
   if (!fixRow || fixRow.state !== 'done') return { outcome: 'skipped', error: `fix ${c.fix_id} is no longer done` };
   const b = await require('./policy-rounds-run.cjs').readyWorker(c, env, c.task_id, 'refuter'); // a refuter already dead is brought back, or a fresh reviewer of review.spawn
   if (b.res) return b.res;
   const refuted = tasks.find((t) => t.id === c.review_id);
   const covered = refuted && Array.isArray(refuted.depends_on) && refuted.depends_on.length > 1 ? refuted.depends_on : null; // a review that judged several tasks: this fix is for one of them
   const prompt = b.fresh ? await require('./fresh-reviewer.cjs').promptFor(env.core, { spec: `You refuted it in ${c.review_id};` }) : null; // a reviewer who did not refute it is told who did, and what was found
-  const made = await env.core.task.create({
+  const made = mine || await env.core.task.create({
     spec: `Re-review ${c.task_id} after fix ${c.fix_id}. You refuted it in ${c.review_id}; judge whether the fix answers your findings.${covered ? ` That review judged ${covered.length} tasks (${covered.join(', ')}); this fix is for ${c.task_id} only, so judge it against the findings that concern ${c.task_id}: ${require('../core/finding-scope.cjs').CONCERN}.` : ''}${refuted && refuted.spec ? `\n\n${NB.strip(refuted.spec)}` : ''}${NB.section(tasks, tasks.find((t) => t.id === c.task_id) || fixRow)}`, // the neighbours are composed afresh: the refuted review's own section is not carried
     acceptance: { verdict: true }, depends_on: [c.fix_id], ...(fixRow.memory_queries && fixRow.memory_queries.length ? { memory_queries: fixRow.memory_queries } : {}),
   });
   const ref = `task:${made.id}`;
-  if (made.existing === true) return { outcome: made.superseded === true ? 'superseded' : 'done', row_ref: ref }; // a review of the fix stands: it is not assigned again
+  if (made.existing === true && !mine) return { outcome: made.superseded === true ? 'superseded' : 'done', row_ref: ref }; // a review of the fix stands: it is not assigned again
   return require('./policy-rounds-run.cjs').giveTask(c, env, b, { taskId: made.id, ref, prompt, written: true });
 }
 

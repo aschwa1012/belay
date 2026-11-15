@@ -188,6 +188,8 @@ function mergeAction(i, rf, planFor) {
     const out = claim.outcome === 'started' ? rf.now - Number(claim.at || 0) <= ANSWER_MAX_MS : !!fix && fix.state !== 'cancelled' && (fix.state === 'done' || rf.now - Number(claim.at || 0) <= ANSWER_MAX_MS);
     if (out) return { ...base, answered: true };
   }
+  const wf = require('./step-wait.cjs').waitingFix(rf, conflict ? 'fix_conflict' : 'fix_checks', i.id, root.id); // a fix this step wrote and waits to hand over is its round already: neither a second one nor the cap
+  if (wf) return { ...base, step: conflict ? 'fix_conflict' : 'fix_checks', worker: handBy(w) };
   const cap = conflict ? conflictCap : capFact;
   if (conflict ? !conflictLeft(rf, root.id) : !left(rf, root.id)) return { ...base, ...cap(rf, root.id, base.cause, conflict ? ((i.conflict && i.conflict.files) || []).slice(0, 3).join(', ') : (Array.isArray(i.checks) ? i.checks.filter((c) => c && c.passed === false).map((c) => require('./digest-result.cjs').cmdOf(c)).join('; ') : '')) }; // the digest's naming: a node --test check names its test files
   return { ...base, step: conflict ? 'fix_conflict' : 'fix_checks', worker: handBy(w) };
@@ -238,7 +240,7 @@ function commitAction(x, P, rf) {
   if (!left(rf, x.id)) return capFact(rf, x.id, 'no commit since base', why);
   return { step: 'fix_commit', worker: handBy(x), spec: `Task ${x.id} was handed back done, but ${why}: commit your work in your worktree (git add, git commit), run your checks, and release the task again.` };
 }
-const isMergeFix = (rf, t) => rf.steps.some((s) => MERGE_FIX_STEPS.has(s.step) && s.row_ref === `task:${t.id}`);
+const isMergeFix = (rf, t) => rf.steps.some((s) => MERGE_FIX_STEPS.has(s.step) && s.row_ref === `task:${t.id}`) || require('./step-wait.cjs').isMergeSideFix(t); // a merge fix still waiting to be handed over, or landed unnamed, is one too: by the task's own origin
 
 // The text of a merge-side fix task (the spec): belay's facts only.
 function mergeSpec(m, runId) {

@@ -84,7 +84,7 @@ function blockedBy(snap, { runAlive = null } = {}) {
     const row = latest.get(BG.keyOf(d.step, d.trigger));
     if (!row || row.outcome !== 'skipped' || !/^E_NOT_NOW/.test(row.error || '')) continue;
     const cur = out.get(d.task_id);
-    if (cur && cur.code !== 'ready') continue;
+    if (cur && cur.code !== 'ready' && !require('./step-wait.cjs').waitOf(row)) continue; // a wait on a temporary refusal is the reason that matters
     const ago = row.finished_at || row.at ? ` ${Math.max(0, Math.round((snap.now - Number(row.finished_at || row.at)) / 1000))}s ago` : '';
     const busy = require('./run-digest.cjs').waitOf(row); // a step that names a busy worker (policy-steps-run.cjs busyOutcome), read as the digest line reads it
     const queuedN = busy ? require('./queue-notice.cjs').behind(snap.steps, busy.worker, QN_STILL(dueNow)) : 0; // how many steps wait behind that worker (queue-notice.cjs)

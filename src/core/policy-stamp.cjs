@@ -89,6 +89,16 @@ function policyMadeIds(store) {
   return new Set(store.p("SELECT t.id FROM task t JOIN (SELECT id, MIN(seq) AS m FROM task GROUP BY id) x ON t.seq = x.m WHERE t.acted_by = 'policy'").all().map((r) => r.id));
 }
 
+// The trigger each policy-made task was first written for (the claim's trigger: { table, id, seq }), in one pass (task.list's `made_for`). The first version's stamp is
+// never rewritten by a later write, so it names the integration (or review, or task) the step acted on whoever has touched the task since.
+function policyMadeFor(store) {
+  const out = new Map();
+  for (const r of store.p("SELECT t.id, t.\"trigger\" AS trig FROM task t JOIN (SELECT id, MIN(seq) AS m FROM task GROUP BY id) x ON t.seq = x.m WHERE t.acted_by = 'policy'").all()) {
+    try { const v = r.trig ? JSON.parse(r.trig) : null; if (v && v.table && v.id) out.set(r.id, { table: v.table, id: v.id }); } catch { /* no trigger recorded */ }
+  }
+  return out;
+}
+
 // A step's effect already stands as the row `table:id` (a task, lease or integration row). `answer` is what to return for it, `existing: true`
 // in it. The orchestrator's call is answered with it. A policy step's call is answered the same when a policy step wrote the row; when the
 // orchestrator did, the tie-break decides.
@@ -100,4 +110,4 @@ function duplicate(E, caller, table, id, answer) {
 // A fault-injection point (tests only): awaited between a method's last read and its write.
 async function pause(point, info) { if (hooks.at) await hooks.at(point, info); }
 
-module.exports = { stepOf, openClaim, overrides, duplicate, byPolicy, madeUnder, madeForSame, policyMadeIds, pause, syncPoint, orchestratorWins, setHooksForTest };
+module.exports = { stepOf, openClaim, overrides, duplicate, byPolicy, madeUnder, madeForSame, policyMadeIds, policyMadeFor, pause, syncPoint, orchestratorWins, setHooksForTest };

@@ -7,6 +7,7 @@
 const RF = require('./policy-rounds.cjs');
 const KM = require('../core/kill-mark.cjs');
 const BELAY_STOPS = new Set(['retire', 'idle_stop']); // the stopped_by values that are belay's own close of a worker whose work is done
+const SW = require('./step-wait.cjs');
 const steps = () => require('./policy-steps-run.cjs'); // required when a step runs: policy-steps-run.cjs requires this file back
 const errText = (e) => `${(e && e.code) || 'E_INTERNAL'}: ${String((e && e.message) || e).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 200)}`;
 
@@ -138,7 +139,7 @@ async function giveTask(c, env, b, { taskId, ref, prompt = null, pausedOk = fals
   const S = steps();
   const lease = async () => { const l = ((await env.core.task.get({ task_id: taskId })) || {}).lease; return l && l.id ? l : null; };
   if (!b.fresh) {
-    const r = await S.handOver(env, { task_id: taskId, worker_id: b.worker, ...(prompt ? { prompt } : {}) }, ref, pausedOk);
+    const r = await S.handOver(env, { task_id: taskId, worker_id: b.worker, ...(prompt ? { prompt } : {}) }, ref, pausedOk, written ? c : null);
     if (r.outcome === 'done' && !written) { const l = await lease(); if (l) r.row_ref = `lease:${l.id}`; } // the row the step wrote is the lease
     return b.worker !== c.worker ? { ...r, worker_id: b.worker } : r;
   }
@@ -237,8 +238,13 @@ async function mergeFix(c, env) {
   const S = steps();
   const w = await env.core.task.get({ task_id: c.conflict_task });
   if (!w || w.state !== 'done') return { outcome: 'skipped', error: `${c.conflict_task} is no longer done` };
+  // A fix an earlier try of this step wrote and could not hand over for a temporary refusal (step-wait.cjs): the same task is handed over, never a second one.
+  const named = c.waitFix ? await env.core.task.get({ task_id: c.waitFix }) : null;
+  const live = (named && named.state !== 'cancelled' ? named : null) || null;
+  if (live && (live.lease || live.state !== 'open')) return { outcome: 'superseded', row_ref: `task:${live.id}` }; // somebody else took it meanwhile (the orchestrator): as a fix it assigned first
   const b = (await claudeInstead(c, env, w)) || await readyWorker(c, env, w.id);
   if (b.res) return b.res;
+  if (live) return giveTask(c, env, b, { taskId: live.id, ref: `task:${live.id}`, written: true });
   // A fresh coder (a Codex builder's replacement, or one for a builder that is gone) never saw the work's spec, so the original ask goes to it whole,
   // once: the root's, since a fix of a fix quotes no earlier round. The builder that holds the task already has it in its context.
   const original = b.fresh ? require('../core/methods-task-fix.cjs').inFull(await rootOf(env, w)) : '';
