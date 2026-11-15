@@ -48,7 +48,7 @@ async function closeEpochWorkers(E, runId, by, lifeClaiming, treeKill = null) {
     if (w.run_id !== runId || !lifeClaiming.has(w.state)) continue;
     const codexIdle = isCodexIdle(w);
     if (!codexIdle && ready.runsAs(w.pid, w.pid_created, w.pid_image || null)) continue;
-    closing.push({ w, codexIdle, head: await headOf(w.worktree) });
+    closing.push({ w, codexIdle, head: await headOf(require('./work-tree.cjs').workTreeOf(E.store, w)) }); // the tree the worker's work is in (ADR 0089 piece 1: a home folder is no tree)
   }
   // A pid that answers after the git calls though it did not run as the row's process before them: Windows hands a freed pid out
   // within seconds, and the snapshot above was not taken for a pid that was dead then. One snapshot, taken now, judges them all. A pid
@@ -94,7 +94,7 @@ async function fillMissingHeads(E, runId, by, skip) {
   for (const w of rows.currentAll(E.store, 'worker')) {
     if (w.run_id !== runId || (w.state !== 'stopped' && w.state !== 'dead')) continue;
     if (w.head_sha != null || !w.worktree || skip.has(w.id)) continue;
-    const head = await headOf(w.worktree);
+    const head = await headOf(require('./work-tree.cjs').workTreeOf(E.store, w));
     if (head.sha == null) { filled.push({ worker_id: w.id, state: w.state, head_sha: null, head_error: head.error }); continue; }
     const cur = rows.current(E.store, 'worker', w.id);
     if (!cur || cur.seq !== w.seq) continue;

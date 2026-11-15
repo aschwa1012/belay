@@ -266,7 +266,7 @@ async function checkTaskCites(E, taskId, cites, note = null) {
     }
     const rel = fwd(c.where.replace(LINE_SUFFIX, '')).replace(/^\.\//, '');
     if (!relativeOk(rel)) { fail(i, c.where, 'a file cite is a path to a file inside the repository, relative to its root (not "./", not a directory)'); continue; }
-    const pool = workers.filter(w => w.worktree);
+    const pool = workers.map((w) => ({ ...w, worktree: require('./work-tree.cjs').workTreeOf(E.store, w) })).filter(w => w.worktree); // the tree a worker's work is in: a home folder is none (ADR 0089 piece 1)
     if (!pool.length) { fail(i, c.where, `task ${taskId} has no worker row with a worktree, so no file can be read`); continue; }
     let hit = false;
     const misses = [];

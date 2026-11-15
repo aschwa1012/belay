@@ -22,7 +22,7 @@ const abs = (p) => J.fwd(path.resolve(p));
 
 // The run's head for citations: the newest worker of the run that has both a head commit and a worktree.
 function pickEvidence(workers, runId) {
-  const w = workers.filter((x) => x.run_id === runId && x.head_sha && x.worktree).sort((a, b) => (a.exited_at || a.last_event_at || 0) - (b.exited_at || b.last_event_at || 0)).pop();
+  const w = workers.filter((x) => x.run_id === runId && x.head_sha && x.worktree && !require('../core/home-folder.cjs').isHome(x.worktree, x.id)).sort((a, b) => (a.exited_at || a.last_event_at || 0) - (b.exited_at || b.last_event_at || 0)).pop();
   return w ? { head_sha: w.head_sha, worktree: w.worktree } : { head_sha: null, worktree: null };
 }
 
@@ -102,7 +102,7 @@ async function runScrub({ core, runId, lv, dataDir, getManager, worktree = null,
     const diffs = new Map();
     for (const w of workers) {
       if (diffs.size >= DIFFS_MAX) break;
-      if (w.run_id !== runId || !w.base_sha || !w.head_sha || !w.worktree || !offered.some((i) => i.streams.some((s) => s.worker_id === w.id))) continue;
+      if (w.run_id !== runId || !w.base_sha || !w.head_sha || !w.worktree || require('../core/home-folder.cjs').isHome(w.worktree, w.id) || !offered.some((i) => i.streams.some((s) => s.worker_id === w.id))) continue;
       diffs.set(w.id, J.writeFileIn(dir, `diff-${w.id}.patch`, await J.diffText(w.worktree, w.base_sha, w.head_sha)));
     }
     const shown = offered.map((i) => ({ ...i, streams: i.streams.map((s) => abs(s.path)), diffs: i.streams.filter((s) => diffs.has(s.worker_id)).map((s) => diffs.get(s.worker_id)) }));

@@ -50,7 +50,13 @@ test('pilot path: task, worktree, spawn by task_id, evaluate, integrate, remove,
 
   const workers = [];
   for (const task of tasks) workers.push(ok(await a.call('worker_spawn', { substrate: 'claude-code', prompt: 'do it', task_id: task.id }, 60000)));
-  workers.forEach((w, i) => assert.ok(same(w.worktree, trees[i].path), `worker ${w.id} runs in ${w.worktree}, not its task's tree ${trees[i].path}`));
+  // A Claude Code worker given a task in its own tree starts in a home folder of its own, not in the tree, with the folder that holds the trees added; it works the tree by absolute path.
+  workers.forEach((w, i) => {
+    assert.ok(same(w.worktree, `${box}/data/workers/${w.id}/home`), `worker ${w.id} runs in ${w.worktree}, not in its home folder`);
+    assert.ok(!same(w.worktree, trees[i].path), 'and not in its task tree');
+    const spec = JSON.parse(fs.readFileSync(`${box}/data/workers/${w.id}/argv.json`, 'utf8')).spec;
+    assert.ok(same(spec.args[spec.args.indexOf('--add-dir') + 1], path.dirname(trees[i].path)), 'with the folder that holds the trees added');
+  });
   refused(await a.call('task_worktree', { task_id: tasks[0].id, action: 'remove', force: true }, 60000), 'E_WORKER_LIVE');
 
   ['a.txt', 'b.txt'].forEach((f, i) => { write(trees[i].path, f, `${f}\n`); commit(trees[i].path, f); });

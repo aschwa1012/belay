@@ -42,7 +42,7 @@ async function move(w, ctx) {
       // The abandoned start is written dead, which releases the lease it was just granted: the task is open now, and the old holder may still be writing in the tree.
       fail('E_PRECONDITION', `worker ${w.id} was not started: task ${w.taskId} was held by ${old}, which could not be stood down (${SD.why(sd)}), so it may still be writing. Nothing was sent to ${w.id}, and its start is abandoned. ${SD.spawnRemedy(old, w.id, `${w.taskId} is open, with no lease (the abandoned start released it)`)}`, { worker_id: w.id, previous_holder: sd, state_stated: true });
     }
-    const u = sd.shares_tree ? null : await SD.uncommitted(assigned && assigned.task, ctx.manager._worker(old) ? ctx.manager._worker(old).worktree : null); // a tree the old holder goes on writing in has no leftovers to list
+    const u = sd.shares_tree ? null : await SD.uncommitted(assigned && assigned.task, ctx.manager._worker(old) && !require('./worker-dir.cjs').isHome(ctx.manager._worker(old)) ? ctx.manager._worker(old).worktree : null); // a tree the old holder goes on writing in has no leftovers to list
     leftover = u ? SD.leftoverLine(u.dir, u.paths) : '';
     if (sd.shares_tree) leftover = SD.sharedLine(old, sd.shares_tree);
     w.previousHolder = sd; // the spawn's answer carries it

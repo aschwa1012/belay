@@ -42,8 +42,8 @@ function worktreesOf(E, row) {
   const out = [];
   const add = (w) => { if (w && typeof w === 'string' && !out.includes(w)) out.push(w); };
   try {
-    if (row.worker_id) { const w = rows.current(E.store, 'worker', row.worker_id); if (w && w.run_id === row.run_id) add(w.worktree); }
-    if (row.run_id) for (const r of E.store.p('SELECT DISTINCT worktree FROM worker WHERE run_id = ? AND worktree IS NOT NULL ORDER BY seq DESC LIMIT 20').all(row.run_id)) add(r.worktree);
+    if (row.worker_id) { const w = rows.current(E.store, 'worker', row.worker_id); if (w && w.run_id === row.run_id) add(require('./work-tree.cjs').workTreeOf(E.store, w)); }
+    if (row.run_id) for (const r of E.store.p('SELECT DISTINCT worktree FROM worker WHERE run_id = ? AND worktree IS NOT NULL ORDER BY seq DESC LIMIT 20').all(row.run_id)) if (!require('./home-folder.cjs').isAnyHome(r.worktree)) add(r.worktree); // a home folder is no tree
   } catch { /* a store copy without the worker table knows no worktree */ }
   return out.slice(0, WORKTREES_MAX);
 }

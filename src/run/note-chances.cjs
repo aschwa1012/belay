@@ -29,7 +29,7 @@ async function send(w, ctx, taskId) {
   const all = w.noteShown || [];
   const shown = all.filter((s) => s.task === taskId).map(({ route, ids, full, at }) => ({ route, ids, full, at }));
   w.noteShown = all.filter((s) => s.task !== taskId);
-  const changed = [...(w.filesTouched || [])].map((f) => relativeTo(f, w.worktree));
+  const changed = [...(w.filesTouched || [])].map((f) => relativeTo(f, require('./home.cjs').gitDirOf(w) || w.worktree));
   try {
     await ctx.core.memory.recordChances({ task_id: taskId, worker_id: w.id, shown, changed_files: changed });
   } catch (err) {

@@ -129,10 +129,10 @@ function treeOf(store, id) {
   const holder = store.p("SELECT holder, granted_at FROM lease WHERE task_id = ? AND holder_role = 'worker' ORDER BY seq DESC LIMIT 1").get(id);
   if (holder) {
     const at = rows.history(store, 'worker', holder.holder).filter((w) => Number(w.written_at) <= Number(holder.granted_at)).pop();
-    return at && typeof at.worktree === 'string' && at.worktree ? { worktree: at.worktree }
+    return at && typeof at.worktree === 'string' && at.worktree && !require('./home-folder.cjs').isHome(at.worktree, at.id) ? { worktree: at.worktree }
       : { error: `the worker ${holder.holder} that held the reviewed task has no worktree on record at its grant` };
   }
-  const named = rows.currentAll(store, 'worker').filter((w) => w.task_id === id && typeof w.worktree === 'string' && w.worktree);
+  const named = rows.currentAll(store, 'worker').filter((w) => w.task_id === id && typeof w.worktree === 'string' && w.worktree && !require('./home-folder.cjs').isHome(w.worktree, w.id)); // a home folder is no tree (ADR 0089 piece 1)
   named.sort((x, y) => (Number(y.started_at) || 0) - (Number(x.started_at) || 0));
   return named.length ? { worktree: named[0].worktree } : {};
 }

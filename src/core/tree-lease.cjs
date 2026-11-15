@@ -17,6 +17,9 @@ const { err } = require('./errors.cjs');
 const G = require('./git.cjs');
 const TH = require('./tree-holder.cjs');
 
+// A home worker whose own unreleased work lease is on this very task: the grant replaces that lease and the run stands the worker down, so it is the one being moved, not a second writer.
+const holdsTask = (E, workerId, taskId) => TH.taskViews(E.store).some((t) => t.id === taskId && t.lease && t.lease.holder === workerId && t.lease.holder_role === 'worker');
+
 // `taker`: { id, worktree, substrate } for a real worker; for a check_only spawn { id, worktree (the spawn's folder or absent), substrate (as given or absent) }.
 function assertTree(E, task, taker, { SPAWN_THERE }) {
   const W = require('./methods-worktree.cjs');
@@ -37,9 +40,9 @@ function assertTree(E, task, taker, { SPAWN_THERE }) {
       { task_id: task.id, tree: tree.path, holder: held.holder, lease_id: held.lease.id, holder_task_id: held.task.id, tree_leased: true });
   }
   if (!own) {
-    const there = TH.folderWorkers(E, tree.path, { except: taker.id })[0];
+    const there = TH.folderWorkers(E, tree.path, { except: taker.id }).find((w) => !TH.onlyReviews(E, w.id) && !(w.handed_back_in && holdsTask(E, w.id, task.id))); // a reviewer kept for the re-review only reads: it does not occupy
     if (there) {
-      throw err('E_PRECONDITION', `task ${task.id}'s tree ${tree.path} is worker ${there.id}'s folder (${there.state}), so it is occupied; stop ${there.id} or wait until it ends, then assign ${task.id}`,
+      throw err('E_PRECONDITION', `task ${task.id}'s tree ${tree.path} is ${there.handed_back_in ? `where worker ${there.id} (${there.state}, in a home folder) last handed work back and still runs` : `worker ${there.id}'s folder (${there.state})`}, so it is occupied; stop ${there.id} or wait until it ends, then assign ${task.id}`,
         { task_id: task.id, tree: tree.path, holder: there.id, tree_occupied: true });
     }
   }

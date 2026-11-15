@@ -70,7 +70,7 @@ async function unavailableOutcome(c, env, id, role) {
 async function refusedAnyway(c, env, id, treeTask, role) {
   const w = (((await env.core.worker.list({})) || {}).workers || []).find((x) => x.id === id);
   if (role === 'builder') {
-    try { await env.core.task.assign({ task_id: c.task_id, worker_id: id, ...(w && typeof w.worktree === 'string' && w.worktree ? { worktree: w.worktree } : {}), check_only: true }); } catch (e) { return exception(`the task could not be assigned: ${errText(e)}; ${id} was not restarted`); }
+    try { await env.core.task.assign({ task_id: c.task_id, worker_id: id, ...require('./worker-dir.cjs').checkArgs(w), check_only: true }); } catch (e) { return exception(`the task could not be assigned: ${errText(e)}; ${id} was not restarted`); }
     return null;
   }
   // The core's rule (assertNotOwnReview -> review-cover.heldOnUnit): any lease the worker ever held on the work or on anything written to repair it. The same predicate (unitOf) over the rows task.list returns, and the lease history as the run manager reads it.

@@ -224,8 +224,7 @@ class Parser {
       }
       const answersWrite = matched ? matched.index : null;
       this.openTurns.push({ answers_write: answersWrite, correlation: 'init-order' });
-      out.push(
-        this.ev(
+      const readyEv = this.ev(
           'ready',
           {
             session_id: j.session_id || this.sessionId,
@@ -247,8 +246,10 @@ class Parser {
             model: j.model || null, // build step W2-3: the model the session actually started with
           },
           rawType
-        )
-      );
+        );
+      // The folder the session started in (ADR 0089 piece 1: a home-folder launch is held to it by checkSurface). Not enumerable: it is read by the ready gate and is no part of the event a stream, a digest or a fixture hash sees.
+      Object.defineProperty(readyEv, 'cwd', { value: typeof j.cwd === 'string' ? j.cwd : null, enumerable: false });
+      out.push(readyEv);
       return out;
     }
 

@@ -35,11 +35,14 @@ async function writersIn(env, dir, except = null, workId = null, idleKin = null,
     && t.depends_on.every((d) => { const j = byId.get(d); return !!(j && j.worktree && j.worktree.path && !j.worktree.removed_at && !related(j.worktree.path)); });
   // The work's own workers, as the rows record them (the hand-back of the work, its fixes and its reviews): idle with no lease they are between turns, as the builder or
   // refuter being replaced always has been, and are not counted. Any other worker in the tree, and a family member that is running, paused or stopping, is.
+  // A worker in a home folder is in the tree of the task it last handed back (the folder it would have been launched in), so an idle one is kin like a folder worker.
+  const HF = require('../core/home-folder.cjs');
+  const fold = (x) => (HF.isHome(x.worktree, x.id) ? HF.lastTree(tasks, x) : x.worktree);
   const kin = new Set(tasks.filter((t) => workId && (t.id === workId || (t.depends_on || []).includes(workId) || t.repairs === workId)).map((t) => t.handoff && t.handoff.by).filter(Boolean));
   return ws.filter((x) => {
     // Idle, no lease, and its directory only contains the tree (a parent folder, the checkout the tree was cut from): between turns and not in the tree.
-    if (x.state === 'idle' && !under(x.worktree, dir) && !tasks.some((t) => t.lease && t.lease.holder === x.id)) return false;
-    if (x.id === except || !['starting', 'running', 'idle', 'paused', 'stopping'].includes(x.state) || !(related(x.worktree) || leased.has(x.id))) return false;
+    if (x.state === 'idle' && !under(fold(x), dir) && !tasks.some((t) => t.lease && t.lease.holder === x.id)) return false;
+    if (x.id === except || !['starting', 'running', 'idle', 'paused', 'stopping'].includes(x.state) || !(related(fold(x)) || leased.has(x.id))) return false;
     if (x.pid_alive === false && x.substrate !== 'codex' && x.state !== 'paused') return false; // a process that is gone and does not resume
     if (kin.has(x.id) && x.state === 'idle' && !tasks.some((t) => t.lease && t.lease.holder === x.id)) { if (idleKin && x.id !== except && x.id !== keep) idleKin.push(x); return false; }
     const held = tasks.filter((t) => t.lease && t.lease.holder === x.id);
@@ -87,11 +90,12 @@ async function readyWorker(c, env, treeTask, role = 'builder', label = role) { /
   // One restart per step across reopened claims (a slow launch returns relaunch_in_flight and the step is taken again): the attempt is a claim of its own
   // (policy-exec.cjs restartOnce), so a second pass does not start another while an outage keeps the first from coming up. After it: a fresh worker, or the exception.
   // The restart brings the worker back into its own directory, so it is behind the same guard as a fresh worker: nobody else is working there.
-  if (env.restart && w && typeof w.worktree === 'string' && w.worktree) {
+  const dir = env.restart && w && typeof w.worktree === 'string' && w.worktree ? await require('./worker-dir.cjs').treeFor(env.core, w, treeTask) : null; // where it works: its folder, or for a worker in a home folder the task's tree (ADR 0089 piece 1)
+  if (dir) {
     const idleKin = [];
-    const inTree = await writersIn(env, w.worktree, c.worker, treeTask, idleKin, c.raised || null);
-    if (inTree.length) return { res: S.exception(`${label} ${c.worker} is ${w.state}, and ${inTree.map((x) => x.id).join(', ')} is in ${w.worktree}, so it is not restarted into the same tree`) };
-    const unsettledKin = await settleKin(env, idleKin, w.worktree); // the work's other idle workers there are stopped first, as before a fresh worker
+    const inTree = await writersIn(env, dir, c.worker, treeTask, idleKin, c.raised || null);
+    if (inTree.length) return { res: S.exception(`${label} ${c.worker} is ${w.state}, and ${inTree.map((x) => x.id).join(', ')} is in ${dir}, so it is not restarted into the same tree`) };
+    const unsettledKin = await settleKin(env, idleKin, dir); // the work's other idle workers there are stopped first, as before a fresh worker
     if (unsettledKin) return { res: unsettledKin };
   }
   const once = env.restart && env.restartOnce ? await env.restartOnce(c) : true;
@@ -191,7 +195,7 @@ async function rerun(c, env) {
   if (!cur || cur.state !== 'released' || !cur.handoff) return { outcome: 'skipped', error: `${c.task_id} is no longer a released hand-back` };
   const ws = ((await env.core.worker.list({})) || {}).workers || [];
   const w = ws.find((x) => x.id === cur.handoff.by);
-  const tree = require('./task-tree.cjs').ownTree(cur) || (w && w.worktree) || null; // the task's tree first: a worker's folder may be a neutral home
+  const tree = require('./task-tree.cjs').ownTree(cur) || (w && !require('./worker-dir.cjs').isHome(w) && w.worktree) || null; // the task's tree first: a worker's folder may be a neutral home, which is no tree
   if (!tree) return { outcome: 'skipped', error: `${c.task_id} has no worktree to evaluate in` };
   let row;
   try { row = await env.core.task.evaluate({ task_id: c.task_id, worktree: tree, trigger: 'release' }); } catch (e) {

@@ -10,6 +10,7 @@ const rows = require('./rows.cjs');
 const G = require('./git.cjs');
 const W = require('./methods-worktree.cjs');
 const holds = require('./task-holds.cjs');
+const TH = require('./tree-holder.cjs');
 const { pidAlive } = require('./lock.cjs');
 
 const SWEEP_BUDGET_MS = 120000;
@@ -55,12 +56,12 @@ async function keepReason(E, group, ctx) {
   // close, so only a run that lapsed with no close shows it here.
   const idle = ctx.closePending ? null : ctx.workers.find((x) => x.state === 'idle' && x.run_id === ctx.runId && x.worktree && W.under(x.worktree, rec.path));
   if (idle) return { reason: 'codex_resumable', detail: `worker ${idle.id} (idle) can be resumed in this tree` };
-  const unproven = ctx.workers.find((x) => ctx.unproven.has(x.id) && x.worktree && W.under(x.worktree, rec.path));
+  const unproven = ctx.workers.find((x) => ctx.unproven.has(x.id) && TH.workerIn(ctx.views, x, rec.path));
   if (unproven) return { reason: 'kill_unproven', detail: `worker ${unproven.id} was not proven ended by the close` };
   // What a close could not prove ended is written on the tree's task rows (recordUnproven), so a later prune keeps the tree until those
   // processes no longer answer a pid check: a worker row says dead while its process may still hold the tree.
   const named = new Set(group.tasks.flatMap((t) => (t.worktree && t.worktree.unproven_workers) || []));
-  const held = ctx.workers.find((x) => named.has(x.id) && x.pid != null && pidAlive(x.pid));
+  const held = ctx.workers.find((x) => named.has(x.id) && x.pid != null && pidAlive(x.pid));  // named by id, not by folder
   if (held) return { reason: 'kill_unproven', detail: `worker ${held.id} was not proven ended by an earlier close, and pid ${held.pid} still answers` };
   if (!fs.existsSync(rec.path)) return { reason: 'already_gone', detail: 'the path is not on disk; belay worktree remove <task-id> records it' };
   if (!(await G.worktrees(rec.repo)).some((x) => G.samePath(x.path, rec.path))) return { reason: 'not_listed', detail: 'the path is on disk but git no longer lists it as a worktree; belay deletes nothing and writes no row' };
@@ -100,7 +101,7 @@ async function findOrphans(repos, recorded) {
 // Writes the workers a close could not prove ended on the tree's task rows (the row's worktree record), so the tree stays kept by a
 // later prune. Nothing is written when a row already names them.
 function recordUnproven(E, caller, g, ctx) {
-  const ids = ctx.workers.filter((x) => ctx.unproven.has(x.id) && x.worktree && W.under(x.worktree, g.rec.path)).map((x) => x.id).sort();
+  const ids = ctx.workers.filter((x) => ctx.unproven.has(x.id) && TH.workerIn(ctx.views, x, g.rec.path)).map((x) => x.id).sort();
   if (!ids.length) return;
   E.store.tx(() => {
     for (const t of g.tasks) {
@@ -172,7 +173,7 @@ async function sweep(E, caller, args) {
   const budget = Number.isFinite(args.budget_ms) ? args.budget_ms : SWEEP_BUDGET_MS;
   const allTasks = rows.currentAll(E.store, 'task');
   const allIntegrations = rows.currentAll(E.store, 'integration');
-  const ctx = { runId, allTasks, integrations: allIntegrations.filter((i) => !i.removed_at), workers: rows.currentAll(E.store, 'worker'), unproven: new Set(args.unproven_workers || []), closePending: args.close_pending === true, liveness: holds.runLiveness(E.store) };
+  const ctx = { runId, allTasks, views: TH.taskViews(E.store), integrations: allIntegrations.filter((i) => !i.removed_at), workers: rows.currentAll(E.store, 'worker'), unproven: new Set(args.unproven_workers || []), closePending: args.close_pending === true, liveness: holds.runLiveness(E.store) };
   const groups = treeGroups(allTasks, runId);
   const out = { removed: [], kept: [], failed: [], orphans: [], integration_kept: [], skipped: null, ms: 0 };
   if (args.dry_run === true) return dryRun(E, groups, ctx, out, t0);

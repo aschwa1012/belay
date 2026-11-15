@@ -71,7 +71,7 @@ function treeOf(store, task, worker) {
     w = !l ? null : l.holder_role === 'worker' ? (rows.current(store, 'worker', l.holder) || OPERATOR) : OPERATOR;
   }
   if (w === OPERATOR) return SHARED;
-  const cwd = w && typeof w.worktree === 'string' && w.worktree ? w.worktree : null;
+  const cwd = w && typeof w.worktree === 'string' && w.worktree && !require('./home-folder.cjs').isHome(w.worktree, w.id) ? w.worktree : null; // a worker in its own home folder works in its task's tree, not in a folder of its own (ADR 0089 piece 1)
   return { own: wt && (!cwd || under(cwd, wt)) ? wt : null, loc: cwd || wt };
 }
 

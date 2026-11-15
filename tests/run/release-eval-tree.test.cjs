@@ -46,7 +46,7 @@ test('a reused idle worker is refused a task with another worktree, naming both;
   await withRun(async ({ core, m, tree }) => {
     const a = await tree('first');
     const b = await tree('second');
-    await m.spawn({ substrate: 'claude-code', worktree: a.path, prompt: 'one', worker_id: 'w1', task_id: a.task.id });
+    await m.spawn({ substrate: 'claude-code', worktree: a.path, prompt: 'one', worker_id: 'w1' }); // started in a's tree with no task: a worker given a task in its own tree now starts in a home folder and may go to b (ADR 0089 piece 1); this one keeps the folder rule
     await m.wait({ worker_ids: ['w1'], timeout_ms: 30000 }); // the first turn ends: w1 is idle in a's tree
 
     const e = await rejectsCode(core.task.assign({ task_id: b.task.id, worker_id: 'w1' }), 'E_PRECONDITION');

@@ -78,9 +78,9 @@ async function lostCheck(ctx, workerId, taskId) {
 
 // A spawn onto a held task is decided before it writes anything (the manager's check-only phase): a holder this manager did not launch, whose row may be running, cannot be
 // told to stop, so the spawn is refused with no lease moved, no row and no id used. null when the spawn may go on (the move itself then stands the holder down).
-async function channelRefusal(manager, ctx, taskId, newId) {
-  let t;
-  try { t = await ctx.core.task.get({ task_id: taskId }); } catch { return null; } // the assignment's own check reports a task that cannot be read
+async function channelRefusal(manager, ctx, taskId, newId, read = null) {
+  let t = read; // the task the spawn already read to place its worker (home.cjs plan), else read here
+  if (!t) { try { t = await ctx.core.task.get({ task_id: taskId }); } catch { return null; } } // the assignment's own check reports a task that cannot be read
   const old = supersededWorker(t && t.lease, newId);
   if (!old || manager._worker(old)) return null;
   const r = await byRow((id) => ctx.core.worker.get({ worker_id: id }), old, taskId);
@@ -93,8 +93,10 @@ async function channelRefusal(manager, ctx, taskId, newId) {
 function sharedTree(w, task, toDir, still) {
   if (!still.length || !w.worktree) return null;
   const rec = task && task.worktree;
-  const same = rec && rec.path && !rec.removed_at ? true : !!toDir && fwd(toDir) === fwd(w.worktree);
-  return same ? { path: w.worktree, still_holds: still } : null;
+  const home = require('./worker-dir.cjs').isHome(w); // a worker in its home folder works in its tasks' trees: the shared directory is the task's tree, and a home is shared with nobody
+  const live = rec && rec.path && !rec.removed_at;
+  const same = live ? true : !home && !!toDir && fwd(toDir) === fwd(w.worktree);
+  return same ? { path: home ? rec.path : w.worktree, still_holds: still } : null;
 }
 
 // manager: the run manager (message, stop, _worker); ctx: its context (core). a: { worker_id, task_id, kind: 'reassigned'|'cancelled', to?, to_dir?, reason?, lease_id? }.

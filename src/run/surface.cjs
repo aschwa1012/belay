@@ -67,8 +67,12 @@ function ancestorExcludes(cwd) {
 // ADR 0024 decisions 4 and 5, one settings-file block.
 // ADR 0024 amendment 3 (proposed): an eval-only `nativeMemory` directory turns Claude Code's own auto-memory on,
 // pointed at that folder. Off (null) is exactly what it was.
-function hygieneSettings(cwd, { nativeMemory = null } = {}) {
-  const off = { claudeMdExcludes: ancestorExcludes(cwd), autoMemoryEnabled: false, autoDreamEnabled: false }; // key order is part of the file: off is byte-identical to before the lever
+function hygieneSettings(cwd, { nativeMemory = null, extraDirs = null } = {}) {
+  // ADR 0089 piece 1: a worker in its home folder is given the trees' folder; each tree's own instruction files and every ancestor's are excluded too (the tree's CLAUDE.md arrives as the spawn-time copy). None given: byte-identical to before.
+  const own = (d) => { const b = fwd(path.resolve(d)).replace(/[/]+$/, ''); return [`${b}/CLAUDE.md`, `${b}/CLAUDE.local.md`, `${b}/.claude/CLAUDE.md`, `${b}/.claude/rules/**`]; };
+  const kids = (d) => { const b = fwd(path.resolve(d)).replace(/[/]+$/, ''); return [`${b}/*/CLAUDE.md`, `${b}/*/CLAUDE.local.md`, `${b}/*/.claude/CLAUDE.md`, `${b}/*/.claude/rules/**`]; }; // the sibling trees under an added folder (a glob entry `<dir>/*`)
+  const more = Array.isArray(extraDirs) ? extraDirs.flatMap((d) => (/[/][*]$/.test(fwd(d)) ? kids(fwd(d).slice(0, -2)) : [...own(d), ...ancestorExcludes(d)])) : [];
+  const off = { claudeMdExcludes: [...new Set([...ancestorExcludes(cwd), ...more])], autoMemoryEnabled: false, autoDreamEnabled: false }; // key order is part of the file: off is byte-identical to before the lever
   if (nativeMemory == null) return off;
   return { ...off, autoMemoryEnabled: true, autoMemoryDirectory: checkNativeMemory(nativeMemory) };
 }
@@ -134,7 +138,7 @@ function narrowTools(tools) {
 // `job`: the worker carries a reserved job id prefix (src/core/job-ids.cjs). Its adapter lists no belay tool by design, so the gate
 // expects none (ADR 0024 decision 6, amendment 2); the built-in check is unchanged and exact.
 // `nativeMemory`: the folder this launch asked Claude Code to use for its auto-memory (ADR 0024 amendment 3), or null.
-function checkSurface(ready, { permissionPrompt = false, tools: wanted = null, job = false, nativeMemory = null } = {}) {
+function checkSurface(ready, { permissionPrompt = false, tools: wanted = null, job = false, nativeMemory = null, cwd: wantCwd = null } = {}) {
   const tools = ready && ready.tools;
   if (!Array.isArray(tools)) {
     return {
@@ -204,6 +208,9 @@ function checkSurface(ready, { permissionPrompt = false, tools: wanted = null, j
       reasons.push(`memory_paths is present, and none is expected: ${JSON.stringify(memoryPaths)}`);
     }
   }
+
+  // ADR 0089 piece 1: a worker launched in its home folder must report that folder as its cwd; a session that started anywhere else is refused.
+  if (wantCwd != null && !sameDir(ready && ready.cwd, wantCwd)) reasons.push(`cwd is ${JSON.stringify(ready && ready.cwd !== undefined ? ready.cwd : null)}, and this launch asked for its home folder ${wantCwd}`);
 
   if (reasons.length) {
     return { ok: false, reason: `the system/init surface is not the one belay allows: ${reasons.join('; ')}` };

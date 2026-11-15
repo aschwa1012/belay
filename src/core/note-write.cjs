@@ -132,6 +132,7 @@ function modelOf(E, caller, worker) {
 // have no worktree diff (the diff would record a false diff_error). Returns the prepared items for commitNotes.
 async function prepareNotes(E, caller, notes, { project, lv, worker }) {
   const model = modelOf(E, caller, worker);
+  if (worker) worker = { ...worker, worktree: require('./work-tree.cjs').workTreeOf(E.store, worker) }; // the tree the writer's work is in: a home folder is none (ADR 0089 piece 1)
   const prepared = [];
   // Under `keyword` an embedder failure never fails the write: a note whose text cannot be embedded is stored without a
   // vector (the schema allows it), so keyword search finds it; it has no semantic neighbours checked, and the result says so.

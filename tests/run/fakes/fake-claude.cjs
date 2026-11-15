@@ -101,7 +101,7 @@ function initEvent() {
   const isResume = process.argv.includes('--resume');
   const ev = { type: 'system', subtype: 'init', session_id: SESSION, tools: surfaceTools(),
     permissionMode: PERMISSION_MODE, claude_code_version: VERSION, plugins: PLUGINS, model: MODEL,
-    apiKeySource: process.env.FAKE_API_KEY_SOURCE || 'none' };
+    apiKeySource: process.env.FAKE_API_KEY_SOURCE || 'none', cwd: process.cwd() }; // a real system/init names the folder the session started in
   // ADR 0024 amendment 3: FAKE_MEMORY_AUTO=echo reports the autoMemoryDirectory the launch's --settings file names (as Claude Code does
   // when it honours it); any other value is reported as is; unset reports no memory_paths.
   if (process.env.FAKE_MEMORY_AUTO) {
@@ -114,6 +114,7 @@ function initEvent() {
   if (FAKE_SURFACE && (!FAKE_SURFACE_ON_RESUME || isResume)) {
     if (FAKE_SURFACE === 'extra-tool') ev.tools = [...ev.tools, 'Task'];
     else if (FAKE_SURFACE === 'user-plugin') ev.plugins = [...ev.plugins, { name: 'example-plugin', path: 'user', source: 'example-plugin@example' }];
+    else if (FAKE_SURFACE === 'wrong-cwd') ev.cwd = 'C:/elsewhere/not-the-home'; // a session that started in another folder than it was launched in
     else if (FAKE_SURFACE === 'memory') ev.memory_paths = { auto: 'C:/fake/memory/' };
     // S2 fix round F1: a malformed (non-array) plugins field — checkSurface must refuse this, never throw.
     else if (FAKE_SURFACE === 'plugins-object') ev.plugins = {};

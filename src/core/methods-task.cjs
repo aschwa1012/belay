@@ -150,7 +150,7 @@ function assignTx(E, caller, args, { checkOnly, identity, state }) {
     if (checkOnly && (args.worktree !== undefined || args.substrate === 'claude-code')) TL.assertTree(E, task, { id: args.worker_id, worktree: args.worktree, substrate: args.substrate, what: "the spawn's worktree" }, { SPAWN_THERE });
     if (worker) TL.assertTree(E, task, { id: worker.id, worktree: worker.worktree, substrate: worker.substrate, what: `worker ${args.worker_id}'s worktree` }, { SPAWN_THERE });
     // ADR 0059: the tree the task will be worked in is the worker's, or for a check_only the spawn's directory when it names one.
-    const taker = checkOnly ? (typeof args.worktree === 'string' && args.worktree ? { worktree: args.worktree } : null) : worker;
+    const taker = checkOnly ? (typeof args.worktree === 'string' && args.worktree ? { id: args.worker_id, worktree: args.worktree } : null) : worker;
     // A task that owns files moves to the run of the worker that takes it, and a move is a new claim: every overlapping holder refuses it.
     const overlaps = []; // ADR 0059 decision 3: the overlaps with tasks in other trees, which do not refuse
     const ownerRun = resolveOwner(E.store, task, checkOnly ? (caller.role === 'orchestrator' ? caller.run_id : null) : (worker && worker.run_id), taker, overlaps);

@@ -15,7 +15,7 @@ function buildSpec(w, exeFor, { resume = null, prompt = null, viaStdin = false }
       model: w.model || L.DEFAULT_CLAUDE_MODEL, allowedTools: w.allowedTools,
       permissionMode: w.permissionMode, resumeSessionId: resume,
       permissionPromptTool: w.permissionPrompt, appendSystemPromptFile: w.instructions && w.instructions.path,
-      effort: w.effort, tools: w.tools, maxBudgetUsd: w.maxBudgetUsd, // ADR 0028 decision 2: every launch, fresh or resumed; ADR 0024: a narrowed list too
+      effort: w.effort, tools: w.tools, maxBudgetUsd: w.maxBudgetUsd, addDirs: require('./home.cjs').dirsOf(w).add_dirs, // ADR 0089 piece 1: a home-folder worker's add-dirs, none for any other; ADR 0028 decision 2: every launch, fresh or resumed; ADR 0024: a narrowed list too
     });
   } else if (resume) {
     args = L.codexResumeArgv({ threadId: resume, adapterArgs: w.adapterArgs, prompt, model: w.model, scratchDir: w.scratchDir, effort: w.effort, promptViaStdin: viaStdin });

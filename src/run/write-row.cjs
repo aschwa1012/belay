@@ -17,7 +17,7 @@ const { NO_REPO } = require('./git-facts.cjs');
 function requestHead(w, ctx, requestedState) {
   w.headRequested = true;
   const launches = w.launches;
-  w.headPromise = lookupSha(w.worktree);
+  const gd = require('./home.cjs').gitDirOf(w); w.headPromise = gd ? lookupSha(gd) : Promise.resolve({ sha: null, reason: NO_REPO }); // the tree the work is in: a home-folder worker's task's (ADR 0089 piece 1)
   w.headPromise.then(({ sha, reason }) => {
     if (w.launches !== launches || !w.settled) return;
     w.headSha = sha;

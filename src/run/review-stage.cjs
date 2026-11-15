@@ -68,7 +68,7 @@ async function wideEvidence(h, ctx, dir, streams) {
   const reporters = reportersOf(h);
   const reporting = reporters ? (ctx.workers || []).filter((w) => w && !mine.includes(w) && (reporters.workers.has(w.id) || (w.task_id && reporters.tasks.has(w.task_id)))) : [];
   for (const w of [...mine, ...reporting, ...others.slice(0, WIDE_OTHERS)].slice(0, WIDE_PER_ENTRY)) streams.add(stream(w));
-  const w = mine.find((x) => x.base_sha && x.head_sha && x.worktree);
+  const w = mine.find((x) => x.base_sha && x.head_sha && x.worktree && !require('../core/home-folder.cjs').isHome(x.worktree, x.id)); // a home folder is no tree to diff in (ADR 0089 piece 1)
   const diff = w ? await J.diffText(w.worktree, w.base_sha, w.head_sha) : '(no worker of the task has a base and head commit recorded, so there is no diff)\n';
   return {
     task_streams: mine.map((x) => ({ worker: x.id, path: stream(x) })),
@@ -133,7 +133,7 @@ async function runReview({ core, runId, lv, dataDir, getManager, worktree = null
     // The directory the reviewer reads in and the head a file cite is read at come from ONE worker, so a quoted file is the file at that head.
     const samePath = (a, b) => abs(a).toLowerCase() === abs(b).toLowerCase();
     const evidence = pickEvidence(workers, runId);
-    const cwd = worktree || evidence.worktree || (workers.filter((w) => w.run_id === runId && w.worktree).pop() || {}).worktree;
+    const cwd = worktree || evidence.worktree || (workers.filter((w) => w.run_id === runId && w.worktree && !require('../core/home-folder.cjs').isHome(w.worktree, w.id)).pop() || {}).worktree;
     const head = worktree
       ? ((workers.filter((w) => w.run_id === runId && w.head_sha && w.worktree && samePath(w.worktree, worktree)).sort((a, b) => (a.exited_at || a.last_event_at || 0) - (b.exited_at || b.last_event_at || 0)).pop() || {}).head_sha || null)
       : (evidence.worktree && cwd === evidence.worktree ? evidence.head_sha : null);

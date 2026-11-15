@@ -115,12 +115,12 @@ function createFakeCore({ runId = 'run-fake', resumeLineText = null, failing = {
         maybeFail('task.ensureHold');
         return record('task.ensureHold', { task_id, worker_id }, { task_id, run_id: runId, held: true, reason: 'run_live', rehomed: false });
       },
-      async assign({ task_id, worker_id, ttl_ms = 600000, check_only = false }) {
+      async assign({ task_id, worker_id, ttl_ms = 600000, check_only = false, worktree, substrate }) {
         // 'task.assign:check' fails the check_only call (ADR 0030 decision 4) and writes nothing;
         // 'task.assign' fails only the real assign, the race the write-dead path still covers.
         if (check_only) {
           maybeFail('task.assign:check');
-          return record('task.assign', { task_id, check_only: true }, { assignable: true, task_id });
+          return record('task.assign', { task_id, check_only: true, ...(worktree !== undefined ? { worktree } : {}), ...(substrate !== undefined ? { substrate } : {}) }, { assignable: true, task_id }); // what the spawn asked, when it said
         }
         maybeFail('task.assign');
         const lease = {

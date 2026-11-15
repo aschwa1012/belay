@@ -11,6 +11,7 @@
 const rows = require('./rows.cjs');
 const { pidAlive } = require('./lock.cjs');
 const T = require('./tree-guards.cjs');
+const HF = require('./home-folder.cjs');
 const W = () => require('./methods-worktree.cjs'); // lazy: methods-worktree requires this file back
 const TERMINAL_WORKER = new Set(['stopped', 'dead', 'forgotten']);
 
@@ -48,10 +49,15 @@ function leaseHolders(E, dir, { exceptTask = null, around = false, strict = fals
 }
 
 // Workers whose folder is the tree or under it and that run or can resume there (not terminal; parked, or alive by pid).
-function folderWorkers(E, dir, { except = null, liveOnly = true } = {}) {
+function folderWorkers(E, dir, { except = null, liveOnly = true, homeOnly = false } = {}) {
   const hits = [];
   let liveness = null;
-  for (const w of rows.currentAll(E.store, 'worker')) {
+  let tasks = null;
+  for (const w0 of rows.currentAll(E.store, 'worker')) {
+    let w = w0;
+    if (homeOnly && !(w.worktree && HF.isHome(w.worktree, w.id))) continue; // only the workers whose folder is a home: in a tree by the tree they last handed back
+    // A worker in a home folder (home-folder.cjs) is in the tree it last handed back while it runs, as a worker launched in the tree would be (ADR 0090).
+    if (w.worktree && HF.isHome(w.worktree, w.id)) { tasks = tasks || rows.currentAll(E.store, 'task'); const last = HF.lastTree(tasks, w); w = { ...w, worktree: last, ...(last ? { handed_back_in: last } : {}) }; }
     if (w.id === except || !w.worktree || TERMINAL_WORKER.has(w.state)) continue;
     if (liveOnly && !(w.state === 'paused' || (w.pid != null && pidAlive(w.pid)))) continue;
     const runLive = () => { liveness = liveness || require('./task-holds.cjs').runLiveness(E.store); return !!w.run_id && liveness(w.run_id).live; };
@@ -76,4 +82,28 @@ function folderIsTree(E, dir) {
   return rows.currentAll(E.store, 'task').map(treePath).find((p) => p && under(dir, p)) || null;
 }
 
-module.exports = { isReview, treePath, workLeases, taskViews, leaseHolders, folderWorkers, inTree, folderIsTree, TERMINAL_WORKER };
+// A worker that only reads: it holds no unreleased lease and its newest lease is on a review task. A reviewer the plan keeps for the
+// re-review is in the tree by folder (folderWorkers and inTree still see it: a tree under a live session is not removed) but occupies
+// nothing against a writer sent there. An open review lease, or a folder worker with no lease at all, still occupies.
+function onlyReviews(E, workerId) {
+  let newest = null;
+  for (const l of rows.currentAll(E.store, 'lease')) {
+    if (l.holder !== workerId) continue;
+    if (!l.released_at) return false;
+    if (!newest || l.seq > newest.seq) newest = l;
+  }
+  return !!newest && isReview(rows.current(E.store, 'task', newest.task_id));
+}
+
+// Whether worker row/view `w` is in `dir` by the one definition, read from task views (the close's sweep has no per-worker liveness to
+// ask, only the ids it was told are unproven): its folder is the tree or under it; or, for a home worker, the tree it last handed back
+// in; or it holds the tree's unreleased work lease. A home worker's folder is never taken for a tree.
+function workerIn(views, w, dir) {
+  const { under } = W();
+  const home = !!(w.worktree && HF.isHome(w.worktree, w.id));
+  const folder = home ? HF.lastTree(views, w) : w.worktree;
+  if (folder && under(folder, dir)) return true;
+  return workLeases(views, dir).some((x) => x.holder === w.id);
+}
+
+module.exports = { workerIn, isReview, treePath, workLeases, taskViews, leaseHolders, folderWorkers, inTree, folderIsTree, onlyReviews, TERMINAL_WORKER };

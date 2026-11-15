@@ -131,7 +131,14 @@ async function run(w, ctx, ev) {
           continue;
         }
       }
-      const row = await core.task.evaluate({ task_id: t.id, worktree: await require('./task-tree.cjs').treeFor(core, t.id, w.worktree), trigger: 'release', cancel_key: ev.key });
+      const tree = await require('./task-tree.cjs').treeFor(core, t.id, w.worktree, w);
+      if (tree === null && require('./worker-dir.cjs').isHome(w)) { // a home folder is no tree: the checks are not run there, and the hand-back is not passed
+        const why = `no tree, not evaluated: task_assign it to a worker in a tree, or task_cancel it and task_create a new one (task ${t.id})`; // the remedies are the orchestrator's real tools for a released task (task_worktree refuses one)
+        recordFailure(ctx, w, t.id, 'E_NO_TREE', why, ev.turn);
+        out.push({ task_id: t.id, error: 'E_NO_TREE', message: why.slice(0, 200) });
+        continue;
+      }
+      const row = await core.task.evaluate({ task_id: t.id, worktree: tree, trigger: 'release', cancel_key: ev.key });
       out.push(summaryOf(row, await workOf(core, row)));
       // ADR 0058 decision 8: the stop waits for the worker's queue itself, and this is not on it.
       if (row.state === 'done' && ctx.stopIdleOnDone && ctx.manager && !ev.cancelled) { out[out.length - 1].stop_idle_on_done = true; w.idleStopping = ctx.manager.idleStop(row).then((r) => { if (r) w.idleStop = r; }, () => {}); }

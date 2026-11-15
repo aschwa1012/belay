@@ -37,7 +37,7 @@ const LC = require('./lifecycle.cjs'); const WT = require('./worker-temp.cjs'); 
 const { createWriteRow } = require('./write-row.cjs');
 const { createStartFail } = require('./start-fail.cjs');
 const SM = require('./spawn-move.cjs');
-const LSET = require('./lease-set.cjs'); // the unreleased leases a worker holds
+const LSET = require('./lease-set.cjs'); const HM = require('./home.cjs'); // the unreleased leases a worker holds; the home folder a Claude Code worker starts in (ADR 0089 piece 1)
 // A park's own worst case, the longest one started during a restart's first turn takes to settle (`restart`).
 const PARK_SETTLE_WAIT_MS = INTERRUPT_TIMEOUT_MS + EXIT_TIMEOUT_MS;
 const LIST = require('./list.cjs');
@@ -111,7 +111,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     const adapterLog = L.wireLogPath(w.dir); // every worker adapter logs here (build 12 A1)
     const { mcpJsonPath, settingsPath, plugins } = L.writeWorkerFiles({
       dir: w.dir, workerId: w.id, runId, dataDir: root, mcpPath, settingsPath: settingsSource, logPath: adapterLog,
-      permit: w.permissionPrompt, permitWaitMs: w.permitWaitMs, cwd: w.worktree, compactAt: ctx.compactAt, // ADR 0024; ADR 0007 decision 3
+      permit: w.permissionPrompt, permitWaitMs: w.permitWaitMs, cwd: w.worktree, compactAt: ctx.compactAt, extraDirs: HM.hygieneDirs(w), // ADR 0024; ADR 0007 decision 3; ADR 0089 piece 1: a home-folder worker's trees
       notes: w.notesOn, // ADR 0047
       nativeMemory: w.nativeMemory, // ADR 0024 amendment 3: eval-only, null by default
     });
@@ -211,18 +211,18 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     // refusal leaves no directory, no row, and the id free. Later refusals still take the write-dead path.
     // The id is reserved synchronously: the await below must not let a second spawn with it pass the check above.
     pendingIds.add(id);
-    let w; const dirExisted = worker_id ? fs.existsSync(L.workerDir(root, id)) : false; // a directory this spawn creates is its own to remove if it fails before any row exists
+    let w, hp = null; const dirExisted = worker_id ? fs.existsSync(L.workerDir(root, id)) : false; // a directory this spawn creates is its own to remove if it fails before any row exists
     let made = !worker_id; // the empty directory this spawn made to hold its id (a generated id's, or a named fresh id's): removed again if the spawn fails before a row exists
     try {
       if (worker_id) made = await checkIdFree(core, root, id, runId); // inside the reservation, so two spawns of one id cannot both pass
-      if (task_id) await core.task.assign({ task_id, check_only: true, worker_id: id, worktree: typeof worktree === 'string' ? L.fwd(path.resolve(worktree)) : worktree });
-      if (task_id) { const no = await require('./stand-down.cjs').channelRefusal(manager, ctx, task_id, id); if (no) fail(no.code, no.message, no.detail); } // a holder with no channel from here: refused before any write (stand-down.cjs)
+      hp = await HM.admit({ manager, ctx, core, dataDir: root, workerId: id, substrate, taskId: task_id, worktree, fwd: L.fwd, fail }); // a Claude Code worker with a task in its own tree starts in a home folder and the tree is taken by its lease (null: it starts in the folder it was given); a holder with no channel from here is refused before any write
       w = W.newWorkerRecord({
-        id, substrate, worktree, dataDir: root, taskId: task_id, model,
+        id, substrate, worktree: hp ? hp.home : worktree, gitDir: hp ? hp.tree : null, dataDir: root, taskId: task_id, model,
         allowedTools, permissionMode: permission_mode, sandbox,
         permissionPrompt: permission_prompt, permitWaitMs: permit_wait_ms, effort, tools: spawnTools, maxBudgetUsd: max_budget_usd, nativeMemory, agentType: agent_type,
       });
       w.assignCore = assignCore; w.indexQueries = indexQueries; w.toolsBy = allowed_tools != null ? 'spawn' : 'type'; // indexQueries: the orchestrator's situation lines for this worker's memory index (memory.embedQuery extra_texts); toolsBy: what narrowed w.tools, the spawn's allowed_tools or else the agent type's list (task-body.cjs toolsLine)
+      if (hp) HM.make(w, hp); // the folder, and what it is given, before any file of the worker is written
       workers.set(id, w); w.launching = true; hold.w = w; // launching: until the spawn returns or fails, a run pause is held for it (launch-gate.cjs)
     } catch (e) { if (made) { try { fs.rmSync(L.workerDir(root, id), { recursive: true, force: true }); } catch { /* the original error is the one to report */ } } throw e; // a refusal writes nothing (ADR 0030): not even the id's directory
     } finally { pendingIds.delete(id); }
@@ -230,7 +230,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     try { writeFilesFor(w); } catch (e) { await discardUnstarted(workers, w, dirExisted); throw e; } // no row, nothing launched: leave no record and no directory, so a corrected retry with the same id is free
     const scratch = agent_type === 'reviewer' ? require('./review-scratch.cjs').ensure(root, id, runId) : null; // ADR 0054 amendment 1: outside every worktree
     w.scratchDir = scratch; // a Codex launch adds it as a writable root
-    if (substrate === 'claude-code') w.instructions = await require('./trusted-instructions.cjs').snapshotFor({ core, worktree: w.worktree, dir: w.dir, agentType: agent_type, taskId: task_id, dataDir: root, runId }); // spawn only; a reviewer's comes from the reviewed work's base commit, never its working copy
+    if (substrate === 'claude-code') w.instructions = await require('./trusted-instructions.cjs').snapshotFor({ core, worktree: hp ? hp.tree : w.worktree, dir: w.dir, agentType: agent_type, taskId: task_id, dataDir: root, runId }); // spawn only; a reviewer's comes from the reviewed work's base commit, never its working copy
 
     // The worker row comes first, with no pid yet: `task.assign` refuses a worker with no row, and the
     // resume line needs the lease it creates. Only `running` is pid-checked, so this is legitimate.
@@ -336,7 +336,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
 
       const overridden = firstTextOverride ? await firstTextOverride(d.branch) : undefined;
       let firstText = overridden !== undefined ? overridden : await restartFirstText(w, d.branch, { core, ctx, hold });
-      firstText = (await MP.relaunch(w, ctx, firstText, { fresh: d.branch === 'replace', message: appendMessage })) + leaseNote(hold) + lostNote(w); // ADR 0042 decision 3: minus the rows already shown, only where that conversation still holds them
+      firstText = (await MP.relaunch(w, ctx, firstText, { fresh: d.branch === 'replace', message: appendMessage })) + leaseNote(hold) + lostNote(w) + await require('./home-tree-note.cjs').note(w, core, hold); // ADR 0042 decision 3: minus the rows already shown, only where that conversation still holds them
       if (d.branch === 'replace') {
         w.sessionId = null;
         require('./cost-carry.cjs').fresh(w); // a fresh session's total starts at zero: what the earlier sessions reported stays in the row

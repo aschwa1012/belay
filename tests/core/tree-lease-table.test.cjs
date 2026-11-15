@@ -174,3 +174,89 @@ test('check_only: a spawn that names claude-code and a neutral home takes the le
   assert.strictEqual(e, undefined);
   await assert.rejects(orch.task.assign({ task_id: x.id, check_only: true, worker_id: 'spawn-1', substrate: 'gemini' }), (err) => err.code === 'E_ARGS');
 });
+
+// ---- the home worker rows (the launch): who holds T when the worker that was in it started in its own HOME folder ----
+// BEFORE is the same situation with the worker launched in T (its folder is T), which is the standing the home worker must keep: a worker in T while its process
+// runs or is parked, handed back or not; a stopped or dead one holds nothing. AFTER is the home worker (folder <data>/workers/<id>/home, no part of any tree).
+const HOME_ROWS = [
+  { name: 'holds the work lease', state: 'running', lease: true, before: 'refused: lease', after: 'refused: lease' },
+  { name: 'released and live (idle, handed back in T)', state: 'idle', handed: true, before: 'refused: occupied', after: 'refused: occupied' },
+  { name: 'released, its turn running', state: 'running', handed: true, before: 'refused: occupied', after: 'refused: occupied' },
+  { name: 'released and parked', state: 'paused', handed: true, parked: true, before: 'refused: occupied', after: 'refused: occupied' },
+  { name: 'stopped', state: 'stopped', handed: true, dead: true, before: 'allowed', after: 'allowed' },
+  { name: 'dead', state: 'dead', handed: true, dead: true, before: 'allowed', after: 'allowed' },
+  { name: 'handed nothing back and holds nothing', state: 'idle', before: 'refused: occupied (a worker launched in T)', after: 'allowed' },
+];
+let hk = 0;
+async function homeSituation(r, i) {
+  const mk = (spec, extra = {}) => orch.task.create({ spec, files_owned: [`h${i}/${spec}.js`], acceptance: { files_within_owned: true }, ...extra });
+  const base = await mk(`hbase${i}`);
+  const T = (await orch.task.worktreeCreate({ task_id: base.id })).worktree.path;
+  const asked = await mk(`hasked${i}`, { tree_of: base.id });
+  const hid = `hh${i}`;
+  const hfolder = `${dir}/data/workers/${hid}/home`;
+  require('node:fs').mkdirSync(hfolder, { recursive: true });
+  await orch.worker.write({ id: hid, substrate: 'claude-code', pid: process.pid, state: 'running', session_id: `s-${hid}`, worktree: hfolder });
+  if (r.lease || r.handed) {
+    const done = await mk(`hdone${i}`, { tree_of: base.id });
+    const a = await orch.task.assign({ task_id: done.id, worker_id: hid });
+    if (r.handed) {
+      const c = await openCore({ dataDir: `${dir}/data`, caller: callerFor('worker', { worker_id: hid }), embed: false });
+      try { await c.lease.release({ lease_id: a.new_lease.id, reason: 'done', result: { branch: 'b', head: 'h' } }); } finally { await c.close(); }
+    }
+  }
+  const patch = { state: r.state, ...(r.parked || r.dead ? { pid: deadPid() } : {}), ...(r.parked ? { paused_at: Date.now(), paused_by: 'operator' } : {}), ...(r.dead ? { exited_at: Date.now() } : {}) };
+  if (r.parked) patch.pid = null;
+  await orch.worker.write({ id: hid, ...patch });
+  return { base, T, asked, hid };
+}
+for (const r of HOME_ROWS) {
+  test(`home worker ${r.name}: a second worker (a neutral home) wanting T gets ${r.after} (before, a worker launched in T: ${r.before})`, async () => {
+    const s = await homeSituation(r, ++hk);
+    const wid = `second-${hk}`;
+    await w(wid, home);
+    const e = await orch.task.assign({ task_id: s.asked.id, worker_id: wid }).then(() => null, (x) => x);
+    try {
+      if (r.after === 'allowed') { assert.strictEqual(e, null, e && e.message); return; }
+      assert.ok(e, 'it was granted');
+      assert.strictEqual(e.code, 'E_PRECONDITION');
+      assert.strictEqual(e.detail.holder, s.hid, 'the refusal names the home worker');
+      assert.ok(e.message.includes(s.T), e.message);
+      if (r.after === 'refused: lease') assert.strictEqual(e.detail.tree_leased, true);
+      else { assert.strictEqual(e.detail.tree_occupied, true); assert.match(e.message, /last handed work back and still runs/); }
+      assert.ok(!(await orch.task.get({ task_id: s.asked.id })).lease, 'a refusal writes nothing');
+    } finally {
+      const l = (await orch.task.get({ task_id: s.asked.id })).lease; if (l && !e) await op.lease.release({ lease_id: l.id, reason: 'table' });
+      await w(wid, home, 'claude-code', { state: 'stopped', pid: deadPid(), exit_code: 0, death_established_by: 'exit-event' });
+    }
+  });
+}
+
+test('home worker rows: the home worker itself takes T again, or another tree, whatever it holds or last handed back; a Codex asker keeps the folder rule', async () => {
+  const s = await homeSituation({ name: 'x', state: 'idle', handed: true }, ++hk);
+  const again = await orch.task.assign({ task_id: s.asked.id, worker_id: s.hid });
+  assert.strictEqual(again.new_lease.holder, s.hid, 'the same worker, the same tree');
+  await op.lease.release({ lease_id: again.new_lease.id, reason: 'table' });
+  const o = await orch.task.create({ spec: `hother${hk}`, files_owned: [`h${hk}/o.js`], acceptance: { files_within_owned: true } });
+  await orch.task.worktreeCreate({ task_id: o.id });
+  assert.strictEqual((await orch.task.assign({ task_id: o.id, worker_id: s.hid })).new_lease.holder, s.hid, 'another tree');
+  await w(`cx-${hk}`, home, 'codex');
+  await assert.rejects(orch.task.assign({ task_id: s.asked.id, worker_id: `cx-${hk}` }), (e) => e.code === 'E_PRECONDITION' && /has its own worktree/.test(e.message));
+});
+
+test('home worker rows: handed back in T1, took a task in T2 and released it with no result, idle: a second worker is refused T2 (occupied) and may take T1', async () => {
+  const s = await homeSituation({ name: 'x', state: 'idle', handed: true }, ++hk);
+  const o = await orch.task.create({ spec: `hsecond${hk}`, files_owned: [`h${hk}/two.js`], acceptance: { files_within_owned: true } });
+  const T2 = (await orch.task.worktreeCreate({ task_id: o.id })).worktree.path;
+  const a = await orch.task.assign({ task_id: o.id, worker_id: s.hid });
+  await op.lease.release({ lease_id: a.new_lease.id, reason: 'table: released with no result' });
+  await orch.worker.write({ id: s.hid, state: 'idle', task_id: o.id }); // the manager's row write names the task it last gave the worker
+  const w2 = `second-${hk}`; await w(w2, home);
+  const t2 = await orch.task.create({ spec: `hwant2-${hk}`, files_owned: [`h${hk}/w2.js`], acceptance: { files_within_owned: true }, tree_of: o.id });
+  const e = await orch.task.assign({ task_id: t2.id, worker_id: w2 }).then(() => null, (x) => x);
+  assert.ok(e && e.code === 'E_PRECONDITION' && e.detail.holder === s.hid && e.detail.tree === T2, e && e.message);
+  const g = await orch.task.assign({ task_id: s.asked.id, worker_id: w2 });
+  assert.strictEqual(g.new_lease.holder, w2, 'the first tree is free again');
+  await op.lease.release({ lease_id: g.new_lease.id, reason: 'table' });
+  await w(w2, home, 'claude-code', { state: 'stopped', pid: deadPid(), exit_code: 0, death_established_by: 'exit-event' });
+});

@@ -31,7 +31,7 @@ const EDIT_TOOLS = ['Edit', 'Write', 'NotebookEdit', 'MultiEdit'];
 const sha12 = (v) => crypto.createHash('sha256').update(JSON.stringify(v === undefined ? null : v)).digest('hex').slice(0, 12);
 const now = () => Date.now();
 
-function newWorkerRecord({ id, substrate, worktree, dataDir, taskId, model, allowedTools, permissionMode, sandbox, permissionPrompt = false, permitWaitMs = 600000, captureBase = true, effort = null, tools = null, maxBudgetUsd = null, nativeMemory = null, nativeMemoryAuth = null, trustRecord = false, agentType = null }) {
+function newWorkerRecord({ id, substrate, worktree, dataDir, taskId, model, allowedTools, permissionMode, sandbox, permissionPrompt = false, permitWaitMs = 600000, captureBase = true, gitDir = null, effort = null, tools = null, maxBudgetUsd = null, nativeMemory = null, nativeMemoryAuth = null, trustRecord = false, agentType = null }) {
   const narrowed = L.narrowTools(tools); // ADR 0024: checked before the directory exists; null is the full list
   const dir = L.workerDir(dataDir, id);
   fs.mkdirSync(dir, { recursive: true });
@@ -74,7 +74,7 @@ function newWorkerRecord({ id, substrate, worktree, dataDir, taskId, model, allo
     initModel: null, cacheReadTokens: 0, cacheCreationTokens: 0, toolCalls: 0, baseSha: null, baseError: null, basePromise: null, headSha: null, headError: null, headPromise: null, headRequested: false, lastRowHadBase: null, ctx: null,
   };
   // Kept on the record (build 12 a2): shutdown awaits it like headPromise, so no git child of ours still has the worktree as its cwd when the run ends.
-  if (captureBase) w.basePromise = HL.lookupSha(w.worktree).then(({ sha, reason }) => { w.baseSha = sha; w.baseError = sha ? null : reason; if (w.ctx) require('./write-row.cjs').restateBase(w, w.ctx); });
+  if (captureBase) w.basePromise = HL.lookupSha(gitDir || w.worktree).then(({ sha, reason }) => { w.baseSha = sha; w.baseError = sha ? null : reason; if (w.ctx) require('./write-row.cjs').restateBase(w, w.ctx); });
   return w;
 }
 

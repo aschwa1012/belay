@@ -110,3 +110,110 @@ test('a lease holder whose process is gone (its row still running) is not in the
     assert.strictEqual(W.liveWorkerIn(E, OTHER), null, 'but is not a live process to remove under');
   } finally { s.close(); cleanup(d); }
 });
+
+test('a worker in its own home folder is in the tree of the task it last handed back while it runs, and in none after it stops', () => withStore((E, s) => {
+  const home = 'C:/data/workers/bh/home';
+  worker(s, 'bh', { worktree: home, state: 'idle' });
+  task(s, 'done-t', { state: 'released', handoff: { by: 'bh' } });
+  assert.strictEqual(TH.inTree(E, T).id, 'bh', 'a released live home builder still blocks the tree, as a folder builder did');
+  assert.strictEqual(TH.inTree(E, OTHER), null);
+  worker(s, 'bh', { worktree: home, state: 'stopped' });
+  assert.strictEqual(TH.inTree(E, T), null, 'a stopped one holds nothing');
+}));
+
+// ---- a worker in its home folder (launch review, finding 2): the standing a tree-launched worker had while its process runs or is parked ----
+const { deadPid } = require('./helpers.cjs');
+const HOMEW = 'C:/data/workers/bh/home';
+const handedBack = (s, by, tree, at, id = `hb-${++n}`) => task(s, id, { state: 'released', worktree: { path: tree, branch: `belay/${id}`, repo: 'C:/proj/repo' }, handoff: { by, at, result: null } });
+
+for (const [what, extra, blocks] of [
+  ['released and live (idle, pid alive)', { state: 'idle' }, true],
+  ['released, its turn running', { state: 'running' }, true],
+  ['released and parked (paused, process ended)', { state: 'paused', pid: null }, true],
+  ['stopped', { state: 'stopped', pid: null }, false],
+  ['dead', { state: 'dead', pid: null }, false],
+  ['forgotten', { state: 'forgotten', pid: null }, false],
+  ['its row says running but its pid is gone', { state: 'running', pid: deadPid() }, false],
+]) {
+  test(`home worker ${what}: ${blocks ? 'is' : 'is not'} in the tree it last handed back, for every site that asks`, async () => {
+    const d = sandbox(); const s = new Store(path.join(d, 'memory.db'));
+    try {
+      const E = { store: s };
+      worker(s, 'bh', { worktree: HOMEW, ...extra });
+      handedBack(s, 'bh', T, 1000);
+      assert.strictEqual(!!TH.inTree(E, T), blocks, 'the definition');
+      assert.strictEqual(!!W.liveWorkerIn(E, T), blocks, 'the worktree methods, the sweep and the merge target');
+      assert.strictEqual(!!TH.folderWorkers(E, T)[0], blocks, 'task.assign\'s occupancy');
+      assert.strictEqual(TH.inTree(E, OTHER), null, 'and in no other tree');
+      if (blocks) await assert.rejects(W.removeTree(E, { path: T, junctions: [] }, {}, 'task x'), (e) => e.code === 'E_WORKER_LIVE' && e.detail.worker_id === 'bh' && e.detail.path === T);
+    } finally { s.close(); cleanup(d); }
+  });
+}
+
+test('a home worker stands in the tree of its most recent hand-back, and in none when that tree was removed or it handed nothing back', () => withStore((E, s) => {
+  worker(s, 'bh', { worktree: HOMEW, state: 'idle' });
+  assert.strictEqual(TH.inTree(E, T), null, 'it handed nothing back');
+  handedBack(s, 'bh', T, 1000);
+  handedBack(s, 'bh', OTHER, 2000);
+  assert.strictEqual(TH.inTree(E, T), null, 'it moved on');
+  assert.strictEqual(TH.inTree(E, OTHER).id, 'bh');
+  task(s, 'gone', { worktree: { path: 'C:/proj/trees/c', branch: 'x', removed_at: 5 }, handoff: { by: 'bh', at: 3000 } });
+  assert.strictEqual(TH.inTree(E, 'C:/proj/trees/c'), null, 'a removed tree holds nobody');
+  assert.strictEqual(TH.inTree(E, OTHER).id, 'bh', 'the last hand-back in a tree that still exists');
+  assert.strictEqual(TH.inTree(E, OTHER, { except: 'bh' }), null);
+  worker(s, 'folder-w', { worktree: `${T}/sub`, state: 'idle' });
+  worker(s, 'bh2', { worktree: 'C:/data/workers/bh2/home', state: 'idle' });
+  handedBack(s, 'bh2', T, 10);
+  assert.strictEqual(TH.folderWorkers(E, T, { homeOnly: true }).map((x) => x.id).join(), 'bh2', 'homeOnly: only home workers');
+}));
+
+test('released live home workers through the real core: worktree remove and a forced merge refuse them, and let go once the worker is stopped', async () => {
+  const mk = (spec, extra = {}) => orch.task.create({ spec, files_owned: [`hm${++n}/${spec}.js`], acceptance: { files_within_owned: true }, ...extra });
+  const hw = async (id, extra = {}) => orch.worker.write({ id, substrate: 'claude-code', pid: process.pid, state: 'running', session_id: `s-${id}`, worktree: `${dir}/data/workers/${id}/home`, ...extra });
+  const work = async (id, tree) => { // the home worker takes the task by its lease and hands it back: no lease, a hand-back that names the worker
+    const c = await openCore({ dataDir: `${dir}/data`, caller: callerFor('worker', { worker_id: id }), embed: false });
+    try { const a = await orch.task.assign({ task_id: tree.id, worker_id: id }); await c.lease.release({ lease_id: a.new_lease.id, reason: 'done', result: { branch: 'b', head: 'h' } }); } finally { await c.close(); }
+  };
+  // 1. worktree remove
+  const t1 = await mk('rm1');
+  await orch.task.worktreeCreate({ task_id: t1.id });
+  await hw('hm-1');
+  await work('hm-1', t1);
+  assert.ok(!(await orch.task.get({ task_id: t1.id })).lease, 'released');
+  await assert.rejects(orch.task.worktreeRemove({ task_id: t1.id }), (e) => e.code === 'E_WORKER_LIVE' && e.detail.worker_id === 'hm-1');
+  await orch.worker.write({ id: 'hm-1', state: 'stopped', pid: deadPid(), exited_at: Date.now() });
+  assert.ok((await orch.task.worktreeRemove({ task_id: t1.id })).worktree.removed_at > 0, 'a stopped worker holds nothing');
+  // 2. a forced merge of a task not done: the home worker's turn is running in its tree
+  const t2 = await mk('mg2');
+  const p2 = (await orch.task.worktreeCreate({ task_id: t2.id })).worktree.path;
+  write(p2, `hm${++n}/f.txt`, 'f\n'); commit(p2, 'f');
+  await hw('hm-2');
+  await work('hm-2', t2);
+  const force = { task_ids: [t2.id], force: true, reason: 'the refusal under test', evaluate: false };
+  await assert.rejects(orch.integration.merge(force), (e) => e.code === 'E_WORKER_LIVE' && e.detail.worker_id === 'hm-2', 'a running home worker is in the tree');
+  await hw('hm-2', { state: 'idle' });
+  const idle = await orch.integration.merge(force).then(() => null, (x) => x);
+  assert.ok(!idle || idle.code !== 'E_WORKER_LIVE', `an idle one does not block a forced merge, as an idle folder worker does not: ${idle && idle.message}`);
+});
+
+test('a home worker that took a task in a tree and released it with no result is still in that tree while it runs; a review task names no tree', () => withStore((E, s) => {
+  task(s, 'taken', { state: 'open' });
+  task(s, 'rv', { acceptance: { verdict: true }, worktree: { path: OTHER, branch: 'z', repo: 'C:/proj/repo' } });
+  worker(s, 'bh3', { worktree: 'C:/data/workers/bh3/home', state: 'idle', task_id: 'taken' });
+  assert.strictEqual(TH.inTree(E, T).id, 'bh3', 'it handed nothing back, but the task its row names is worked in T');
+  worker(s, 'bh4', { worktree: 'C:/data/workers/bh4/home', state: 'idle', task_id: 'rv' });
+  assert.strictEqual(TH.inTree(E, OTHER), null, 'a review task is no work in the tree');
+  task(s, 'taken-done', { state: 'released', worktree: { path: OTHER, branch: 'q', repo: 'C:/proj/repo' }, handoff: { by: 'bh3', at: 5000 } });
+  worker(s, 'bh3', { worktree: 'C:/data/workers/bh3/home', state: 'idle', task_id: 'taken-done' });
+  assert.strictEqual(TH.inTree(E, T), null, 'when its row task was handed back, the newest hand-back wins');
+  assert.strictEqual(TH.inTree(E, OTHER).id, 'bh3');
+}));
+
+test('a home worker that handed back in one tree, then took a task in another and released it with no result, stands in the second tree only', () => withStore((E, s) => {
+  worker(s, 'bh5', { worktree: 'C:/data/workers/bh5/home', state: 'idle', task_id: 'b-task' });
+  handedBack(s, 'bh5', T, 1000);
+  task(s, 'b-task', { state: 'open', worktree: { path: OTHER, branch: 'bb', repo: 'C:/proj/repo' } });
+  assert.strictEqual(TH.inTree(E, OTHER).id, 'bh5', 'a second worker may not take the tree it last worked');
+  assert.strictEqual(TH.inTree(E, T), null, 'and the older hand-back no longer holds the first');
+  assert.strictEqual(W.liveWorkerIn(E, OTHER).id, 'bh5');
+}));

@@ -117,6 +117,7 @@ function buildEnv(base, { substrate = 'claude-code', cwd = null, mcpToolTimeoutM
   out.GIT_TERMINAL_PROMPT = '0';
   out.GCM_INTERACTIVE = 'never';
   if (cwd) out.PWD = fwd(path.resolve(cwd));
+  if (cwd && workerId && require('../core/home-folder.cjs').isHome(fwd(path.resolve(cwd)), workerId)) out.GIT_CEILING_DIRECTORIES = fwd(path.dirname(path.resolve(cwd))); // a bare git in a home must not find the repository the data dir may lie in (ADR 0090)
   // ADR 0084 amendment 1: a worker's temp is a folder belay made for it; any spelling of the three names inherited above is replaced.
   if (typeof tempDir === 'string' && tempDir) {
     for (const k of Object.keys(out)) if (/^(?:temp|tmp|tmpdir)$/i.test(k)) delete out[k];

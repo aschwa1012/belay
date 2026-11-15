@@ -118,3 +118,51 @@ for (const [what, extra, workers] of [
     assert.strictEqual(e.calls.find((x) => x.spawn).spawn.worktree, 'C:/wt/W');
   });
 }
+
+test('fix_conflict: an idle home worker that handed the work back is kin in the tree (as a folder builder is), so the plan must stop it before a fresh coder starts there', async () => {
+  const idleHome = { id: 'bh', substrate: 'claude-code', state: 'idle', pid_alive: true, worktree: 'C:/data/workers/bh/home' };
+  const e = mergeEnv([], [idleHome]);
+  const w = (await e.core.task.get({ task_id: 'W' }));
+  w.handoff = { by: 'bh' };
+  const res = await run(e);
+  assert.strictEqual(res.outcome, 'exception', JSON.stringify(res));
+  assert.match(res.error, /bh is idle in C:\/wt\/W and this run has no way to stop it/);
+  assert.ok(!e.calls.length, 'nothing was started');
+});
+
+// Finding 1 of the launch review, through the real core and the real plan executor: an idle, live worker in a HOME folder that handed work back in the tree holds no lease and its
+// folder is no part of the tree, yet a session that can still be messaged into writing there is kin the plan must stop before a fresh coder starts in that tree.
+gtest('a released idle home worker of the work is stopped by the plan before a fresh coder starts in its tree', async () => {
+  const e = await M.env({ label: 'th-home-kin' });
+  try {
+    const b = await redHeadWithoutBuilder(e);
+    const home = `${e.dir}/data/workers/kinh/home`; fs.mkdirSync(home, { recursive: true });
+    const kin = await e.worker('kinh', home);
+    const sibling = await e.orch.task.create({ spec: 'more work in the same tree', files_owned: ['sib/y.js'], acceptance: M.PASS, tree_of: b.t.id, depends_on: [b.t.id] });
+    const g = await e.orch.task.assign({ task_id: sibling.id, worker_id: 'kinh' });
+    await kin.lease.release({ lease_id: g.new_lease.id, reason: 'done', result: { branch: 'b', head: 'h' } });
+    const wt = (await e.orch.task.get({ task_id: b.t.id })).worktree.path;
+    assert.ok(!(await e.orch.task.get({ task_id: sibling.id })).lease, 'it holds no lease');
+    const spawned = [], stops = [];
+    const stopWorker = async (id) => { stops.push([id, spawned.length]); await e.orch.worker.write({ id, state: 'stopped', pid: deadPid(), exit_code: 0, death_established_by: 'exit-event', stopped_by: 'retire' }); };
+    const out = await e.exec({ dataDir: `${e.dir}/data`, restartWorker: noRestart, spawnFor: spawner(e, spawned), stopWorker }).tick();
+    assert.deepStrictEqual(names(out), [['fix_checks', b.t.id, 'done']], JSON.stringify(M.stepsOf(e)));
+    assert.deepStrictEqual(stops, [['kinh', 0]], 'the home worker was stopped, before any fresh coder started');
+    assert.strictEqual(spawned.length, 1);
+    assert.strictEqual(spawned[0].worktree, wt, 'the fresh coder starts in the tree the home worker had worked');
+  } finally { await e.close(); }
+});
+
+gtest('control: a live idle home worker that handed back nothing in the tree is not in it, and the plan starts the fresh coder without stopping it', async () => {
+  const e = await M.env({ label: 'th-home-ctl' });
+  try {
+    const b = await redHeadWithoutBuilder(e);
+    const home = `${e.dir}/data/workers/otherh/home`; fs.mkdirSync(home, { recursive: true });
+    await e.worker('otherh', home);
+    const spawned = [], stops = [];
+    const out = await e.exec({ dataDir: `${e.dir}/data`, restartWorker: noRestart, spawnFor: spawner(e, spawned), stopWorker: async (id) => { stops.push(id); } }).tick();
+    assert.deepStrictEqual(names(out), [['fix_checks', b.t.id, 'done']]);
+    assert.deepStrictEqual(stops, []);
+    assert.strictEqual(spawned.length, 1);
+  } finally { await e.close(); }
+});

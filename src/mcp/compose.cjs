@@ -75,7 +75,7 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
       if (launchedHere(nw, old) && typeof nw.dropLease === 'function') nw.dropLease({ worker_id: old, task_id: coreArgs.task_id });
       if (!SD_WITHHOLD.includes(sd.how) && !sd.shares_tree) { // read after the old holder has really stopped; a tree the old holder goes on writing in has no leftovers to list
         const r = manager();
-        const u = await SD.uncommitted(raw && raw.task, launchedHere(r, old) ? r._worker(old).worktree : null);
+        const u = await SD.uncommitted(raw && raw.task, launchedHere(r, old) && !require('../run/worker-dir.cjs').isHome(r._worker(old)) ? r._worker(old).worktree : null); // a home folder is no directory the task's work is in
         prev.leftover = u ? SD.leftoverLine(u.dir, u.paths) : '';
       }
     }

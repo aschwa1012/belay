@@ -58,7 +58,7 @@ async function readTasks(E, ids, force) {
   for (const t of tasks.filter((x) => x.state !== 'done')) {
     const a = W.active(t);
     // An idle worker (its turn handed back) does not block: that is the state after a failed evaluation. Running, starting and parked do.
-    const w = a && rows.currentAll(E.store, 'worker').find((x) => x.worktree && W.under(x.worktree, a.path) && (x.state === 'paused' || (['running', 'starting'].includes(x.state) && x.pid != null && pidAlive(x.pid)))) || null;
+    const w = a && rows.currentAll(E.store, 'worker').find((x) => x.worktree && W.under(x.worktree, a.path) && (x.state === 'paused' || (['running', 'starting'].includes(x.state) && x.pid != null && pidAlive(x.pid)))) || (a && require('./tree-holder.cjs').folderWorkers(E, a.path, { homeOnly: true }).find((x) => x.state === 'paused' || (['running', 'starting'].includes(x.state) && x.pid != null))) || null; // a worker in a home folder is in the tree it last handed back (tree-holder.cjs)
     if (w) throw err('E_WORKER_LIVE', `worker ${w.id} (${w.state}) works in task ${t.id}'s tree ${a.path}; a task still being worked is not merged, even forced`, { task_id: t.id, worker_id: w.id, state: w.state });
     // Who is in a tree is also the holder of its work lease (tree-holder.cjs): another task's lease there, of a worker whose folder is elsewhere.
     const lh = a && require('./tree-holder.cjs').leaseHolders(E, a.path, { exceptTask: t.id })[0];

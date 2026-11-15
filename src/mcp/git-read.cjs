@@ -222,7 +222,7 @@ function taskWorktreeVia(callCore) {
     const own = rec && typeof rec === 'object' ? (rec.path || null) : (typeof rec === 'string' && rec ? rec : null);
     if (own) return own;
     const { workers = [] } = (await callCore('worker.list', {})) || {};
-    const mine = workers.filter((w) => w && w.task_id === taskId && typeof w.worktree === 'string' && w.worktree);
+    const mine = workers.filter((w) => w && w.task_id === taskId && typeof w.worktree === 'string' && w.worktree && !require('../core/home-folder.cjs').isHome(w.worktree, w.id)); // a home folder is no tree
     mine.sort((x, y) => (Number(y.started_at) || 0) - (Number(x.started_at) || 0));
     return mine.length ? mine[0].worktree : null;
   };
