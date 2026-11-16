@@ -120,9 +120,9 @@ test('a spec amend that repeats the acceptance still marks the results stale (AD
   } finally { await e.close(); }
 });
 
-test('the wait reason for a halted task claims only what holds in every state: no list of what lifts it', () => {
+test('the wait reason for a halted task is built by explain.cjs, per exception and state, and carries no list of its own', () => {
   const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../src/run/gate-facts.cjs'), 'utf8');
-  assert.match(src, /halted by an exception belay raised for it or for the work it repairs \(its wake named the exception and the task\); the plan takes no step for it while that exception stands, and what lifts it depends on the exception and on whether the task is done'/);
+  assert.match(src, /text: EX\.reason\(haltsOf\(x\)\) \}/); // the replaced sentence said that what lifts it depends, for every state; tests/run/explain-lifts.test.cjs holds the words
   // each of these was said here once and was untrue in some state: a done task refuses cancel, amend, evaluate and re-assign
   assert.doesNotMatch(src, /cancelling the task lifts any/);
   assert.doesNotMatch(src, /an escalation also lifts on/);

@@ -14,7 +14,7 @@ const REFUSALS = [
 ];
 // The steps that hand a task they wrote to a worker, and may wait for the tree it works in.
 const STEPS = new Set(['fix', 'fix_conflict', 'fix_checks', 're_review']);
-const ROW = /^E_NOT_NOW: the tree of (\S+) is held \((tree_occupied|tree_leased)[^)]*\); task (\S+) is written and is handed over once it clears/;
+const ROW = /^E_NOT_NOW: the tree of (\S+) is held \((tree_occupied|tree_leased)(?:: (?:worker (\S+?)(?=[;)])|a worker))?[^)]*\); task (\S+) is written and is handed over once it clears/;
 const clean = (s, n) => String(s == null ? '' : s).replace(/[\x00-\x1f\x7f)]+/g, ' ').trim().slice(0, n);
 
 const kindOf = (e) => (e && e.code === 'E_PRECONDITION' && e.detail && typeof e.detail === 'object' ? REFUSALS.find((r) => e.detail[r.flag] === true) || null : null);
@@ -25,7 +25,7 @@ function outcomeFor(c, e, taskId) {
   const who = e.detail.holder ? `worker ${clean(e.detail.holder, 60)}` : 'a worker';
   return { outcome: 'skipped', error: `E_NOT_NOW: the tree of ${clean(e.detail.task_id || taskId, 60)} is held (${k.flag}: ${who}; it clears when ${k.clears}); task ${taskId} is written and is handed over once it clears; the claim is reopened and the step retaken` };
 }
-const waitOf = (row) => { const m = row && row.outcome === 'skipped' ? ROW.exec(row.error || '') : null; return m ? { tree_task: m[1], flag: m[2], task: m[3] } : null; };
+const waitOf = (row) => { const m = row && row.outcome === 'skipped' ? ROW.exec(row.error || '') : null; return m ? { tree_task: m[1], flag: m[2], holder: m[3] || null, task: m[4] } : null; }; // holder: the worker the row names as holding the tree, or null
 const sameKey = (s, step, t) => s.step === step && s.trigger_table === t.table && s.trigger_id === t.id && (Number(s.trigger_seq) || 0) === (Number(t.seq) || 0);
 // The fix task a merge-side step (fix_conflict, fix_checks) already wrote and has not yet been answered for, found by facts no later write changes: the task's own row
 // (it repairs the work, was first written by a policy step, answers no review, is a conflict fix or not as the step is, is not cancelled) and the step log (no ended step names it as

@@ -52,7 +52,7 @@ test('the incident: an escalation, its wake gone, the task done: one time wake a
     assert.strictEqual(out[0].event, 'stalled');
     assert.ok(out[0].text.includes(t.id), 'the task id, whole');
     assert.match(out[0].text, /escalation, done/);
-    assert.match(out[0].text, /only an amend of its \(root work's\) plan lifts a done one/);
+    assert.match(out[0].text, /lifted by plan amend/);
     assert.match(out[0].text, /^belay: stalled 120s, /);
     assert.ok(Buffer.byteLength(out[0].text) <= PW.WAKE_TEXT_MAX, `${Buffer.byteLength(out[0].text)} bytes`);
     assert.deepStrictEqual(out[0].task_ids, [t.id]);
@@ -153,7 +153,7 @@ test('a dependent of a halted task and the work behind a halted red root are cov
   assert.strictEqual(out.length, 1);
   assert.deepStrictEqual(out[0].task_ids, ['X'], 'the dependent and the work behind the red are not listed: the one halt is');
   assert.match(out[0].text, /halted, unanswered \(waits on you\): X \(E8, done\)/);
-  assert.match(out[0].text, /a done one is lifted by an amend of its \(root work's\) plan, or a passing merge of it/);
+  assert.match(out[0].text, /\(E8, done\); what lifts it depends/); // done and merged under an E8: no real-core cell, so the words say it depends (explain.cjs)
   assert.ok(Buffer.byteLength(out[0].text) <= PW.WAKE_TEXT_MAX);
 });
 
@@ -168,8 +168,8 @@ test('every halting kind, in each state it can be in, is named with lift words t
     const [wake] = pollTwice(snap);
     assert.ok(wake, state);
     assert.ok(Buffer.byteLength(wake.text) <= PW.WAKE_TEXT_MAX);
-    if (state === 'done') { assert.match(wake.text, /only an amend of its \(root work's\) plan lifts a done one/); assert.doesNotMatch(wake.text, /re-assigning/); }
-    else assert.match(wake.text, /re-assigning, cancelling, amending or evaluating it, or a plan amend, lifts it/);
+    if (state === 'done') { assert.match(wake.text, /lifted by plan amend/); assert.doesNotMatch(wake.text, /re-assign/); }
+    else assert.match(wake.text, /lifted by re-assign, cancel, evaluate to done or acceptance amend, or plan amend/);
   }
   // the words are per kind: a plan amend lifts E1, E2, E5, E6, E7 and an escalation; E3 is answered as its wake says; E8 by an amend (done) or cancel, re-assign or amend
   for (const k of ['E1', 'E2', 'E5', 'E6', 'E7', 'escalation']) assert.ok(PW.AMEND_LIFTS.has(k), k);
@@ -188,21 +188,21 @@ test('an E8 on a done task: a plan amend lifts it (the words say so), and after 
   const X = done('X', { seq: 5, review: null });
   const snap = base([X], { integrations: [i1], steps: [step] });
   const hs = SQ.haltedOf(snap, idle(), new Map());
-  assert.deepStrictEqual(hs.map((h) => [h.task, h.kind, h.state, h.lift]), [['X', 'E8', 'done', 'e8done']]);
+  assert.deepStrictEqual(hs.map((h) => [h.task, h.kind, h.state, h.lift]), [['X', 'E8', 'done', 'lifted by plan amend, or a review']]); // no refuted review of X: no fix_from_review
   const [wake] = pollTwice(snap);
-  assert.match(wake.text, /\(E8, done\).*amend of its \(root work's\) plan/);
+  assert.match(wake.text, /\(E8, done\).*lifted by plan amend, or a review/);
   assert.deepStrictEqual(SQ.haltedOf(base([{ ...X, seq: 6, policy_rev: 2 }], { integrations: [i1], steps: [step] }), idle(), new Map()), [], 'the amend moved policy_rev: lifted');
 });
 
-test('the escalation of a fix under a done root is answered on the fix: re-assigning lifts it, so the words say that, not "only an amend"', () => {
+test('the escalation of a fix under a done root is answered on the fix: re-assigning the fix lifts it, so the words say that beside the root\'s plan amend', () => {
   const W = done('W', { review: null });
   const F = T('F', { state: 'released', repairs: 'W', depends_on: ['W'], policy: PLAN, policy_rev: 1, acted_by: 'policy', policy_made: true, handoff: { by: 'builder-1', at: 10, result: { escalate: ESC } }, written_by: 'builder-1', written_at: 20, results: rel(11) });
   const snap = base([W, F]);
   const hs = SQ.haltedOf(snap, idle(), new Map());
-  assert.deepStrictEqual(hs.map((h) => [h.task, h.kind, h.lift]), [['W', 'escalation', 'escalationOn']]);
+  assert.deepStrictEqual(hs.map((h) => [h.task, h.kind, h.lift]), [['W', 'escalation', 'lifted by re-assign, cancel, evaluate to done or acceptance amend (the fix), or plan amend (root work)']]);
   assert.strictEqual(hs[0].on, 'F');
   const [wake] = pollTwice(snap);
-  assert.match(wake.text, /W \(escalation on F\); re-assign, cancel, amend or evaluate it, or a plan amend, lifts it/);
+  assert.match(wake.text, /W \(escalation on F\); lifted by re-assign, cancel, evaluate to done or acceptance amend \(the fix\), or plan amend \(root work\)/);
   assert.ok(Buffer.byteLength(wake.text) <= PW.WAKE_TEXT_MAX);
   assert.doesNotMatch(wake.text, /only an amend/);
 });

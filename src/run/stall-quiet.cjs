@@ -18,6 +18,8 @@
 const { carriage, evalPending, mine } = require('./policy-carried.cjs');
 const PW = require('./policy-wakes.cjs');
 const SM = require('./stall-moving.cjs');
+const SW = require('./step-wait.cjs');
+const EX = require('./explain.cjs');
 
 const STALL_WAKE_MS = 120000; // the idle reminder's threshold (idle-remind.cjs)
 const thresholdMs = () => {
@@ -31,15 +33,17 @@ const isNotNow = (s) => !!s && s.outcome === 'skipped' && /^E_NOT_NOW/.test(Stri
 const latestOf = (steps, c) => (steps || []).filter((s) => s.step === c.step && s.task_id === c.task_id).sort((a, b) => Number(b.seq) - Number(a.seq))[0] || {};
 const waitingOn = (steps, c) => isNotNow(latestOf(steps, c));
 // A step's wait on a busy worker (policy-steps-run.cjs busyOutcome) or on a tree (step-wait.cjs): the text of a skipped row, or of the wait a started claim was reopened from.
-const WAITS = /^E_NOT_NOW: (?:waiting for |the tree of \S+ is held \((?:tree_occupied|tree_leased))/;
-const TREE = /^E_NOT_NOW: the tree of (\S+) is held \((tree_occupied|tree_leased): (?:worker (\S+?)|a worker)[;)].*?task (\S+) is written/;
+// The wording is the steps' own, read with the steps' own parsers (step-wait.cjs waitOf, policy-steps-run.cjs WAIT_RE and parseWait), looked up at each call: a wait
+// reworded where it is written is read here as it is there, and no copy of it is kept in this file.
+const STEPS = () => require('./policy-steps-run.cjs');
+const asRow = (text) => ({ outcome: 'skipped', error: text });
 const waitText = (s) => (s.outcome === 'skipped' ? s.error : s.outcome === 'started' ? s.retake_of : null) || '';
-const retaking = (s) => s.outcome === 'started' && WAITS.test(s.retake_of || '');
+const isWait = (text) => !!text && (STEPS().WAIT_RE.test(text) || !!SW.waitOf(asRow(text)));
+const retaking = (s) => s.outcome === 'started' && isWait(s.retake_of || '');
 // A tree wait read from a row: { step, task, tree, flag, holder, written } or null.
-const treeOf = (s) => { const m = TREE.exec(waitText(s)); return m ? { step: s.step, task: s.task_id, tree: m[1], flag: m[2], holder: m[3] || null, written: m[4] } : null; };
-// A busy-worker wait (policy-steps-run.cjs WAIT_ROW) read from a row, paused ones left out (the pause is the wait's own voice): { step, task, holder, busy } or null.
-const BUSY = /^E_NOT_NOW: waiting for \S+ (\S+), busy with task (\S+?),/;
-const busyOf = (s) => { const m = BUSY.exec(waitText(s)); return m ? { step: s.step, task: s.task_id, holder: m[1], busy: m[2] } : null; };
+const treeOf = (s) => { const w = SW.waitOf(asRow(waitText(s))); return w ? { step: s.step, task: s.task_id, tree: w.tree_task, flag: w.flag, holder: w.holder, written: w.task } : null; };
+// A busy-worker wait read from a row, paused ones left out (the pause is the wait's own voice): { step, task, holder, busy } or null.
+const busyOf = (s) => { const m = STEPS().parseWait(waitText(s)); return m && !m.paused_by ? { step: s.step, task: s.task_id, holder: m.worker, busy: m.busy } : null; };
 const reviewRow = (t) => !!(t.acceptance && t.acceptance.verdict === true);
 
 // A review that stays `released` for good by design (refuted, or evaluated with no verdict) and whose work has since been answered: a fix of that work
@@ -104,7 +108,7 @@ function stallOf(snap, workers, seen, ctx) {
   const open = own.filter((t) => t.state === 'open' && free(t)).map((t) => t.id).sort();
   const handed = own.filter((t) => t.state === 'released' && !evalPending(t) && free(t) && !answeredReview(t, own)).map((t) => t.id).sort();
   const unmerged = unmergedOf(snap, c);
-  const pausedBy = (d) => { const m = /\(paused by (\S+?)\)/.exec(String(latestOf(steps, d).error || '')); return m ? m[1] : null; }; // the wait is on that pause, not on belay
+  const pausedBy = (d) => { const m = STEPS().parseWait(String(latestOf(steps, d).error || '')); return m ? m.paused_by : null; }; // the wait is on that pause, not on belay
   const treeOf1 = (d) => trees.find((w) => w.step === d.step && w.task === d.task_id);
   const why = (d) => { const w = treeOf1(d), b = busy.find((x) => x.step === d.step && x.task === d.task_id); return w ? ` (${w.flag}${w.holder ? ` by ${w.holder}` : ''}, tree of ${w.tree})` : b ? ` (${b.holder} busy with ${b.busy})` : ''; }; // what the wait is on, when the row says
   const held = waiting.filter((d) => !pausedBy(d)).map((d) => `${d.step} ${d.task_id}${why(d)}`);
@@ -116,33 +120,13 @@ function stallOf(snap, workers, seen, ctx) {
 
 // The halts that hold a quiet run and that nobody has answered: a task of the run halted by an exception still active (derive: not lifted by an amend, not answered
 // by the orchestrator, not cancelled), while nothing moves. stallOf leaves halted work out (its wake has gone); this is the reading beside it, for the time wake only,
-// since the exits that wake named are refused once the task is done and only a plan amend lifts the halt (policy-wakes.cjs AMEND_LIFTS). -> [{ task, kind, state, lift }].
-const LIFTS = {
-  done: "only an amend of its (root work's) plan lifts a done one",
-  e8done: "a done one is lifted by an amend of its (root work's) plan, or a passing merge of it",
-  open: 'cancelling it or a plan amend lifts it',
-  escalation: 're-assigning, cancelling, amending or evaluating it, or a plan amend, lifts it',
-  escalationOn: 're-assign, cancel, amend or evaluate it, or a plan amend, lifts it', // `it`: the escalating task, named beside the root
-  open8: 'cancelling or re-assigning it, or a plan amend, lifts it',
-  other: 'E3 is answered as its wake says',
-};
+// since the exits that wake named are refused once the task is done. What lifts each halt, in its state, is explain.cjs's table. -> [{ task, kind, state, merged, on, via, lift }].
 function haltedOf(snap, workers, seen, ctx) {
   const q = quietOf(snap, workers, seen, ctx);
   if (!q) return [];
-  const byId = new Map(q.c.tasks.map((t) => [t.id, t]));
-  const out = [], seenTask = new Set();
-  for (const e of PW.derive({ ...snap, failures: snap.failures || [] })) {
-    const t = byId.get(e.task_id);
-    if (!PW.HALTING.has(e.exception) || e.lifted || !t || t.run_id !== snap.runId || t.state === 'cancelled' || seenTask.has(`${t.id} ${e.exception}`)) continue;
-    seenTask.add(`${t.id} ${e.exception}`);
-    const origin = e.exception === 'escalation' && e.detail && e.detail.task && byId.get(e.detail.task) ? byId.get(e.detail.task) : t; // an escalation is answered on the task that escalated (a fix, a review), not on its root
-    const done = origin.state === 'done', on = origin !== t ? origin.id : null;
-    const lift = e.exception === 'E3' ? 'other' : e.exception === 'E8' ? (t.state === 'done' ? 'e8done' : 'open8') : !PW.AMEND_LIFTS.has(e.exception) ? 'other' : e.exception === 'escalation' ? (done ? 'done' : on ? 'escalationOn' : 'escalation') : t.state === 'done' ? 'done' : 'open';
-    out.push({ task: t.id, kind: e.exception, state: origin.state, on, lift });
-  }
-  return out.sort((a, b) => (a.task < b.task ? -1 : a.task > b.task ? 1 : a.kind < b.kind ? -1 : 1));
+  return EX.halts(PW.derive({ ...snap, failures: snap.failures || [] }), q.c.tasks, snap.runId).map((h) => ({ ...h, lift: EX.phrase(h) }));
 }
-const liftWords = (halts) => [...new Set(halts.map((h) => h.lift))].map((k) => LIFTS[k]).join('; ');
+const liftWords = (halts) => EX.liftWords(halts);
 
 const fingerprint = (snap) => {
   const runId = snap.runId;

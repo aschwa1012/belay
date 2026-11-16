@@ -10,6 +10,7 @@ const RF = require('./policy-rounds.cjs');
 const BG = require('./build-gate.cjs');
 const { due, planOf, MAX_PARALLEL_BUILDS } = require('./policy-exec.cjs');
 const MR = require('./made-review.cjs');
+const EX = require('./explain.cjs');
 
 const isReview = (t) => !!(t && t.acceptance && t.acceptance.verdict === true);
 const clean = (s, n) => String(s == null ? '' : s).replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, n);
@@ -43,16 +44,19 @@ function blockedBy(snap, { runAlive = null } = {}) {
   const dueNow = due({ ...snap, maxBuilds: snap.maxBuilds });
   const claimed = BG.claimedMap(snap.steps);
   const latest = BG.latestMap(snap.steps);
-  const halted = PW.haltedIds(PW.derive(snap), all);
+  const exs = PW.derive(snap);
+  const halted = PW.haltedIds(exs, all);
+  const haltsOf = (x) => EX.halts(exs, all, runId).filter((h) => PW.haltScope(h.task, all).has(x.id)); // the active halts that cover the task, and so what lifts them
   const inFlight = require('./policy-exec.cjs').buildsInFlight({ runId, tasks: all, steps: snap.steps }).size; // the executor's own count of slots in use (a build being spawned counts)
   const held = run && run.ended_at != null ? 'the run has ended' : run && run.paused_at != null ? `the run is paused${run.paused_by ? ` (${clean(run.paused_by, 40)})` : ''}; nothing is taken until it resumes` : runAlive === false ? 'the run\'s adapter is not running, so nothing takes the next step' : null;
   // What the pass does with a task whose gates are open: the filters it applies after `due`, in its order (policy-exec.cjs pass).
   const pass = (x, step, forWhat) => {
     const d = dueNow.find((e) => e.task_id === x.id && step.includes(e.step));
     if (!d) return { for: forWhat, code: 'not_due', text: 'no step is due for it: nothing holds it back and nothing is about to take it; if it should move, the orchestrator assigns or amends it' };
+    if (x.state === 'done' && halted.has(x.id)) return { for: forWhat, code: 'halted', text: EX.reason(haltsOf(x)) }; // a claimed step's words say assign or cancel, which the core refuses on done work: what lifts the halt comes first
     const c = BG.claimBlock(d, claimed);
     if (c) return { for: forWhat, ...c };
-    if (halted.has(x.id)) return { for: forWhat, code: 'halted', text: 'halted by an exception belay raised for it or for the work it repairs (its wake named the exception and the task); the plan takes no step for it while that exception stands, and what lifts it depends on the exception and on whether the task is done' };
+    if (halted.has(x.id)) return { for: forWhat, code: 'halted', text: EX.reason(haltsOf(x)) };
     if (held) return { for: forWhat, code: 'run_held', text: held };
     if (d.capped) { // the executor gives the run's slots to the due builds in order (policy-exec.cjs due): the tasks ahead of this one take what is left of them this pass
       const ahead = dueNow.filter((e) => (e.step === 'build' || e.step === 'relaunch') && !e.capped).length;
