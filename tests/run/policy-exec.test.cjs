@@ -218,9 +218,10 @@ test('halt: a task with a failed step takes no further step until a later row of
 
 test('halt: a step that fails halts the task for the rest of the pass', async () => {
   const W = work('W', refuted());
-  const R = review('R', 'W'); // written before the fix, so its trigger sorts first
-  const F = task('F1', { state: 'done', repairs: 'W', acted_by: 'policy', depends_on: ['W'], results: rel(), handoff: by('b1'), answers: ['R'] });
-  const s = store({ tasks: [W, R, F] }); // a fix is due and so is a re_review: the first fails
+  const R0 = review('R0', 'W'); // an older refutation of W, written first: the done fix answers it, so its re_review is due
+  const R = review('R', 'W'); // the current refutation, which no fix answers: its fix is due, and sorts before the re_review
+  const F = task('F1', { state: 'done', repairs: 'W', acted_by: 'policy', depends_on: ['W'], results: rel(), handoff: by('b1'), answers: ['R0'] });
+  const s = store({ tasks: [W, R0, R, F] }); // a fix is due and so is a re_review: the first fails
   s.script.fix = async () => { throw err('E_PRECONDITION', 'no'); };
   const out = await s.exec().tick();
   assert.deepStrictEqual(out.steps.map((x) => [x.step, x.outcome]), [['fix', 'exception']], 'the re_review on the same task is not taken');

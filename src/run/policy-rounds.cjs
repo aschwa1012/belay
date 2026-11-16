@@ -100,7 +100,7 @@ function action(x, P, rf) {
   if (!x || x.state !== 'released' || !x.handoff) return null;
   const hand = Number(x.handoff.at);
   const r = x.results || {};
-  const own = r.trigger === 'release' && Number(r.evaluated_at) >= hand; // belay's own evaluation of this hand-back
+  const own = r.trigger === 'release' && !r.stale && Number(r.evaluated_at) >= hand; // belay's own evaluation of this hand-back; one judged under an acceptance since amended (`stale`) is no failure to fix
   const mine = (name) => rf.steps.filter((s) => s.task_id === x.id && s.step === name && !reopened(s));
   const since = (name) => mine(name).filter((s) => Number(s.at) >= hand);
   if (rf.steps.some((s) => s.task_id === x.id && (ROUND_STEPS.has(s.step) || RERUN_STEPS.has(s.step) || s.step === 'reask') && flying(rf, s))) return { wait: true };
@@ -125,7 +125,7 @@ function action(x, P, rf) {
     if (P.fix !== 'builder' || ce.reason !== 'hook') return null;
     return round('fix_run', 'commit refused by a hook', `belay: your hand-back of task ${x.id} was not committed: a git hook refused it (${clean(String(ce.error).replace(/^git commit failed: /, ''), 300)}). Fix what the hook reports in your worktree, and release the task again.`, 'commit hook');
   }
-  if (!own && !isReviewTask(x) && P.fix === 'builder') {
+  if (!own && !isReviewTask(x) && P.fix === 'builder' && !(r.stale && r.trigger === 'release' && Number(r.evaluated_at) >= hand)) { // results judged under an amended acceptance are no cause for a re-run or a fix_run
     const f = rf.failures.filter((e) => e.task_id === x.id && e.code !== 'E_CANCELLED' && Number(e.written_at) >= hand).sort((a, b) => Number(a.seq) - Number(b.seq)).pop();
     if (!f) return null;
     if (!since('rerun_eval').length) return othersEvaluating(x, rf, f.written_at) ? { wait: true } : { step: 'rerun_eval', worker: handBy(x) };

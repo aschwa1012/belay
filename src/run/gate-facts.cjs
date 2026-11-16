@@ -52,7 +52,7 @@ function blockedBy(snap, { runAlive = null } = {}) {
     if (!d) return { for: forWhat, code: 'not_due', text: 'no step is due for it: nothing holds it back and nothing is about to take it; if it should move, the orchestrator assigns or amends it' };
     const c = BG.claimBlock(d, claimed);
     if (c) return { for: forWhat, ...c };
-    if (halted.has(x.id)) return { for: forWhat, code: 'halted', text: 'halted by an exception belay raised for it; the orchestrator acts to lift it (re-assign, cancel or amend)' };
+    if (halted.has(x.id)) return { for: forWhat, code: 'halted', text: 'halted by an exception belay raised for it or for the work it repairs (its wake named the exception and the task); the plan takes no step for it while that exception stands, and what lifts it depends on the exception and on whether the task is done' };
     if (held) return { for: forWhat, code: 'run_held', text: held };
     if (d.capped) { // the executor gives the run's slots to the due builds in order (policy-exec.cjs due): the tasks ahead of this one take what is left of them this pass
       const ahead = dueNow.filter((e) => (e.step === 'build' || e.step === 'relaunch') && !e.capped).length;

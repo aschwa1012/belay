@@ -265,7 +265,7 @@ test('two refuters, the re-reviews coming back in either order: one fix, no seco
       const byHolder = Object.fromEntries(reviewsOfTask(e, fix).map((r) => [leaseHolder(e, r), r]));
       await judge(e, byHolder[order[0]], HOLDS(), order[0], tree);
       assert.notStrictEqual((await workNow(e, work.id)).review.state, 'holds');
-      assert.deepStrictEqual(names(await x.tick()), order[0] === 'rv1' ? [] : [['fix', 'skipped']], `${order[0]} first: the other re-review is out, so no second fix and no merge (rv2's refutation was the fix's key, so rv1's is the one that waits)`);
+      assert.deepStrictEqual(names(await x.tick()), [], `${order[0]} first: the other re-review is out, so no second fix and no merge (a done fix answers the refutation, so the plan writes no fix row in either order)`);
       assert.deepStrictEqual(fixesOf(e, work.id), [fix], 'one fix');
       await judge(e, byHolder[order[1]], HOLDS(), order[1], tree);
       assert.strictEqual((await workNow(e, work.id)).review.state, 'holds');

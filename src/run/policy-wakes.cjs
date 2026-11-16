@@ -26,13 +26,13 @@ const MR = require('./made-review.cjs'); // a review the orchestrator made with 
 const names = (text, id) => id != null && new RegExp(`(^|[^A-Za-z0-9._-])${String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^A-Za-z0-9._:-]|:)`).test(text);
 const WAKE_TEXT_MAX = 221; // release-eval.cjs WAKE_TEXT_MAX; the mod's text budget less the plugin name
 const ESC_KINDS = new Set(['question', 'blocked', 'scope', 'conflict', 'spec']);
-// A hand-back's escalation (ADR 0074 amendment 4): the facts, and whether the orchestrator has acted on the task since (re-assigned or
-// cancelled it after the hand-back). null when the hand-back asks for nothing.
+// A hand-back's escalation (ADR 0074 amendment 4): the facts, and whether the orchestrator has acted on the task since (re-assigned, cancelled,
+// amended or evaluated it after the hand-back). null when the hand-back asks for nothing.
 function escalationFact(x) {
   const esc = x && x.handoff && x.handoff.result && x.handoff.result.escalate;
   if (!esc || typeof esc !== 'object' || typeof esc.reason !== 'string' || !esc.reason.trim()) return null;
   const at = Number(x.handoff.at) || 0;
-  const acted = x.written_by === 'orchestrator' && x.acted_by !== 'policy' && Number(x.written_at) > at && (x.state === 'assigned' || x.state === 'cancelled');
+  const acted = require('./escalation-answer.cjs').answered(x); // re-assign, cancel, amend or an orchestrator evaluation to done
   return { detail: { task: x.id, by: x.handoff.by || null, kind: ESC_KINDS.has(esc.kind) ? esc.kind : 'other', reason: esc.reason }, fact: { key: `${x.id}@${at}`, seq: at, at }, acted };
 }
 // The escalation of a task under no plan: it wakes and halts nothing. The same shape and key as derive's, so the wait and the wake claim it once.
@@ -194,7 +194,7 @@ function derive(snap) {
     if (!P) continue;
     const root = rootOf(x, byId);
     const r = x.results || {};
-    const own = r.trigger === 'release' && x.handoff && Number(r.evaluated_at) >= Number(x.handoff.at); // belay's own evaluation of a hand-back
+    const own = r.trigger === 'release' && !r.stale && x.handoff && Number(r.evaluated_at) >= Number(x.handoff.at); // belay's own evaluation of a hand-back (not one judged under an acceptance since amended: policy-rounds.cjs action)
     // E5 / E6: the hand-back's evaluation.
     if (own && x.state === 'released' && !cleanRefutation(r) && !r.passed) {
       const a = rf ? RF.action(x, P, rf) : null;
@@ -210,13 +210,13 @@ function derive(snap) {
     if (rf && own && x.state === 'done') { const ca = RF.commitAction(x, P, rf); if (ca && ca.cap) add('E2', root, tref(x), 'fix', { cause: ca.cause, task: x.id, used: ca.used, max: ca.max, last: ca.last }, evOf(x)); }
     // escalation (ADR 0074 amendment 4, not an E-code): a worker's hand-back asks for the orchestrator (`result.escalate: { kind, reason }`).
     // It always wakes, planned task or not, and halts the task's planned steps until the orchestrator acts on the task after the hand-back
-    // (re-assigns or cancels it) or amends its plan. The reason is the worker's words: quoted, cut, never an instruction.
+    // (re-assigns, cancels, amends or evaluates it to done) or amends its plan. The reason is the worker's words: quoted, cut, never an instruction.
     const es = escalationFact(x);
     // A reviewer's escalation is filed under the work it judged, as a fix's is under its work, so an amend of the work's plan lifts it and the done wake can follow.
     const judgedWork = es && isReviewRow(x) && Array.isArray(x.depends_on) && x.depends_on.length === 1 ? byId.get(x.depends_on[0]) : null;
     if (es) add('escalation', judgedWork ? rootOf(judgedWork, byId) : root, tref(x), 'none', { ...es.detail, planned: true }, es.fact, es.acted ? { lifted: true } : {});
     // E5: a release evaluation that ended without a result (a queue refusal, an error): the ledger's release_failed events.
-    if (x.state === 'released' && x.handoff && !(rf && own)) {
+    if (x.state === 'released' && x.handoff && !(rf && own) && !(r.stale && r.trigger === 'release' && Number(r.evaluated_at) >= Number(x.handoff.at))) {
       const a = rf ? RF.action(x, P, rf) : null;
       for (const f of fails) if (f.task_id === x.id && f.code !== 'E_CANCELLED' && Number(f.written_at) >= Number(x.handoff.at)) {
         const fact = { key: `${x.id}!${f.id}`, seq: Number(f.seq) || 0, at: Number(f.written_at) || 0, rowSeq: rowSeqOf(f) };
@@ -341,7 +341,7 @@ function textOf(e) {
   const d = e.detail;
   if (e.exception === 'escalation') {
     const head = `belay: escalation (${d.kind}) from ${d.by || 'a worker'}, task ${d.task}${d.task !== e.task_id ? ` (work ${e.task_id})` : ''}: "`;
-    const tail = d.planned === false ? '". No plan: answer as you see fit.' : '". Halted until you re-assign, cancel or amend it; a message alone lifts nothing.';
+    const tail = d.planned === false ? '". No plan: answer as you see fit.' : '". Halted until you re-assign, cancel, amend or evaluate it; a message alone lifts nothing.';
     const room = Math.max(16, WAKE_TEXT_MAX - bytes(head) - bytes(tail));
     return cut(`${head}${cut(clean(d.reason).replace(/"/g, "'"), room)}${tail}`, WAKE_TEXT_MAX);
   }
