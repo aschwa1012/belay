@@ -16,7 +16,8 @@ const { cleanup } = require('../core/helpers.cjs');
 
 const RUN = 'r1';
 const fwd = (p) => String(p).split(path.sep).join('/');
-const task = (o) => ({ seq: 1, run_id: RUN, state: 'open', policy: null, depends_on: [], repairs: null, lease: null, review: null, integration: null, handoff: null, results: null, written_at: 1, ...o });
+const BORN = Date.now(); // the rows were written when the test began: the quiet span of a reminder counts from it
+const task = (o) => ({ seq: 1, run_id: RUN, state: 'open', policy: null, depends_on: [], repairs: null, lease: null, review: null, integration: null, handoff: null, results: null, written_at: BORN, ...o });
 const PLAN = { build: null, review: { worker: 'rv' }, fix: 'builder', re_review: 'refuter', integrate: 'on_hold' };
 const until = async (f, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return true; await new Promise((r) => setTimeout(r, 20)); } return false; };
 

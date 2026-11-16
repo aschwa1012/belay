@@ -31,7 +31,7 @@ const idle = () => [worker('bx'), worker('rv-1')];
 const streaming = (c, id, over = {}) => worker(id, { mid_turn: 1, last_event_at: c.t, ...over }); // mid-turn, its stream fresh at this poll
 const snapOf = (steps, tasks = [X, RX, openFix()], over = {}) => ({ runId: RUN, tasks, integrations: [I1], steps, failures: [], rounds: { caps: { max: 1, hard: null } }, ...over });
 const clock = (t0 = 1000000) => { const c = { t: t0, now: () => c.t, tick: (ms) => { c.t += ms; } }; return c; };
-const mk = (c) => createStallWatcher({ core: {}, runId: RUN, now: c.now });
+const mk = (c) => createStallWatcher({ core: {}, runId: RUN, now: c.now, reminders: false });
 
 // Poll `n` times, POLL ms apart; `rowAt(i)` is the wait's row as poll i sees it. -> [{ i, at (ms since the first poll), wake }]
 function run(w, c, n, rowAt, { snap = (row) => snapOf([row]), workers = idle() } = {}) {
@@ -175,7 +175,7 @@ for (const flag of ['tree_occupied', 'tree_leased']) {
       const st = SQ.stallOf(gate.seen[1], workers, new Map());
       assert.ok(st && st.waiting.length === 1 && /^fix \S+ \(tree_/.test(st.waiting[0]), JSON.stringify(st));
       assert.strictEqual(new Set(gate.seen.map(SQ.fingerprint)).size, 1, 'a retake does not change the fingerprint');
-      const c = clock(), w = createStallWatcher({ core: {}, runId: M.RUN, now: c.now }), out = [], seen = new Map();
+      const c = clock(), w = createStallWatcher({ core: {}, runId: M.RUN, now: c.now, reminders: false }), out = [], seen = new Map();
       for (let i = 0; i < 40; i++) { out.push(...w.poll(seen, gate.seen[i % 2 ? 1 : 2], workers)); c.tick(POLL); } // the retake in flight at every poll
       assert.strictEqual(out.length, 1);
       assert.match(out[0].text, new RegExp(`^belay: stalled 120s, no worker mid-turn, no step due; step held on E_NOT_NOW \\(waits on belay\\): fix ${task.id} \\(${flag} by rv-1, tree of \\S+\\)`));

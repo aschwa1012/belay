@@ -28,7 +28,9 @@ const mk = (c, opts = {}) => createStallWatcher({ core: {}, runId: RUN, now: c.n
 function drive(c, w, snapAt, workersAt, { total = 20 * THRESHOLD, step = 10000 } = {}) {
   const out = [], seen = new Map(), t0 = c.t;
   while (c.t - t0 <= total) { out.push(...w.poll(seen, typeof snapAt === 'function' ? snapAt(c) : snapAt, typeof workersAt === 'function' ? workersAt(c) : workersAt)); c.tick(step); }
-  return out;
+  // The watcher runs with reminders on, so a rightly idle case must stay silent at every reminder time too; the reminders of a stall that did wake are
+  // pinned in stall-remind.test.cjs, and the cases here count the time wakes only.
+  return out.filter((w) => !/^belay: reminder/.test(w.text));
 }
 const quiet = (snap, workers = [worker('bx')], opts = {}) => { const c = clock(); return drive(c, mk(c, opts), snap, workers); };
 

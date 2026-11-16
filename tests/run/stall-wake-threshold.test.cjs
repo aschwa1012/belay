@@ -33,7 +33,7 @@ function stalledRows() {
 }
 const moved = (snap) => ({ ...snap, tasks: snap.tasks.map((t) => (t.id === 'B' ? { ...t, seq: t.seq + 1 } : t)) });
 const clock = (t0 = 1000000) => { const c = { t: t0, now: () => c.t, tick: (ms) => { c.t += ms; } }; return c; };
-const watcher = (c) => createStallWatcher({ core: {}, runId: RUN, now: c.now });
+const watcher = (c) => createStallWatcher({ core: {}, runId: RUN, now: c.now, reminders: false });
 const THRESHOLD = 120000;
 
 test('the stalled state of the run: the lifted E8 halts nothing, the red branch is carried by nobody, and X and B read as owed', () => {

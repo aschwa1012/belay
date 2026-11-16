@@ -42,7 +42,7 @@ test('the incident: an escalation, its wake gone, the task done: one time wake a
     await assert.rejects(() => e.orch.task.create({ id: t.id, amend: true, acceptance: M.PASS }), /done/i);
     await assert.rejects(() => e.orch.task.cancel({ task_id: t.id }), (err) => !!err);
 
-    const c = clock(), w = createStallWatcher({ core: {}, runId: M.RUN, now: c.now }), seen = new Map();
+    const c = clock(), w = createStallWatcher({ core: {}, runId: M.RUN, now: c.now, reminders: false }), seen = new Map();
     assert.deepStrictEqual(w.poll(seen, first.snap, ws), [], 'the first sight starts the clock');
     c.tick(THRESHOLD - 1);
     assert.deepStrictEqual(w.poll(seen, (await snapNow(e)).snap, ws), [], 'one ms short');
@@ -73,7 +73,7 @@ test('two halted tasks, then a third that moves the rows: each unchanged state w
   try {
     const a = await escalatedDone(e, 'a', 'build-a'), b = await escalatedDone(e, 'b', 'build-b');
     const ws = [worker('build-a'), worker('build-b')];
-    const c = clock(), w = createStallWatcher({ core: {}, runId: M.RUN, now: c.now }), seen = new Map();
+    const c = clock(), w = createStallWatcher({ core: {}, runId: M.RUN, now: c.now, reminders: false }), seen = new Map();
     w.poll(seen, (await snapNow(e)).snap, ws); c.tick(THRESHOLD);
     const one = w.poll(seen, (await snapNow(e)).snap, ws);
     assert.strictEqual(one.length, 1);
@@ -97,11 +97,11 @@ test('a halted task with a worker really mid-turn elsewhere stays quiet; once it
     await escalatedDone(e, 'a', 'build-a');
     const { snap } = await snapNow(e);
     for (const [name, ws] of [['mid-turn', (c) => [worker('build-a'), worker('other', { mid_turn: 1, last_event_at: c.t })]]]) { // its stream is fresh at each poll
-      const c = clock(), w = createStallWatcher({ core: {}, runId: M.RUN, now: c.now }), seen = new Map();
+      const c = clock(), w = createStallWatcher({ core: {}, runId: M.RUN, now: c.now, reminders: false }), seen = new Map();
       w.poll(seen, snap, ws(c)); c.tick(10 * THRESHOLD);
       assert.deepStrictEqual(w.poll(seen, snap, ws(c)), [], name);
     }
-    const c = clock(), w = createStallWatcher({ core: {}, runId: M.RUN, now: c.now }), seen = new Map();
+    const c = clock(), w = createStallWatcher({ core: {}, runId: M.RUN, now: c.now, reminders: false }), seen = new Map();
     const streaming = () => [worker('other', { mid_turn: 1, last_event_at: c.t })];
     w.poll(seen, snap, streaming()); c.tick(10 * THRESHOLD); // moving for a long time: the clock does not run
     assert.deepStrictEqual(w.poll(seen, snap, streaming()), []);
@@ -137,7 +137,7 @@ const done = (id, over = {}) => T(id, { state: 'done', policy: PLAN, policy_rev:
 const review = (id) => T(`R${id}`, { state: 'done', acceptance: { verdict: true }, depends_on: [id], handoff: { by: 'rv', at: 3 }, results: rel(4) });
 const idle = () => [worker('bx', { run_id: RUN }), worker('rv', { run_id: RUN })];
 const base = (tasks, over = {}) => ({ runId: RUN, tasks, integrations: [], steps: [], failures: [], rounds: { caps: { max: 2, hard: null } }, ...over });
-const pollTwice = (snap, ws = idle()) => { const c = clock(), w = createStallWatcher({ core: {}, runId: RUN, now: c.now }), seen = new Map(); w.poll(seen, snap, ws); c.tick(THRESHOLD); return w.poll(seen, snap, ws); };
+const pollTwice = (snap, ws = idle()) => { const c = clock(), w = createStallWatcher({ core: {}, runId: RUN, now: c.now, reminders: false }), seen = new Map(); w.poll(seen, snap, ws); c.tick(THRESHOLD); return w.poll(seen, snap, ws); };
 
 test('a dependent of a halted task and the work behind a halted red root are covered by the one wake that names the root', () => {
   // X is merged and red, its fix step ended E8 (unanswered): X is halted, B waits behind that red, D depends on X

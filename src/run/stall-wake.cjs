@@ -15,6 +15,7 @@
 //     A task of the run halted by an exception still unanswered (stall-quiet.cjs haltedOf) is named beside, or alone when nothing else is owed: its exception's wake has gone and, once the
 //     task is done, only a plan amend lifts the halt. The hand-back wake above still leaves halted work out.
 //     clock is injected (`now`); the threshold is idle-remind's 120 s, BELAY_STALL_WAKE_MS in test mode. The close names done-unmerged work as it names open tasks.
+//   - reminders (stall-remind.cjs): while the state stays unchanged, again at 4, 8 and 16 minutes of quiet and every 30 minutes after, each with its own id.
 // The time wake's id is made of the stalled rows themselves (a digest of the fingerprint in its worker id), so the same unchanged stall has the same id whoever
 // computes it and after any restart, and a stall after any row moved has another: no counter of the process is in it.
 // The wake's seq is the run's highest task row seq, a store fact, so a restarted interactive publisher does not reuse a delivered id.
@@ -23,6 +24,7 @@
 const PW = require('./policy-wakes.cjs');
 const { untaken, mine, openOf, ready } = require('./policy-carried.cjs');
 const SQ = require('./stall-quiet.cjs');
+const RM = require('./stall-remind.cjs');
 
 const IDS = 8; // task ids named in one wake; the rest are counted
 const plural = (n) => `${n} open task${n === 1 ? '' : 's'}`;
@@ -49,11 +51,11 @@ const stateOf = (tasks, runId) => mine(tasks, runId).map((t) => `${t.id}:${t.seq
 const isPlanned = (tasks, runId) => { const byId = new Map(tasks.map((t) => [t.id, t])); return mine(tasks, runId).some((t) => PW.policyOf(t, byId)); };
 
 // `planned()`: whether the store shows a plan for the run (planned.cjs), for an idle close with no policy snapshot.
-function createStallWatcher({ core, runId, planned = () => false, now = Date.now, dataDir = null, activity = null, pidAlive = null }) {
+function createStallWatcher({ core, runId, planned = () => false, now = Date.now, dataDir = null, activity = null, pidAlive = null, reminders = true }) {
   const armed = []; // hand-backs the plan took, not yet settled: { worker_id, task_ids }
   let closeState = null; // the run's task rows (id:seq) when the last close wake was written
   const rec = { raised: [], closed_open: null };
-  const tm = { fp: null, since: null, fired: null }; // the time check: the rows last seen, since when the run has been quiet on them, the rows a wake went for
+  const tm = { fp: null, since: null, fired: null, idx: -1, paused: 0, moved: 0 }; // the time check: the rows last seen, since when this process saw the run quiet on them, the rows a wake went for, the last schedule slot sent for them, when a pause was last seen, when this process saw the rows move (a move by a waiting step row alone writes no time the span counts)
   const wake = (ids, text, via, tasks) => {
     rec.raised.push({ via, task_ids: ids });
     return { event: 'stalled', worker_id: `${via === 'close' ? 'stall-close' : 'stall'}:${runId}`, turn: 0, seq: maxSeq(tasks, runId), task_ids: ids, text, established_by: via === 'close' ? 'task.list at the idle close' : 'task.list and policy.list after a hand-back the plan took' };
@@ -81,7 +83,8 @@ function createStallWatcher({ core, runId, planned = () => false, now = Date.now
   function timed(seen, snap, workers) {
     if (!SQ.usable(snap) || !Array.isArray(workers)) return [];
     const fp = SQ.fingerprint(snap);
-    if (fp !== tm.fp) { tm.fp = fp; tm.since = null; if (tm.fired !== null && tm.fired !== fp) tm.fired = null; } // the run moved
+    if (fp !== tm.fp) { if (tm.fp !== null) tm.moved = now(); tm.fp = fp; tm.since = null; tm.idx = -1; if (tm.fired !== null && tm.fired !== fp) tm.fired = null; } // the run moved
+    if (snap.run && snap.run.paused_at != null) tm.paused = now(); // a resume restarts the reminders' span (a pause writes no task row)
     const none = { open: [], handed: [], unmerged: [], waiting: [], paused: [], due: [], onPause: [], unknown: [] };
     const t = now();
     let act = null; // the owner's recorded checks: read once a poll, and only when an evaluation older than its start grace asks (stall-moving.cjs)
@@ -90,12 +93,15 @@ function createStallWatcher({ core, runId, planned = () => false, now = Date.now
     if (!owed && !halts.length) { tm.since = null; return []; }
     const st = { ...none, ...(owed || {}) };
     if (tm.since === null) tm.since = t;
-    if (tm.fired !== null || t - tm.since < SQ.thresholdMs()) return [];
-    tm.fired = fp;
+    // The reminder slot from store facts and the clock (stall-remind.cjs); the first wake stays on this process's own sight of the quiet (tm.since), so a restart only delays it.
+    const q = RM.quietSince(snap), span = q === null ? null : t - Math.max(q, tm.paused, tm.moved), slot = span === null ? -1 : RM.indexOf(span);
+    const remind = reminders && SQ.thresholdMs() === SQ.STALL_WAKE_MS && tm.fired !== null && slot >= 1 && slot > tm.idx; // only after a wake of this stall (the time wake or a hand-back's) has gone
+    if (!remind && (tm.fired !== null || t - tm.since < SQ.thresholdMs())) return [];
+    tm.fired = fp; tm.idx = remind ? slot : Math.max(tm.idx, 0);
     const more = st.due.concat(st.onPause, st.unknown).map((x) => x.id).filter(Boolean);
     const waitIds = st.waiting.concat(st.paused).map((w) => w.split(' ')[1]).filter(Boolean); // a held step names its task: ids come from the step rows
     const ids = st.open.concat(st.handed, st.unmerged, more, waitIds, halts.map((h) => h.task)).filter((id, i, a) => a.indexOf(id) === i);
-    const secs = Math.round((t - tm.since) / 1000);
+    const secs = Math.round((t - tm.since) / 1000), lead = remind ? RM.head(span) : `belay: stalled ${secs}s`;
     const stale = workers.some((w) => w.run_id === runId && require('./wake.cjs').isMidTurn(w)); // mid-turn on a stream gone quiet
     const build = (k, short = false) => {
       const seg = [];
@@ -109,17 +115,17 @@ function createStallWatcher({ core, runId, planned = () => false, now = Date.now
       if (st.onPause.length) seg.unshift(`waits on the pause: ${list(st.onPause)}`); // first: the cap cuts the open tasks, not what is held on a person's pause
       if (st.unknown.length) seg.push(`cause unknown: ${list(st.unknown)}`);
       if (halts.length) { const hs = halts.slice(0, k).map((h) => `${h.task} (${h.kind}${h.on ? ` on ${h.on}` : ''}${h.state === 'done' ? ', done' : ''})`); seg.unshift(`halted, unanswered (waits on you): ${hs.join(', ')}${halts.length > k ? `, and ${halts.length - k} more` : ''}${short ? '' : `; ${SQ.liftWords(halts)}`}`); }
-      return `belay: stalled ${secs}s, ${stale ? 'no worker with a fresh stream' : 'no worker mid-turn'}${st.due.length ? '' : ', no step due'}; ${seg.join('; ')}.`;
+      return `${lead}, ${stale ? 'no worker with a fresh stream' : 'no worker mid-turn'}${st.due.length ? '' : ', no step due'}; ${seg.join('; ')}.`;
     };
     let k = IDS, text = build(k);
     while (k > 1 && Buffer.byteLength(text) > PW.WAKE_TEXT_MAX) text = build(--k); // fewer ids named, the rest counted
     for (let s = IDS; Buffer.byteLength(text) > PW.WAKE_TEXT_MAX && s > 0; s--) text = build(s, true); // then without the tree names and the lift words
     if (Buffer.byteLength(text) > PW.WAKE_TEXT_MAX && wholeCut(text).split('; ').length <= 2) { // the cut keeps no task at all: counts by kind and whole ids, no explanation
       const kinds = [[st.open.length + st.handed.length, 'open or handed back'], [st.unmerged.length, 'done, not merged'], [st.waiting.length + st.paused.length, 'held steps'], [st.due.length, 'due steps'], [st.onPause.length, 'on a pause'], [st.unknown.length, 'cause unknown'], [halts.length, 'halted']].filter((x) => x[0]).map((x) => `${x[0]} ${x[1]}`).join(', ');
-      for (let n = ids.length; n >= 0; n--) { text = `belay: stalled ${secs}s; ${kinds}: ${names(ids, n)}.`; if (n === 0 || Buffer.byteLength(text) <= PW.WAKE_TEXT_MAX) break; }
+      for (let n = ids.length; n >= 0; n--) { text = `${lead}; ${kinds}: ${names(ids, n)}.`; if (n === 0 || Buffer.byteLength(text) <= PW.WAKE_TEXT_MAX) break; }
     }
     rec.raised.push({ via: 'time', task_ids: ids });
-    return [{ event: 'stalled', worker_id: `stall-time:${runId}:${require('node:crypto').createHash('sha1').update(fp).digest('hex').slice(0, 16)}`, turn: 0, seq: SQ.maxSeq(snap), task_ids: ids, text: wholeCut(text), established_by: 'task.list, policy.list, integration.list and worker.list: nothing moving past the threshold' }];
+    return [{ event: 'stalled', worker_id: `stall-time:${runId}:${require('node:crypto').createHash('sha1').update(fp).digest('hex').slice(0, 16)}${remind ? `:r${slot}` : ''}`, turn: 0, seq: SQ.maxSeq(snap), task_ids: ids, text: wholeCut(text), established_by: 'task.list, policy.list, integration.list and worker.list: nothing moving past the threshold' }];
   }
 
   // At the idle close, with nothing else holding it: -> the wake to write instead of closing, or null to close. `snap` as for poll; without a

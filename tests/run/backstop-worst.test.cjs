@@ -24,7 +24,7 @@ const ESC = { kind: 'scope', reason: 'I changed b.txt, outside files_owned' };
 const snapNow = async (e) => { await e.poll(); return e.watcher.snapshot(); };
 // polls once, lets `wait` ms pass, polls again, then lets the threshold pass and polls: -> the wakes of the last poll
 async function stallFor(e, ws, wait = 0) {
-  const c = clock(), w = createStallWatcher({ core: {}, runId: M.RUN, now: c.now }), seen = new Map();
+  const c = clock(), w = createStallWatcher({ core: {}, runId: M.RUN, now: c.now, reminders: false }), seen = new Map();
   w.poll(seen, await snapNow(e), ws);
   if (wait) { c.tick(wait); w.poll(seen, await snapNow(e), ws); }
   c.tick(THRESHOLD - 1);
