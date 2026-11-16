@@ -1,5 +1,5 @@
 'use strict';
-// lean-fixture.cjs — nine done tasks shaped like one run of five small features (four built and reviewed, a follow-up, two fixes), as the core's
+// lean-fixture.cjs — nine done tasks shaped like one run of five small features (four built and reviewed, one of them refuted and fixed), as the core's
 // task.list answers them: every row carries its plan, its search lines, the environment facts of its checks, its derived review block with the run's
 // caps, and a hand-back. Pure data, no store. Used by lean-task-list.test.cjs and by the byte measurement in its receipt.
 
@@ -26,15 +26,25 @@ function task(id, over = {}) {
   };
 }
 
-// Four works, their four reviews, and a follow-up of the first: nine tasks.
+// Four works, their four reviews, and one fix round on the last: nine tasks. f4's review refutes it with findings in the shape reviewers are asked for
+// ({ severity, title, file, line }) and a summary; the fix `f4-fix` repairs f4, depends on it, records the review it answers (`answers`) and is handed back and done.
 function nine() {
   const works = ['f1', 'f2', 'f3', 'f4'].map((id) => task(id));
   const reviews = works.map((w, i) => task(`${w.id}-r`, {
     acceptance: { verdict: true }, depends_on: [w.id], policy: null, policy_rev: null, memory_queries: QUERIES, review: null, worktree: undefined, integration: null,
     handoff: { by: 'rv1', at: 8, lease_id: `l-${w.id}-r`, result: { verdict: 'holds', summary: 'reads clean', findings: i === 0 ? [{ severity: 'should-fix', title: 'retry caps are not documented', where: 'lib/retry.js' }] : [] } },
   }));
-  const followUp = task('f1-fu', { follows_up: { root: 'f1' }, review: reviewBlock('holds', 'f1-fu-r', 1) });
-  return [...works, ...reviews, followUp];
+  const findings = [
+    { severity: 'blocking', title: 'the retry cap is read from the wrong key, so it never applies', file: 'lib/retry.js', line: 41 },
+    { severity: 'blocking', title: 'no test covers the case of a zero cap', file: 'tests/retry.test.js', line: 12 },
+    { severity: 'should-fix', title: 'the error text does not name the key', file: 'lib/retry.js', line: 44 }];
+  const summary = 'The cap is not enforced: the retry loop reads max_tries, the config key is max_retries.';
+  const verdict = { kind: 'verdict', executable: true, passed: false, ms: 1, detail: { verdict: 'refuted', summary, findings, by: 'rv1' } };
+  reviews[3] = { ...reviews[3], state: 'released', seq: 41, results: { evaluated_at: 8, executable: true, passed: false, trigger: 'release', env: ENV, checks: [verdict] },
+    handoff: { ...reviews[3].handoff, result: { verdict: 'refuted', summary, findings } } };
+  works[3] = { ...works[3], review: reviewBlock('refuted', 'f4-r', 1) };
+  const fix = task('f4-fix', { repairs: 'f4', depends_on: ['f4'], answers: ['f4-r'], seq: 50, created_seq: 49, review: null, handoff: { by: 'w2', at: 12, lease_id: 'l-f4-fix', result: { branch: 'belay/f4-fix', head: 'h2', summary: 'Read max_retries; added the zero-cap test.', findings: [] }, tree: { changed: true }, scratch: { bytes: 4, limit_bytes: 9 } } });
+  return [...works, ...reviews, fix];
 }
 
 module.exports = { nine, task, reviewBlock, POLICY, QUERIES, ENV };

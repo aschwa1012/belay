@@ -41,3 +41,19 @@ test('the review block has one shape in task_list, task_evaluate, task_assign an
   assert.deepStrictEqual((await V.viewed('task_assign', { task_id: 's1', worker_id: 'w' }, async () => ({ task: t, new_lease: { id: 'l' } }))).task.review, want);
   assert.deepStrictEqual((await V.viewed('task_cancel', { task_id: 's1' }, async () => ({ task: t }))).task.review, want);
 });
+
+test('a fix round on a work row: the refutation as reviewers hand it back, the fix, and what they cost in bytes', async () => {
+  const { nine: fixRound } = require('./lean-fixture.cjs');
+  const bytes = (x) => Buffer.byteLength(JSON.stringify(x));
+  const list = await V.viewed('task_list', {}, async () => ({ tasks: fixRound() }));
+  const detail = await V.viewed('task_list', { task_ids: ['f4'] }, async () => ({ tasks: fixRound() }));
+  for (const out of [list, detail]) {
+    const fr = out.tasks.find((t) => t.id === 'f4').fix_round;
+    assert.strictEqual(fr.refuted.review, 'f4-r');
+    assert.match(fr.refuted.summary, /cap is not enforced/);
+    assert.ok(fr.refuted.findings[0].note.startsWith('lib/retry.js:41 the retry cap is read from the wrong key'), JSON.stringify(fr.refuted.findings[0]));
+    assert.strictEqual(fr.fix.id, 'f4-fix');
+    assert.ok(bytes(fr) <= 700, `fix_round ${bytes(fr)} bytes`);
+    assert.ok(out.tasks.filter((t) => t.fix_round).length === 1, 'only the work with a fix has the field');
+  }
+});

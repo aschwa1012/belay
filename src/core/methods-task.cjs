@@ -227,8 +227,9 @@ async function list(E, caller, args) {
   const ctx = derived.context(E), tasks = ctx.all.filter(t => !states || states.has(t.state)).map(t => forRole(caller, view(E, t, liveness, ctx)));
   if (caller.role === 'worker') return { tasks };
   const made = PS.policyMadeIds(E.store); // one pass for the list, not a read per row
+  const born = new Map(E.store.p('SELECT id, MIN(seq) AS m FROM task GROUP BY id').all().map((r) => [r.id, r.m])); // each task's first version: its creation order, which no later write moves
   const madeFor = PS.policyMadeFor(E.store); // what the step that made the task acted on (never cleared by a later write)
-  return { tasks: tasks.map(t => ({ ...t, policy_made: made.has(t.id), ...(madeFor.has(t.id) ? { made_for: madeFor.get(t.id) } : {}) })) };
+  return { tasks: tasks.map(t => ({ ...t, created_seq: born.get(t.id), policy_made: made.has(t.id), ...(madeFor.has(t.id) ? { made_for: madeFor.get(t.id) } : {}) })) };
 }
 
 async function get(E, caller, args) {

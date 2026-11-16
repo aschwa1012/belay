@@ -14,11 +14,13 @@ const run = async () => ({ tasks: nine() });
 
 // Measured on this fixture before the change (the same call through the same views, nine tasks): list 5428 bytes, task_ids of all nine 13327.
 const BEFORE = { list: 5428, detail: 13327 };
+// The nine now carry a fix round (f4's refutation and its fix, the field fix_round): the listing pin moved from 80 percent of BEFORE.list (4342 bytes) to 4800 bytes (operator, 2026-11-15). The detail pin is unchanged.
+const LIST_PIN = 4800;
 
-test('a nine-task listing and a nine-task detail read are at most 80 and 75 percent of the bytes they were', async () => {
+test('a nine-task listing is at most 4800 bytes (88 percent) and a nine-task detail read at most 75 percent of the bytes they were', async () => {
   const list = await V.viewed('task_list', {}, run);
   const detail = await V.viewed('task_list', { task_ids: nine().map((t) => t.id) }, run);
-  assert.ok(bytes(list) <= BEFORE.list * 0.8, `list ${bytes(list)} of ${BEFORE.list}`);
+  assert.ok(bytes(list) <= LIST_PIN, `list ${bytes(list)} of ${BEFORE.list}, pinned at ${LIST_PIN}`);
   assert.ok(bytes(detail) <= BEFORE.detail * 0.75, `detail ${bytes(detail)} of ${BEFORE.detail}`);
 });
 
@@ -41,7 +43,7 @@ test('what the orchestrator acts on stays: id, state, integration, review as one
   const f1 = list.tasks.find((t) => t.id === 'f1');
   assert.deepStrictEqual([f1.id, f1.state, f1.integration.state, f1.branch], ['f1', 'done', 'merged', 'belay/f1']);
   assert.deepStrictEqual(f1.review, { state: 'holds', id: 'f1-r', fix: '0/2, hard cap 5 (5 left under it)', conflict: '0/3', follow_ups_left: 3 });
-  assert.strictEqual(list.tasks.find((t) => t.id === 'f1-fu').review.fix, '1/2, hard cap 5 (4 left under it)');
+  assert.strictEqual(list.tasks.find((t) => t.id === 'f4').review.fix, '1/2, hard cap 5 (4 left under it)');
   const one = await V.viewed('task_list', { task_ids: ['f1-r'] }, run);
   assert.strictEqual(one.tasks[0].handoff.result.findings[0].title, 'retry caps are not documented');
   assert.strictEqual(one.tasks[0].handoff.result.verdict, 'holds');

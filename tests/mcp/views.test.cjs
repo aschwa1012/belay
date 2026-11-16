@@ -59,10 +59,14 @@ test('one task\'s detail keeps the hand-back whole and a failing check\'s tails,
 test('viewed: task_list compacts by default, task_ids narrows to the detail shape, view debug is the core answer', async () => {
   const answer = { tasks: [row(), row({ id: 't2' })] };
   const calls = [];
-  const run = async (a) => { calls.push(a); return answer; };
+  const run = async (a) => { calls.push(a); return a.states ? { tasks: answer.tasks.filter((t) => a.states.includes(t.state)) } : answer; };
+  const other = row({ id: 't3', state: 'open' });
+  answer.tasks.push(other);
   const plain = await V.viewed('task_list', { states: ['released'] }, run);
-  assert.deepStrictEqual(calls.pop(), { states: ['released'] });
-  assert.deepStrictEqual(plain.tasks.map((t) => [t.id, 'spec' in t, t.handoff.result]), [['t1', false, undefined], ['t2', false, undefined]]);
+  // A filtered listing is asked of the core twice: with the caller's filter (the rows returned), then unfiltered (only the work's fix round is read from it).
+  assert.deepStrictEqual(calls.splice(0), [{ states: ['released'] }, {}]);
+  assert.deepStrictEqual(plain.tasks.map((t) => [t.id, 'spec' in t, t.handoff.result]), [['t1', false, undefined], ['t2', false, undefined]], 'a row outside the filter does not come back');
+  answer.tasks.pop();
   const one = await V.viewed('task_list', { task_ids: ['t2'] }, run);
   assert.deepStrictEqual(calls.pop(), {}, 'task_ids never reaches the core');
   assert.deepStrictEqual(one.tasks.map((t) => [t.id, t.handoff.result.head]), [['t2', 'h1']]);

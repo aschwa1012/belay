@@ -29,7 +29,7 @@ const capsOf = (r) => {
   return c;
 };
 
-const ROW_LEFT_OUT = ['policy_rev', 'policy_made', 'made_for', 'memory_queries', 'last_checkpoint_id', 'last_checkpoint_at', 'written_by'];
+const ROW_LEFT_OUT = ['policy_rev', 'policy_made', 'made_for', 'created_seq', 'memory_queries', 'last_checkpoint_id', 'last_checkpoint_at', 'written_by'];
 // A passing check on a done row, slimmed to what the prompts tell the orchestrator to read (tests/mcp/lean-task-list-cuts.test.cjs holds the list and
 // checks it against the prompt text): a verdict check stays whole (executable, passed, detail.verdict, detail.tree_changed, detail.tree.changed_paths);
 // a files_within_owned check keeps executable and detail.head_sha; any other check (a command) keeps kind, command, executable, passed, ms, flaky.
@@ -57,7 +57,7 @@ function row(t, runId) {
 
 // -> the listing with lean rows. `raw` is the core's answer the compact rows came from (their review blocks hold the run's caps). `run_caps`
 // is stated once when every row's run agrees; a row whose caps differ keeps its own under `caps`.
-function lean(answer, raw, runId = null) {
+function lean(answer, raw, runId = null, all = raw) {
   if (!answer || typeof answer !== 'object' || !Array.isArray(answer.tasks)) return answer;
   const rawById = new Map(((raw && raw.tasks) || []).map((t) => [t.id, t]));
   const keys = new Set();
@@ -65,7 +65,8 @@ function lean(answer, raw, runId = null) {
     const rv = (rawById.get(t.id) || {}).review;
     const caps = rv && typeof rv === 'object' ? capsOf(rv) : null;
     if (caps && Object.keys(caps).length) keys.add(JSON.stringify(caps));
-    return { r: row(t, runId), caps };
+    const fr = require('./fix-round.cjs').of(rawById.get(t.id), (all && all.tasks) || (raw && raw.tasks) || []);
+    return { r: fr ? { ...row(t, runId), fix_round: fr } : row(t, runId), caps };
   });
   const uniform = keys.size <= 1;
   let tasks = parts.map(({ r, caps }) => (caps && !uniform && Object.keys(caps).length ? { ...r, caps } : r));

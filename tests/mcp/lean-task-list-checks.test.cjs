@@ -47,3 +47,12 @@ test('a done row keeps every field the prompts name, in a passing verdict check 
   assert.deepStrictEqual(by('files_within_owned').detail, { head_sha: 'h1' }, 'the rest of the owned check is slimmed');
   assert.deepStrictEqual(by('command'), { kind: 'command', passed: true, ms: 900, command: 'npm test' });
 });
+
+test('the done fix of a work keeps its slimmed checks and the work row names it with its hand-back summary', async () => {
+  const { nine: fixRound } = require('./lean-fixture.cjs');
+  const out = await V.viewed('task_list', { task_ids: ['f4', 'f4-fix'] }, async () => ({ tasks: fixRound() }));
+  const fix = out.tasks.find((t) => t.id === 'f4-fix');
+  assert.ok(fix.results.checks.every((c) => c.kind !== 'command' || (c.passed && !('detail' in c))), 'the passing command check is slim');
+  assert.ok(!('fix_round' in fix), 'a fix has no fix_round of its own');
+  assert.deepStrictEqual(out.tasks.find((t) => t.id === 'f4').fix_round.fix, { id: 'f4-fix', state: 'done', handoff: { by: 'w2', at: 12, summary: 'Read max_retries; added the zero-cap test.' } });
+});
