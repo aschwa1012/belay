@@ -101,7 +101,9 @@ for (const by of ['orchestrator', 'operator', 'pause', 'restart', 'run_close', '
       if (by === 'orchestrator') {
         const w = (await e.poll()).find((x) => x.exception === 'E8' && x.field === 'fix_checks');
         assert.ok(w, 'the E8 wakes');
-        assert.match(w.text, /fix_checks: builder build-b stopped by orchestrator; worker_restart/, w.text);
+        // the root is done and merged: a restart or an assign lifts nothing there
+        assert.ok(w.text.includes('Step fix_checks failed: stopped by orchestrator; lifted by plan amend, or a review (build-b)'), w.text);
+        assert.ok(!/worker_restart|task_assign/.test(w.text), w.text);
         assert.ok(M.B(w.text) <= require('../../src/run/release-eval.cjs').WAKE_TEXT_MAX, `${M.B(w.text)} bytes`);
       }
     } finally { await e.close(); }

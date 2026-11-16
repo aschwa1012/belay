@@ -151,4 +151,24 @@ async function observeAll(seed, names = Object.keys(ACTS)) {
   }
   return { halt, acts };
 }
+// A merged head that is red (a's file breaks b's check) and the builder of the fix_checks step stopped by the orchestrator: E8 on done work that is merged.
+SEEDS['E8/done-merged'] = { kind: 'E8', run: async (e) => {
+  const repo = makeRepo(e.dir);
+  await e.orch.run.attach({ adapter_pid: process.pid, project_dir: repo });
+  const work = async (label, files, acceptance) => {
+    const t = await e.orch.task.create({ spec: label, acceptance, policy: M.PLAN });
+    const wt = (await e.op.task.worktreeCreate({ task_id: t.id, repo })).worktree.path;
+    for (const [f, text] of Object.entries(files)) write(wt, f, text);
+    commit(wt, `task ${t.id}`);
+    await M.handBack(e, `build-${label}`, t, undefined, wt);
+    await M.reviewed(e, t, label, 'holds');
+    return t;
+  };
+  await work('a', { 'bad.txt': 'x' }, M.PASS);
+  const b = await work('b', { 'check.cjs': "process.exit(require('node:fs').existsSync('bad.txt') ? 1 : 0);" }, { commands: [{ argv: [process.execPath, 'check.cjs'], timeout_ms: 20000 }] });
+  await e.tick();
+  await e.orch.worker.write({ id: 'build-b', state: 'stopped', pid: require('../core/helpers.cjs').deadPid(), exit_code: 0, death_established_by: 'exit-event', stopped_by: 'orchestrator' });
+  await e.exec({ dataDir: `${e.dir}/data`, restartWorker: async () => {} }).tick();
+  return { root: b.id, origin: b.id };
+} };
 module.exports = { SEEDS, ACTS, observeAll };

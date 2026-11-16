@@ -22,20 +22,21 @@ const fits = (e, { ids = [], remedy = [] }) => {
   for (const r of remedy) assert.ok(text.includes(r), `remedy "${r}" in: ${text}`);
   return text;
 };
-const EXIT = 'Halted until you re-assign, cancel, amend or evaluate it';
+const EXIT = 'while handed back'; // every tier of the exit words has it (explain.cjs escalationExits)
+const EXIT_FULL = 'Halted: a plan amend lifts it in any state; while handed back, so do re-assign, cancel, evaluate to done or acceptance amend.';
 
 test('escalation: the live text, a task of its own, a fix with two ids, a review', () => {
   const t1 = fits(ex('escalation', 't2-tests', 'none', { task: 't2-tests', by: 'bld-fcb00845', kind: 'blocked', reason: 'A command (second mutation run on a scratch copy in scratch/mut, ' + LONG, planned: true }), { ids: ['t2-tests', 'bld-fcb00845'], remedy: [EXIT] });
   assert.match(t1, /\.\.\.".*Halted/, 'the reason is cut in the middle with an ellipsis');
   for (const [task, work] of [['bs-core-followup-1-review', 'bs-core-followup-1'], ['t4-stale-fix-1-review', 't4-stale-fix-1'], [ID40, `${ID40}-review`], [`${ID40}-review`, ID40]]) {
-    fits(ex('escalation', work, 'none', { task, by: 'bld-fcb00845', kind: 'question', reason: LONG, planned: true }), { ids: [task], remedy: ['re-assign, cancel, amend or evaluate'] });
+    fits(ex('escalation', work, 'none', { task, by: 'bld-fcb00845', kind: 'question', reason: LONG, planned: true }), { ids: [task], remedy: ['while handed back'] });
   }
-  fits(ex('escalation', 'a'.repeat(64), 'none', { task: 'b'.repeat(64), by: 'bld-fcb00845', kind: 'conflict', reason: LONG, planned: true }), { remedy: ['re-assign, cancel, amend or evaluate'] });
+  fits(ex('escalation', 'a'.repeat(64), 'none', { task: 'b'.repeat(64), by: 'bld-fcb00845', kind: 'conflict', reason: LONG, planned: true }), { remedy: ['while handed back'] });
   fits(ex('escalation', ID40, 'none', { task: ID40, by: 'bld-fcb00845', kind: 'spec', reason: LONG, planned: false }), { ids: [ID40], remedy: ['No plan: answer as you see fit.'] });
 });
 
 test('escalation: a short reason is quoted whole', () => {
-  const t = fits(ex('escalation', 't1', 'none', { task: 't1', by: 'w', kind: 'question', reason: 'which branch?', planned: true }), { ids: ['t1'], remedy: [`${EXIT}; a message alone lifts nothing.`] });
+  const t = fits(ex('escalation', 't1', 'none', { task: 't1', by: 'w', kind: 'question', reason: 'which branch?', planned: true }), { ids: ['t1'], remedy: [EXIT_FULL] });
   assert.ok(t.includes('"which branch?"'));
 });
 
@@ -107,7 +108,7 @@ const ID_FIELDS = ['task', 'trig', 'dt', 'rev', 'by', 'wk', 'shar'];
 const mkId = (field, n) => { const mark = `-e${field}`; return (`zq${field}-` + '0123456789'.repeat(8)).slice(0, Math.max(n, 8) - mark.length) + mark; }; // a unique start and a unique end, so a fragment of either is recognised
 const WIDE = 'é漢字😀 a long reason with words and more words that keep going and going '.repeat(8);
 const PLAIN = 'the second mutation run could not finish because the shared folder stayed locked '.repeat(6);
-const EXITW = 're-assign, cancel, amend or evaluate it';
+const EXITW = 'while handed back'; // every tier of an escalation's exit words, whatever the ids (explain.cjs escalationExits)
 const VARIANTS = [
   ['escalation own task', (i) => ex('escalation', i.task, 'none', { task: i.task, by: i.by, kind: 'blocked', reason: PLAIN, planned: true }), [EXITW]],
   ['escalation fix with two ids', (i) => ex('escalation', i.task, 'none', { task: i.dt, by: i.by, kind: 'question', reason: WIDE, planned: true }), [EXITW]],

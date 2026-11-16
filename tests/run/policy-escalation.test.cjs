@@ -35,7 +35,7 @@ test('a planned task whose builder escalates: one escalation wake with the reaso
     const wakes = (await watcher.poll()).filter((x) => x.exception === 'escalation');
     assert.strictEqual(wakes.length, 1, 'one escalation wake');
     assert.strictEqual(wakes[0].task_id, t.id);
-    assert.match(wakes[0].text, /^belay: escalation \(question\) from builder-1, task [0-9a-f-]+: "Should the 'retry' keep[^"]*"\. Halted until you re-assign, cancel, amend or evaluate it; a message alone lifts nothing\.$/, 'the text says how to lift it');
+    assert.match(wakes[0].text, /^belay: escalation \(question\) from builder-1, task [0-9a-f-]+: "Should the 'retry' keep[^"]*"\. Halted: plan amend, or while handed back re-assign or cancel.$/, 'the text says how to lift it');
     assert.ok(Buffer.byteLength(wakes[0].text) <= PW.WAKE_TEXT_MAX);
     assert.deepStrictEqual(await watcher.poll(), [], 'once');
     assert.deepStrictEqual((await e.exec().tick()).steps, [], 'no review step: the task waits for the orchestrator');

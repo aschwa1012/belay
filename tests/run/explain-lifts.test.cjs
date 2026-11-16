@@ -31,7 +31,7 @@ const SEED_CELL = {
   'E1/open': 'E1/self/open', 'E1/done': 'E1/self/done', 'E2/released': 'E2/self/released', 'E2/done': 'E2/self/done', 'E2/done-soft': 'E2/self/done', 'E3/done': 'E3/self/done',
   'E5/released': 'E5/self/released', 'E6/released': 'E6/self/released', 'E7/done': 'E7/self/done',
   'E8/open': 'E8/self/open', 'E8/released': 'E8/self/released', 'E8/done': 'E8/self/done',
-  'E8/done-unreviewed': 'E8/self/done',
+  'E8/done-unreviewed': 'E8/self/done', 'E8/done-merged': 'E8/self/merged',
 };
 // What the real core does that the words leave out, because it holds for one field of the exception and not the kind (the words never say "only").
 const OMITTED = {
@@ -41,7 +41,6 @@ const OMITTED = {
 const UNREACHED = [
   [{ kind: 'E3', state: 'done' }, 'a conflict: no act the core refuses or accepts lifts it by the exception\'s own rule; a merge attempt writes a new row that supersedes it, and the conflict stands'],
   [{ kind: 'E8', state: 'assigned' }, 'a task assigned with an unlifted E8: an assign is the act that lifts it, so no such state is left standing'],
-  [{ kind: 'E8', state: 'done', merged: true }, 'an E8 of a merge-side step (the one a passing merge lifts) is not seeded: no failing merge-side step is made without a real failing check run'],
   [{ kind: 'E1', state: 'released' }, 'no E1 stands on a released task in the seeds'],
   [{ kind: 'E5', state: 'done' }, 'a failed evaluation leaves a task released, never done'],
   [{ kind: 'E7', state: 'merged', merged: true }, 'a hold with should-fix findings on merged work is not an E7 (derive leaves merged work out)'],

@@ -8,6 +8,7 @@
 const REF_TAIL_BYTES = 15; // ' (ref xxxxxxxx)'
 const WAKE_TEXT_MAX = 221;
 const CAP = WAKE_TEXT_MAX - REF_TAIL_BYTES;
+const QUOTE_FLOOR = 40; // the room a wording should leave a worker's reason before a shorter wording of the exit is tried
 const MIN_QUOTE = 12; // a quoted reason shorter than this says nothing: it is left out and the remedy keeps the room
 const bytes = (s) => Buffer.byteLength(s, 'utf8');
 
@@ -16,12 +17,12 @@ function escalationText(e, cut) {
   const d = e.detail;
   const by = d.by || 'a worker';
   const heads = [`belay: escalation (${d.kind}) from ${by}, task ${d.task}${d.task !== e.task_id ? ` (work ${e.task_id})` : ''}`, `belay: escalation (${d.kind}) from ${by}, task ${d.task}`, `belay: escalation (${d.kind}) from a worker, task ${d.task}`]; // the exit words come before the worker's id and the work's id
-  const exits = d.planned === false ? ['No plan: answer as you see fit.'] : ['Halted until you re-assign, cancel, amend or evaluate it; a message alone lifts nothing.', 'Halted until you re-assign, cancel, amend or evaluate it.', 'Halted: re-assign, cancel, amend or evaluate it.'];
+  const exits = d.planned === false ? ['No plan: answer as you see fit.'] : require('./explain.cjs').escalationExits(d.task !== e.task_id); // the exit words come from explain.cjs (true in every state the task can reach), not from a list of their own
   const reason = String(d.reason || 'no reason').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/"/g, "'");
-  for (const head of [...new Set(heads)]) {
-    for (const ex of exits) {
+  for (const floor of [QUOTE_FLOOR, MIN_QUOTE]) for (const head of [...new Set(heads)]) { // a shorter wording before the quote falls under the floor; then the least room that still says something
+    for (const ex of floor === MIN_QUOTE ? [...exits].reverse() : exits) {
       const room = CAP - bytes(`${head}: "". ${ex}`);
-      if (room >= Math.min(MIN_QUOTE, bytes(reason))) return `${head}: "${cut(reason, room)}". ${ex}`;
+      if (room >= Math.min(floor, bytes(reason))) return `${head}: "${cut(reason, room)}". ${ex}`;
     }
   }
   return cut(`${heads[heads.length - 1]}. ${exits[exits.length - 1]}`, CAP);

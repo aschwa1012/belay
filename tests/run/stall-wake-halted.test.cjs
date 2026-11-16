@@ -153,7 +153,7 @@ test('a dependent of a halted task and the work behind a halted red root are cov
   assert.strictEqual(out.length, 1);
   assert.deepStrictEqual(out[0].task_ids, ['X'], 'the dependent and the work behind the red are not listed: the one halt is');
   assert.match(out[0].text, /halted, unanswered \(waits on you\): X \(E8, done\)/);
-  assert.match(out[0].text, /\(E8, done\); what lifts it depends/); // done and merged under an E8: no real-core cell, so the words say it depends (explain.cjs)
+  assert.match(out[0].text, /\(E8, done\); lifted by plan amend, or a review/); // done and merged under an E8: the cell E8/self/merged (explain.cjs)
   assert.ok(Buffer.byteLength(out[0].text) <= PW.WAKE_TEXT_MAX);
 });
 

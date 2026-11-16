@@ -5,7 +5,7 @@
 // task. Every cell is established against the real core by tests/run/explain-lifts.test.cjs (cells in explain-cells.cjs: for each act, whether the core
 // accepted it and whether policy-wakes.cjs derive then read the halt as lifted); a state the table has no cell for says that what lifts it depends, never a guess.
 // Not in the table, because no real-core cell reaches it: E3 in any state (a conflict is answered as its wake says), E1 and E5 and E6 outside their one state,
-// a task `assigned` (an assign answers most halts), a done and merged task under any exception but an escalation, and a passing merge as the lift of an E8 of a merge-side step.
+// a task `assigned` (an assign answers most halts), a done and merged task under any exception but an escalation or an E8 (a stopped builder of a red merged head), and a passing merge as the lift of an E8 of a merge-side step.
 
 const PW = require('./policy-wakes.cjs');
 
@@ -41,6 +41,7 @@ const TABLE = {
   'E8/self/open': ['reassign', 'cancel', 'amend_plan', 'review'],
   'E8/self/released': ['reassign', 'cancel', 'amend_plan', 'review'],
   'E8/self/done': ['amend_plan', 'fix', 'review'],
+  'E8/self/merged': ['amend_plan', 'review'],
 };
 
 const mergedOf = (origin) => origin.state === 'done' && !!origin.integration && origin.integration.state === 'merged';
@@ -87,4 +88,31 @@ function liftWords(hs) {
 // The wait reason of a task the plan takes no step for (task_list's blocked_by, code `halted`): the halts that cover it, and what lifts them.
 const reason = (hs) => `halted by ${hs.map((h) => `${h.kind} on ${h.task}${h.on ? ` (${h.via} ${h.on})` : ''}${h.state === 'done' ? ' (done)' : ''}`).join(', ') || 'an exception'}: ${hs.length ? liftWords(hs) : UNKNOWN}; the plan takes no step for it while that stands`;
 
-module.exports = { reason, halts, liftsOf, liftWords, phrase, cellOf, TABLE, ACT, UNKNOWN };
+// The exit words of an escalation wake, written when the hand-back lands, while the task's state may change at once (the release evaluation passes and it is done). So the words are
+// true in every state it can reach: the acts that lift it in EVERY cell of the table for its kind of task (a plan amend, of the root work's plan for a fix or review) come first, and the acts that lift it
+// only while it is still handed back (released) follow, named as holding then. `nonself`: a fix or review filed under its root work, whose kind the wake does not tell: only the acts both lift are named.
+const SHORT = { reassign: 're-assign', cancel: 'cancel', evaluate: 'evaluate to done', amend_acceptance: 'acceptance amend', amend_plan: 'plan amend' };
+function escalationActs(nonself) {
+  const cells = (nonself ? ['fix', 'review'] : ['self']).map((v) => Object.keys(TABLE).filter((k) => k.startsWith(`escalation/${v}/`)).map((k) => TABLE[k]));
+  const states = cells.reduce((a, b) => a.concat(b), []);
+  const always = ALL5.filter((a) => states.every((c) => c.includes(a)));
+  const handed = ALL5.filter((a) => !always.includes(a) && cells.every((per) => per[0].includes(a))); // per[0] is the released cell of each kind of task: the state where the hand-back still stands
+  return { always, handed };
+}
+// The wake's exit sentences, longest first (the quoted reason gives way before these do).
+function escalationExits(nonself) {
+  const { always, handed } = escalationActs(nonself);
+  const a = nonself ? "an amend of the root work's plan" : 'a plan amend', as = nonself ? 'root plan amend' : 'plan amend';
+  const h = orList(handed.map((x) => SHORT[x]));
+  const so = handed.length > 1 ? 'so do' : 'so does';
+  if (!always.length) return [UNKNOWN];
+  return [
+    `Halted: ${a} lifts it in any state; while handed back, ${so} ${h}. A message alone lifts nothing.`,
+    `Halted: ${a} lifts it in any state; while handed back, ${so} ${h}.`,
+    `Halted: ${as} lifts it; while handed back, ${so} ${h}.`,
+    `Halted: ${as}, or while handed back ${h}.`,
+    ...(handed.length > 2 ? [`Halted: ${as}, or while handed back ${orList(handed.slice(0, 2).map((x) => SHORT[x]))}.`] : []), // the two acts every kind of task has
+  ];
+}
+
+module.exports = { escalationExits, escalationActs, reason, halts, liftsOf, liftWords, phrase, cellOf, TABLE, ACT, UNKNOWN };
