@@ -101,6 +101,7 @@ function quietOf(snap, workers, seen, ctx = {}) {
   if (working.size || mineSteps.some((s) => s.outcome === 'started' && !retaking(s) && SM.stepMoves(s, mc))) return null;
   if ((snap.integrations || []).some((i) => i.state === 'merging' && !i.stale && (i.run_id === undefined || i.run_id === runId) && SM.mergeMoves(i, mc))) return null;
   const c = carriage(snap, { executable: true });
+  c.halted = new Set(PW.haltedIds(PW.derive({ ...snap, failures: snap.failures || [] }).filter((e) => !PW.finishedE1(e, c.byId.get(e.task_id), c.tasks)), c.tasks)); // a finished E1 holds nothing back: neither it nor what depends on it is hidden from the stall wake
   const waiting = c.firstDue.filter((d) => waitingOn(steps, d));
   const due = c.firstDue.filter((d) => !waitingOn(steps, d)); // due and untaken: not movement, named
   for (const s of mineSteps) if (waiting1(s) && !waiting.some((d) => d.step === s.step && d.task_id === s.task_id)) waiting.push({ step: s.step, task_id: s.task_id }); // a claim reopened from a wait: still the wait
@@ -134,7 +135,9 @@ function stallOf(snap, workers, seen, ctx) {
 function haltedOf(snap, workers, seen, ctx) {
   const q = quietOf(snap, workers, seen, ctx);
   if (!q) return [];
-  return EX.halts(PW.derive({ ...snap, failures: snap.failures || [] }), q.c.tasks, snap.runId).map((h) => ({ ...h, lift: EX.phrase(h) }));
+  const byId = new Map(q.c.tasks.map((t) => [t.id, t]));
+  const exs = PW.derive({ ...snap, failures: snap.failures || [] }).filter((e) => !PW.finishedE1(e, byId.get(e.task_id), q.c.tasks)); // the done wake counts these finished: no halt to answer
+  return EX.halts(exs, q.c.tasks, snap.runId).map((h) => ({ ...h, lift: EX.phrase(h) }));
 }
 const liftWords = (halts) => EX.liftWords(halts);
 

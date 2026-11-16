@@ -493,4 +493,8 @@ function createPolicyWatcher({ core, runId, enabled = false, dataDir = null }) {
 // Landed: merged, and the integration's checks did not fail. The executor's build gate, the stalled wake and the E1 build raise all read this one test.
 const mergedOk = (d) => !!(d.integration && d.integration.state === 'merged') && d.integration.passed !== false && d.integration.checks_passed !== false; // the core's per-task fact (integration-state.cjs), which already counts a work landed through its fix
 
-module.exports = { readRevisionsStatus, mergedOk, unplannedEscalation, escalationFact, fixRoundsLeft, derive, readRevisions, familyIds, exceptionOf, policyOf, rootOf, haltScope, haltedIds, textOf, wakeOf, createPolicyWatcher, HALTING, HALT_SCOPE, WAKE_TEXT_MAX, AMEND_LIFTS };
+// An E1 on finished work (done or cancelled) for a step the work does not need (not a review or an integrate): judged and merged by its own steps. The done wake and the stall check both read it here; given `tasks`, every task the halt covers must be finished too (an open fix of the work keeps it a halt).
+const finishedE1 = (e, t, tasks) => e.exception === 'E1' && !['review', 'integrate'].includes(e.field) && !!t && (t.state === 'done' || t.state === 'cancelled')
+  && (!tasks || [...haltScope(e.task_id, tasks)].every((id) => { const u = tasks.find((x) => x.id === id); return !u || u.state === 'done' || u.state === 'cancelled'; }));
+
+module.exports = { finishedE1, readRevisionsStatus, mergedOk, unplannedEscalation, escalationFact, fixRoundsLeft, derive, readRevisions, familyIds, exceptionOf, policyOf, rootOf, haltScope, haltedIds, textOf, wakeOf, createPolicyWatcher, HALTING, HALT_SCOPE, WAKE_TEXT_MAX, AMEND_LIFTS };

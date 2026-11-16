@@ -63,7 +63,7 @@ function doneOf(snap, exceptions = [], extra = {}, opts = {}) {
   if (integrates && (!newest || !['merged', 'evaluated'].includes(newest.state) || newest.passed === false)) return null; // evaluated: merged, then its checks ran on the head
   // A halt on a finished task (done or cancelled) holds nothing back when it is an E1 for a step the finished work does not need (a missing re_review, fix or build:
   // the work was judged and merged by its own steps, checked above). The other halts name a failure, or an absent review or integrate (work the plan never did): they hold it.
-  const finishedE1 = (e) => { const t = byId.get(e.task_id); return e.exception === 'E1' && !['review', 'integrate'].includes(e.field) && !!t && (t.state === 'done' || t.state === 'cancelled'); };
+  const finishedE1 = (e) => PW.finishedE1(e, byId.get(e.task_id));
   const skipped = exceptions.filter((e) => finishedE1(e) && PW.haltedIds([e], all).size);
   if (PW.haltedIds(exceptions.filter((e) => !finishedE1(e)), all).size) return null;
   const finished = { size: new Set(skipped.map((e) => e.task_id)).size }; // distinct tasks
