@@ -218,14 +218,24 @@ ${work.spec}` : ''}${delta}${NB.section(tasks, work)}`, // the other work of the
   return deliver(c, env, made, ref, { spawn, tree, reviewer });
 }
 
+// The lease a spawn granted its worker, or null. The spawn answers with the id of the lease it wrote (`lease_id`): a live lease of the spawned worker stands, and so does that
+// very lease once the worker has handed the task back before this read (the task's `last_lease`). A lease of another holder, or an older one of the same worker, is not it.
+async function spawnedLease(env, taskId, row) {
+  const t = (await env.core.task.get({ task_id: taskId })) || {};
+  const id = row && row.id;
+  if (t.lease && t.lease.holder === id) return t.lease;
+  const l = t.last_lease;
+  return row && row.lease_id && l && l.id === row.lease_id && l.holder === id ? l : null;
+}
+
 // The hand-over of a review task to its reviewer: assigned to the named worker, or the reviewer spawned in `tree` with the task (the spawn assigns it under the
 // step's claim). Shared by the review step on a done work and by the step that drives a review the orchestrator made (made-review-run.cjs).
 async function deliver(c, env, made, ref, { spawn, tree, reviewer }) {
   if (!spawn) return handOver(env, { task_id: made.id, worker_id: reviewer }, ref, true); // a pause between the gate above and this assignment is a retake, as it is for a spawn
   let row;
   try { row = await env.spawn({ substrate: 'claude-code', worktree: tree, task_id: made.id, agent_type: spawn.agent_type, worker_id: reviewer || undefined }); } catch (e) { if (e && e.code === 'E_PAUSED') return paused(`the run was paused as the reviewer was spawned; review task ${made.id} stands unassigned and the retake assigns it`); return exception(`the reviewer could not be spawned: ${errText(e)}${spawn.worker_id ? `; the plan names spawn.worker_id ${spawn.worker_id}, and a reviewer shared by several works is review: { worker: <id> }, not a spawn` : ''}`, ref); }
-  const held = ((await env.core.task.get({ task_id: made.id })) || {}).lease;
-  if (!held || held.holder !== (row && row.id)) return exception(`spawned ${row && row.id}, but it holds no lease on ${made.id}`, ref);
+  const held = await spawnedLease(env, made.id, row);
+  if (!held) return exception(`spawned ${row && row.id}, but it holds no lease on ${made.id}`, ref);
   return { outcome: 'done', row_ref: ref, ...(c.fallback_review && row ? { worker_id: row.id, spawned: row.id } : {}) }; // a replacement for the raiser is named on the step and retired like any reviewer a step spawns
 }
 
@@ -281,8 +291,8 @@ async function build(c, env) {
   if (!spawn) { const r = await handOver(env, { task_id: c.task_id, worker_id: c.worker }, `task:${c.task_id}`, true); if (r.outcome === 'done') r.row_ref = await leaseRef(); return r; }
   let row;
   try { row = await env.spawn({ substrate: spawn.substrate || 'claude-code', worktree: tree, task_id: c.task_id, agent_type: spawn.agent_type, worker_id: c.worker }); } catch (e) { if (e && e.code === 'E_PAUSED') return paused(`the run was paused as the builder was spawned; task ${c.task_id} stands unassigned and the retake assigns it`); return exception(`the builder could not be spawned: ${errText(e)}`); }
-  const held = ((await env.core.task.get({ task_id: c.task_id })) || {}).lease;
-  if (!held || held.holder !== (row && row.id)) return exception(`spawned ${row && row.id}, but it holds no lease on ${c.task_id}`);
+  const held = await spawnedLease(env, c.task_id, row);
+  if (!held) return exception(`spawned ${row && row.id}, but it holds no lease on ${c.task_id}`);
   return { outcome: 'done', row_ref: `lease:${held.id}` };
 }
 
