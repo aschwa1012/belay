@@ -132,8 +132,11 @@ test('a queue of four ready tasks drained by one worker: a stalled wake after ea
   try {
     const out = await withFake(() => runWith(core, sb), recv);
     assert.deepStrictEqual(tasks.map((t) => [t.id, t.state]), [['a', 'done'], ['b', 'done'], ['c', 'done'], ['d', 'done']], `every task done: ${JSON.stringify(out.wakes.map((w) => [w.event, w.task_ids]))}`);
-    assert.deepStrictEqual(stalled(out).map((w) => w.task_ids), [['b', 'c', 'd'], ['c', 'd'], ['d']], 'one wake per hand-back that left work, each naming what was left');
-    assert.strictEqual(out.stall.closed_open, null, 'nothing open at the close');
+    const handBacks = stalled(out).filter((w) => w.worker_id === `stall:${RUN}`);
+    assert.deepStrictEqual(handBacks.map((w) => w.task_ids), [['b', 'c', 'd'], ['c', 'd'], ['d']], 'one wake per hand-back that left work, each naming what was left');
+    // The four tasks are done but each is halted by an E1 nobody answered (no reviewer is set): the close names them once, then closes with them recorded.
+    assert.deepStrictEqual(stalled(out).filter((w) => w.worker_id === `stall-close:${RUN}`).map((w) => w.task_ids), [['a', 'b', 'c', 'd']]);
+    assert.deepStrictEqual(out.stall.closed_open, ['a', 'b', 'c', 'd'], 'no task open at the close; the halted ones are recorded');
   } finally { cleanup(root); cleanup(sbRoot); }
 });
 
