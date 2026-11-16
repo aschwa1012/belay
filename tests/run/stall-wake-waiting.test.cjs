@@ -25,9 +25,10 @@ const WAIT = (flag, holder = 'rv-1') => `E_NOT_NOW: the tree of F is held (${fla
 const base = { seq: 1, run_id: RUN, step: 'fix_checks', task_id: 'X', trigger_table: 'integration', trigger_id: 'i1', trigger_seq: 30, policy_rev: 1, at: 90, finished_at: 100, worker_id: null, row_ref: null };
 const skipped = (flag = 'tree_occupied', over = {}) => ({ ...base, outcome: 'skipped', error: WAIT(flag), retake_of: null, ...over });
 // a retake's claim is fresh (the claim rewrites `at`): the rounds read a started claim younger than 45 minutes as the fix's answer, never as the cap
-const retaken = (flag = 'tree_occupied', over = {}) => ({ ...base, outcome: 'started', error: null, at: Date.now(), finished_at: null, retake_of: WAIT(flag), ...over });
+const retaken = (flag = 'tree_occupied', over = {}) => ({ ...base, outcome: 'started', error: null, at: Date.now(), claimant_pid: process.pid, finished_at: null, retake_of: WAIT(flag), ...over });
 const worker = (id, over = {}) => ({ id, run_id: RUN, state: 'running', turns: 1, mid_turn: 0, pid: process.pid, pid_alive: true, ...over });
 const idle = () => [worker('bx'), worker('rv-1')];
+const streaming = (c, id, over = {}) => worker(id, { mid_turn: 1, last_event_at: c.t, ...over }); // mid-turn, its stream fresh at this poll
 const snapOf = (steps, tasks = [X, RX, openFix()], over = {}) => ({ runId: RUN, tasks, integrations: [I1], steps, failures: [], rounds: { caps: { max: 1, hard: null } }, ...over });
 const clock = (t0 = 1000000) => { const c = { t: t0, now: () => c.t, tick: (ms) => { c.t += ms; } }; return c; };
 const mk = (c) => createStallWatcher({ core: {}, runId: RUN, now: c.now });
@@ -35,7 +36,7 @@ const mk = (c) => createStallWatcher({ core: {}, runId: RUN, now: c.now });
 // Poll `n` times, POLL ms apart; `rowAt(i)` is the wait's row as poll i sees it. -> [{ i, at (ms since the first poll), wake }]
 function run(w, c, n, rowAt, { snap = (row) => snapOf([row]), workers = idle() } = {}) {
   const out = [], t0 = c.t, seen = new Map();
-  for (let i = 0; i < n; i++) { for (const wk of w.poll(seen, snap(rowAt(i)), workers)) out.push({ i, at: c.t - t0, wake: wk }); c.tick(POLL); }
+  for (let i = 0; i < n; i++) { for (const wk of w.poll(seen, snap(rowAt(i)), typeof workers === 'function' ? workers(c) : workers)) out.push({ i, at: c.t - t0, wake: wk }); c.tick(POLL); }
   return out;
 }
 // which polls see the claim `started` (a retake in flight) and which see it `skipped` (the wait's own row)
@@ -68,11 +69,15 @@ test('the fingerprint does not change on a retake (the same step seq; started an
 });
 
 test('a wait that clears before the threshold wakes nobody', () => {
-  const c = clock(), w = mk(c);
+  const c = clock(), w = mk(c), t0 = c.t;
   const assigned = { ...openFix(), seq: 11, state: 'assigned', lease: { id: 'l1', holder: 'bx', holder_role: 'worker', expired: false } };
   const handed = { ...base, outcome: 'done', row_ref: 'task:F', error: null };
-  const got = run(w, c, 200, (i) => (i < 20 ? (i % 3 ? skipped() : retaken()) : handed), { snap: (row) => (row.outcome === 'done' ? snapOf([row], [X, RX, assigned]) : snapOf([row])) }); // 80 s of wait, then handed over
+  const got = run(w, c, 200, (i) => (i < 20 ? (i % 3 ? skipped() : retaken()) : handed), { snap: (row) => (row.outcome === 'done' ? snapOf([row], [X, RX, assigned]) : snapOf([row])), workers: (cl) => [cl.t - t0 < 80000 ? worker('bx') : streaming(cl, 'bx'), worker('rv-1')] }); // idle through the 80 s wait, then the builder it was handed to is working on it
   assert.deepStrictEqual(got, []);
+  const c2 = clock(), w2 = mk(c2); // the opposite: the builder sits between turns and never releases
+  const idleHolder = run(w2, c2, 200, (i) => (i < 20 ? (i % 3 ? skipped() : retaken()) : handed), { snap: (row) => (row.outcome === 'done' ? snapOf([row], [X, RX, assigned]) : snapOf([row])) });
+  assert.strictEqual(idleHolder.length, 1, 'a stall');
+  assert.match(idleHolder[0].wake.text, /halted, unanswered/, "F is blocked by the halted X: the one halt is named");
 });
 
 test('moved, then stalled again: one more wake, with another id; unchanged: never twice', () => {
@@ -91,30 +96,30 @@ test('the wake id is restart-stable whichever row a poll sampled', () => {
   assert.strictEqual(ids[0], ids[1]);
 });
 
-test('tree_leased: the holder\'s task reads assigned and the holder is between turns: the wait still wakes; another worker\'s assigned task is movement', () => {
+test('tree_leased: the holder\'s task reads assigned and the holder is between turns: the wait still wakes; another worker\'s assigned task is movement only while that worker is mid-turn', () => {
   const held = (holder) => T('H', { state: 'assigned', lease: { id: 'l9', holder, holder_role: 'worker', expired: false } });
-  for (const [who, wakes] of [['rv-1', 1], ['someone-else', 0]]) {
+  for (const [who, mid, wakes] of [['rv-1', false, 1], ['someone-else', true, 0], ['someone-else', false, 1]]) {
     const c = clock(), w = mk(c);
-    const got = run(w, c, 80, (i) => (i % 2 ? skipped('tree_leased') : retaken('tree_leased')), { snap: (row) => snapOf([row], [X, RX, openFix(), held(who)]), workers: [worker('bx'), worker('rv-1'), worker('someone-else')] });
-    assert.strictEqual(got.length, wakes, who);
+    const got = run(w, c, 80, (i) => (i % 2 ? skipped('tree_leased') : retaken('tree_leased')), { snap: (row) => snapOf([row], [X, RX, openFix(), held(who)]), workers: (cl) => [worker('bx'), worker('rv-1'), mid ? streaming(cl, who) : worker(who)] });
+    assert.strictEqual(got.length, wakes, `${who}${mid ? ' mid-turn' : ' between turns'}`);
   }
-  const c = clock(), w = mk(c); // no waiting step: the assigned task is movement, as before
-  assert.deepStrictEqual(run(w, c, 80, () => ({ ...base, outcome: 'done', row_ref: 'task:F' }), { snap: (row) => snapOf([row], [X, RX, openFix(), held('rv-1')]) }), []);
+  const c = clock(), w = mk(c); // no waiting step: the assigned task is movement while its holder is mid-turn
+  assert.deepStrictEqual(run(w, c, 80, () => ({ ...base, outcome: 'done', row_ref: 'task:F' }), { snap: (row) => snapOf([row], [X, RX, openFix(), held('rv-1')]), workers: (cl) => [worker('bx'), streaming(cl, 'rv-1')] }), []);
 });
 
 test('a worker really mid-turn keeps a wait quiet, the holder included', () => {
   const c = clock(), w = mk(c);
-  assert.deepStrictEqual(run(w, c, 80, () => retaken('tree_leased'), { workers: [worker('bx'), worker('rv-1', { mid_turn: 1 })] }), []);
+  assert.deepStrictEqual(run(w, c, 80, () => retaken('tree_leased'), { workers: (cl) => [worker('bx'), streaming(cl, 'rv-1')] }), []);
 });
 
 test('a step that is really running is still movement: a first take, a retake from another refusal or a pause, a merge in flight, another step started', () => {
-  const merging = { id: 'i2', run_id: RUN, seq: 40, state: 'merging', stale: false, task_ids: ['X'] };
+  const merging = { id: 'i2', run_id: RUN, seq: 40, state: 'merging', stale: false, task_ids: ['X'], owner_pid: process.pid, written_at: Date.now() };
   const cases = {
-    'a first take (no retake_of)': { rows: [{ ...base, outcome: 'started', error: null, finished_at: null, retake_of: null }] },
+    'a first take (no retake_of)': { rows: [{ ...base, outcome: 'started', error: null, at: Date.now(), claimant_pid: process.pid, finished_at: null, retake_of: null }] },
     'a retake after the plan moved': { rows: [retaken('tree_occupied', { retake_of: 'E_NOT_NOW: the plan moved from rev 1 to rev 2 after the claim; the claim is reopened and the step retaken' })] },
     'a retake after a pause': { rows: [retaken('tree_occupied', { retake_of: 'E_PAUSED: the run is paused' })] },
     'a wait beside a merge in flight': { rows: [retaken()], integrations: [I1, merging] },
-    'a wait beside a step that started first': { rows: [retaken(), { ...base, seq: 2, step: 'integrate', task_id: 'B', trigger_table: 'task', trigger_id: 'RB', outcome: 'started', error: null, retake_of: null }] },
+    'a wait beside a step that started first': { rows: [retaken(), { ...base, seq: 2, step: 'integrate', task_id: 'B', trigger_table: 'task', trigger_id: 'RB', outcome: 'started', error: null, at: Date.now(), claimant_pid: process.pid, retake_of: null }] },
   };
   for (const [name, k] of Object.entries(cases)) {
     const c = clock(), w = mk(c);
@@ -132,7 +137,12 @@ test('a busy-worker wait whose busy worker is between turns holding its task sti
     assert.match(got[0].wake.text, /fix_checks X \(bX busy with Y\)/);
   }
   const c = clock(), w = mk(c);
-  assert.deepStrictEqual(run(w, c, 80, () => skipped('tree_occupied', { error: BUSY(' (paused by operator)') }), { snap: (row) => snapOf([row], [X, RX, openFix(), Y]), workers: [worker('bX')] }), [], 'a paused worker holding its task is not exempted');
+  const got = run(w, c, 80, () => skipped('tree_occupied', { error: BUSY(' (paused by operator)') }), { snap: (row) => snapOf([row], [X, RX, openFix(), Y]), workers: [worker('bX', { state: 'parked', pid_alive: false, paused_at: 5, paused_by: 'operator' })] });
+  assert.strictEqual(got.length, 1, 'a paused worker holding its task is named as waiting on the pause');
+  assert.match(got[0].wake.text, /waits on the pause: Y \(bX paused by operator\)/);
+  const pausedWorker = [worker('bX', { state: 'parked', pid_alive: false, paused_at: 5, paused_by: 'operator' })];
+  const st = SQ.stallOf(snapOf([skipped('tree_occupied', { error: BUSY(' (paused by operator)') })], [X, RX, openFix(), Y]), pausedWorker, new Map());
+  assert.deepStrictEqual(st.paused, ['fix_checks X (operator paused its worker)'], 'the step is held on the same pause (the wake text is cut by its cap after the first segments)');
 });
 
 // ---- the real executor and a real core: the rows are the ones belay writes ----

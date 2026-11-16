@@ -75,20 +75,22 @@ test('2: before the threshold no wake; unchanged after the wake no second; moved
 });
 
 test('3: work in flight gets no wake: a worker mid-turn, an evaluation out, a merge running, a step started, a task assigned, workers unknown', () => {
-  const merging = { id: 'i2', run_id: RUN, seq: 40, state: 'merging', stale: false, task_ids: ['B'] };
-  const started = { seq: 2, run_id: RUN, step: 'integrate', task_id: 'B', outcome: 'started', trigger_table: 'task', trigger_id: 'RB', trigger_seq: 100, at: 300 };
+  const merging = { id: 'i2', run_id: RUN, seq: 40, state: 'merging', stale: false, task_ids: ['B'], owner_pid: process.pid, written_at: 1000000 }; // the live owner of a merge of this clock's age
+  const started = { seq: 2, run_id: RUN, step: 'integrate', task_id: 'B', outcome: 'started', trigger_table: 'task', trigger_id: 'RB', trigger_seq: 100, at: 1000000, claimant_pid: process.pid };
+  const streaming = (id) => (c) => [worker(id, { mid_turn: 1, last_event_at: c.t })]; // mid-turn, its stream fresh at each poll
   const cases = {
-    'a worker mid-turn': (s) => ({ snap: s, workers: [worker('bx', { mid_turn: 1 })] }),
-    'an evaluation out': (s, seen) => { seen.pending = new Map([['F', { worker_id: 'bx' }]]); return { snap: s, workers: idle() }; },
+    'a worker mid-turn': (s) => ({ snap: s, workers: streaming('bx') }),
+    'an evaluation out, a check recorded as running': (s) => ({ snap: { ...s, tasks: [...s.tasks, T('N', { state: 'released', handoff: { by: 'bx', at: 1000000 } })] }, workers: idle(), activity: () => [{ kind: 'evaluation_check', ms: 1000, task_ids: ['N'] }] }),
     'a merge running': (s) => ({ snap: { ...s, integrations: [...s.integrations, merging] }, workers: idle() }),
     'a step started': (s) => ({ snap: { ...s, steps: [...s.steps, started] }, workers: idle() }),
-    'a task assigned': (s) => ({ snap: { ...s, tasks: [...s.tasks, T('N', { state: 'assigned', lease: { id: 'l1', holder: 'bx', holder_role: 'worker', expired: false } })] }, workers: idle() }),
+    'a task assigned to a worker mid-turn': (s) => ({ snap: { ...s, tasks: [...s.tasks, T('N', { state: 'assigned', lease: { id: 'l1', holder: 'bx', holder_role: 'worker', expired: false } })] }, workers: streaming('bx') }),
     'the workers unknown': (s) => ({ snap: s, workers: undefined }),
   };
   for (const [name, mk] of Object.entries(cases)) {
-    const c = clock(), w = watcher(c), seen = new Map(), { snap, workers } = mk(stalledRows(), seen);
-    w.poll(seen, snap, workers); c.tick(10 * THRESHOLD);
-    assert.deepStrictEqual(w.poll(seen, snap, workers), [], name);
+    const c = clock(), seen = new Map(), { snap, workers, activity } = mk(stalledRows(), seen), w = createStallWatcher({ core: {}, runId: RUN, now: c.now, activity });
+    const ws = () => (typeof workers === 'function' ? workers(c) : workers);
+    w.poll(seen, snap, ws()); c.tick(10 * THRESHOLD);
+    assert.deepStrictEqual(w.poll(seen, snap, ws()), [], name);
   }
 });
 
@@ -112,9 +114,15 @@ test('5: rightly idle: builders kept idle for a fix round while their work is in
   const X = done('X', { review: { state: 'unreviewed', review_id: 'RX' }, integration: { state: 'not_merged', into: null } });
   const RX = T('RX', { state: 'assigned', acceptance: { verdict: true }, depends_on: ['X'], lease: { id: 'l9', holder: 'rv', holder_role: 'worker', expired: false } });
   const c = clock(), w = watcher(c), seen = new Map(), snap = base([X, RX]);
-  const ws = [worker('b-X'), worker('rv', { mid_turn: 0 })];
-  w.poll(seen, snap, ws); c.tick(100 * THRESHOLD);
-  assert.deepStrictEqual(w.poll(seen, snap, ws), []);
+  const ws = () => [worker('b-X'), worker('rv', { mid_turn: 1, last_event_at: c.t })]; // the reviewer is really at work: its stream is fresh at each poll
+  w.poll(seen, snap, ws()); c.tick(100 * THRESHOLD);
+  assert.deepStrictEqual(w.poll(seen, snap, ws()), []);
+  const idleReviewer = [worker('b-X'), worker('rv', { mid_turn: 0 })]; // the opposite: the reviewer sits between turns with the review never handed back
+  const c2 = clock(), w2 = watcher(c2);
+  w2.poll(seen, snap, idleReviewer); c2.tick(THRESHOLD);
+  const out = w2.poll(seen, snap, idleReviewer);
+  assert.strictEqual(out.length, 1);
+  assert.match(out[0].text, /cause unknown: RX \(assigned to rv, running\)/);
 });
 
 test('E: a halt with its exception unanswered is excluded; once lifted and stalled again it counts', () => {

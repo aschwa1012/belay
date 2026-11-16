@@ -452,7 +452,7 @@ function createPolicyWatcher({ core, runId, enabled = false, dataDir = null }) {
     const RLN = require('./policy-relaunch.cjs'), byId = new Map(tasks.map((t) => [t.id, t]));
     if (core.worker && core.worker.list && RLN.mayNeed(tasks.filter((t) => t.run_id === runId), steps, runId, (t) => rootOf(t, byId))) workers = await core.worker.list({}).then((r) => (r && r.workers) || [], () => { readFailed = true; return undefined; });
     const KM = require('../core/kill-mark.cjs');
-    return { runId, tasks, integrations: ints, steps, failures, rounds: { caps: runFailed ? { max: null, hard: null } : RF.capsOf(run) }, ...(workers ? { workers } : {}), ...(workers && dataDir ? { isKilled: (w) => KM.isKilled(dataDir, w.id, w.pid, w.pid_created) } : {}), ...(revisions ? { revisions } : {}), ...(readFailed || runFailed ? { readFailed: true } : {}) };
+    return { runId, tasks, integrations: ints, steps, failures, ...(run ? { run } : {}), rounds: { caps: runFailed ? { max: null, hard: null } : RF.capsOf(run) }, ...(workers ? { workers } : {}), ...(workers && dataDir ? { isKilled: (w) => KM.isKilled(dataDir, w.id, w.pid, w.pid_created) } : {}), ...(revisions ? { revisions } : {}), ...(readFailed || runFailed ? { readFailed: true } : {}) };
   }
   async function poll(seen) {
     if (!enabled && !(seen && seen.policyArmed)) { lastSnap = null; return []; }

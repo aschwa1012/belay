@@ -17,7 +17,7 @@
 
 const { carriage, evalPending, mine } = require('./policy-carried.cjs');
 const PW = require('./policy-wakes.cjs');
-const { isMidTurn } = require('./wake.cjs');
+const SM = require('./stall-moving.cjs');
 
 const STALL_WAKE_MS = 120000; // the idle reminder's threshold (idle-remind.cjs)
 const thresholdMs = () => {
@@ -42,6 +42,17 @@ const BUSY = /^E_NOT_NOW: waiting for \S+ (\S+), busy with task (\S+?),/;
 const busyOf = (s) => { const m = BUSY.exec(waitText(s)); return m ? { step: s.step, task: s.task_id, holder: m[1], busy: m[2] } : null; };
 const reviewRow = (t) => !!(t.acceptance && t.acceptance.verdict === true);
 
+// A review that stays `released` for good by design (refuted, or evaluated with no verdict) and whose work has since been answered: a fix of that work
+// that is done, or a review of it that is done (holds), written after this one. That review owes the orchestrator nothing; the work's own rows say what is left of it.
+function answeredReview(t, own) {
+  if (!reviewRow(t)) return false;
+  const byId = new Map(own.map((x) => [x.id, x]));
+  const dep = Array.isArray(t.depends_on) ? t.depends_on : [];
+  const works = dep.concat(dep.map((d) => byId.get(d)).filter((d) => d && d.repairs).map((d) => d.repairs)); // a re-review of a fix judges the root work the fix repairs
+  const newer = (x) => Number(x.seq) > Number(t.seq); // a fix or review older than this refutation answers an earlier one
+  return own.some((x) => x !== t && x.state === 'done' && newer(x) && ((x.repairs && works.includes(x.repairs)) || (reviewRow(x) && (Array.isArray(x.depends_on) ? x.depends_on : []).some((d) => works.includes(d)))));
+}
+
 // Whether an exception still unanswered is what holds a task: it is halted, depends (through any chain) on a halted task, or waits behind a red branch whose
 // root is halted. That exception's wake has gone, so the stall wake does not repeat it. `c`: carriage(snap).
 function blockedBy(c) {
@@ -60,44 +71,47 @@ function unmergedOf(snap, c = carriage(snap, { executable: true })) {
     && !PW.mergedOk(t) && !c.named.has(t.id) && !c.atWork.has(t.id)).map((t) => t.id).sort();
 }
 
-// The run's reading of "moving": -> null when it is moving or unknown, else the rows the owed reading and the halted reading both start from.
-function quietOf(snap, workers, seen) {
+// The run's reading of "moving" (stall-moving.cjs: process and clock facts with a live owner and an age bound): -> null when it is moving, paused or unknown, else
+// the rows the owed reading and the halted reading both start from. `seen` (the release-eval map) is not read: an evaluation moves only by its task row and the
+// owner's recorded check; a `pending` entry says only that the watcher once saw one. `ctx`: { now, pidAlive, activity }.
+function quietOf(snap, workers, seen, ctx = {}) {
   if (!usable(snap) || !Array.isArray(workers)) return null;
-  const runId = snap.runId, steps = snap.steps || [];
-  if (workers.some((w) => w.run_id === runId && isMidTurn(w))) return null;
-  if (seen && ((seen.pending && seen.pending.size) || (seen.held && seen.held.size))) return null;
+  if (snap.run && snap.run.paused_at != null) return null; // a paused run is a deliberate hold, not a stall
+  const runId = snap.runId, steps = snap.steps || [], mc = SM.ctxOf(snap, ctx);
+  if (workers.some((w) => w.run_id === runId && SM.workerMoves(w, mc))) return null;
   const own = mine(snap.tasks, runId);
   const mineSteps = steps.filter((s) => s.run_id === runId);
   const waits = mineSteps.filter((s) => retaking(s) || (isNotNow(s) && latestOf(steps, s) === s));
   const trees = waits.map(treeOf).filter(Boolean), busy = waits.map(busyOf).filter(Boolean);
-  const holders = new Set(trees.concat(busy).map((w) => w.holder).filter(Boolean)); // the workers a waiting step waits on (a tree's holder, a busy worker)
-  const heldByWaited = (t) => !!t.lease && holders.has(t.lease.holder);
-  if (own.some((t) => (t.state === 'assigned' && !heldByWaited(t)) || (t.state === 'released' && evalPending(t)))) return null;
-  if (mineSteps.some((s) => s.outcome === 'started' && !retaking(s))) return null;
-  if ((snap.integrations || []).some((i) => i.state === 'merging' && !i.stale && (i.run_id === undefined || i.run_id === runId))) return null;
+  if (own.some((t) => t.state === 'released' && evalPending(t) && SM.evalMoves(t, mc))) return null;
+  if (mineSteps.some((s) => s.outcome === 'started' && !retaking(s) && SM.stepMoves(s, mc))) return null;
+  if ((snap.integrations || []).some((i) => i.state === 'merging' && !i.stale && (i.run_id === undefined || i.run_id === runId) && SM.mergeMoves(i, mc))) return null;
   const c = carriage(snap, { executable: true });
   const waiting = c.firstDue.filter((d) => waitingOn(steps, d));
-  if (c.firstDue.length > waiting.length) return null; // a step is due that the executor will take
+  const due = c.firstDue.filter((d) => !waitingOn(steps, d)); // due and untaken: not movement, named
   for (const s of mineSteps) if (retaking(s) && !waiting.some((d) => d.step === s.step && d.task_id === s.task_id)) waiting.push({ step: s.step, task_id: s.task_id }); // a claim reopened from a wait: still the wait
-  return { own, steps, c, waiting, trees, busy };
+  return { own, steps, c, waiting, trees, busy, due, workers };
 }
 
-// -> null when the run is moving, unknown or owes nothing; else { open, handed, unmerged, waiting } (ids; waiting as `step task`).
-function stallOf(snap, workers, seen) {
-  const q = quietOf(snap, workers, seen);
+// -> null when the run is moving, unknown or owes nothing; else { open, handed, unmerged, waiting, paused } (ids; waiting as `step task`), and, only when there are
+// any, `due` (steps due the executor has not taken), `onPause` (tasks held by a paused worker) and `unknown` (not done, not moving, explained by none of the rest).
+function stallOf(snap, workers, seen, ctx) {
+  const q = quietOf(snap, workers, seen, ctx);
   if (!q) return null;
   const { own, steps, c, waiting, trees, busy } = q;
   const blocked = blockedBy(c);
   const free = (t) => !c.named.has(t.id) && !c.inStep(t) && !blocked(t);
   const open = own.filter((t) => t.state === 'open' && free(t)).map((t) => t.id).sort();
-  const handed = own.filter((t) => t.state === 'released' && !evalPending(t) && free(t)).map((t) => t.id).sort();
+  const handed = own.filter((t) => t.state === 'released' && !evalPending(t) && free(t) && !answeredReview(t, own)).map((t) => t.id).sort();
   const unmerged = unmergedOf(snap, c);
   const pausedBy = (d) => { const m = /\(paused by (\S+?)\)/.exec(String(latestOf(steps, d).error || '')); return m ? m[1] : null; }; // the wait is on that pause, not on belay
   const treeOf1 = (d) => trees.find((w) => w.step === d.step && w.task === d.task_id);
   const why = (d) => { const w = treeOf1(d), b = busy.find((x) => x.step === d.step && x.task === d.task_id); return w ? ` (${w.flag}${w.holder ? ` by ${w.holder}` : ''}, tree of ${w.tree})` : b ? ` (${b.holder} busy with ${b.busy})` : ''; }; // what the wait is on, when the row says
   const held = waiting.filter((d) => !pausedBy(d)).map((d) => `${d.step} ${d.task_id}${why(d)}`);
   const paused = waiting.filter(pausedBy).map((d) => `${d.step} ${d.task_id} (${pausedBy(d)} paused its worker)`);
-  return open.length || handed.length || unmerged.length || held.length || paused.length ? { open, handed, unmerged, waiting: held, paused } : null;
+  const left = SM.leftOf(q, snap, blocked);
+  const more = { ...(left.due.length ? { due: left.due } : {}), ...(left.onPause.length ? { onPause: left.onPause } : {}), ...(left.unknown.length ? { unknown: left.unknown } : {}) };
+  return open.length || handed.length || unmerged.length || held.length || paused.length || Object.keys(more).length ? { open, handed, unmerged, waiting: held, paused, ...more } : null;
 }
 
 // The halts that hold a quiet run and that nobody has answered: a task of the run halted by an exception still active (derive: not lifted by an amend, not answered
@@ -112,8 +126,8 @@ const LIFTS = {
   open8: 'cancelling or re-assigning it, or a plan amend, lifts it',
   other: 'E3 is answered as its wake says',
 };
-function haltedOf(snap, workers, seen) {
-  const q = quietOf(snap, workers, seen);
+function haltedOf(snap, workers, seen, ctx) {
+  const q = quietOf(snap, workers, seen, ctx);
   if (!q) return [];
   const byId = new Map(q.c.tasks.map((t) => [t.id, t]));
   const out = [], seenTask = new Set();

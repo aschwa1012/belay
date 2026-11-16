@@ -96,14 +96,15 @@ test('a halted task with a worker really mid-turn elsewhere stays quiet; once it
   try {
     await escalatedDone(e, 'a', 'build-a');
     const { snap } = await snapNow(e);
-    for (const [name, ws] of [['mid-turn', [worker('build-a'), worker('other', { mid_turn: 1 })]]]) {
+    for (const [name, ws] of [['mid-turn', (c) => [worker('build-a'), worker('other', { mid_turn: 1, last_event_at: c.t })]]]) { // its stream is fresh at each poll
       const c = clock(), w = createStallWatcher({ core: {}, runId: M.RUN, now: c.now }), seen = new Map();
-      w.poll(seen, snap, ws); c.tick(10 * THRESHOLD);
-      assert.deepStrictEqual(w.poll(seen, snap, ws), [], name);
+      w.poll(seen, snap, ws(c)); c.tick(10 * THRESHOLD);
+      assert.deepStrictEqual(w.poll(seen, snap, ws(c)), [], name);
     }
     const c = clock(), w = createStallWatcher({ core: {}, runId: M.RUN, now: c.now }), seen = new Map();
-    w.poll(seen, snap, [worker('other', { mid_turn: 1 })]); c.tick(10 * THRESHOLD); // moving for a long time: the clock does not run
-    assert.deepStrictEqual(w.poll(seen, snap, [worker('other', { mid_turn: 1 })]), []);
+    const streaming = () => [worker('other', { mid_turn: 1, last_event_at: c.t })];
+    w.poll(seen, snap, streaming()); c.tick(10 * THRESHOLD); // moving for a long time: the clock does not run
+    assert.deepStrictEqual(w.poll(seen, snap, streaming()), []);
     w.poll(seen, snap, [worker('other')]); c.tick(THRESHOLD); // between turns now
     assert.strictEqual(w.poll(seen, snap, [worker('other')]).length, 1);
   } finally { await e.close(); }

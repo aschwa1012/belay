@@ -34,12 +34,22 @@ function fit(build, ids) {
   return require('./review-wake.cjs').cut(text, PW.WAKE_TEXT_MAX);
 }
 
+// A text over the cap, cut back to the last segment that fits whole: an id is never cut in the middle.
+function wholeCut(text) {
+  const cap = PW.WAKE_TEXT_MAX;
+  if (Buffer.byteLength(text) <= cap) return text;
+  const parts = text.replace(/\.$/, '').split('; ');
+  let n = parts.length;
+  while (n > 1 && Buffer.byteLength(`${parts.slice(0, n).join('; ')}; and ${parts.length - n} more`) > cap) n -= 1; // whole parts only, the rest counted
+  const out = `${parts.slice(0, n).join('; ')}; and ${parts.length - n} more`;
+  return Buffer.byteLength(out) <= cap ? out : require('./review-wake.cjs').cut(text, cap);
+}
 const maxSeq = (tasks, runId) => mine(tasks, runId).reduce((m, t) => Math.max(m, Number(t.seq) || 0), 0);
 const stateOf = (tasks, runId) => mine(tasks, runId).map((t) => `${t.id}:${t.seq}`).sort().join(',');
 const isPlanned = (tasks, runId) => { const byId = new Map(tasks.map((t) => [t.id, t])); return mine(tasks, runId).some((t) => PW.policyOf(t, byId)); };
 
 // `planned()`: whether the store shows a plan for the run (planned.cjs), for an idle close with no policy snapshot.
-function createStallWatcher({ core, runId, planned = () => false, now = Date.now }) {
+function createStallWatcher({ core, runId, planned = () => false, now = Date.now, dataDir = null, activity = null, pidAlive = null }) {
   const armed = []; // hand-backs the plan took, not yet settled: { worker_id, task_ids }
   let closeState = null; // the run's task rows (id:seq) when the last close wake was written
   const rec = { raised: [], closed_open: null };
@@ -72,30 +82,44 @@ function createStallWatcher({ core, runId, planned = () => false, now = Date.now
     if (!SQ.usable(snap) || !Array.isArray(workers)) return [];
     const fp = SQ.fingerprint(snap);
     if (fp !== tm.fp) { tm.fp = fp; tm.since = null; if (tm.fired !== null && tm.fired !== fp) tm.fired = null; } // the run moved
-    const none = { open: [], handed: [], unmerged: [], waiting: [], paused: [] };
-    const owed = SQ.stallOf(snap, workers, seen), halts = SQ.haltedOf(snap, workers, seen); // a halted task hides from stallOf (its wake has gone): the time wake names it beside
-    if (!owed && !halts.length) { tm.since = null; return []; }
-    const st = owed || none;
+    const none = { open: [], handed: [], unmerged: [], waiting: [], paused: [], due: [], onPause: [], unknown: [] };
     const t = now();
+    let act = null; // the owner's recorded checks: read once a poll, and only when an evaluation older than its start grace asks (stall-moving.cjs)
+    const ctx = { now: t, ...(pidAlive ? { pidAlive } : {}), activity: () => act || (act = activity ? activity() : dataDir ? require('../core/activity.cjs').read(dataDir, t).items : []) };
+    const owed = SQ.stallOf(snap, workers, seen, ctx), halts = SQ.haltedOf(snap, workers, seen, ctx); // a halted task hides from stallOf (its wake has gone): the time wake names it beside
+    if (!owed && !halts.length) { tm.since = null; return []; }
+    const st = { ...none, ...(owed || {}) };
     if (tm.since === null) tm.since = t;
     if (tm.fired !== null || t - tm.since < SQ.thresholdMs()) return [];
     tm.fired = fp;
-    const ids = st.open.concat(st.handed, st.unmerged, halts.map((h) => h.task).filter((id, i, a) => a.indexOf(id) === i));
+    const more = st.due.concat(st.onPause, st.unknown).map((x) => x.id).filter(Boolean);
+    const waitIds = st.waiting.concat(st.paused).map((w) => w.split(' ')[1]).filter(Boolean); // a held step names its task: ids come from the step rows
+    const ids = st.open.concat(st.handed, st.unmerged, more, waitIds, halts.map((h) => h.task)).filter((id, i, a) => a.indexOf(id) === i);
     const secs = Math.round((t - tm.since) / 1000);
-    const build = (k) => {
+    const stale = workers.some((w) => w.run_id === runId && require('./wake.cjs').isMidTurn(w)); // mid-turn on a stream gone quiet
+    const build = (k, short = false) => {
       const seg = [];
       if (st.open.length || st.handed.length) seg.push(`${st.open.length + st.handed.length} open or handed back, nobody assigned (waits on you): ${names(st.open.concat(st.handed), k)}`);
       if (st.unmerged.length) seg.push(`${st.unmerged.length} done, not merged, no step or fix round at work (waits on you): ${names(st.unmerged, k)}`);
       if (st.paused.length) seg.push(`step held on E_NOT_NOW, waits on the pause: ${st.paused.slice(0, k).join(', ')}`);
-      if (st.waiting.length) seg.push(`step held on E_NOT_NOW (waits on belay): ${st.waiting.slice(0, k).join(', ')}`);
+      if (st.waiting.length) seg.push(`step held on E_NOT_NOW (waits on belay): ${st.waiting.slice(0, k).map((w) => (short ? w.replace(/, tree of \S+\)/, ')') : w)).join(', ')}`);
       if (st.waiting.some((w) => / \(tree_\w+/.test(w))) seg.unshift(seg.pop()); // a wait on a tree names its holder: first, so the wake's cap cuts the open tasks and not it
-      if (halts.length) { const hs = halts.slice(0, k).map((h) => `${h.task} (${h.kind}${h.on ? ` on ${h.on}` : ''}${h.state === 'done' ? ', done' : ''})`); seg.unshift(`halted, unanswered (waits on you): ${hs.join(', ')}${halts.length > k ? `, and ${halts.length - k} more` : ''}; ${SQ.liftWords(halts)}`); }
-      return `belay: stalled ${secs}s, no worker mid-turn, no step due; ${seg.join('; ')}.`;
+      const list = (xs) => `${xs.slice(0, k).map((x) => x.text).join(', ')}${xs.length > k ? `, and ${xs.length - k} more` : ''}`;
+      if (st.due.length) seg.push(`${st.due.length} step due, not taken (waits on belay): ${list(st.due)}`);
+      if (st.onPause.length) seg.unshift(`waits on the pause: ${list(st.onPause)}`); // first: the cap cuts the open tasks, not what is held on a person's pause
+      if (st.unknown.length) seg.push(`cause unknown: ${list(st.unknown)}`);
+      if (halts.length) { const hs = halts.slice(0, k).map((h) => `${h.task} (${h.kind}${h.on ? ` on ${h.on}` : ''}${h.state === 'done' ? ', done' : ''})`); seg.unshift(`halted, unanswered (waits on you): ${hs.join(', ')}${halts.length > k ? `, and ${halts.length - k} more` : ''}${short ? '' : `; ${SQ.liftWords(halts)}`}`); }
+      return `belay: stalled ${secs}s, ${stale ? 'no worker with a fresh stream' : 'no worker mid-turn'}${st.due.length ? '' : ', no step due'}; ${seg.join('; ')}.`;
     };
     let k = IDS, text = build(k);
-    while (k > 1 && Buffer.byteLength(text) > PW.WAKE_TEXT_MAX) text = build(--k);
+    while (k > 1 && Buffer.byteLength(text) > PW.WAKE_TEXT_MAX) text = build(--k); // fewer ids named, the rest counted
+    for (let s = IDS; Buffer.byteLength(text) > PW.WAKE_TEXT_MAX && s > 0; s--) text = build(s, true); // then without the tree names and the lift words
+    if (Buffer.byteLength(text) > PW.WAKE_TEXT_MAX && wholeCut(text).split('; ').length <= 2) { // the cut keeps no task at all: counts by kind and whole ids, no explanation
+      const kinds = [[st.open.length + st.handed.length, 'open or handed back'], [st.unmerged.length, 'done, not merged'], [st.waiting.length + st.paused.length, 'held steps'], [st.due.length, 'due steps'], [st.onPause.length, 'on a pause'], [st.unknown.length, 'cause unknown'], [halts.length, 'halted']].filter((x) => x[0]).map((x) => `${x[0]} ${x[1]}`).join(', ');
+      for (let n = ids.length; n >= 0; n--) { text = `belay: stalled ${secs}s; ${kinds}: ${names(ids, n)}.`; if (n === 0 || Buffer.byteLength(text) <= PW.WAKE_TEXT_MAX) break; }
+    }
     rec.raised.push({ via: 'time', task_ids: ids });
-    return [{ event: 'stalled', worker_id: `stall-time:${runId}:${require('node:crypto').createHash('sha1').update(fp).digest('hex').slice(0, 16)}`, turn: 0, seq: SQ.maxSeq(snap), task_ids: ids, text: require('./review-wake.cjs').cut(text, PW.WAKE_TEXT_MAX), established_by: 'task.list, policy.list, integration.list and worker.list: nothing moving past the threshold' }];
+    return [{ event: 'stalled', worker_id: `stall-time:${runId}:${require('node:crypto').createHash('sha1').update(fp).digest('hex').slice(0, 16)}`, turn: 0, seq: SQ.maxSeq(snap), task_ids: ids, text: wholeCut(text), established_by: 'task.list, policy.list, integration.list and worker.list: nothing moving past the threshold' }];
   }
 
   // At the idle close, with nothing else holding it: -> the wake to write instead of closing, or null to close. `snap` as for poll; without a
