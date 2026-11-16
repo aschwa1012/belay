@@ -366,6 +366,8 @@ async function run(ctx) {
       for (const sig of ['SIGINT', 'SIGBREAK']) process.on(sig, onInterrupt);
       try { closeStages = await runCloseStages({ core, runId: parsed.runId, levers: parsed.levers, dataDir, worktree: parsed.worktree, goal: parsed.promptText, ce, late, stages: ctx.closeStagesModule, deps: ctx.closeStagesDeps, log: (m) => RI.printer(ctx)(`${m}\n`), interrupted: () => interrupted });
         const survivors = [...['scrub', 'review'].map((k) => closeStages && closeStages[k] && closeStages[k].survivor), ...((closeStages && closeStages.survivors) || [])].filter(Boolean);
+        for (const r of (closeStages && closeStages.refused) || []) RI.printer(ctx)(`a recorded run-close child (pid ${r.pid}) was not killed: ${r.detail}
+`); // not ours: the pid is another process, so not a survivor
         if (survivors.length) failClose(`a run-close stage child (pid ${survivors.join(', ')}) is still alive after its kill`); } catch (e) { closeStages = { error: (e && e.message) || String(e) }; } finally { for (const sig of ['SIGINT', 'SIGBREAK']) process.off(sig, onInterrupt); } // never the run's failure
       const er = await RI.endRun({
         core, ce, runId: parsed.runId, exitReason: partial ? partial.ended_by : crashedBy, usage: partial ? partial.orchestrator.usage : null, treeKill: partial ? partial.orchestrator.kill : null,

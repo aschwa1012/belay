@@ -135,43 +135,73 @@ test('a stage cut off by the fast close deadline still names the children that s
   assert.match(late[0], /run-close stages/);
 });
 
+// The two reap cases below were real children against a wall clock (a killed child still read alive under load). They are driven through the
+// reapSeam now: a table of pids stands for the OS, the killer deletes from it, and the clock only moves when the wait loop sleeps.
+function fakeOs(pids) {
+  const procs = new Map(pids.map((p) => [p, { created: p, image: 'node.exe' }]));
+  let clock = 0;
+  const seam = {
+    alive: (p) => procs.has(p), now: () => clock, sleep: async (ms) => { clock += ms; }, cutoff: () => new Promise(() => {}),
+    snapshot: async () => new Map([...procs].map(([pid, e]) => [pid, { pid, ...e }])),
+    targets: async (core, recs) => recs.map((r) => ({ pid: r.pid, created: r.pid, image: ['node.exe'] })),
+  };
+  return { procs, seam, clock: () => clock };
+}
+const cutRun = (os, pids, killPid, ce) => require('../../src/cli/run-close-stages.cjs').runCloseStages({ core: {}, runId: 'r', levers: { memory_levers: { notes: true } }, dataDir: 'd', ce, late: () => {}, killPid, reapSeam: os.seam,
+  stages: { closeStages: (x) => { x.sink.pids.push(...pids.map((pid, i) => ({ worker_id: `scrub-r-${i}`, pid }))); return new Promise(() => {}); } } });
+
 test('a stage cut off while a child is starting: its pid, recorded at spawn, is found, killed by pid, and a survivor is named', async () => {
-  const { runCloseStages } = require('../../src/cli/run-close-stages.cjs');
   const { TIMED_OUT } = require('../../src/run/orchestrator-interactive.cjs');
-  const { spawn } = require('node:child_process');
-  const sleeper = () => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
-  const ce = { hupSeen: () => true, bound: async () => TIMED_OUT };
-  const a = sleeper(), b = sleeper();
-  try {
-    const killed = [];
-    const killPid = async (core, recs) => { for (const rec of recs) { killed.push(rec.pid); if (rec.pid === a.pid) a.kill(); } }; // b resists
-    const stages = { closeStages: (x) => { x.sink.pids.push({ worker_id: 'scrub-r-a', pid: a.pid }, { worker_id: 'archreview-r-b', pid: b.pid }); return new Promise(() => {}); } };
-    const out = await runCloseStages({ core: {}, runId: 'r', levers: { memory_levers: { notes: true } }, dataDir: 'd', ce, late: () => {}, stages, killPid });
-    assert.deepStrictEqual(killed.sort(), [a.pid, b.pid].sort(), 'every recorded child that was alive was killed by its pid');
-    assert.ok(await G.childExited(a), `the killed child (pid ${a.pid}) has not exited`);
-    assert.deepStrictEqual(out, { cut: true, survivors: [b.pid] }, 'only the one still alive is named');
-  } finally { require('../crash.cjs').crash(a); require('../crash.cjs').crash(b); }
+  const os = fakeOs([101, 102]);
+  const killed = [];
+  const killPid = async (core, recs) => { for (const rec of recs) { killed.push(rec.pid); if (rec.pid === 101) os.procs.delete(101); } }; // 102 resists
+  for (let round = 0; round < 20; round++) {
+    killed.length = 0; os.procs.set(101, { created: 101, image: 'node.exe' });
+    const out = await cutRun(os, [101, 102], killPid, { hupSeen: () => true, bound: async () => TIMED_OUT });
+    assert.deepStrictEqual(killed.sort(), [101, 102], 'every recorded child that was alive was killed by its pid');
+    assert.deepStrictEqual(out, { cut: true, survivors: [102], survivor_identities: [{ pid: 102, created: 102, image: 'node.exe' }] }, 'only the one still alive is named');
+  }
 });
 
 test('the reap after a cut is one batch, bounded by what the fast close has left, and never waits past it', async () => {
-  const { runCloseStages } = require('../../src/cli/run-close-stages.cjs');
   const { TIMED_OUT } = require('../../src/run/orchestrator-interactive.cjs');
-  const { spawn } = require('node:child_process');
-  const sleeper = () => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
-  const kids = [sleeper(), sleeper(), sleeper(), sleeper()];
+  const os = fakeOs([201, 202, 203, 204]);
+  const batches = [];
+  // 500 ms are left once the stages are cut (leftMs is the budget the console reports, less the reserve); the killer takes the first three.
+  const ce = { hupSeen: () => true, bound: async () => TIMED_OUT, leftMs: (reserve = 0) => 600 - reserve, snapshot: () => null };
+  const killPid = async (core, recs) => { batches.push(recs.map((r) => r.pid)); for (const r of recs.slice(0, 3)) os.procs.delete(r.pid); };
+  const out = await cutRun(os, [201, 202, 203, 204], killPid, ce);
+  assert.strictEqual(batches.length, 1, 'one batch (one snapshot) for every recorded pid');
+  assert.deepStrictEqual(batches[0].sort(), [201, 202, 203, 204]);
+  assert.ok(os.clock() <= 600, `the reap's clock moved ${os.clock()} ms, past what the close had left`);
+  assert.deepStrictEqual(out.survivors, [204], 'only the one still alive when the time ran out is named');
+});
+
+test('the reap never awaits its final identity answer past the budget: an unanswered snapshot leaves the resisting child a survivor', async () => {
+  const { TIMED_OUT } = require('../../src/run/orchestrator-interactive.cjs');
+  const os = fakeOs([301]);
+  let calls = 0;
+  os.seam.snapshot = () => (++calls === 1 ? Promise.resolve(new Map([[301, { pid: 301, created: 301, image: 'node.exe' }]])) : new Promise(() => {})); // the second never answers
+  os.seam.cutoff = () => new Promise((r) => setImmediate(r)); // the cutoff fires at once
+  os.seam.sleep = () => new Promise(() => {}); // the wait loop never ends by itself
+  const out = await cutRun(os, [301], async () => {}, { hupSeen: () => true, bound: async () => TIMED_OUT });
+  assert.deepStrictEqual(out.survivors, [301]);
+});
+
+test('an older snapshot that lacks a live recorded child does not make it "not ours": the reap asks for a fresh one', async () => {
+  const { TIMED_OUT } = require('../../src/run/orchestrator-interactive.cjs');
+  const os = fakeOs([401]);
+  const stale = new Map(); // the console close's snapshot, from before the child started
+  let used = 0;
+  const ce = { hupSeen: () => true, bound: async () => TIMED_OUT, snapshot: () => { used++; return stale; } };
+  delete os.seam.snapshot; // the default snapshot source, with the gate's fresh snapshot standing in below
+  const PR = require('../../src/core/process.cjs');
+  const real = PR.snapshotShared;
+  PR.snapshotShared = async () => ({ snap: new Map([[401, { pid: 401, created: 401, image: 'node.exe' }]]) });
   try {
-    const batches = [];
-    // 400 ms are left once the stages are cut (a fake clock: leftMs is the budget the console reports); the killer is slow for the last pid.
-    const ce = { hupSeen: () => true, bound: async () => TIMED_OUT, leftMs: (reserve = 0) => 600 - reserve, snapshot: () => null };
-    const killPid = async (core, recs) => { batches.push(recs.map((r) => r.pid)); for (const r of recs.slice(0, 3)) kids.find((k) => k.pid === r.pid).kill(); await new Promise((r) => setTimeout(r, 5000)); };
-    const stages = { closeStages: (x) => { x.sink.pids.push(...kids.map((k, i) => ({ worker_id: `scrub-r-${i}`, pid: k.pid }))); return new Promise(() => {}); } };
-    const t0 = Date.now();
-    const out = await runCloseStages({ core: {}, runId: 'r', levers: { memory_levers: { notes: true } }, dataDir: 'd', ce, late: () => {}, stages, killPid });
-    const took = Date.now() - t0;
-    assert.strictEqual(batches.length, 1, 'one batch (one snapshot) for every recorded pid');
-    assert.deepStrictEqual(batches[0].sort(), kids.map((k) => k.pid).sort());
-    assert.ok(took < 1000, `the reap took ${took} ms, past the 400 ms the close had left`);
-    assert.deepStrictEqual(out.survivors, [kids[3].pid], 'only the one still alive when the time ran out is named');
-    for (const k of kids.slice(0, 3)) assert.ok(await G.childExited(k), `the killed child (pid ${k.pid}) has not exited`);
-  } finally { for (const k of kids) require('../crash.cjs').crash(k); }
+    const out = await cutRun(os, [401], async () => {}, ce);
+    assert.deepStrictEqual(out.survivors, [401]);
+    assert.strictEqual(out.refused, undefined);
+    assert.strictEqual(used, 0, "the reap does not judge by, or start, the console close's snapshot");
+  } finally { PR.snapshotShared = real; }
 });
