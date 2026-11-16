@@ -12,6 +12,8 @@
 //   - after a threshold with nothing moving (`timed`, stall-quiet.cjs): a run not done whose workers are all between turns, with no evaluation or
 //     merge running and no step due, that still owes something (open or handed-back tasks nobody is assigned, done work its plan merges that is not merged
 //     with no step or fix round at work on it, a step held on E_NOT_NOW). Once per stall: again only after the run's rows moved and it stalled again. The
+//     A task of the run halted by an exception still unanswered (stall-quiet.cjs haltedOf) is named beside, or alone when nothing else is owed: its exception's wake has gone and, once the
+//     task is done, only a plan amend lifts the halt. The hand-back wake above still leaves halted work out.
 //     clock is injected (`now`); the threshold is idle-remind's 120 s, BELAY_STALL_WAKE_MS in test mode. The close names done-unmerged work as it names open tasks.
 // The time wake's id is made of the stalled rows themselves (a digest of the fingerprint in its worker id), so the same unchanged stall has the same id whoever
 // computes it and after any restart, and a stall after any row moved has another: no counter of the process is in it.
@@ -70,13 +72,15 @@ function createStallWatcher({ core, runId, planned = () => false, now = Date.now
     if (!SQ.usable(snap) || !Array.isArray(workers)) return [];
     const fp = SQ.fingerprint(snap);
     if (fp !== tm.fp) { tm.fp = fp; tm.since = null; if (tm.fired !== null && tm.fired !== fp) tm.fired = null; } // the run moved
-    const st = SQ.stallOf(snap, workers, seen);
-    if (!st) { tm.since = null; return []; }
+    const none = { open: [], handed: [], unmerged: [], waiting: [], paused: [] };
+    const owed = SQ.stallOf(snap, workers, seen), halts = SQ.haltedOf(snap, workers, seen); // a halted task hides from stallOf (its wake has gone): the time wake names it beside
+    if (!owed && !halts.length) { tm.since = null; return []; }
+    const st = owed || none;
     const t = now();
     if (tm.since === null) tm.since = t;
     if (tm.fired !== null || t - tm.since < SQ.thresholdMs()) return [];
     tm.fired = fp;
-    const ids = st.open.concat(st.handed, st.unmerged);
+    const ids = st.open.concat(st.handed, st.unmerged, halts.map((h) => h.task).filter((id, i, a) => a.indexOf(id) === i));
     const secs = Math.round((t - tm.since) / 1000);
     const build = (k) => {
       const seg = [];
@@ -84,6 +88,8 @@ function createStallWatcher({ core, runId, planned = () => false, now = Date.now
       if (st.unmerged.length) seg.push(`${st.unmerged.length} done, not merged, no step or fix round at work (waits on you): ${names(st.unmerged, k)}`);
       if (st.paused.length) seg.push(`step held on E_NOT_NOW, waits on the pause: ${st.paused.slice(0, k).join(', ')}`);
       if (st.waiting.length) seg.push(`step held on E_NOT_NOW (waits on belay): ${st.waiting.slice(0, k).join(', ')}`);
+      if (st.waiting.some((w) => / \(tree_\w+/.test(w))) seg.unshift(seg.pop()); // a wait on a tree names its holder: first, so the wake's cap cuts the open tasks and not it
+      if (halts.length) { const hs = halts.slice(0, k).map((h) => `${h.task} (${h.kind}${h.on ? ` on ${h.on}` : ''}${h.state === 'done' ? ', done' : ''})`); seg.unshift(`halted, unanswered (waits on you): ${hs.join(', ')}${halts.length > k ? `, and ${halts.length - k} more` : ''}; ${SQ.liftWords(halts)}`); }
       return `belay: stalled ${secs}s, no worker mid-turn, no step due; ${seg.join('; ')}.`;
     };
     let k = IDS, text = build(k);

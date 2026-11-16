@@ -33,7 +33,7 @@ test('the schema is version 3 and a fresh store has the policy tables and step c
     const s = new Store(path.join(d, 'memory.db'), { stamp: true });
     try {
       const cols = (t) => s.db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
-      assert.deepStrictEqual(cols('policy_step'), ['seq', 'run_id', 'task_id', 'step', 'trigger_table', 'trigger_id', 'trigger_seq', 'policy_rev', 'outcome', 'row_ref', 'error', 'worker_id', 'turn', 'at', 'finished_at', 'claimant_pid', 'claimant_created', 'share']);
+      assert.deepStrictEqual(cols('policy_step'), ['seq', 'run_id', 'task_id', 'step', 'trigger_table', 'trigger_id', 'trigger_seq', 'policy_rev', 'outcome', 'row_ref', 'error', 'worker_id', 'turn', 'at', 'finished_at', 'claimant_pid', 'claimant_created', 'share', 'retake_of']);
       assert.deepStrictEqual(cols('check_flake'), ['argv', 'cwd', 'key_sha', 'key_kind', 'pass_n', 'fail_n', 'flips', 'last_outcome', 'last_concurrent', 'first_at', 'last_at']);
       for (const t of ['task', 'lease', 'integration']) for (const c of ['acted_by', 'trigger', 'policy_rev']) assert.ok(cols(t).includes(c), `${t}.${c}`);
       assert.ok(cols('task').includes('policy'));
@@ -48,7 +48,7 @@ test('a double claim answers the first row with existing: true, and writes no se
   try {
     const first = await steps.claim(E(s), HARNESS, { task_id: 't-1', step: 'fix', trigger: TRIG, policy_rev: 2, worker_id: 'w-9', turn: 7 });
     assert.strictEqual(first.existing, false);
-    assert.deepStrictEqual({ ...first.row }, { seq: first.row.seq, run_id: 'r1', task_id: 't-1', step: 'fix', trigger_table: 'task', trigger_id: 't-1', trigger_seq: 4, policy_rev: 2, outcome: 'started', row_ref: null, error: null, worker_id: 'w-9', turn: 7, at: first.row.at, finished_at: null, claimant_pid: null, claimant_created: null, share: null });
+    assert.deepStrictEqual({ ...first.row }, { seq: first.row.seq, run_id: 'r1', task_id: 't-1', step: 'fix', trigger_table: 'task', trigger_id: 't-1', trigger_seq: 4, policy_rev: 2, outcome: 'started', row_ref: null, error: null, worker_id: 'w-9', turn: 7, at: first.row.at, finished_at: null, claimant_pid: null, claimant_created: null, share: null, retake_of: null });
     const again = await steps.claim(E(s), HARNESS, { task_id: 't-1', step: 'fix', trigger: TRIG, policy_rev: 3 });
     assert.strictEqual(again.existing, true);
     assert.deepStrictEqual({ ...again.row }, { ...first.row }, 'the first row, untouched by the second claimant (its rev, worker and turn are not written over it)');
@@ -210,6 +210,27 @@ test('an older store opens, gains the policy tables and columns, keeps its rows,
       assert.strictEqual(old.spec, 'an old task');
       assert.deepStrictEqual([old.acted_by, old.trigger, old.policy_rev, old.policy], [null, null, null, null], 'nothing guesses a stamp for an older row');
       assert.strictEqual(s.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get().value, String(SCHEMA_VERSION));
+    } finally { s.close(); }
+  } finally { cleanup(d); }
+});
+
+test('a store whose step table predates retake_of gains the column on open, keeps its rows, and a retake still works', async () => {
+  const d = sandbox();
+  try {
+    const f = path.join(d, 'memory.db');
+    new Store(f, { stamp: true }).close();
+    const db = new DatabaseSync(f);
+    db.exec('ALTER TABLE policy_step DROP COLUMN retake_of');
+    db.prepare("INSERT INTO policy_step(run_id, task_id, step, trigger_table, trigger_id, trigger_seq, outcome, at, error) VALUES ('r1', 't-1', 'review', 'task', 't-1', 4, 'skipped', 1, 'E_PAUSED: the run was paused')").run();
+    assert.ok(!db.prepare('PRAGMA table_info(policy_step)').all().some((c) => c.name === 'retake_of'), 'the fixture store lacks the column');
+    db.close();
+    const s = new Store(f, {});
+    try {
+      assert.ok(s.db.prepare('PRAGMA table_info(policy_step)').all().some((c) => c.name === 'retake_of'), 'opening the older store adds the column');
+      const old = rowsOf(s)[0];
+      assert.deepStrictEqual([old.step, old.outcome, old.retake_of], ['review', 'skipped', null], 'the old row is read whole, with a null retake_of');
+      const retake = await steps.claim(E(s), HARNESS, { step: 'review', trigger: TRIG, worker_id: 'rev-b', turn: 4 });
+      assert.deepStrictEqual([retake.existing, retake.row.seq, retake.row.outcome, retake.row.retake_of], [false, old.seq, 'started', 'E_PAUSED: the run was paused']);
     } finally { s.close(); }
   } finally { cleanup(d); }
 });
