@@ -217,7 +217,7 @@ test('the E2 line keeps its counts and its guidance at 64-character ids and a 7-
   const text = PW.wakeOf(e).text;
   assert.ok(Buffer.byteLength(text) <= 221, Buffer.byteLength(text) + ': ' + text);
   assert.ok(text.includes('Fix cap reached (12 used of 12).'), text);
-  assert.ok(text.includes('Hard cap 20, 8 left; fix_from_review adds one; plan assigns unless worker_id.'), text);
+  assert.ok(text.includes('Hard cap 20, 8 left; fix_from_review adds one'), text);
   assert.ok(text.endsWith(' Halted.'), text);
   const spent = PW.wakeOf({ ...e, detail: { ...e.detail, hard_left: 0 } }).text;
   assert.ok(spent.includes('Hard cap 20 spent: no further fix is possible.') && Buffer.byteLength(spent) <= 221, spent);

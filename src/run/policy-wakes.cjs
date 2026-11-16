@@ -24,6 +24,7 @@ const MR = require('./made-review.cjs'); // a review the orchestrator made with 
 
 // Whether the text names the id as a whole token: feat-1 is not named by a text that has feat-10.
 const names = (text, id) => id != null && new RegExp(`(^|[^A-Za-z0-9._-])${String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^A-Za-z0-9._:-]|:)`).test(text);
+const { CAP } = require('./wake-fit.cjs');
 const WAKE_TEXT_MAX = 221; // release-eval.cjs WAKE_TEXT_MAX; the mod's text budget less the plugin name
 const ESC_KINDS = new Set(['question', 'blocked', 'scope', 'conflict', 'spec']);
 // A hand-back's escalation (ADR 0074 amendment 4): the facts, and whether the orchestrator has acted on the task since (re-assigned, cancelled,
@@ -334,32 +335,31 @@ function haltedIds(exceptions, tasks, mode = HALT_SCOPE) {
   return out;
 }
 
-const cut = (s, max) => reviewWake.cut(s, max);
+const cut = (s, max) => require('./wake-fit.cjs').wordCut(s, max); // the middle is cut at a word boundary: an id in it is whole or absent
 const list = (a) => a.map((t) => `"${t}"`).join('; ');
 // The wake text. Head first (kind, task, trigger, field), then the facts; only the facts give way to the cap.
-function textOf(e) {
+// The text with the delivery ref inside the cap (wake-fit.cjs CAP): the head names its ids whole; when the facts do not fit under the full head, the trigger (the longest part) is left out.
+function textOf(e) { const t = textWith(e, false); return (t.lost ? textWith(e, true) : t).text; }
+function textWith(e, short) {
+  let core = null; // what the text cannot do without (its remedy); when it does not fit under the full head, the head without its trigger is tried
+  let tight = false; // the quoted middle had too little room to say anything: the head without its trigger is tried
   const d = e.detail;
-  if (e.exception === 'escalation') {
-    const head = `belay: escalation (${d.kind}) from ${d.by || 'a worker'}, task ${d.task}${d.task !== e.task_id ? ` (work ${e.task_id})` : ''}: "`;
-    const tail = d.planned === false ? '". No plan: answer as you see fit.' : '". Halted until you re-assign, cancel, amend or evaluate it; a message alone lifts nothing.';
-    const room = Math.max(16, WAKE_TEXT_MAX - bytes(head) - bytes(tail));
-    return cut(`${head}${cut(clean(d.reason).replace(/"/g, "'"), room)}${tail}`, WAKE_TEXT_MAX);
-  }
+  if (e.exception === 'escalation') return { text: require('./wake-fit.cjs').escalationText(e, cut) };
   if (e.exception === 'E1' && d.merged) { // a review over several tasks refuted work already merged: the facts and what works come first, the ids (whole or not at all) last
-    const fact = `belay: exception E1, field ${e.field}. Merged work refuted: no fix made or planned. fix_from_review with worker_id makes one; review and merge it.`;
-    const ids = [` Task ${e.task_id}, review ${d.review}.`, ` Task ${e.task_id}.`, ` ${e.task_id}.`, ''].find((t) => bytes(fact + t + ' Halted.') <= WAKE_TEXT_MAX);
-    return `${fact}${ids}${HALTING.has('E1') ? ' Halted.' : ''}`;
+    const facts = [`belay: exception E1, field ${e.field}. Merged work refuted: no fix made or planned. fix_from_review with worker_id makes one; review and merge it.`, `belay: exception E1, field ${e.field}. Merged work refuted: no fix made or planned. fix_from_review with worker_id; review and merge it.`];
+    for (const t of [` Task ${e.task_id}, review ${d.review}.`, ` Task ${e.task_id}.`, ` ${e.task_id}.`, '']) { const fact = facts.find((f) => bytes(f + t + ' Halted.') <= CAP); if (fact || !t) return { text: `${fact || facts[0]}${t}${HALTING.has('E1') ? ' Halted.' : ''}` }; } // the ids whole or not at all; the wording gives way before an id does
   }
   const e2 = e.exception === 'E2' && !d.cause && e.trigger.id === d.review; // the refuted review's cap: the trigger is that review, which the detail names, so the head leaves it out and the counts and guidance come first
-  const head = e2 ? `belay: exception E2, task ${e.task_id}, field ${e.field}.` : `belay: exception ${e.exception}, task ${e.task_id}, trigger ${e.trigger.table}:${e.trigger.id}:${e.trigger.seq}, field ${e.field}.`;
+  const head = e2 ? `belay: exception E2, task ${e.task_id}, field ${e.field}.` : `belay: exception ${e.exception}, task ${e.task_id},${short ? '' : ` trigger ${e.trigger.table}:${e.trigger.id}:${e.trigger.seq},`} field ${e.field}.`;
   const halt = HALTING.has(e.exception) ? ' Halted.' : '';
   const titles = Array.isArray(d.titles) && d.titles.length ? ` ${list(d.titles)}.` : '';
-  const room0 = WAKE_TEXT_MAX - bytes(head) - bytes(halt);
+  const room0 = CAP - bytes(head) - bytes(halt);
+  const lab = (t, need) => (bytes(head) + bytes(` Task ${t}`) + need + bytes(halt) > CAP ? 'The task' : `Task ${t}`); // an id is named whole or not at all
   let body;
   switch (e.exception) {
-    case 'E1': body = d.unreviewed ? ' Unreviewed fix: review it (depends_on it) or merge.' : e.field === 'outside_plan' ?' Evaluated outside the plan, before any hand-back or while a worker holds it: review and merge it yourself.' : ` The plan has no ${e.field} step for this.${e.detail && e.detail.review && e.trigger.id !== e.detail.review ? ` Review ${e.detail.review} judged several tasks.` : ''}${e.field === 'fix' ? ' fix_from_review makes the fix; assign it.' : ''}`; break;
+    case 'E1': body = d.unreviewed ? ' Unreviewed fix: review it (depends_on it) or merge.' : e.field === 'outside_plan' ? (core = short ? null : ' Evaluated outside the plan, before any hand-back or while a worker holds it: review and merge it yourself.', [' Evaluated outside the plan, before any hand-back or while a worker holds it: review and merge it yourself.', ' Evaluated outside the plan: review and merge it yourself.'].find((x) => bytes(x) <= room0) || ' Outside the plan: review and merge it yourself.') : (() => { const mine = ` The plan has no ${e.field} step for this.`, fix = e.field === 'fix' ? ' fix_from_review makes the fix; assign it.' : '', jud = e.detail && e.detail.review && e.trigger.id !== e.detail.review ? ` Review ${e.detail.review} judged several tasks.` : ''; core = mine + fix; return mine + (bytes(mine + jud + fix) <= room0 ? jud : '') + fix; })(); break;
     case 'E2': {
-      if (d.cause) { body = ` ${d.conflict ? 'Conflict bound' : 'Fix cap'} ${d.used}/${d.max}; ${d.cause}${d.last ? `: ${d.last}` : ''}.`; break; }
+      if (d.cause) { core = ` ${d.conflict ? 'Conflict bound' : 'Fix cap'} ${d.used}/${d.max}; ${d.cause}`; body = `${core}${d.last ? `: ${d.last}` : ''}.`; break; }
       const counts = ` Fix cap reached${d.used != null ? ` (${d.used} used${d.max != null ? ` of ${d.max}` : ''})` : ''}.`;
       const lead = d.hard == null ? '' : ` Hard cap ${d.hard}, ${d.hard_left} left;`;
       // The counts and the guidance come first and are never cut: the longest wording that fits is used (a further fix is possible, how many the hard cap allows, who assigns it).
@@ -368,19 +368,19 @@ function textOf(e) {
         : [`${lead} fix_from_review adds one; plan assigns unless worker_id.`, `${lead} fix_from_review adds one; worker_id names who.`, `${lead} fix_from_review adds one.`];
       const err = d.error ? ` ${d.error}` : '';
       const g = guides.find((x) => bytes(counts + x + err) <= room0) || guides[guides.length - 1];
-      body = counts + g + err;
+      body = counts + g + err; core = counts + g;
       break;
     }
-    case 'E3': body = ` Integrate conflict on task ${d.task}${d.files != null ? ` (${d.files} file${d.files === 1 ? '' : 's'})` : ''}.`; break;
-    case 'E5': { const who = names(head, d.task) ? 'The' : `Task ${d.task}`; /* the head names the task already (as task and as trigger): its id, as long as its work's, is not said a third time */ body = d.executable === false ? ` ${who} evaluation could not judge${d.left_out ? `: ${endCut(d.left_out, 140)}` : ''}.` : ` ${who} evaluation failed${d.error ? ` (${d.error})` : ''}${d.failing && d.failing.length ? `: ${d.failing.join(', ')}` : ''}.`; break; }
-    case 'E6': body = d.flaky ? ` Task ${d.task} passed on a retry (flaky).` : ` Task ${d.task} failed beside other evaluations: ${d.concurrent.map((c) => `${c.name} (with ${c.n})`).join(', ')}.`; break;
-    case 'E13': body = ` Task ${d.task} done; its run merge checks did not finish: ${d.commands.slice(0, 2).join('; ')}${d.commands.length > 2 ? `; +${d.commands.length - 2}` : ''}. The merge runs them; if too slow, narrow them.`; break;
-    case 'E7': body = ` Review ${d.review} holds with ${d.n} should-fix.${titles}`; break;
-    case 'E9': body = ` Step ${d.step} not taken: ${clean(d.error)}.`; break;
-    case 'E8': { const sk = d.step !== 'fix_checks' && /^\S+ (\S+) stopped by (\S+); (worker_restart it or task_assign)/.exec(String(d.error || '')); if (sk) { /* a stop belay does not undo: who stopped it and the way out come first, the id (which can be 64 characters) takes what is left */ const lead0 = ` Step ${d.step} failed: stopped by ${sk[2]}; ${sk[3]}`; const rest = room0 - bytes(lead0) - 1; body = `${lead0}${rest >= 8 ? ` (${endCut(sk[1], rest - 3)})` : ''}.`; break; } const sh = d.step === 'integrate' && sharerBody(d.error, room0 - bytes(` Step ${d.step} failed: `) - 1); if (sh) { body = ` Step ${d.step} failed: ${sh}.`; break; } const fc = d.step === 'fix_checks'; const lead = fc ? ` ${d.step}: ` : ` Step ${d.step} failed: `; body = `${lead}${fc ? clean(d.error) : endCut(d.error, room0 - bytes(lead) - 1)}.`; break; } // fix_checks writes its deciding fact first (repair's recipe); any other step keeps its code and the END of its cause: a git or check failure names itself last
+    case 'E3': core = ' Integrate conflict.'; body = ` Integrate conflict on ${lab(d.task, 40).replace(/^(.)/, (c) => c.toLowerCase())}${d.files != null ? ` (${d.files} file${d.files === 1 ? '' : 's'})` : ''}.`; break;
+    case 'E5': { const who = names(head, d.task) ? 'The' : lab(d.task, 30); core = ` ${who} evaluation failed.`; /* the head names the task already (as task and as trigger): its id, as long as its work's, is not said a third time */ const who2 = d.executable === false && d.left_out && room0 - bytes(` ${who} evaluation could not judge: .`) < 40 ? 'The' : who; /* the id gives way to the count and the pointer */ const lj = Math.min(140, room0 - bytes(` ${who2} evaluation could not judge: .`)); tight = d.executable === false && !!d.left_out && lj < 40; body = d.executable === false ? ` ${who2} evaluation could not judge${d.left_out ? `: ${require('./wake-fit.cjs').leftCut(d.left_out, Math.max(lj, 8), endCut)}` : ''}.` : ` ${who} evaluation failed${d.error ? ` (${d.error})` : ''}${d.failing && d.failing.length ? `: ${d.failing.join(', ')}` : ''}.`; break; }
+    case 'E6': core = ' The task failed beside other evaluations.'; body = d.flaky ? ` ${lab(d.task, 40)} passed on a retry (flaky).` : ` ${lab(d.task, 60)} failed beside other evaluations: ${d.concurrent.map((c) => `${c.name} (with ${c.n})`).join(', ')}.`; break;
+    case 'E13': { core = ' The task done; its run merge checks did not finish. The merge runs them; if too slow, narrow them.'; const tiers = [[` ${lab(d.task, 100)} done; its run merge checks did not finish: `, '. The merge runs them; if too slow, narrow them.'], [` ${lab(d.task, 100)} done; its run merge checks did not finish: `, '. If too slow, narrow them.'], [' Done; its merge checks did not finish: ', '. If too slow, narrow them.']], [pre, post] = tiers.find(([a, b]) => room0 - bytes(a) - bytes(b) >= 24) || tiers[2]; tight = room0 - bytes(pre) - bytes(post) < 24; body = `${pre}${cut(`${d.commands.slice(0, 2).join('; ')}${d.commands.length > 2 ? `; +${d.commands.length - 2}` : ''}`, Math.max(8, room0 - bytes(pre) - bytes(post)))}${post}`; break; } // the commands give way, the way out stays
+    case 'E7': { const rv = bytes(head) + bytes(` Review ${d.review}`) + 40 + bytes(halt) > CAP ? 'The review' : `Review ${d.review}`; core = ` The review holds with ${d.n} should-fix.`; body = ` ${rv} holds with ${d.n} should-fix.${titles}`; break; }
+    case 'E9': core = ` Step ${d.step} not taken:`; body = ` Step ${d.step} not taken: ${clean(d.error)}.`; break;
+    case 'E8': { const sk = d.step !== 'fix_checks' && /^\S+ (\S+) stopped by (\S+); (worker_restart it or task_assign)/.exec(String(d.error || '')); if (sk) { /* a stop belay does not undo: who stopped it and the way out come first, the id (which can be 64 characters) takes what is left */ const lead0 = ` Step ${d.step} failed: stopped by ${sk[2]}; ${sk[3]}`; const rest = room0 - bytes(lead0) - 1; core = lead0; body = `${lead0}${rest >= bytes(sk[1]) + 3 ? ` (${sk[1]})` : ''}.`; break; } const sh = d.step === 'integrate' && require('./wake-fit.cjs').sharerBody(d.error, room0 - bytes(` Step ${d.step} failed: `) - 1); if (sh) { body = ` Step ${d.step} failed: ${sh}.`; core = ` Step ${d.step} failed: sharer ${String(d.error).split('; sharer ').pop()} not held`; break; } const fc = d.step === 'fix_checks'; const lead = fc ? ` ${d.step}: ` : ` Step ${d.step} failed: `; tight = fc ? bytes(clean(d.error)) + bytes(lead) + 1 > room0 : room0 - bytes(lead) - 1 < 80; if (!fc) core = `${lead}${String(d.error || '').split(' ')[0]}`; body = `${lead}${fc ? clean(d.error) : endCut(d.error, room0 - bytes(lead) - 1)}.`; break; } // fix_checks writes its deciding fact first (repair's recipe); any other step keeps its code and the END of its cause: a git or check failure names itself last
     default: body = '';
   }
-  const room = WAKE_TEXT_MAX - bytes(head);
+  const room = CAP - bytes(head);
   const keep = bytes(halt) <= room ? halt : ''; // the facts give way to the cap before the halt notice does
   if (e2) { // the counts and the guidance are in; the review's id (whole or not at all), then the finding titles, take what is left
     const rv = d.review ? ` Review ${d.review}.` : '';
@@ -389,18 +389,11 @@ function textOf(e) {
     for (const t of (Array.isArray(d.titles) ? d.titles : [])) { if (bytes(`${body} ${list([...kept, t])}.`) + bytes(keep) <= room) kept.push(t); else break; }
     if (kept.length) body += ` ${list(kept)}.`;
   }
-  return cut(`${head}${cut(body, room - bytes(keep))}${keep}`, WAKE_TEXT_MAX);
+  return { text: cut(`${head}${cut(body, room - bytes(keep))}${keep}`, CAP), lost: (tight || bytes(core == null ? body : core) + (bytes(body) > room - bytes(keep) ? 4 : 0) > room - bytes(keep)) && !short };
 }
 const clean = (s) => String(s || 'no reason').replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 80);
 // A cause cut to `max` bytes keeping its code and its end (`E_GIT: the integration worktree ... [cut] ... Filename too long`); progress lines are not text.
-// A merge refused for a sharer that is not held (core/sharer-held.cjs) ends its error with `; sharer <id>`. The id, which is as long as a uuid, is whole in the wake and the way out takes what is left.
-function sharerBody(error, room) {
-  const m = /; sharer (\S+)$/.exec(String(error || ''));
-  if (!m) return null;
-  const tiers = [`sharer ${m[1]} not held; fix and re-review it, or list it, then integrate again`, `sharer ${m[1]} not held; fix and re-review it or list it`, `sharer ${m[1]} not held; fix or list it`, `sharer ${m[1]} not held`];
-  return tiers.find((t) => bytes(t) <= room) || tiers[3];
-}
-const endCut = (s, max) => { const t = require('../core/failing-check.cjs').cleanLines(String(s || 'no reason')).join(' ').replace(/[\x00-\x1f\x7f]+/g, ' '); if (bytes(t) <= max) return t; const h = Math.floor(max * 0.55); return `${cut(t, h)}...${cut(t.slice(-Math.max(8, max - h - 3)), max - h - 3)}`; };
+const endCut = (s, max) => require('./wake-fit.cjs').endCut(require('../core/failing-check.cjs').cleanLines(String(s || 'no reason')).join(' ').replace(/[\x00-\x1f\x7f]+/g, ' '), max, cut);
 
 const wakeOf = (e) => ({ event: 'evaluated', worker_id: `policy:${e.exception}:${e.field}:${e.task_id}`, turn: 0, seq: e.seq, task_id: e.task_id, exception: e.exception, trigger: `${e.trigger.table}:${e.trigger.id}:${e.trigger.seq}`, field: e.field, key: e.key, text: textOf(e) });
 
