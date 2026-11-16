@@ -18,13 +18,12 @@ const clean = (s, n) => String(s == null ? '' : s).replace(/[\x00-\x1f\x7f]+/g, 
 // The light snapshot plus what the executor's pass also reads: the plan revisions (an amend lifts a halt), the fix caps, the build cap.
 async function extend(light, call) {
   const { runId, run, tasks } = light;
-  let revisions;
+  let revisions, revisionsFailed;
   try {
-    const ids = PW.familyIds(runId, tasks); const out = [];
-    for (let i = 0; i < ids.length; i += 50) { const r = await call('policy.revisions', { task_ids: ids.slice(i, i + 50) }); if (!r || r.truncated || !Array.isArray(r.revisions)) { out.length = 0; break; } out.push(...r.revisions); }
-    if (out.length) revisions = out;
-  } catch { revisions = undefined; }
-  return { ...light, rounds: { caps: RF.capsOf(run) }, ...(revisions ? { revisions } : {}), maxBuilds: Number.isInteger(run && run.max_parallel_builds) && run.max_parallel_builds > 0 ? run.max_parallel_builds : MAX_PARALLEL_BUILDS };
+    const r = await require('./policy-revisions-read.cjs').readRevisionsTo((a) => call('policy.revisions', a), PW.familyIds(runId, tasks), 50);
+    revisions = r.revisions; revisionsFailed = r.failed;
+  } catch (e) { revisions = undefined; revisionsFailed = String((e && e.message) || e).slice(0, 160); }
+  return { ...light, rounds: { caps: RF.capsOf(run) }, ...(revisions ? { revisions } : {}), ...(revisionsFailed ? { revisionsFailed } : {}), maxBuilds: Number.isInteger(run && run.max_parallel_builds) && run.max_parallel_builds > 0 ? run.max_parallel_builds : MAX_PARALLEL_BUILDS };
 }
 
 const QN_STILL = (dueNow) => require('./queue-notice.cjs').stillDue(dueNow);
@@ -95,6 +94,8 @@ function blockedBy(snap, { runAlive = null } = {}) {
     const what = busy ? `waiting for ${busy.role} ${busy.worker}, busy with task ${busy.busy}${busy.paused_by ? ` (paused by ${busy.paused_by})` : ''}, ${Math.max(0, Math.round((snap.now - busy.since) / 60000))} min${queuedN > 1 ? `, ${queuedN} steps wait behind it` : ''}: the claim is reopened and the step retaken once it is free` : `the plan tried ${d.step}${ago} and put it back: ${clean(row.error, 200)}; it is retaken on a later pass`;
     out.set(d.task_id, { for: d.step, code: 'waiting_now', text: what });
   }
+  // A halt whose lift cannot be seen because the plan revisions could not be read says so (an amend would otherwise read as "not lifted" in silence).
+  if (snap.revisionsFailed) for (const [id, v] of out) if (v.code === 'halted') out.set(id, { ...v, text: `${v.text}; the plan revisions could not be read (${snap.revisionsFailed}), so a plan amend cannot be seen as lifting it` });
   return out;
 }
 

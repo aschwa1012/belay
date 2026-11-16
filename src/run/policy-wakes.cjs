@@ -407,20 +407,13 @@ function familyIds(runId, tasks) {
   const roots = new Set(mine.filter((t) => !t.repairs && parse(t.policy)).map((t) => t.id));
   return mine.filter((t) => roots.has(t.id) || roots.has(rootOf(t, byId).id) || policyOf(t, byId)).map((t) => t.id);
 }
-// -> the versions of those tasks (policy.revisions), or undefined when the core has no such read, there is nothing to read, a read fails or any
-// part of the answer was cut off: an incomplete history is never read as "no amend".
-async function readRevisions(policy, runId, tasks) {
-  if (!policy || typeof policy.revisions !== 'function') return undefined;
-  const ids = familyIds(runId, tasks);
-  const out = [];
-  for (let i = 0; i < ids.length; i += REVISION_IDS) {
-    let r;
-    try { r = await policy.revisions({ task_ids: ids.slice(i, i + REVISION_IDS) }); } catch { return undefined; }
-    if (!r || r.truncated || !Array.isArray(r.revisions)) return undefined;
-    out.push(...r.revisions);
-  }
-  return out.length ? out : undefined;
+// -> { revisions, failed }: the versions of those tasks (policy.revisions, read to the end however long the history: policy-revisions-read.cjs). `revisions`
+// is undefined when the core has no such read, there is nothing to read, or the read failed (then `failed` says why, so a reader can say so).
+async function readRevisionsStatus(policy, runId, tasks) {
+  if (!policy || typeof policy.revisions !== 'function') return { revisions: undefined, failed: null };
+  return require('./policy-revisions-read.cjs').readRevisionsTo((a) => policy.revisions(a), familyIds(runId, tasks), REVISION_IDS);
 }
+async function readRevisions(policy, runId, tasks) { return (await readRevisionsStatus(policy, runId, tasks)).revisions; }
 
 // The watcher both wake paths hold. `seen` is the release-eval map the caller already carries: enrichWakes sets `seen.policyTasks` (the
 // task rows it read this poll) and `seen.policyArmed` once it sees a task under a plan, so a run with no plan reads nothing more.
@@ -440,14 +433,14 @@ function createPolicyWatcher({ core, runId, enabled = false, dataDir = null }) {
     const failures = await RF.readFailures(core, runId);
     let runFailed = false;
     const run = core.run && core.run.get ? await core.run.get({}).then((r) => (r && r.run) || null, () => { runFailed = true; return null; }) : null; // the fix caps the rounds are counted against; a failed read is unknown caps, not the default
-    const revisions = await readRevisions(core.policy, runId, tasks);
+    const { revisions, failed: revisionsFailed } = await readRevisionsStatus(core.policy, runId, tasks);
     // The executor lists a relaunch from the worker rows of a dead builder (and the kill mark of an operator's own kill); the stall predicate asks due() the
     // same question, so it needs the same rows. Read only while a task a builder may have left open exists, as the executor does.
     let workers;
     const RLN = require('./policy-relaunch.cjs'), byId = new Map(tasks.map((t) => [t.id, t]));
     if (core.worker && core.worker.list && RLN.mayNeed(tasks.filter((t) => t.run_id === runId), steps, runId, (t) => rootOf(t, byId))) workers = await core.worker.list({}).then((r) => (r && r.workers) || [], () => { readFailed = true; return undefined; });
     const KM = require('../core/kill-mark.cjs');
-    return { runId, tasks, integrations: ints, steps, failures, ...(run ? { run } : {}), rounds: { caps: runFailed ? { max: null, hard: null } : RF.capsOf(run) }, ...(workers ? { workers } : {}), ...(workers && dataDir ? { isKilled: (w) => KM.isKilled(dataDir, w.id, w.pid, w.pid_created) } : {}), ...(revisions ? { revisions } : {}), ...(readFailed || runFailed ? { readFailed: true } : {}) };
+    return { runId, tasks, integrations: ints, steps, failures, ...(run ? { run } : {}), rounds: { caps: runFailed ? { max: null, hard: null } : RF.capsOf(run) }, ...(workers ? { workers } : {}), ...(workers && dataDir ? { isKilled: (w) => KM.isKilled(dataDir, w.id, w.pid, w.pid_created) } : {}), ...(revisions ? { revisions } : {}), ...(revisionsFailed ? { revisionsFailed } : {}), ...(readFailed || runFailed ? { readFailed: true } : {}) };
   }
   async function poll(seen) {
     if (!enabled && !(seen && seen.policyArmed)) { lastSnap = null; return []; }
@@ -486,4 +479,4 @@ function createPolicyWatcher({ core, runId, enabled = false, dataDir = null }) {
 // Landed: merged, and the integration's checks did not fail. The executor's build gate, the stalled wake and the E1 build raise all read this one test.
 const mergedOk = (d) => !!(d.integration && d.integration.state === 'merged') && d.integration.passed !== false && d.integration.checks_passed !== false; // the core's per-task fact (integration-state.cjs), which already counts a work landed through its fix
 
-module.exports = { mergedOk, unplannedEscalation, escalationFact, fixRoundsLeft, derive, readRevisions, familyIds, exceptionOf, policyOf, rootOf, haltScope, haltedIds, textOf, wakeOf, createPolicyWatcher, HALTING, HALT_SCOPE, WAKE_TEXT_MAX, AMEND_LIFTS };
+module.exports = { readRevisionsStatus, mergedOk, unplannedEscalation, escalationFact, fixRoundsLeft, derive, readRevisions, familyIds, exceptionOf, policyOf, rootOf, haltScope, haltedIds, textOf, wakeOf, createPolicyWatcher, HALTING, HALT_SCOPE, WAKE_TEXT_MAX, AMEND_LIFTS };
