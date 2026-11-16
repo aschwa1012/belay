@@ -30,7 +30,7 @@ test('B: due() lists the answered fix_checks, and the done wake does not wait fo
   assert.strictEqual(PW.haltedIds(ex, s.tasks).size, 0, 'the premise: the orchestrator\'s fix answered the halt');
   const d = doneOf(s, ex);
   assert.ok(d, 'done');
-  assert.strictEqual(d.key, 'i2@12');
+  assert.strictEqual(d.key, 'i2@bbbbbbbb#1d9d29', 'the newest integration id, its head sha (8), and a hash of the three task ids');
 });
 
 test('B: a fix_checks nobody has claimed is still work due, and a claim in flight still holds the done wake', () => {

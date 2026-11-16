@@ -19,10 +19,10 @@ test('done: every task done, every planned work reviewed and merged, the newest 
   const d = doneOf(snap());
   assert.ok(d, 'done');
   assert.strictEqual(d.n, 2);
-  assert.strictEqual(d.key, 'i1@20');
+  assert.match(d.key, /^i1@01234567#[0-9a-f]{6}$/);
   assert.match(d.text, /^belay: implementation done: 2 works merged \(2 planned\) at 01234567, checks passed\. Fix tasks 0, conflict 0\. Reviews 2 held, 0 refuted\./);
   assert.ok(Buffer.byteLength(d.text) <= PW.WAKE_TEXT_MAX - 15, 'one wake line inside the wake cap, with room for the delivery ref');
-  assert.deepStrictEqual(wakeOf(RUN, d), { event: 'policy_done', worker_id: `done:${RUN}`, turn: 0, seq: null, key: 'i1@20', text: d.text, summary: d.summary });
+  assert.deepStrictEqual(wakeOf(RUN, d), { event: 'policy_done', worker_id: `done:${RUN}`, turn: 0, seq: null, key: d.key, text: d.text, summary: d.summary });
 });
 
 test('not done, clause by clause', () => {

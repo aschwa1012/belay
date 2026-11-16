@@ -39,7 +39,8 @@ function wakePipeName(dataDir, runId, nonce) {
 }
 
 // An id that is a pure function of the row event: a restart of the publisher re-derives the same ids.
-const wakeId = (runId, ev) => `${runId}:${ev.worker_id}:${ev.event}:${ev.turn}:${ev.seq}`;
+// A wake with no seq but a key (the done wake: one id per done state) names its key, so a later done state is not skipped as delivered.
+const wakeId = (runId, ev) => `${runId}:${ev.worker_id}:${ev.event}:${ev.turn}:${ev.seq == null && ev.key != null ? ev.key : ev.seq}`;
 
 function startWakePublisher({
   core, runId, notes = false, budgetWake = null, dataDir = null, pipeName, pollMs = 1000, isHeld = () => false, onRelease = null, heartbeatMs = HEARTBEAT_MS, now = () => Date.now(), deliveredFile = null, deliveryBoundMs = DELIVERY_BOUND_MS,

@@ -11,8 +11,8 @@
 //      fail; `passed: null` (a merge with `evaluate: false`) is done with the wake saying the checks were not run. A plan that integrates
 //      nothing needs no integration, and the wake says nothing was merged;
 //   4. no exception halts a task, no policy step is due on these rows, and no claim is still `started`.
-// The key is the newest integration's id and seq (or the tasks' highest seq when nothing integrates): the same state sends it once, a later
-// fix and merge send a new one.
+// The key is the newest integration's id and head with a hash of the run's task ids (no integration: the hash alone): the same state sends it once;
+// a later fix, merge or added task sends a new one, and a cleanup write that only moves row seqs sends nothing.
 
 const { due } = require('./policy-exec.cjs');
 const PW = require('./policy-wakes.cjs');
@@ -81,7 +81,9 @@ function doneOf(snap, exceptions = [], extra = {}, opts = {}) {
   // What the result was built from, so `status` can say whether it is still the present one (done-log.cjs): how many tasks and integrations the run had. A later write to a row (a worktree removal, a sweep) changes neither.
   summary.basis = { tasks: new Set(all.filter((t) => t.run_id === runId).map((t) => t.id)).size, integrations: new Set((snap.integrations || []).filter((i) => i.run_id === runId).map((i) => i.id)).size };
   const checks = integrates ? (newest.passed === true ? 'passed' : 'not_run') : 'none';
-  const key = integrates ? `${newest.id}@${newest.seq}` : `tasks@${Math.max(...tasks.map((t) => Number(t.seq) || 0))}`;
+  // What the result is made of, not a row seq (a worktree removal or sweep appends rows and moves seqs): the newest integration and its head, and the run's task ids.
+  const stateHash = require('node:crypto').createHash('sha1').update(tasks.map((t) => t.id).sort().join(',')).digest('hex').slice(0, 6);
+  const key = `${integrates ? `${newest.id}@${String(newest.head_sha).slice(0, 8)}` : 'tasks'}#${stateHash}`;
   const text = DS.textOf(summary, { own, sha: integrates ? String(newest.head_sha).slice(0, 8) : null, checks: checks === 'passed' ? 'checks passed' : 'checks not run', integrates, finished: finished.size, allIds: all.filter((t) => t.run_id === runId).map((t) => t.id), ref: require('../core/done-log.cjs').refOf(key), pointer: opts.pointer !== false });
   return { key, text, n, should_fix_left: left.map((x) => x.id), checks, summary };
 }
