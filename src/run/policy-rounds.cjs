@@ -140,11 +140,13 @@ const flakyDue = (x, rf) => !!(x.state === 'done' && x.results && x.results.trig
 
 // Whether an integration row changed the run's branch (or is still working on it): a merge that ended `failed` or in a `conflict`, or abandoned, was aborted and the head is where it was; one whose
 // head equals its base added nothing. Such a row says nothing about whether the head is red.
+// When an integration began (integration.list's `began_seq`), not its row `seq`: removing a merge's tree appends a row for that older merge, which must not make it the newest again (done-wake.cjs).
+const began = (i) => Number(i.began_seq ?? i.seq);
 const moved = (i) => !['failed', 'conflict', 'abandoned'].includes(i.state) && !(i.head_sha && i.base_sha && i.head_sha === i.base_sha);
 // The newest integration into the run's own branch that moved the head: the one whose checks say whether it is red. A later GREEN evaluated merge clears the red; a later row that did not move the head does not.
 function headRow(rf) {
   const own = `belay/integrate/${rf.runId}`;
-  return rf.integrations.filter((i) => (!i.into_branch || i.into_branch === own) && moved(i)).reduce((a, b) => (!a || Number(b.seq) > Number(a.seq) ? b : a), null);
+  return rf.integrations.filter((i) => (!i.into_branch || i.into_branch === own) && moved(i)).reduce((a, b) => (!a || began(b) > began(a) ? b : a), null);
 }
 // The work the newest evaluated-and-failed integration into the run's own branch blames, WHOEVER started that merge (the plan or the orchestrator by hand): its root work id, else null.
 // The red hold and the plan's merge fix read only the plan's merges (redOf); the repair exemption reads this, so a red merge made by hand is repaired the same way.
@@ -169,7 +171,7 @@ function mergeAction(i, rf, planFor) {
   const ids = Array.isArray(i.task_ids) ? i.task_ids : [];
   // Superseded means a later merge of THAT task (task_ids are cumulative: a later row names the earlier tasks it carries). A later red merge that names it does not lift a failure.
   const tid = conflict ? ((i.conflict && i.conflict.task_id) || ids[0]) : failedTask(i, ids);
-  if (rf.integrations.some((o) => o.id !== i.id && Number(o.seq) > Number(i.seq) && (Array.isArray(o.task_ids) ? o.task_ids : []).includes(tid) && (conflict || (moved(o) && o.passed !== false)))) return null;
+  if (rf.integrations.some((o) => o.id !== i.id && began(o) > began(i) && (Array.isArray(o.task_ids) ? o.task_ids : []).includes(tid) && (conflict || (moved(o) && o.passed !== false)))) return null;
   const w = rf.byId.get(tid);
   const P = w && w.state === 'done' ? planFor(w) : null;
   if (!P || P.plan.fix !== 'builder') return null;
