@@ -113,3 +113,18 @@ test('a sweep call that fails names the tree a cancel finds in flight as possibl
   const plain = await closeTrees({ core: null, runId: 'r', endedRow: { ended_at: 1 }, closed: null, ce: null, late() {}, deps: { sweep: () => { throw new Error('boom'); }, cancel: () => ({ in_flight: null }) } });
   assert.strictEqual(plain.possibly_unrecorded, undefined);
 });
+
+test('the keep lever skips the sweep without calling it and says so in the receipt', async () => {
+  let called = 0;
+  const r = await closeTrees({ core: null, runId: 'r', keep: true, endedRow: ended, closed: null, ce: null, late() {}, deps: { sweep: () => { called += 1; } } });
+  assert.deepStrictEqual([called, r.skipped, r.keep_lever, r.removed, r.integration_removed], [0, 'keep_task_worktrees', true, [], []]);
+  assert.deepStrictEqual(lines({ worktrees_closed: r }), ['worktrees: not swept (keep_task_worktrees)']);
+});
+
+test('the text lines name each tree removed and each tree kept with its reason, integration trees included', () => {
+  const l = lines({ worktrees_closed: { ...block, removed: [{ path: 'C:/t/a' }], kept: [{ path: 'C:/t/b', reason: 'not_merged', detail: 'done task t1 is not merged' }],
+    integration_removed: [{ id: 'i1', path: 'C:/t/int1' }], integration_kept: [{ id: 'i2', path: 'C:/t/int2', reason: 'dirty', detail: '1 uncommitted path(s)' }] } });
+  assert.deepStrictEqual(l, ['worktrees: removed 1, kept 1, failed 0; integration trees: removed 1, kept 1',
+    'worktree removed: C:/t/a', 'integration worktree removed: C:/t/int1',
+    'worktree kept: C:/t/b (not_merged: done task t1 is not merged)', 'integration worktree kept: C:/t/int2 (dirty: 1 uncommitted path(s))']);
+});

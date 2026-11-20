@@ -163,3 +163,16 @@ test('the operator sees failed and unchecked merges in belay tasks', async () =>
   const after = (await belay(['tasks', '--all', '--data', data], repo)).out;
   assert.match(after.split('\n').find((l) => l.startsWith(solo.id)), /merged:belay\/integrate\/cli-solo:unchecked/);
 });
+
+test('the prune text names integration trees, and a failed integration tree does not throw', () => {
+  const { pruneText } = require('../../src/cli/cmd-worktree.cjs');
+  const base = { runs: [], pins: [], pins_dropped: [], removed: [], would_remove: [], kept: [], failed: [] };
+  const t = pruneText({ ...base, dry_run: false, integration_removed: [{ id: 'i1', path: 'C:/t/i1', branch: 'b', run_id: 'r', head: 'a'.repeat(40) }],
+    integration_kept: [{ id: 'i2', path: 'C:/t/i2', branch: 'b', run_id: 'r', reason: 'dirty' }], failed: [{ id: 'i3', path: 'C:/t/i3', branch: 'b', run_id: 'r', code: 'E_GIT', error: 'locked' }] });
+  assert.match(t, /removed 1 tree\(s\), kept 1, failed 1/);
+  assert.match(t, /removed C:\/t\/i1 \(integration i1, run r/);
+  assert.match(t, /kept C:\/t\/i2 .*: dirty/);
+  assert.match(t, /not removed C:\/t\/i3 \(integration i3.*E_GIT: locked/);
+  const d = pruneText({ ...base, dry_run: true, integration_would_remove: [{ id: 'i4', path: 'C:/t/i4', branch: 'b', run_id: 'r' }] });
+  assert.match(d, /would remove 1 tree\(s\)/);
+});

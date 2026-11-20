@@ -217,6 +217,9 @@ function parseLevers(spec, opts = {}) {
   // ADR 0054 amendment 1: the run close deletes the reviewers' scratch folders; this opt-in keeps them. Absent unless on.
   if (spec.keep_review_scratch !== undefined && typeof spec.keep_review_scratch !== 'boolean') return { error: 'keep_review_scratch must be true or false' };
   if (spec.keep_review_scratch === true) out.keep_review_scratch = true;
+  // ADR 0065 amendment 4: the close removes the finished task and integration trees; this opt-in keeps them all. Absent unless on.
+  if (spec.keep_task_worktrees !== undefined && typeof spec.keep_task_worktrees !== 'boolean') return { error: 'keep_task_worktrees must be true or false' };
+  if (spec.keep_task_worktrees === true) out.keep_task_worktrees = true;
   // ADR 0041 decision 1: the memory block. Present on the result only when it differs from the defaults, so a
   // run without it has the levers, the receipt and the run row it always had.
   // The config's `memory` block is the project default under the spec's own (opts.config = { path, memory }).

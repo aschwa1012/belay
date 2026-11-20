@@ -82,23 +82,24 @@ function mergeText(r) {
 
 // What a prune did, or (without --yes) would do: one line per tree, then the kept trees with their reasons.
 function pruneText(r) {
-  const ids = (e) => `${e.path} (task ${e.task_ids.join(', ')}, run ${e.run_id}, branch ${e.branch})`;
+  const ids = (e) => `${e.path} (${e.task_ids ? `task ${e.task_ids.join(', ')}` : `integration ${e.id}`}, run ${e.run_id}, branch ${e.branch})`;
+  const iRem = r.integration_removed || [], iWould = r.integration_would_remove || [], iKept = r.integration_kept || [];
   const lines = [];
   if (r.dry_run) {
-    lines.push(`would remove ${r.would_remove.length} tree(s), keep ${r.kept.length}, fail ${r.failed.length}; nothing was removed (pass --yes to remove)`);
-    for (const e of r.would_remove) lines.push(`  would remove ${ids(e)}; its head is pinned first`);
+    lines.push(`would remove ${r.would_remove.length + iWould.length} tree(s), keep ${r.kept.length + iKept.length}, fail ${r.failed.length}; nothing was removed (pass --yes to remove)`);
+    for (const e of [...r.would_remove, ...iWould]) lines.push(`  would remove ${ids(e)}; its head is pinned first`);
   } else {
-    lines.push(`removed ${r.removed.length} tree(s), kept ${r.kept.length}, failed ${r.failed.length}`);
-    for (const e of r.removed) lines.push(`  removed ${ids(e)}; head ${String(e.head).slice(0, 12)} pinned as ${e.kept_by ? e.kept_by.ref : 'none'}`);
+    lines.push(`removed ${r.removed.length + iRem.length} tree(s), kept ${r.kept.length + iKept.length}, failed ${r.failed.length}`);
+    for (const e of [...r.removed, ...iRem]) lines.push(`  removed ${ids(e)}; head ${String(e.head).slice(0, 12)} pinned as ${e.kept_by ? e.kept_by.ref : 'none'}`);
   }
-  for (const e of r.kept) lines.push(`  kept ${ids(e)}: ${e.reason}${e.detail ? ` (${e.detail})` : ''}`);
+  for (const e of [...r.kept, ...iKept]) lines.push(`  kept ${ids(e)}: ${e.reason}${e.detail ? ` (${e.detail})` : ''}`);
   for (const e of r.failed) lines.push(`  not removed ${ids(e)}: ${e.code}: ${e.error}${e.remedy ? `; ${e.remedy}` : ''}`);
   for (const x of r.runs.filter((y) => y.reason === 'no_run_row')) lines.push(`  run ${x.run_id}: no run has that id`);
   if (!r.runs.length) lines.push('  no run records a tree that is still there');
   const pinNote = (p) => `${p.ref} (${p.sha.slice(0, 12)}) ${p.droppable ? `also reached by ${p.kept_by_branches.join(', ')}; --yes --drop-pins drops it` : 'no branch reaches it; it is the only keeper and is never dropped'}`;
   if (r.pins.length) lines.push(`${r.pins.length} pin(s) in refs/belay/kept/:`, ...r.pins.map((p) => `  pin ${pinNote(p)}`));
   for (const p of r.pins_dropped) lines.push(`  dropped pin ${p}`);
-  if (r.removed.length || r.would_remove.length) lines.push('A process belay does not track (an editor, a terminal) holding a tree makes git fail; the tree is then reported failed, and belay worktree remove <task-id> finishes it once the process is gone.');
+  if (r.removed.length || r.would_remove.length || iRem.length || iWould.length) lines.push('A process belay does not track (an editor, a terminal) holding a tree makes git fail; the tree is then reported failed, and belay worktree remove <task-id> finishes it once the process is gone.');
   return lines.join('\n') + '\n';
 }
 
@@ -186,4 +187,4 @@ async function run(ctx) {
   }
 }
 
-module.exports = { run, parse };
+module.exports = { run, parse, pruneText };

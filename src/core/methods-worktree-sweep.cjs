@@ -12,6 +12,7 @@ const W = require('./methods-worktree.cjs');
 const holds = require('./task-holds.cjs');
 const TH = require('./tree-holder.cjs');
 const { pidAlive } = require('./lock.cjs');
+const SI = require('./sweep-integration.cjs');
 
 const SWEEP_BUDGET_MS = 120000;
 const NAMED = 20;
@@ -78,6 +79,9 @@ async function keepReason(E, group, ctx) {
   if (integ) return { reason: 'integration_target', detail: `integration ${integ.id}` };
   const other = ctx.allTasks.find((t) => t.run_id !== ctx.runId && W.active(t) && G.samePath(W.active(t).path, rec.path) && ctx.liveness(t.run_id).live);
   if (other) return { reason: 'shared_with_live_run', detail: `task ${other.id} of run ${other.run_id}` };
+  // A done task's work is finished only when it landed (ADR 0065 amendment 4): its commits stay reachable from the tree's branch, but the tree is where its owner reviews it.
+  const m = await SI.workMerged(group, ctx);
+  if (!m.merged) return { reason: 'not_merged', detail: m.detail };
   return null;
 }
 
@@ -145,6 +149,14 @@ async function dryRun(E, groups, ctx, out, t0) {
       if (why) out.kept.push({ ...base, ...why }); else out.would_remove.push(base);
     } catch (e) { out.failed.push({ ...base, code: e.code || 'E_INTERNAL', error: e.message }); }
   }
+  out.integration_would_remove = [];
+  for (const g of SI.groups(ctx.integrations, ctx.runId)) {
+    const base = { id: g.id, path: g.path, branch: g.branch };
+    try {
+      const why = await SI.keepReason(E, g, ctx);
+      if (why) out.integration_kept.push({ ...base, ...why }); else out.integration_would_remove.push(base);
+    } catch (e) { out.failed.push({ ...base, code: e.code || 'E_INTERNAL', error: e.message }); }
+  }
   out.ms = Date.now() - t0;
   return out;
 }
@@ -173,19 +185,25 @@ async function sweep(E, caller, args) {
   const budget = Number.isFinite(args.budget_ms) ? args.budget_ms : SWEEP_BUDGET_MS;
   const allTasks = rows.currentAll(E.store, 'task');
   const allIntegrations = rows.currentAll(E.store, 'integration');
-  const ctx = { runId, allTasks, views: TH.taskViews(E.store), integrations: allIntegrations.filter((i) => !i.removed_at), workers: rows.currentAll(E.store, 'worker'), unproven: new Set(args.unproven_workers || []), closePending: args.close_pending === true, liveness: holds.runLiveness(E.store) };
+  const ctx = { runId, allTasks, allIntegrations, views: TH.taskViews(E.store), integrations: allIntegrations.filter((i) => !i.removed_at), workers: rows.currentAll(E.store, 'worker'), unproven: new Set(args.unproven_workers || []), closePending: args.close_pending === true, liveness: holds.runLiveness(E.store) };
   const groups = treeGroups(allTasks, runId);
-  const out = { removed: [], kept: [], failed: [], orphans: [], integration_kept: [], skipped: null, ms: 0 };
+  const out = { removed: [], kept: [], failed: [], orphans: [], integration_kept: [], integration_removed: [], skipped: null, ms: 0 };
   if (args.dry_run === true) return dryRun(E, groups, ctx, out, t0);
   const mine = { path: null };
   running.set(runId, mine);
   try {
+  // Why no further tree is started: a cut, the close's deadline, a new life of the run, the sweep's budget. Null to go on.
+  const stopBefore = () => {
+    if (cancelRequested.has(runId)) { out.skipped = 'interrupted'; return { reason: 'interrupted', detail: 'the close was cut before this tree' }; }
+    if (args.deadline_ms !== undefined && Date.now() - t0 + slowest > args.deadline_ms) { out.skipped = 'deadline'; return { reason: 'deadline', detail: `the close has ${args.deadline_ms} ms left, which does not fit another removal` }; }
+    if (args.lapsed_seq !== undefined && !require('./run-lapsed.cjs').stillLapsed(E, runId, args.lapsed_seq)) return { reason: 'run_not_lapsed', detail: 'the run took a new life since it was judged lapsed' };
+    if (Date.now() - t0 >= budget) { out.skipped = 'budget'; return { reason: 'budget', detail: `the sweep's ${budget} ms ran out before this tree` }; }
+    return null;
+  };
   for (const g of groups.values()) {
     const base = { task_ids: g.tasks.map((t) => t.id), path: g.rec.path, branch: g.rec.branch };
-    if (cancelRequested.has(runId)) { out.skipped = 'interrupted'; out.kept.push({ ...base, reason: 'interrupted', detail: 'the close was cut before this tree' }); continue; }
-    if (args.deadline_ms !== undefined && Date.now() - t0 + slowest > args.deadline_ms) { out.skipped = 'deadline'; out.kept.push({ ...base, reason: 'deadline', detail: `the close has ${args.deadline_ms} ms left, which does not fit another removal` }); continue; }
-    if (args.lapsed_seq !== undefined && !require('./run-lapsed.cjs').stillLapsed(E, runId, args.lapsed_seq)) { out.kept.push({ ...base, reason: 'run_not_lapsed', detail: 'the run took a new life since it was judged lapsed' }); continue; }
-    if (Date.now() - t0 >= budget) { out.skipped = 'budget'; out.kept.push({ ...base, reason: 'budget', detail: `the sweep's ${budget} ms ran out before this tree` }); continue; }
+    const stop = stopBefore();
+    if (stop) { out.kept.push({ ...base, ...stop }); continue; }
     try {
       const why = await keepReason(E, g, ctx);
       if (why) { out.kept.push({ ...base, ...why }); if (why.reason === 'kill_unproven') recordUnproven(E, caller, g, ctx); continue; }
@@ -210,8 +228,27 @@ async function sweep(E, caller, args) {
       out.failed.push({ ...base, code: e.code || 'E_INTERNAL', error: e.message, git_still_lists: listed, leftover: false });
     }
   }
+  // The run's own integration trees, after its task trees (ADR 0065 amendment 4): the same gates, then the same judgement as the dry run.
+  for (const g of SI.groups(ctx.integrations, runId)) {
+    const base = { id: g.id, path: g.path, branch: g.branch };
+    const stop = stopBefore();
+    if (stop) { out.integration_kept.push({ ...base, ...stop }); continue; }
+    try {
+      const why = await SI.keepReason(E, g, ctx);
+      if (why) { out.integration_kept.push({ ...base, ...why }); continue; }
+      if (cancelRequested.has(runId)) { out.skipped = 'interrupted'; out.integration_kept.push({ ...base, reason: 'interrupted', detail: 'the close was cut before this tree' }); continue; }
+      mine.path = g.path;
+      const t1 = Date.now();
+      let r;
+      try { r = await SI.removeOne(E, caller, g, base); } finally { mine.path = null; slowest = Math.max(slowest, Date.now() - t1); }
+      if (r.removed) out.integration_removed.push(r.removed);
+      if (r.kept) out.integration_kept.push(r.kept);
+      if (r.failed) out.failed.push(r.failed);
+    } catch (e) {
+      out.failed.push({ ...base, code: e.code || 'E_INTERNAL', error: e.message, git_still_lists: null, leftover: false });
+    }
+  }
   } finally { cancelRequested.delete(runId); running.delete(runId); }
-  for (const i of ctx.integrations) if (i.run_id === runId && i.worktree) out.integration_kept.push({ id: i.id, path: i.worktree, branch: i.into_branch });
   try {
     const repos = new Set([...groups.values()].map((g) => g.rec.repo));
     const run = rows.current(E.store, 'run', runId);

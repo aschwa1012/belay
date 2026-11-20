@@ -8,7 +8,7 @@ const RI = require('./run-interactive.cjs');
 
 const CUT = Symbol('cut');
 const TIMEOUT = Symbol('timeout');
-const empty = (skipped) => ({ removed: [], kept: [], failed: [], orphans: [], integration_kept: [], skipped, ms: 0 });
+const empty = (skipped) => ({ removed: [], kept: [], failed: [], orphans: [], integration_kept: [], integration_removed: [], skipped, ms: 0 });
 
 // Worker ids the close did not prove ended: still alive after the kill, or a kill whose outcome is not `closed`.
 function unprovenWorkers(closed) {
@@ -20,8 +20,9 @@ function unprovenWorkers(closed) {
 
 // Returns the `worktrees_closed` block. `endedRow` is run.end's answer (null when it failed); `ce` the console (interactive)
 // or null. `late` is unused on purpose: a cut sweep is named in `skipped` and never changes the exit code.
-async function closeTrees({ core, runId, endedRow, closed, ce, late, deps = {} }) {
+async function closeTrees({ core, runId, keep = false, endedRow, closed, ce, late, deps = {} }) {
   if (!endedRow || endedRow.ended_at == null) return empty('run_end_failed');
+  if (keep) return { ...empty('keep_task_worktrees'), keep_lever: true }; // the run spec's keep_task_worktrees: nothing is judged or removed, and the receipt says so
   const fast = RI.fastOf(ce);
   if (fast && fast.requested()) return empty('fast_close');
   let interrupted = false, wake = null;
@@ -60,15 +61,21 @@ async function closeTrees({ core, runId, endedRow, closed, ce, late, deps = {} }
   } finally { for (const sig of ['SIGINT', 'SIGBREAK']) process.off(sig, onInterrupt); }
 }
 
-// The text receipt's lines: one summary, one per failure, one per orphan. Nothing when the sweep did not run or had nothing.
+// The text receipt's lines: a summary, then each tree removed and each tree kept with its reason (task trees and integration trees),
+// one per failure, one per orphan. Nothing when the sweep did not run or had nothing.
 function lines(receipt) {
   const w = receipt.worktrees_closed;
   if (!w) return [];
   const maybe = (w.possibly_unrecorded || []).map((p) => `worktree possibly removed but not recorded: ${p}`);
-  if (w.skipped && w.skipped !== 'budget' && !w.removed.length) return [`worktrees: not swept (${w.skipped})`, ...maybe];
+  if (w.keep_lever) return ['worktrees: not swept (keep_task_worktrees)', ...maybe];
+  const iRem = w.integration_removed || [], iKept = w.integration_kept || [];
+  if (w.skipped && w.skipped !== 'budget' && !w.removed.length && !iRem.length) return [`worktrees: not swept (${w.skipped})`, ...maybe];
   if (w.error) return [`worktrees: sweep failed (${w.error})`, ...maybe];
-  if (!w.removed.length && !w.kept.length && !w.failed.length && !w.orphans.length) return [];
-  return [`worktrees: removed ${w.removed.length}, kept ${w.kept.length}, failed ${w.failed.length}`,
+  if (!w.removed.length && !w.kept.length && !w.failed.length && !w.orphans.length && !iRem.length && !iKept.length) return [];
+  const named = (verb, list, what) => list.filter((x) => x && x.path).map((x) => `${what} ${verb}: ${x.path}${x.reason ? ` (${x.reason}${x.detail ? `: ${x.detail}` : ''})` : ''}`);
+  return [`worktrees: removed ${w.removed.length}, kept ${w.kept.length}, failed ${w.failed.length}${iRem.length || iKept.length ? `; integration trees: removed ${iRem.length}, kept ${iKept.length}` : ''}`,
+    ...named('removed', w.removed, 'worktree'), ...named('removed', iRem, 'integration worktree'),
+    ...named('kept', w.kept, 'worktree'), ...named('kept', iKept, 'integration worktree'),
     ...w.failed.map((f) => `worktree not removed: ${f.path} (${f.code}: ${f.error})${f.remedy ? `; ${f.remedy}` : ''}`),
     ...w.orphans.map((o) => `worktree recorded by no row: ${o.path} (${o.branch})`)];
 }

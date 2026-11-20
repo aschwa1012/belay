@@ -357,3 +357,11 @@ test('levers: the default hard cap decides from the parsed timeout, so a numeric
     assert.deepStrictEqual(levers(21600000), [null, null]);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('levers: keep_task_worktrees is a boolean, present on the levers only when true, and a spec key', () => {
+  assert.strictEqual(parseLevers({}).keep_task_worktrees, undefined);
+  assert.strictEqual(parseLevers({ keep_task_worktrees: false }).keep_task_worktrees, undefined);
+  assert.strictEqual(parseLevers({ keep_task_worktrees: true }).keep_task_worktrees, true);
+  for (const bad of ['yes', 1, null]) assert.match(parseLevers({ keep_task_worktrees: bad }).error, /keep_task_worktrees must be true or false/);
+  assert.ok(require('../../src/cli/run-spec.cjs').KNOWN_KEYS.has('keep_task_worktrees'));
+});

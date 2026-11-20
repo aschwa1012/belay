@@ -48,6 +48,7 @@ async function sharedTree(name) {
   commit(w.worktree.path, `${name} work`);
   await handBack(w.id, `c-${name}`, w.worktree.path, { branch: w.worktree.branch });
   assert.strictEqual((await orch.task.evaluate({ task_id: w.id })).state, 'done');
+  await orch.integration.merge({ task_ids: [w.id], evaluate: false }); // done and merged: the close may remove its tree
   const r = await orch.task.create({ spec: `review ${name}`, depends_on: [w.id], acceptance: { verdict: true } });
   await handBack(r.id, `j-${name}`, dir, { verdict: 'refuted', summary: 's', findings: [] });
   await orch.task.evaluate({ task_id: r.id, worktree: dir });

@@ -45,7 +45,7 @@ async function prune(E, caller, args) {
   const allTasks = rows.currentAll(E.store, 'task');
   const ids = [...new Set(allTasks.filter((t) => W.active(t) && t.run_id && (args.run_id === undefined || t.run_id === args.run_id)).map((t) => t.run_id))];
   const lapsed = await L.lapsedRuns(E, ids);
-  const out = { dry_run: !yes, runs: [], removed: [], would_remove: [], kept: [], failed: [], orphans: [], pins: [], pins_dropped: [], skipped: null, ms: 0 };
+  const out = { dry_run: !yes, runs: [], removed: [], would_remove: [], kept: [], failed: [], integration_removed: [], integration_would_remove: [], integration_kept: [], orphans: [], pins: [], pins_dropped: [], skipped: null, ms: 0 };
   if (args.run_id !== undefined && !rows.current(E.store, 'run', args.run_id)) out.runs.push({ run_id: args.run_id, lapsed: false, reason: 'no_run_row' });
   for (const runId of ids) {
     const j = lapsed.get(runId);
@@ -57,7 +57,7 @@ async function prune(E, caller, args) {
     }
     const left = S.SWEEP_BUDGET_MS - (Date.now() - t0);
     const r = await S.sweep(E, caller, { run_id: runId, dry_run: !yes, ...(yes ? { lapsed_seq: j.seq, budget_ms: Math.max(0, left) } : {}) });
-    for (const k of ['removed', 'would_remove', 'kept', 'failed']) for (const e of r[k] || []) out[k].push(tag(e));
+    for (const k of ['removed', 'would_remove', 'kept', 'failed', 'integration_removed', 'integration_would_remove', 'integration_kept']) for (const e of r[k] || []) out[k].push(tag(e));
     for (const o of r.orphans || []) if (!out.orphans.some((x) => x.path === o.path)) out.orphans.push(o);
     if (r.skipped) out.skipped = r.skipped;
   }
