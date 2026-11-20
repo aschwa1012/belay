@@ -127,6 +127,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
   const leftovers = require('./orchestrator-leftovers.cjs').createLeftovers({ child, P, state, core, runId }); // ADR 0054 amendment 2
   const preClose = require('./pre-close-wake.cjs').createPreCloseNotice({ core, runId }); // ADR 0065 amendment 1
   const callWatcher = require('./call-wake.cjs').createCallWatcher({ core, runId });
+  const outage = require('./headless-outage.cjs').create({ runId, writeWake }); // a store that cannot be read, told to the orchestrator (headless-outage.cjs)
   const policyWatcher = require('./policy-wakes.cjs').createPolicyWatcher({ core, runId, enabled: !!spec.policy, dataDir }); // ADR 0073: the exceptions of a run under a plan
   const planned = require('./planned.cjs').createPlanned({ core, runId }); // whether the run has a plan, read from the store (the same rule on every delivery path)
   const noteWatcher = require('./note-wake.cjs').createNoteWatcher({ core, runId, enabled: !!spec.notes }); // wave 4: a refuted note wakes the orchestrator (notes runs only)
@@ -275,7 +276,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
     const turnAtStart = state.turns;
     let list = null, failReason = null;
     try { list = await core.worker.list({}); }
-    catch (e) { failReason = (e && (e.code || e.message)) || String(e); }
+    catch (e) { failReason = (e && (e.code || e.message)) || String(e); outage.failed(e); }
     state.polls += 1;
     pollReadDone = true;
     // A turn end whose poll was skipped because a read the ready event or the timer started was in flight is the turn a hold from
@@ -301,7 +302,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
     const evs = (await require('./release-eval.cjs').enrichWakes(core, runId, events.filter((e) => !require('./job-prefixes.cjs').isJobId(String(e.worker_id))), state.evalSeen || (state.evalSeen = new Map()), { holdMs: require('./release-eval.cjs').holdMs(), workers: rows, dataDir })).concat(await noteWatcher.poll(), await callWatcher.poll(), await policyWatcher.poll(state.evalSeen), require('./stall-wake.cjs').of(state, { core, runId, dataDir, planned: () => planned.value() }).poll(state.evalSeen, policyWatcher.snapshot(), rows), spec.budgetWake ? spec.budgetWake.takeWakes() : [], (state.timeWake || (state.timeWake = require('./time-wake.cjs').createTimeWake({ totalMs: timeoutMs, remaining: () => hold.getTimeoutRemaining(), armed: () => !!policyWatcher.snapshot() || planned.value() }))).poll());
     if (evs.some((e) => e.event === 'death')) await planned.check(); // a death has a second delivery path once the store shows a plan (planned.cjs)
     await require('./digest-wake.cjs').writeAll(evs, { core, dataDir, runId, state, writeWake, armed: () => !!policyWatcher.snapshot() || planned.value() }); // ADR 0058 amendment 4: a turn_end carries its release evaluation; ADR 0074 amendment 2: the steps belay took follow the wakes
-    if (state.finishing) return; // a wake's own write may have found the child already gone
+    outage.read(policyWatcher.snapshot()); if (state.finishing) return; // a wake's own write may have found the child already gone
 
     if (pollAgain) { pollHandle = setTimeout(pollOnce, pollMs); return; } // a turn ended after the read: decide on the re-poll's rows
     if (state.idle && await require('./orchestrator-idle-close.cjs').idleClose({ state, rows, runId, pending_deaths, turnAtCall, hold, awaitingWakeIds, callWatcher, recordHold, preClose, writeWake, closeThenKillOnDeadline, policyWatcher, stall: require('./stall-wake.cjs').of(state, { core, runId, planned: () => planned.value() }), flushDigest: require('./digest-wake.cjs').closer({ core, dataDir, runId, state, writeWake, armed: () => !!policyWatcher.snapshot() || planned.value() }) })) return;

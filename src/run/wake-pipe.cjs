@@ -43,11 +43,15 @@ function wakePipeName(dataDir, runId, nonce) {
 const wakeId = (runId, ev) => `${runId}:${ev.worker_id}:${ev.event}:${ev.turn}:${ev.seq == null && ev.key != null ? ev.key : ev.seq}`;
 
 function startWakePublisher({
-  core, runId, notes = false, budgetWake = null, dataDir = null, pipeName, pollMs = 1000, isHeld = () => false, onRelease = null, heartbeatMs = HEARTBEAT_MS, now = () => Date.now(), deliveredFile = null, deliveryBoundMs = DELIVERY_BOUND_MS,
+  core, runId, notes = false, budgetWake = null, dataDir = null, pipeName, pollMs = 1000, isHeld = () => false, onRelease = null, heartbeatMs = HEARTBEAT_MS, now = () => Date.now(), deliveredFile = null, deliveryBoundMs = DELIVERY_BOUND_MS, readBound = null,
 }) {
   if (!core || !core.worker || typeof core.worker.list !== 'function') throw new Error('startWakePublisher: core.worker.list is required');
   if (!runId) throw new Error('startWakePublisher: runId is required');
   if (!pipeName) throw new Error('startWakePublisher: pipeName is required');
+  const RO = require('./read-outage.cjs');
+  const observed = RO.observe(core, readBound ? { boundMs: readBound.ms, after: readBound.after, cancel: readBound.cancel } : {}); // every read the watchers make is bounded and its failure named (read-outage.cjs)
+  core = observed.core;
+  const outage = RO.createOutage({ runId, now });
   const t0 = now();
   const clients = new Set();
   const retained = []; // published lines, oldest first
@@ -144,6 +148,7 @@ function startWakePublisher({
   async function pollOnce() {
     if (stopped || inFlight) return;
     inFlight = true;
+    observed.begin();
     try {
       let list = null;
       try { list = await core.worker.list({}); } catch (e) { stats.errors += 1; stats.last_error = (e && (e.code || e.message)) || String(e); }
@@ -167,6 +172,7 @@ function startWakePublisher({
           queue.push({ id: wakeId(runId, ev), text: wakeText(ev), worker_id: ev.worker_id, event: ev.event, paused_at: r.paused_at == null ? null : r.paused_at, paused_by: ev.paused_by || r.paused_by || null, ev });
         }
       }
+      for (const ow of outage.poll(observed.end())) queue.push({ id: wakeId(runId, ow), text: ow.text, worker_id: ow.worker_id, event: ow.event, paused_at: null, paused_by: null, ev: ow }); // reads failing for the stall threshold: a wake that needs no read
       if (stopped) { dropQueued(); return; } // a pass that was awaiting the store when stop() ran: what it just derived goes into the record too
       if (budgetWake) for (const bw of budgetWake.takeWakes()) publish({ id: bw.id, text: bw.text, event: 'budget_pause', ev: bw }); // the budget pause's own wake is the one a hold does not keep back
       sweepOwed();
