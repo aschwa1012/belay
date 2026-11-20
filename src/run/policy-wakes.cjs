@@ -37,9 +37,10 @@ function escalationFact(x) {
   return { detail: { task: x.id, by: x.handoff.by || null, kind: ESC_KINDS.has(esc.kind) ? esc.kind : 'other', reason: esc.reason }, fact: { key: `${x.id}@${at}`, seq: at, at }, acted };
 }
 // The escalation of a task under no plan: it wakes and halts nothing. The same shape and key as derive's, so the wait and the wake claim it once.
-function unplannedEscalation(x) {
+function unplannedEscalation(x, byId) {
   const es = escalationFact(x);
   if (!es) return null;
+  if (byId && isVerdictTask(x) && Array.isArray(x.depends_on) && x.depends_on.length > 1 && x.depends_on.some((d) => byId.get(d) && policyOf(byId.get(d), byId))) return null; // derive files it under each planned work it judged (one wake per work)
   return { exception: 'escalation', task_id: x.id, trigger: { table: 'task', id: x.id, seq: Number(x.seq) || 0 }, field: 'none', seq: es.fact.seq, key: es.fact.key, uid: `escalation:none:${es.fact.key}`, detail: { ...es.detail, planned: false } };
 }
 const REVISION_IDS = 200; // task ids per policy.revisions call (its cap is 500)
@@ -191,9 +192,18 @@ function derive(snap) {
   const rf = snap.rounds ? RF.ctxOf({ runId, now: snap.now, tasks: snap.tasks, steps: snap.steps, failures: fails, caps: snap.rounds.caps, integrations: snap.integrations }) : null;
   const planFor = (t) => { const plan = policyOf(t, byId); return plan ? { plan, rev: null } : null; };
 
+  // The escalation of a review over several tasks, filed under each planned work it judged with the work's id in the key; false when x is not such a review or judges no planned work.
+  const fileManyEscalation = (x) => {
+    const es = escalationFact(x);
+    const dep = es && isVerdictTask(x) && Array.isArray(x.depends_on) ? x.depends_on : [];
+    if (dep.length < 2) return false;
+    const roots = new Map(); for (const d of dep) { const w = byId.get(d); if (w && policyOf(w, byId)) roots.set(rootOf(w, byId).id, rootOf(w, byId)); }
+    for (const w of roots.values()) add('escalation', w, tref(x), 'none', { ...es.detail, planned: true }, { ...es.fact, key: `${es.fact.key}!${w.id}` }, es.acted ? { lifted: true } : {});
+    return roots.size > 0;
+  };
   for (const x of tasks) {
     const P = policyOf(x, byId);
-    if (!P) continue;
+    if (!P) { fileManyEscalation(x); continue; } // a review over several tasks has no plan of its own
     const root = rootOf(x, byId);
     const r = x.results || {};
     const own = r.trigger === 'release' && !r.stale && x.handoff && Number(r.evaluated_at) >= Number(x.handoff.at); // belay's own evaluation of a hand-back (not one judged under an acceptance since amended: policy-rounds.cjs action)
@@ -215,8 +225,8 @@ function derive(snap) {
     // (re-assigns, cancels, amends or evaluates it to done) or amends its plan. The reason is the worker's words: quoted, cut, never an instruction.
     const es = escalationFact(x);
     // A reviewer's escalation is filed under the work it judged, as a fix's is under its work, so an amend of the work's plan lifts it and the done wake can follow.
-    const judgedWork = es && isReviewRow(x) && Array.isArray(x.depends_on) && x.depends_on.length === 1 ? byId.get(x.depends_on[0]) : null;
-    if (es) add('escalation', judgedWork ? rootOf(judgedWork, byId) : root, tref(x), 'none', { ...es.detail, planned: true }, es.fact, es.acted ? { lifted: true } : {});
+    // A review over several tasks speaks once per judged work (review-trigger.cjs), so its escalation is filed under each of them: fileManyEscalation.
+    if (!fileManyEscalation(x)) { const j = es && isVerdictTask(x) && Array.isArray(x.depends_on) && x.depends_on.length === 1 ? byId.get(x.depends_on[0]) : null; if (es) add('escalation', j ? rootOf(j, byId) : root, tref(x), 'none', { ...es.detail, planned: true }, es.fact, es.acted ? { lifted: true } : {}); }
     // E5: a release evaluation that ended without a result (a queue refusal, an error): the ledger's release_failed events.
     if (x.state === 'released' && x.handoff && !(rf && own) && !(r.stale && r.trigger === 'release' && Number(r.evaluated_at) >= Number(x.handoff.at))) {
       const a = rf ? RF.action(x, P, rf) : null;
