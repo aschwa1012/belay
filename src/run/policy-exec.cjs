@@ -328,7 +328,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     const me = await ownId();
     const t = step.trigger;
     retired.delete(step.worker); // a builder brought back for a round is closed again once that work is merged, not left running to the run's end
-    const { row, existing } = await g.policy.claim({ claimant_pid: me.pid, ...(me.created != null ? { claimant_created: String(me.created) } : {}), step: 'restart', trigger: { table: 'worker', id: `${step.worker}|${step.step}|${t.table}:${t.id}:${t.seq}` }, task_id: step.task_id, worker_id: step.worker });
+    const { row, existing } = await g.policy.claim({ claimant_pid: me.pid, ...(me.created != null ? { claimant_created: String(me.created) } : {}), step: 'restart', trigger: { table: 'worker', id: require('./restart-key.cjs').restartTriggerId(step) }, task_id: step.task_id, worker_id: step.worker });
     if (existing) return Number.isFinite(row.at) && Date.now() - row.at < RESTART_GRACE_MS ? 'recent' : false;
     try { await g.policy.finish({ seq: row.seq, outcome: 'done', row_ref: `worker:${step.worker}` }); } catch (e) { log(`policy restart ${row.seq}: ${errText(e)}`); }
     return true;
@@ -354,7 +354,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   // Whether a restart was already started for this step's claim (the `restart` claim restartOnce makes), read-only: the retake of a reopened silent-worker claim asks it.
   async function restartTried(step) {
     const t = step.trigger;
-    return (await readSteps()).some((r) => r.step === 'restart' && r.trigger_table === 'worker' && r.trigger_id === `${step.worker}|${step.step}|${t.table}:${t.id}:${t.seq}`);
+    return (await readSteps()).some((r) => r.step === 'restart' && r.trigger_table === 'worker' && r.trigger_id === require('./restart-key.cjs').restartTriggerId(step));
   }
 
   async function take(c0, taken) {

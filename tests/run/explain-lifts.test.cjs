@@ -202,9 +202,9 @@ test('a wait reworded where the steps read it is read the same way by the stall 
   const NEW_TREE = 'E_NOT_NOW: F sits in a tree held by rv-1 (tree_leased)'; // a wording nobody reads yet
   const NEW_BUSY = 'E_NOT_NOW: parked behind bx, which works on T9';
   const row = (text) => retakenRow(text);
-  // before: nobody reads either wording, so a retaken claim is a step in flight, which moves the run: no held step
-  assert.strictEqual(waiting([row(NEW_TREE)]), null);
-  assert.strictEqual(waiting([row(NEW_BUSY)]), null);
+  // before: nobody reads either wording, so a retake of an E_NOT_NOW is a held step all the same, named without a reason
+  assert.deepStrictEqual(waiting([row(NEW_TREE)]), ['fix_checks X']);
+  assert.deepStrictEqual(waiting([row(NEW_BUSY)]), ['fix_checks X']);
   const was = { waitOf: SW.waitOf, WAIT_RE: STEPS.WAIT_RE, parseWait: STEPS.parseWait };
   const calls = { tree: 0, busy: 0 };
   try {
@@ -216,10 +216,10 @@ test('a wait reworded where the steps read it is read the same way by the stall 
     assert.deepStrictEqual(waiting([row(NEW_TREE)]), ['fix_checks X (tree_leased by rv-1, tree of F)'], 'the stall check follows the tree wording');
     assert.deepStrictEqual(waiting([row(NEW_BUSY)]), ['fix_checks X (bx busy with T9)'], 'and the busy wording');
     assert.ok(calls.tree > 2 && calls.busy > 2, 'through the steps\' own functions');
-    // and the old wording, which the steps no longer read as a wait, is no longer one here either
+    // and the old wording, which the steps no longer read, is still a held step (a retake of an E_NOT_NOW) but names no reason
     STEPS.parseWait = () => null; SW.waitOf = () => null;
-    assert.strictEqual(waiting([retakenRow(TW('tree_occupied', 'rv-1'))]), null, 'a wording the steps do not read is not a wait');
-    assert.strictEqual(waiting([retakenRow(BW())]), null, 'nor is a busy wait the steps do not read, once WAIT_RE is reworded');
+    assert.deepStrictEqual(waiting([retakenRow(TW('tree_occupied', 'rv-1'))]), ['fix_checks X'], 'a wording the steps do not read names no reason');
+    assert.deepStrictEqual(waiting([retakenRow(BW())]), ['fix_checks X'], 'nor does a busy wait the steps do not read, once WAIT_RE is reworded');
   } finally { SW.waitOf = was.waitOf; STEPS.WAIT_RE = was.WAIT_RE; STEPS.parseWait = was.parseWait; }
   assert.deepStrictEqual(waiting([retakenRow(TW('tree_occupied', 'rv-1'))]), ['fix_checks X (tree_occupied by rv-1, tree of F)'], 'restored');
 });

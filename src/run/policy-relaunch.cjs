@@ -92,6 +92,8 @@ async function run(c, env) {
   const why = [];
   if (env.restart) {
     try {
+      // The restart's own claim (policy-exec.cjs restartOnce) is the row that says this retake has begun it, which the stall reading counts as movement (stall-quiet.cjs restartOf). Its answer is not used here: a relaunch is once per task by its own claim.
+      if (env.restartOnce) await env.restartOnce(c);
       await env.restart(c.worker);
       let l = await holder();
       if (!l) { try { await env.assign({ task_id: c.task_id, worker_id: c.worker }); } catch (e) { why.push(`restarted, but ${c.task_id} could not be given back: ${errText(e)}`); } l = await holder(); }

@@ -54,6 +54,9 @@ function overrides(store, table, values) {
   // a row that records it is always written (invariant 5), so a claim finished meanwhile still stamps it.
   const c = claimRow(store, caller, seq, true);
   out.acted_by = 'policy';
+  // The step's first stamped write is the fact that a retaken claim (reopened from a not-now refusal, `retake_of` set) passed its gate and is at work: the wait it was reopened
+  // from is cleared, so the stall wake reads the row as a first take (run/stall-quiet.cjs retaking). A step still waiting writes nothing, and keeps it.
+  if (c.retake_of != null && c.outcome === 'started') store.p("UPDATE policy_step SET retake_of = NULL WHERE seq = ? AND outcome = 'started'").run(c.seq);
   out.trigger = { table: c.trigger_table, id: c.trigger_id, seq: c.trigger_seq };
   // A task's policy_rev is the plan's revision (ADR 0071), carried from the row; the claim's revision is the step's, on lease and integration rows.
   if (table !== 'task' && c.policy_rev != null) out.policy_rev = c.policy_rev;

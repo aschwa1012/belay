@@ -112,18 +112,29 @@ test('a worker really mid-turn keeps a wait quiet, the holder included', () => {
   assert.deepStrictEqual(run(w, c, 80, () => retaken('tree_leased'), { workers: (cl) => [worker('bx'), streaming(cl, 'rv-1')] }), []);
 });
 
-test('a step that is really running is still movement: a first take, a retake from another refusal or a pause, a merge in flight, another step started', () => {
+test('a step that is really running is still movement: a first take, a retake after a pause, a merge in flight, another step started', () => {
   const merging = { id: 'i2', run_id: RUN, seq: 40, state: 'merging', stale: false, task_ids: ['X'], owner_pid: process.pid, written_at: Date.now() };
   const cases = {
-    'a first take (no retake_of)': { rows: [{ ...base, outcome: 'started', error: null, at: Date.now(), claimant_pid: process.pid, finished_at: null, retake_of: null }] },
-    'a retake after the plan moved': { rows: [retaken('tree_occupied', { retake_of: 'E_NOT_NOW: the plan moved from rev 1 to rev 2 after the claim; the claim is reopened and the step retaken' })] },
     'a retake after a pause': { rows: [retaken('tree_occupied', { retake_of: 'E_PAUSED: the run is paused' })] },
+    'a first take (no retake_of)': { rows: [{ ...base, outcome: 'started', error: null, at: Date.now(), claimant_pid: process.pid, finished_at: null, retake_of: null }] },
     'a wait beside a merge in flight': { rows: [retaken()], integrations: [I1, merging] },
     'a wait beside a step that started first': { rows: [retaken(), { ...base, seq: 2, step: 'integrate', task_id: 'B', trigger_table: 'task', trigger_id: 'RB', outcome: 'started', error: null, at: Date.now(), claimant_pid: process.pid, retake_of: null }] },
   };
   for (const [name, k] of Object.entries(cases)) {
     const c = clock(), w = mk(c);
     assert.deepStrictEqual(run(w, c, 80, () => null, { snap: () => snapOf(k.rows, [X, RX, openFix()], k.integrations ? { integrations: k.integrations } : {}) }), [], name);
+  }
+});
+
+test('a retake after the plan moved is not movement: a held step, named without a reason, wakes once', () => {
+  const cases = {
+    'a retake after the plan moved': 'E_NOT_NOW: the plan moved from rev 1 to rev 2 after the claim; the claim is reopened and the step retaken',
+  };
+  for (const [name, retake_of] of Object.entries(cases)) {
+    const c = clock(), w = mk(c);
+    const got = run(w, c, 150, () => retaken('tree_occupied', { retake_of }));
+    assert.strictEqual(got.length, 1, name);
+    assert.match(got[0].wake.text, /step held on E_NOT_NOW[^;]*fix_checks X/, name);
   }
 });
 

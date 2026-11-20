@@ -2,7 +2,10 @@
 // stall-quiet.cjs — the stall wake's time-based reading (stall-wake.cjs): a run that is not done, has nothing moving and owes the orchestrator something.
 // Every part is a process or store fact, none a worker's word (invariant 4):
 //   waiting  is not moving: a step held on a temporary refusal is retaken on every tick and its row reads `started` while it is, but a claim reopened from such a wait
-//            carries the wait's text in `retake_of` (core policy.claim), so a retake of a wait is told from a first take by the row. A task assigned to the worker that
+//            carries the wait's text in `retake_of` (core policy.claim), so a retake of a wait is told from a first take by the row.
+//            Core clears `retake_of` on the claim's first stamped write (policy-stamp.cjs overrides), so a retake at work reads as a first take and moves under stepMoves' bounds; a retake
+//            whose work is a worker restart writes no stamped row first, so it counts from the `restart` claim restartOnce makes for it (restart-key.cjs), written after the retake's own claim.
+//            A task assigned to the worker that
 //            holds the tree such a step waits for is not moving either (that holder is what the step waits on; a worker really mid-turn still moves the run).
 //   moving   a worker of the run mid-turn (wake.cjs isMidTurn), a release evaluation out (`seen.pending`, `held`) or a handed-back task whose
 //            evaluation has not landed, a task assigned to a worker (its lease is held), a policy step started, an integration merging (not stale),
@@ -20,6 +23,7 @@ const PW = require('./policy-wakes.cjs');
 const SM = require('./stall-moving.cjs');
 const SW = require('./step-wait.cjs');
 const EX = require('./explain.cjs');
+const RK = require('./restart-key.cjs');
 
 const STALL_WAKE_MS = 120000; // the idle reminder's threshold (idle-remind.cjs)
 const thresholdMs = () => {
@@ -39,11 +43,14 @@ const STEPS = () => require('./policy-steps-run.cjs');
 const asRow = (text) => ({ outcome: 'skipped', error: text });
 const waitText = (s) => (s.outcome === 'skipped' ? s.error : s.outcome === 'started' ? s.retake_of : null) || '';
 const isWait = (text) => !!text && (STEPS().WAIT_RE.test(text) || !!SW.waitOf(asRow(text)));
-const retaking = (s) => s.outcome === 'started' && isWait(s.retake_of || '');
+const retaking = (s) => s.outcome === 'started' && (isWait(s.retake_of || '') || /^E_NOT_NOW/.test(String(s.retake_of || ''))); // a retake of any not-now refusal is a wait, whatever its words (a paused run's retake is a one-shot after a resume: it runs)
 // A tree wait read from a row: { step, task, tree, flag, holder, written } or null.
 const treeOf = (s) => { const w = SW.waitOf(asRow(waitText(s))); return w ? { step: s.step, task: s.task_id, tree: w.tree_task, flag: w.flag, holder: w.holder, written: w.task } : null; };
 // A busy-worker wait read from a row, paused ones left out (the pause is the wait's own voice): { step, task, holder, busy } or null.
 const busyOf = (s) => { const m = STEPS().parseWait(waitText(s)); return m && !m.paused_by ? { step: s.step, task: s.task_id, holder: m.worker, busy: m.busy } : null; };
+// A retaken step whose work is a worker restart: the step's own `restart` claim (policy-exec.cjs restartOnce, made when the restart begins) is newer than this retake's claim. -> that claim's row, or null.
+// A restart claim older than the retake belongs to an earlier life of the step (a retake refused as 'restarted a moment ago' only waits).
+const restartOf = (s, steps) => { const id = RK.restartTriggerOfRow(s); return steps.find((r) => r.run_id === s.run_id && r.step === 'restart' && r.trigger_table === 'worker' && r.trigger_id === id && Number(r.at) >= Number(s.at)) || null; };
 const reviewRow = (t) => !!(t.acceptance && t.acceptance.verdict === true);
 
 // A review that stays `released` for good by design (refuted, or evaluated with no verdict) and whose work has since been answered: a fix of that work
@@ -85,15 +92,18 @@ function quietOf(snap, workers, seen, ctx = {}) {
   if (workers.some((w) => w.run_id === runId && SM.workerMoves(w, mc))) return null;
   const own = mine(snap.tasks, runId);
   const mineSteps = steps.filter((s) => s.run_id === runId);
-  const waits = mineSteps.filter((s) => retaking(s) || (isNotNow(s) && latestOf(steps, s) === s));
+  // A retake that has begun a restart is at work from the restart's claim, under a first take's bounds (live claimant, age since the restart began); one refused again only waits.
+  const working = new Set(mineSteps.filter((s) => retaking(s) && !!s.worker_id).filter((s) => { const r = restartOf(s, steps); return !!r && SM.stepMoves({ ...s, at: r.at }, mc); }).map((s) => s.seq));
+  const waiting1 = (s) => retaking(s) && !working.has(s.seq);
+  const waits = mineSteps.filter((s) => waiting1(s) || (isNotNow(s) && latestOf(steps, s) === s));
   const trees = waits.map(treeOf).filter(Boolean), busy = waits.map(busyOf).filter(Boolean);
   if (own.some((t) => t.state === 'released' && evalPending(t) && SM.evalMoves(t, mc))) return null;
-  if (mineSteps.some((s) => s.outcome === 'started' && !retaking(s) && SM.stepMoves(s, mc))) return null;
+  if (working.size || mineSteps.some((s) => s.outcome === 'started' && !retaking(s) && SM.stepMoves(s, mc))) return null;
   if ((snap.integrations || []).some((i) => i.state === 'merging' && !i.stale && (i.run_id === undefined || i.run_id === runId) && SM.mergeMoves(i, mc))) return null;
   const c = carriage(snap, { executable: true });
   const waiting = c.firstDue.filter((d) => waitingOn(steps, d));
   const due = c.firstDue.filter((d) => !waitingOn(steps, d)); // due and untaken: not movement, named
-  for (const s of mineSteps) if (retaking(s) && !waiting.some((d) => d.step === s.step && d.task_id === s.task_id)) waiting.push({ step: s.step, task_id: s.task_id }); // a claim reopened from a wait: still the wait
+  for (const s of mineSteps) if (waiting1(s) && !waiting.some((d) => d.step === s.step && d.task_id === s.task_id)) waiting.push({ step: s.step, task_id: s.task_id }); // a claim reopened from a wait: still the wait
   return { own, steps, c, waiting, trees, busy, due, workers };
 }
 
