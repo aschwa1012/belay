@@ -23,7 +23,8 @@ function markAssign(w) {
   let ended = false;
   return () => { if (ended) return; ended = true; w.assigning -= 1; w.assignSeq += 1; };
 }
-const notIdle = (w) => !w.turnEnded || w.settled || w.stopRequested || w.parkRequested || w.relaunching != null || (w.assigning || 0) > 0;
+const codexIdle = (w) => w.substrate === 'codex' && w.settled && w.state === 'idle'; // a Codex worker between turns has no process by design: it is settled and idle, and the stop closes it (do-stop.cjs)
+const notIdle = (w) => !w.turnEnded || (w.settled && !codexIdle(w)) || w.stopRequested || w.parkRequested || w.relaunching != null || (w.assigning || 0) > 0;
 async function idleReason(ctx, w, workerId, launches, commit = false) {
   if (notIdle(w)) return 'the worker is not idle';
   if (w.launches !== launches) return 'the worker was relaunched';
@@ -32,7 +33,7 @@ async function idleReason(ctx, w, workerId, launches, commit = false) {
   try { tasks = ((await ctx.core.task.list({ states: ['assigned'] })) || {}).tasks || []; } catch (e) { return `its leases could not be read: ${e && e.message}`; }
   const other = tasks.find((t) => t.lease && t.lease.holder === workerId && t.lease.holder_role === 'worker' && !t.lease.expired);
   if (other) return `it holds the lease on task ${other.id}`;
-  if (!w.turnEnded || w.settled || w.stopRequested || w.parkRequested || w.relaunching != null) return 'the worker is not idle';
+  if (!w.turnEnded || (w.settled && !codexIdle(w)) || w.stopRequested || w.parkRequested || w.relaunching != null) return 'the worker is not idle';
   if ((w.assigning || 0) > 0 || (w.assignSeq || 0) !== seq) return 'the worker was given new work';
   if (w.launches !== launches) return 'the worker was relaunched';
   if (commit) w.stopCommitted = true;

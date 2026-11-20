@@ -31,8 +31,18 @@ function createDoStop({ ctx, writeRow }) {
       const stateBefore = w.state;
       W.settleHeld(w, ctx, 'pid-check-on-stop'); await w.queue; // a death the poll still holds settles now
       const state = W.terminalState(w);
+      // A Codex worker idle between turns has no process by design: a stop closes it. Its row is written `stopped` (the session stays on the record and in the row, so a restart resumes the thread);
+      // a stale record, a parked worker (treatPidAsDead) and a row already `stopped` or `dead` behave as before. A death is never relabelled: `dead` is not `idle`.
+      const closeIdle = w.substrate === 'codex' && stateBefore === 'idle' && !skipRowWrite && !treatPidAsDead && state === 'stopped' && by !== 'run_close'; // the run's own close finishes no one: run.end marks the idle row dead (a resumed run revives it), as before
+      if (closeIdle) w.settledState = 'stopped'; // a late head follow-up restates settledState: it must not put `idle` back over this row
       // Fix round: `paused` dropped here. 6e-5: `skipRowWrite` (a stale record) writes nothing over it.
-      if (!skipRowWrite && (rewrite || !['stopped', 'dead', 'idle'].includes(w.state))) await writeRow(w, state);
+      let closedRow = null;
+      if (!skipRowWrite && (rewrite || closeIdle || !['stopped', 'dead', 'idle'].includes(w.state))) { try { closedRow = await writeRow(w, state); } catch (e) { if (closeIdle) { w.settledState = 'idle'; w.stopRequested = false; w.stoppedBy = stoppedByBefore; } throw e; } }
+      if (closeIdle && !closedRow) { w.settledState = state === 'stopped' ? 'idle' : w.settledState; w.stopRequested = false; w.stoppedBy = stoppedByBefore; } // the store did not take the row: the record says idle again, as the answer does
+      if (closeIdle) {
+        return { worker_id, pid, exit_code: w.exitCode, exit_signal: w.exitSignal, ms_to_exit: 0, graceful: false, killed: false, session_id: w.sessionId, closed_idle: true, state_before: stateBefore, stopped_by: w.stoppedBy, row: closedRow,
+          note: closedRow ? `worker ${worker_id} was idle between turns and had no process by design: it was closed, and its row is now stopped (by ${w.stoppedBy}). Its session is kept, so worker_restart resumes the thread. A lease it holds is not released` : `worker ${worker_id} was idle between turns, but its stopped row was NOT written (the store did not take it); it is still idle` };
+      }
       return { worker_id, pid, exit_code: w.exitCode, exit_signal: w.exitSignal, ms_to_exit: 0, graceful: false, killed: false, session_id: w.sessionId, stale: skipRowWrite || undefined,
         // B9: nothing was stopped, because the process was already gone (a parked worker has no process by design, so it is not this).
         ...(treatPidAsDead ? {} : { already_exited: true, state_before: stateBefore, ...(w.launching ? { launch_abandoned: true } : {}), note: `worker ${worker_id} ${w.launching && !pid ? 'had no process yet: its launch in flight is abandoned, and no process will start' : `had already exited${!pid ? ' (it has no process)' : P.pidAlive(pid) ? ` (its process ended; pid ${pid} now belongs to another process)` : ` (pid ${pid} is not running)`}; nothing was stopped`}` }) };
