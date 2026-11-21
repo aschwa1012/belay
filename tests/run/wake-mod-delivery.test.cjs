@@ -35,7 +35,7 @@ function makeStream() {
 async function run({ file, readFails = 0, writeFails = 0, lines }) {
   const files = { 'C:/copy/belay-run.json': RUNFILE };
   if (file !== undefined) files[DELIV] = file;
-  const submits = []; const delivWrites = []; const timers = []; let spawns = 0; let reads = 0; let writes = 0;
+  const submits = []; const delivWrites = []; const timers = []; const statuses = []; let spawns = 0; let reads = 0; let writes = 0;
   const stream = makeStream();
   const $ = {
     plugin: { root: 'C:/copy' },
@@ -53,6 +53,7 @@ async function run({ file, readFails = 0, writeFails = 0, lines }) {
     prompt: { async submit({ text }) { submits.push(text); } },
     process: { spawn() { spawns += 1; return stream; } },
     clock: { after(ms, fn) { timers.push({ ms, fn }); } },
+    ui: { status(s) { statuses.push(s); }, toast() {} },
   };
   const { registerWake } = await import(`${MOD}/index.ts`);
   let hook;
@@ -63,7 +64,7 @@ async function run({ file, readFails = 0, writeFails = 0, lines }) {
   await flush();
   // Fires the earliest due timer, at most `n` times, letting the hook run after each.
   const fire = async (n) => { for (let i = 0; i < n && timers.length; i += 1) { timers.sort((a, b) => a.ms - b.ms); timers.shift().fn(); await flush(); } };
-  return { submits, delivWrites, files, fire, stream, stats: () => ({ spawns, reads, writes, timers: timers.length }) };
+  return { submits, delivWrites, statuses, files, fire, stream, stats: () => ({ spawns, reads, writes, timers: timers.length }) };
 }
 
 const prior = '{"id":"A","at":1}\n{"id":"B","at":2}\n{"id":"Z","at":0}\n';
@@ -94,6 +95,23 @@ test('a missing file is the one case that means nothing was delivered', async ()
   await h.fire(2);
   assert.deepStrictEqual(h.submits, ['wake A']);
   h.stream.close();
+});
+
+test('a wake stream that keeps ending without a line is said once on the status line, and the line clears when the stream answers again', async () => {
+  const { downNotice, DOWN_AFTER_CONNECTS } = await import(`${MOD}/core.mjs`);
+  const h = await run({});
+  h.stream.close(); // every connect from here ends at once with no line: no publisher was reached
+  await flush();
+  assert.deepStrictEqual(h.statuses, [], 'one empty connect is not yet called an outage');
+  await h.fire(DOWN_AFTER_CONNECTS - 1);
+  assert.deepStrictEqual(h.statuses, [downNotice()], 'the operator is told the wake channel is down');
+  assert.match(downNotice(), /wake channel is down/);
+  await h.fire(3);
+  assert.deepStrictEqual(h.statuses, [downNotice()], 'said once, not on every reconnect');
+  assert.ok(h.stats().spawns >= DOWN_AFTER_CONNECTS + 3, 'and the mod keeps reconnecting');
+  h.stream.push('{"hb":1}\n'); // the next connect reaches the publisher
+  await h.fire(1);
+  assert.deepStrictEqual(h.statuses, [downNotice(), undefined], 'the line is cleared when the stream answers');
 });
 
 test('a failed first write keeps the wake pending and retries it while the stream stays open', async () => {

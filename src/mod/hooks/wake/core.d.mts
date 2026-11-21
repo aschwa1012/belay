@@ -17,6 +17,8 @@ export function isUnboundSubmit(message: unknown): boolean
 export const HELD_RETRY_MS: number
 export function isClaimedWake(text: string): boolean
 export function heldNotice(n: number): string
+export const DOWN_AFTER_CONNECTS: number
+export function downNotice(): string
 export function releasedNotice(n: number, longestMs: number): string
 export function readDelivered(o: { read(): Promise<unknown>; sleep(ms: number): Promise<void>; tries?: number; delayMs?: number }): Promise<string | null>
 export function createDelivery(o: { file: string; initial?: string; io: DeliveryIo; now?: () => number; cap?: (t: string) => string }): { delivered: Set<string>; pending: Map<string, string>; held: Map<string, number>; unrecorded: Set<string>; takeReleased(): { n: number; longestMs: number }; retryPending(): Promise<number>; deliver(id: string, text: string): Promise<'skip' | 'held' | 'write-failed' | 'queued' | 'submit-failed' | 'submitted'> }

@@ -110,6 +110,10 @@ export const isClaimedWake = (text) => / \(ref [0-9a-f]{8}\)( \| |$)/.test(Strin
 export const HELD_RETRY_MS = 5000
 // The status line the mod pins while wakes are held. '' when none is held.
 export const heldNotice = (n) => (n > 0 ? `belay: ${n} wake${n === 1 ? '' : 's'} not delivered: Claude Code says no session is open in this window; ${n === 1 ? 'it is' : 'they are'} sent when it is back` : '')
+// The wake stream sends a heartbeat as soon as it connects, so a connect that ends without one line reached no publisher. After this
+// many in a row the mod says so on its status line, once, until a line arrives again.
+export const DOWN_AFTER_CONNECTS = 2
+export const downNotice = () => 'belay: the wake channel is down: this session is not being woken when workers finish, halt or die. belay keeps trying to reconnect; until this line clears, check on the run yourself'
 // How long, in words a toast can carry.
 const spell = (ms) => (ms < 60000 ? `${Math.max(1, Math.round(ms / 1000))} s` : ms < 3600000 ? `${Math.round(ms / 60000)} min` : `${(ms / 3600000).toFixed(1)} h`)
 // The toast once held wakes have gone out: the status line cannot be seen while the session is away, so this names what happened.

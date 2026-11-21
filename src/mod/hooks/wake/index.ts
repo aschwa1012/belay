@@ -1,5 +1,5 @@
 import type { Register } from 'claude-code'
-import { activeConfig, streamArgv, deliveredPath, errorsPath, parseLine, createDelivery, lineSplitter, decide, readDelivered, heldNotice, releasedNotice, HELD_RETRY_MS } from './core.mjs'
+import { activeConfig, streamArgv, deliveredPath, errorsPath, parseLine, createDelivery, lineSplitter, decide, readDelivered, heldNotice, releasedNotice, downNotice, HELD_RETRY_MS, DOWN_AFTER_CONNECTS } from './core.mjs'
 
 // ADR 0037 amendment 5 decision 3. Thin: it decides nothing. It starts `belay wake-stream` (a child the
 // engine kills on reload and at exit), and for each wake line submits the text and records the id in a file outside this copy, in
@@ -7,7 +7,8 @@ import { activeConfig, streamArgv, deliveredPath, errorsPath, parseLine, createD
 // belay-run.json naming the orchestrator role (a watching session) does nothing. A delivered file that cannot be read (anything but a
 // missing file) starts nothing and is read again later: it is never taken for "nothing delivered". A wake Claude Code refuses because
 // no session is bound in its process is held, said on this plugin's status line, and tried again every few seconds ahead of every
-// later wake; a toast says how many were held and for how long once they have gone out. One delivery per module load: a
+// later wake; a toast says how many were held and for how long once they have gone out. A wake stream that keeps ending without a
+// line is said on the same status line until one arrives. One delivery per module load: a
 // session.start that fires again in the same load starts nothing.
 export const registerWake = (on: Parameters<Register>[0]): void => {
   let active = false
@@ -44,15 +45,18 @@ export const registerWake = (on: Parameters<Register>[0]): void => {
       let retrying = false
       let retryMs = 1000
       // Held wakes are said on this plugin's status line, and cleared once they are sent, with a toast saying so.
+      // A wake stream that keeps ending without one line (it cannot be started, or reaches no publisher) is said there too, ahead of
+      // the held count, and cleared when a line arrives again.
       let shown = ''
+      let emptyConnects = 0
       const showHeld = (): void => {
         const out = delivery.takeReleased()
         if (out.n) { try { $.ui.toast(releasedNotice(out.n, out.longestMs)) } catch { /* no surface: the status line below still clears */ } }
         const n = delivery.held.size
-        const said = n ? heldNotice(n) : ''
+        const said = emptyConnects >= DOWN_AFTER_CONNECTS ? downNotice() : n ? heldNotice(n) : ''
         if (said === shown) return
         shown = said
-        try { $.ui.status(n ? said : undefined) } catch { /* no surface to pin it on right now: the next change tries again */ shown = '?' }
+        try { $.ui.status(said || undefined) } catch { /* no surface to pin it on right now: the next change tries again */ shown = '?' }
       }
       // A held wake, or a record whose write failed, is tried again with a growing pause (at most a few seconds while one is held).
       const scheduleRetry = (): void => {
@@ -73,6 +77,7 @@ export const registerWake = (on: Parameters<Register>[0]): void => {
             if (chunk.stream !== 'stdout') continue
             for (const line of split(chunk.text)) {
               gotLine = true
+              if (emptyConnects) { emptyConnects = 0; showHeld() }
               const p = parseLine(line)
               if (p.kind === 'wake' && decide(p, delivered) === 'submit') {
                 const { id, text } = p
@@ -87,6 +92,7 @@ export const registerWake = (on: Parameters<Register>[0]): void => {
         gotLine = false
         await connect()
         await chain
+        if (!gotLine) { emptyConnects += 1; showHeld() }
         wait = gotLine ? 5000 : Math.min(wait * 2, 60000)
         $.clock.after(wait, () => { void loop() })
       }
