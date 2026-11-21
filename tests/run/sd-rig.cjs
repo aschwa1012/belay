@@ -27,6 +27,7 @@ async function rig(t, env = {}, mgrOpts = {}) {
   const vars = { FAKE_RECV_FILE: recv, FAKE_TURN_LOG_FILE: turns, BELAY_TEST_MODE: '1', ...(env.gated ? { FAKE_ANSWER_GATE_FILE: gate } : {}), ...env };
   delete vars.gated;
   Object.assign(process.env, vars);
+  require('../helpers/no-real-session-guard.cjs').checkEnv(process.env, 'rig()'); // the manager's workers must launch a fake
   const core = await openCore({ dataDir: dir, caller: callerFor('orchestrator', { run_id: RUN }), embed: false });
   const wt = path.join(dir, 'wt'); fs.mkdirSync(wt, { recursive: true });
   await core.run.attach({ adapter_pid: process.pid });

@@ -99,7 +99,7 @@ function start(dir, { env = {}, argv = [], gate = fakeGate(), captured = [], spe
   const set = {
     BELAY_CLAUDE_EXE: FAKE, CLAUDE_CONFIG_DIR: cfg, FAKE_RECORD_FILE: recordFile, FAKE_HOLD_MS: '300', ...env,
   };
-  require('../helpers/no-real-session-guard.cjs').checkEnv(set, 'start()'); // a named executable must be a fake of the tests
+  require('../helpers/no-real-session-guard.cjs').checkEnv({ ...process.env, ...set }, 'start()'); // the env the run sees: this process's, then the overrides // a named executable must be a fake of the tests
   const saved = {};
   for (const [k, v] of Object.entries(set)) { saved[k] = process.env[k]; process.env[k] = v; }
   const ctx = {

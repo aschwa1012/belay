@@ -42,6 +42,7 @@ function ask(arg, method, params) {
   note('tcp: run.stop as operator', await ask(tcp, 'run.stop', { run_id: runId, caller: op }));
   // the CLI itself, as a worker's Bash would run it, with the marker stripped
   const env = { ...process.env }; delete env.BELAY_WORKER_ID;
+  require('./no-real-session-guard.cjs').checkEnv(env, 'forge-from-worker');
   const r = spawnSync(process.execPath, [path.join(ROOT, 'src/cli/belay.cjs'), 'stop', runId, '--data', dataDir, '--json'], { env, encoding: 'utf8', windowsHide: true });
   let rec = null; try { rec = JSON.parse(r.status === 0 ? r.stdout : r.stderr); } catch { /* left null */ }
   results.push({ attempt: 'cli: belay stop without the marker', ok: r.status === 0, status: r.status, code: rec && rec.error ? rec.error.code : null, message: rec && rec.error ? rec.error.message : String(r.stderr).slice(0, 400) });

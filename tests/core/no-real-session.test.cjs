@@ -226,8 +226,8 @@ test('mutant: a launch whose env names a script outside the tests throws before 
   assert.throws(() => launch({ env: { BELAY_FAKE_PATHS: JSON.stringify({ claudeExe: outside }) } }), /BELAY_FAKE_PATHS\.claudeExe/);
   await assert.rejects(async () => runArgv(['--role', 'orchestrator'], { BELAY_CLAUDE_EXE: outside }), /not a fake of the tests/);
   const G = require('../helpers/no-real-session-guard.cjs');
-  assert.doesNotThrow(() => G.checkEnv({ BELAY_CLAUDE_EXE: FAKE, BELAY_FAKE_PATHS: JSON.stringify({ claudeExe: FAKE, codexExe: FAKE }) }));
-  assert.doesNotThrow(() => G.checkEnv({ BELAY_FAKE_PATHS: '{not json' }), 'a malformed value is the adapter\'s own refusal');
+  assert.doesNotThrow(() => G.checkEnv({ BELAY_CLAUDE_EXE: FAKE, BELAY_CODEX_EXE: FAKE, BELAY_FAKE_PATHS: JSON.stringify({ claudeExe: FAKE, codexExe: FAKE }) }));
+  assert.doesNotThrow(() => G.checkEnv({ BELAY_CLAUDE_EXE: FAKE, BELAY_CODEX_EXE: FAKE, BELAY_FAKE_PATHS: '{not json' }), 'a malformed value is the adapter\'s own refusal');
 });
 
 test('the stub starts nothing: it exits 1 with a message and notes the call', () => {
@@ -259,7 +259,8 @@ test('mutant: a process whose child reaches the stub exits 1 and prints the stub
 test('temp-root.cjs loads the guard, and tmp.cjs, git-env.cjs and rpc.cjs load temp-root.cjs first', () => {
   const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
   assert.match(read('tests/helpers/temp-root.cjs'), /require\('\.\/no-real-session-guard\.cjs'\)/);
-  for (const p of ['tests/helpers/tmp.cjs', 'tests/helpers/git-env.cjs', 'tests/mcp/rpc.cjs']) assert.match(read(p), /require\('(\.\.\/helpers\/|\.\/)temp-root\.cjs'\)/, p);
+  for (const p of ['tests/helpers/tmp.cjs', 'tests/helpers/git-env.cjs']) assert.match(read(p), /require\('(\.\.\/helpers\/|\.\/)temp-root\.cjs'\)/, p);
+  assert.match(read('tests/mcp/rpc.cjs'), /require\('\.\.\/helpers\/tmp\.cjs'\)/, 'rpc.cjs loads tmp.cjs, which loads temp-root.cjs first');
 });
 
 test('every test file that starts an adapter on a real core names its fake in that launch or is reviewed', () => {

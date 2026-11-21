@@ -15,6 +15,7 @@ const crypto = require('node:crypto');
 const { spawn, spawnSync } = require('node:child_process');
 
 const { openCore } = require('../../src/core/index.cjs');
+const guard = require('../helpers/no-real-session-guard.cjs');
 
 const ROOT = path.resolve(__dirname, '..', '..').split(path.sep).join('/');
 const CLI = `${ROOT}/src/cli/belay.cjs`;
@@ -80,8 +81,10 @@ function makeSpec(dir, overrides = {}) {
 }
 
 function runCli(specPath, dataDir, env, cwd = ROOT) {
+  const childEnv = { ...process.env, ...env };
+  guard.checkEnv(childEnv, 'runCli()'); // a named executable must be a fake of the tests
   const proc = spawn(process.execPath, [CLI, 'run', specPath, '--data', dataDir, '--json'], {
-    cwd, env: { ...process.env, ...env }, windowsHide: true,
+    cwd, env: childEnv, windowsHide: true,
   });
   let stdout = ''; proc.stdout.on('data', (d) => { stdout += d; });
   let stderr = ''; proc.stderr.on('data', (d) => { stderr += d; });
@@ -146,6 +149,7 @@ function listRecursive(dir) {
 // ---- driving `belay stop` as a subprocess -----------------------------------------------------------
 
 function runStopSync(dataDir, runId) {
+  guard.checkEnv(process.env, 'runStopSync()');
   const r = spawnSync(process.execPath, [CLI, 'stop', runId, '--data', dataDir, '--json'], {
     cwd: ROOT, windowsHide: true, encoding: 'utf8',
   });
@@ -155,6 +159,7 @@ function runStopSync(dataDir, runId) {
 }
 
 function spawnStopAsync(dataDir, runId) {
+  guard.checkEnv(process.env, 'spawnStopAsync()');
   return new Promise((resolve) => {
     const proc = spawn(process.execPath, [CLI, 'stop', runId, '--data', dataDir, '--json'], { cwd: ROOT, windowsHide: true });
     let stdout = ''; proc.stdout.on('data', (d) => { stdout += d; });

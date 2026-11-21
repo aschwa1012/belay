@@ -7,8 +7,8 @@
 //      unless the value is a fake of the tests (isTestFake): an ABSOLUTE path whose real path is under the repository's tests/ folder or
 //      under this process's own scratch root (the suite's `belay-suite-tmp-*` or the `belay-test-tmp-*` tmp.cjs made). A bare `claude`, a
 //      relative path, a binary copied into the machine's temp dir, or a scratch dir of another run is replaced.
-//   2. checkEnv(env) throws for an env a test is about to hand a child when it names an executable (BELAY_CLAUDE_EXE, BELAY_CODEX_EXE, or
-//      claudeExe / codexExe in BELAY_FAKE_PATHS) that is not a fake of the tests. tests/mcp/rpc.cjs and the helpers that build a child env
+//   2. checkEnv(env) throws for an env a test is about to hand a child when BELAY_CLAUDE_EXE or BELAY_CODEX_EXE is missing or empty (the launcher would search PATH), or when it names an
+//      executable (those two, or claudeExe / codexExe in BELAY_FAKE_PATHS, empty included) that is not a fake of the tests. tests/mcp/rpc.cjs and the helpers that build a child env
 //      call it before they spawn. A test that spawns with an env of its own, bypassing those, is covered by 3.
 //   3. BELAY_TEST_NO_SESSION_LOG names a file of this process (chosen again by settle() once tmp.cjs has settled the temp root). The stub
 //      appends a line for every launch it receives; the adapter and the run manager a test starts inherit the variable. When the process
@@ -65,11 +65,13 @@ function realAllowed(env = process.env, main = process.argv[1]) {
 function checkEnv(env, label = 'the child environment') {
   if (realAllowed(process.env)) return;
   const bad = [];
-  for (const name of NAMES) if (env[name] && !isTestFake(env[name])) bad.push(`${name}=${env[name]}`);
+  // A missing or empty variable is refused too: the launcher reads it as "search PATH" (resolveTool), which finds the real executable.
+  for (const name of NAMES) if (!env[name]) bad.push(`${name} is ${env[name] === undefined ? 'missing' : 'empty'} (the launcher would search PATH)`); else if (!isTestFake(env[name])) bad.push(`${name}=${env[name]}`);
   if (env.BELAY_FAKE_PATHS) {
     let v = null;
     try { v = JSON.parse(env.BELAY_FAKE_PATHS); } catch { /* a malformed value is the adapter's own refusal, which a test may be exercising */ }
-    if (v && typeof v === 'object') for (const k of ['claudeExe', 'codexExe']) if (v[k] && !isTestFake(v[k])) bad.push(`BELAY_FAKE_PATHS.${k}=${v[k]}`);
+    // An empty claudeExe / codexExe falls through (manager.cjs: `paths.claudeExe || L.claudeExe()`) to the variable, then PATH, so it is refused.
+    if (v && typeof v === 'object') for (const k of ['claudeExe', 'codexExe']) if (k in v && (!v[k] || !isTestFake(v[k]))) bad.push(`BELAY_FAKE_PATHS.${k}=${v[k]}`);
   }
   if (bad.length) throw new Error(`belay test guard: ${label} names an executable that is not a fake of the tests (an absolute path under tests/ or this process's scratch dir): ${bad.join(', ')}`);
 }

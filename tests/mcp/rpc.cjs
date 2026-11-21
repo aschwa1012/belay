@@ -3,7 +3,7 @@
 // line. Not a test file: `node --test tests/mcp` will not pick this name up.
 'use strict';
 
-require('../helpers/temp-root.cjs').enforceSafeTemp(process.env); // sandboxDir below must not land in an indexed folder
+require('../helpers/tmp.cjs'); // the suite's temp isolation, first: a bare `node --test file` of any test that loads this uses a scratch temp dir, and sandboxDir below never lands in the real one
 const guard = require('../helpers/no-real-session-guard.cjs');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
