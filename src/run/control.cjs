@@ -43,7 +43,9 @@ function createWorkerControl({ dataDir, manager, pid = process.pid, redeem }) {
     let req;
     try { req = JSON.parse(line); }
     catch {
-      write(c, JSON.stringify({ id: null, error: { code: 'E_ARGS', message: 'the request line was not valid JSON' } }) + '\n');
+      // Answered once, then closed: a peer that writes a line that is not JSON is not a belay client, and nothing after it is run.
+      c.belayNotJson = true;
+      write(c, JSON.stringify({ id: null, error: { code: 'E_ARGS', message: 'the request line was not valid JSON; nothing was run and the connection is closed: send one JSON object per line' } }) + '\n').then(() => { if (!c.destroyed) c.end(() => c.destroy()); });
       return;
     }
     const role = req.params && req.params.caller && req.params.caller.role;
@@ -94,6 +96,7 @@ function createWorkerControl({ dataDir, manager, pid = process.pid, redeem }) {
     let buf = '';
     const dec = new StringDecoder('utf8'); // a multi-byte character can be split across two chunks
     c.on('data', (d) => {
+      if (c.belayNotJson) return;
       buf += dec.write(d);
       if (buf.length > MAX_LINE_BYTES) { buf = ''; c.destroy(); return; }
       let i;
@@ -101,6 +104,7 @@ function createWorkerControl({ dataDir, manager, pid = process.pid, redeem }) {
         const line = buf.slice(0, i);
         buf = buf.slice(i + 1);
         if (line.trim()) dispatch(c, line);
+        if (c.belayNotJson) { buf = ''; return; }
       }
     });
     c.on('close', () => conns.delete(c));

@@ -299,7 +299,9 @@ class Owner {
       while ((i = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, i);
         buf = buf.slice(i + 1);
-        if (line.trim()) this._dispatch(c, line);
+        if (!line.trim()) continue;
+        this._dispatch(c, line);
+        if (c.belayNotJson) { over = true; buf = ''; return; } // answered and closing: nothing later on this connection is parsed or run
       }
       // Only the unfinished line counts, in bytes: complete lines that arrive in one large chunk are served (audit 0.3.1 P7).
       // One past the limit is answered before the connection closes, so the peer reads why instead of a lost owner.
@@ -317,7 +319,13 @@ class Owner {
   _dispatch(c, line) {
     let req;
     try { req = JSON.parse(line); }
-    catch { if (!c.destroyed) c.write(JSON.stringify({ id: null, error: { code: 'E_ARGS', message: 'the request line was not valid JSON' } }) + '\n'); return; }
+    catch {
+      // No belay client writes a line that is not JSON, so a peer that does speaks another protocol (an HTTP request, say). It reads
+      // why once and the connection closes, so a JSON line placed after such a preamble is never served.
+      c.belayNotJson = true;
+      if (!c.destroyed) c.end(JSON.stringify({ id: null, error: { code: 'E_ARGS', message: 'the request line was not valid JSON; nothing was run and the connection is closed: send one JSON object per line' } }) + '\n', () => c.destroy());
+      return;
+    }
     this.counters.calls++;
     // A claimed owner with an unkeyed request is the path every existing client takes: it stays synchronous and unchanged.
     if (req.key === undefined && this.mode !== 'bound') {
