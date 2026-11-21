@@ -255,6 +255,12 @@ async function run(ctx) {
     return { code: 1, text: renderText(receipt), json: receipt };
   }
 
+  // The trees a crash or a power-off left behind: runs proven dead have theirs removed by the close's own rules, before any worker exists.
+  // Bounded, never fails the start; what it did is in the receipt and printed (run-dead-trees.cjs).
+  const deadTrees = await require('./run-dead-trees.cjs').sweepDead({ core, runId: parsed.runId, keep: parsed.levers.keep_task_worktrees === true, print: ctx.json ? null : RI.printer(ctx), deps: process.env.BELAY_TEST_MODE === '1' ? ctx.deadTreesDeps : undefined });
+  if (!ctx.json) for (const l of require('./run-dead-trees.cjs').lines(deadTrees)) RI.printer(ctx)(`${l}
+`);
+
   // Step 5 (5a-2 design): run.attach is an in-process write by the owner; it cannot land on another
   // owner. `attachRow` stays null only if the write itself rejects.
   let attachRow = null;
@@ -450,7 +456,7 @@ async function run(ctx) {
     wakes_held: wakesHeld, pauses, ...(partial && partial.stall ? { stall: partial.stall } : {}), ...(leftovers && (leftovers.found.length || leftovers.not_taken) ? { orchestrator_leftovers: leftovers } : {}),
     stop: stopReceipt, ms: Date.now() - t0, receipt_path: null,
     ...require('./run-routing.cjs').receiptBlock(routingPin, gotRun), // the pin as the row holds it at the end, so a fallback in force is in the receipt; under --json the start-up progress lines are here
-    levers: parsed.levers, prompt_warnings: parsed.promptWarnings, on_embedder_failure_final: guard.mode(), memory_off: guard.memoryOff(), embedder: warm, embedder_failures: guard.events(), ...(guard.reloads().length ? { embedder_reloads: guard.reloads() } : {}), ...(embedBounds && embedBounds.length ? { embedder_bounds: embedBounds } : {}),
+    levers: parsed.levers, prompt_warnings: parsed.promptWarnings, on_embedder_failure_final: guard.mode(), memory_off: guard.memoryOff(), embedder: warm, dead_trees_at_start: deadTrees, embedder_failures: guard.events(), ...(guard.reloads().length ? { embedder_reloads: guard.reloads() } : {}), ...(embedBounds && embedBounds.length ? { embedder_bounds: embedBounds } : {}),
     review_rounds: reviewRounds.value, review_rounds_reason: reviewRounds.reason,
     workers_closed: closed ? workersClosedBlock(closed, endedRow ? (endedRow.workers_marked_dead || []) : null) : null,
     ...(closeStages ? { close_stages: closeStages } : {}), ...DT.receiptBlock(driveTmpStart, DT.snapshot(DT.folder())), ...(await require('./run-prepared.cjs').left(core, parsed.runId)), // close_stages only with notes on; prepared_left: merges kept for the user

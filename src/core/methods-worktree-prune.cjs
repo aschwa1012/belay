@@ -40,7 +40,9 @@ async function prune(E, caller, args) {
   if (args.run_id !== undefined && (typeof args.run_id !== 'string' || !args.run_id)) throw err('E_ARGS', 'task.worktreePrune: run_id must be a run id', { field: 'run_id' });
   if (args.yes !== undefined && typeof args.yes !== 'boolean') throw err('E_ARGS', 'task.worktreePrune: yes must be a boolean', { field: 'yes' });
   if (args.drop_pins !== undefined && typeof args.drop_pins !== 'boolean') throw err('E_ARGS', 'task.worktreePrune: drop_pins must be a boolean', { field: 'drop_pins' });
+  if (args.budget_ms !== undefined && !(Number.isFinite(args.budget_ms) && args.budget_ms >= 0)) throw err('E_ARGS', 'task.worktreePrune: budget_ms must be a number of milliseconds', { field: 'budget_ms' });
   const yes = args.yes === true;
+  const cap = args.budget_ms === undefined ? S.SWEEP_BUDGET_MS : Math.min(S.SWEEP_BUDGET_MS, args.budget_ms); // a caller's own bound (the start of a run) can only shorten the sweep's
   const t0 = Date.now();
   const allTasks = rows.currentAll(E.store, 'task');
   const ids = [...new Set(allTasks.filter((t) => W.active(t) && t.run_id && (args.run_id === undefined || t.run_id === args.run_id)).map((t) => t.run_id))];
@@ -55,7 +57,7 @@ async function prune(E, caller, args) {
       for (const g of S.treeGroups(allTasks, runId).values()) out.kept.push(tag({ task_ids: g.tasks.map((t) => t.id), path: g.rec.path, branch: g.rec.branch, reason: 'run_not_lapsed', detail: j.reason }));
       continue;
     }
-    const left = S.SWEEP_BUDGET_MS - (Date.now() - t0);
+    const left = cap - (Date.now() - t0);
     const r = await S.sweep(E, caller, { run_id: runId, dry_run: !yes, ...(yes ? { lapsed_seq: j.seq, budget_ms: Math.max(0, left) } : {}) });
     for (const k of ['removed', 'would_remove', 'kept', 'failed', 'integration_removed', 'integration_would_remove', 'integration_kept']) for (const e of r[k] || []) out[k].push(tag(e));
     for (const o of r.orphans || []) if (!out.orphans.some((x) => x.path === o.path)) out.orphans.push(o);
