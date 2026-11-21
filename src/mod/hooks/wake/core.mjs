@@ -102,9 +102,10 @@ export async function readDelivered({ read, sleep, tries = 4, delayMs = 250 }) {
 // available in this mode: no session is bound in this process ..."). Nothing was submitted. Only that clause counts: another mode
 // refusal is permanent and is not held.
 export const isUnboundSubmit = (message) => /no session is bound/i.test(String(message || ''))
-// A claimed wake (a halting exception, or a worker death under a plan) carries its delivery key as a trailing `(ref ...)` (wake-pipe.cjs);
+// A claimed wake (a halting exception, or a worker death under a plan) carries its delivery key as a `(ref ...)` (wake-pipe.cjs) that
+// ends the text or is followed only by the digest rider (" | belay did: ..."), which the publisher appends after the ref.
 // ADR 0074 amendment 1 delivers exactly these at least once.
-export const isClaimedWake = (text) => / \(ref [0-9a-f]{8}\)$/.test(String(text || ''))
+export const isClaimedWake = (text) => / \(ref [0-9a-f]{8}\)( \| |$)/.test(String(text || ''))
 // While a wake is held, the mod tries again at most this far apart, so a session that comes back gets it within seconds.
 export const HELD_RETRY_MS = 5000
 // The status line the mod pins while wakes are held. '' when none is held.
@@ -117,13 +118,15 @@ export const releasedNotice = (n, longestMs) => `belay: ${n} wake${n === 1 ? '' 
 // Delivery (ADR 0037 amendment 5 item 7, as amended), in the order the wakes came.
 // - A claimed wake (isClaimedWake) is delivered at least once, as ADR 0074 amendment 1 accepts for halts and deaths: it is submitted
 //   first and recorded after, so a crash or reload between the two delivers it again and its ref names the repeat. A record write that
-//   fails is written again, never submitted again.
+//   fails is written again, never submitted again. A submit that fails (other than for an unbound session) is not recorded and not
+//   submitted again by this load: the publisher finds it unnamed past its delivery bound and releases it to worker_wait.
 // - Every other wake is delivered at most once, as before: its id is recorded (memory and file) only after the write has succeeded,
 //   and submitted only after that, so a crash between the two loses it but never duplicates it. A failed write submits nothing and is
 //   tried again.
 // - A submit Claude Code refuses because no session is bound (isUnboundSubmit) submitted nothing: the wake is held, first in line, and
 //   every later wake waits behind it. A held at-most-once wake has its record taken back first (a crash between the record and the
-//   take-back loses that wake, which is the at-most-once price). Any other submit failure stays recorded and is never re-run.
+//   take-back loses that wake, which is the at-most-once price). Any other submit failure of an at-most-once wake stays recorded and
+//   is never re-run.
 // `io` = { write(file, content) -> Promise, submit(text) -> Promise, log(entry) }; `initial` is the file's text. Each id is logged
 // once per kind: the first hold, the delivery after a hold, a submit failure, a failed write.
 export function createDelivery({ file, initial = '', io, now = () => Date.now(), cap = capText }) {
@@ -131,7 +134,7 @@ export function createDelivery({ file, initial = '', io, now = () => Date.now(),
   const delivered = parseDelivered(content)
   const pending = new Map() // id -> text, in arrival order: a held (or unwritten) wake first, then every wake that came behind it
   const held = new Map() // id -> when it was first held, for the ids in pending refused for want of a bound session
-  const unrecorded = new Set() // claimed wakes submitted (or failed for good) whose record write failed: written again, never submitted again
+  const unrecorded = new Set() // claimed wakes submitted whose record write failed: written again, never submitted again
   const logged = new Set()
   let released = { n: 0, longestMs: 0 } // held wakes delivered since the last takeReleased
   const logOnce = (id, stage, entry) => {
@@ -166,7 +169,9 @@ export function createDelivery({ file, initial = '', io, now = () => Date.now(),
         const error = await submit(text)
         if (error !== null && isUnboundSubmit(error)) return hold(id, error)
         settle(id, error)
-        await record(id)
+        // Only a submit that succeeded is recorded. A failed one reached no session: left unnamed in the file, the publisher
+        // releases its claim after the delivery bound and worker_wait offers it.
+        if (error === null) await record(id)
         continue
       }
       const before = content

@@ -88,6 +88,22 @@ test('a claimed wake is submitted before it is recorded and never written while 
   assert.deepStrictEqual(m.parseDelivered(s.file), new Set(['d1']));
 });
 
+test('a claimed wake that carries a digest rider after its ref is still claimed: submitted before it is recorded, never written while held', async () => {
+  const m = await import(MOD);
+  const RIDDEN = `${DEATH} | belay did: #1 fix W: handed to coder`; // the publisher appends the rider after the ref
+  assert.strictEqual(m.isClaimedWake(RIDDEN), true, 'the ref is followed by a rider, and the wake is still a claimed one');
+  assert.strictEqual(m.isClaimedWake('belay: note (ref 0a1b2c3d) said elsewhere'), false, 'a ref in the middle of other text is not the delivery key');
+  const s = harness(m);
+  assert.strictEqual(await s.d.deliver('d1', RIDDEN), 'held');
+  await s.d.retryPending();
+  assert.strictEqual(s.writes.length, 0, 'a held claimed wake wrote the delivered file');
+  s.bound = true;
+  assert.strictEqual(await s.d.retryPending(), 0);
+  assert.deepStrictEqual(s.submitted.map((x) => x.t), [RIDDEN]);
+  assert.strictEqual(m.parseDelivered(s.submitted[0].file).size, 0, 'the claimed wake was recorded before its submit');
+  assert.deepStrictEqual(m.parseDelivered(s.file), new Set(['d1']));
+});
+
 test('an ordinary wake whose record write fails waits in order, submits nothing until the write lands, and is never duplicated', async () => {
   const m = await import(MOD);
   const s = harness(m);
@@ -127,6 +143,21 @@ test('only "no session is bound" holds a wake; any other refusal stays recorded 
   assert.strictEqual(await d.deliver('x', 't'), 'submit-failed');
   assert.strictEqual(await d.deliver('x', 't'), 'skip');
   assert.strictEqual(submits, 1);
+  assert.deepStrictEqual(log.map((e) => e.stage), ['submit']);
+});
+
+test('a claimed wake whose submit fails for another reason is not recorded as delivered, and is not submitted again by this load', async () => {
+  const m = await import(MOD);
+  let submits = 0;
+  const writes = [];
+  const log = [];
+  const d = m.createDelivery({ file: 'F', io: { write: async (f, c) => { writes.push(c); }, submit: async () => { submits += 1; throw new Error('the turn was aborted'); }, log: (e) => log.push(e) } });
+  assert.strictEqual(await d.deliver('d1', DEATH), 'submit-failed');
+  assert.deepStrictEqual(writes, [], 'a claimed wake that reached no session was written to the delivered file: its claim would stand for good');
+  assert.strictEqual(await d.retryPending(), 0, 'nothing is left for this load to retry');
+  assert.strictEqual(await d.deliver('d1', DEATH), 'skip');
+  assert.strictEqual(submits, 1);
+  assert.deepStrictEqual(writes, []);
   assert.deepStrictEqual(log.map((e) => e.stage), ['submit']);
 });
 

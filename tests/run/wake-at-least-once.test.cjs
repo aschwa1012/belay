@@ -108,6 +108,27 @@ test('a claimed wake whose mod is absent past the bound is returned by worker_wa
   } finally { await s.pub.stop(); fs.rmSync(s.base, { recursive: true, force: true }); }
 });
 
+test('a claimed wake whose submit fails is not named in the delivered file, so its claim is released and worker_wait returns it', async () => {
+  const { createDelivery } = await import(MOD);
+  const s = await setup('abort');
+  try {
+    const death = await claimedLine(s.pipe);
+    let submits = 0;
+    const delivery = deliveryOf(createDelivery, s, {
+      write: async (f, c) => { fs.writeFileSync(f, c); },
+      submit: async () => { submits += 1; throw new Error('the turn was aborted'); },
+    });
+    assert.strictEqual(await delivery.deliver(death.id, death.text), 'submit-failed');
+    assert.ok(!fs.existsSync(s.deliveredFile) || !fs.readFileSync(s.deliveredFile, 'utf8').includes(death.id), 'a wake that reached no session is not recorded as delivered');
+    s.clock.skew = BOUND + 1000;
+    assert.ok(await until(() => !D.isClaimed({ dataDir: s.dataDir, runId, uid: s.uid })), 'the publisher released the claim the file never named');
+    const r = await s.wait();
+    assert.strictEqual(r.event, 'exception', 'worker_wait returns the death the wake channel failed to deliver');
+    assert.strictEqual(REF.exec(death.text)[1], r.exceptions[0].ref, 'with the ref the wake carried');
+    assert.strictEqual(submits, 1, 'the mod does not submit it again in this load');
+  } finally { await s.pub.stop(); fs.rmSync(s.base, { recursive: true, force: true }); }
+});
+
 test('a claimed wake whose write lands inside the bound is submitted by the mod only', async () => {
   const { createDelivery } = await import(MOD);
   const s = await setup('late');
