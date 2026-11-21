@@ -65,8 +65,9 @@ async function joinOrRun(E, args, run) {
         { op: 'evaluate', task_id: task.id, queued: true, ahead: queuedRelease.ahead, running: { trigger: 'release', worktree: run0.worktree, base: run0.base } });
     }
     try { return { ...(await cur), joined_evaluation: true }; } catch (e) {
-      // The joined run's own refusal is this call's too, except a cancel and, for a release evaluation, the queue refusal of a called (240 s bound) evaluation it joined: it re-runs unbounded.
-      if (!(e && e.detail && (e.detail.cancelled || (args.trigger === 'release' && e.detail.queued)))) throw e;
+      // The joined run's own refusal is this call's too, except a cancel, a hand-back that landed while the joined run's commands ran (its evidence is of the
+      // earlier tree; this call re-runs on the hand-back) and, for a release evaluation, the queue refusal of a called (240 s bound) evaluation it joined: it re-runs unbounded.
+      if (!(e && e.detail && (e.detail.cancelled || e.detail.handoff_moved || (args.trigger === 'release' && e.detail.queued)))) throw e;
       return joinOrRun(E, args, run); // look again: another joiner may already have started the re-run
     }
   }

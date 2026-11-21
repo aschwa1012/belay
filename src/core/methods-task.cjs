@@ -248,6 +248,7 @@ async function evaluate(E, caller, args, queued = null) {
   const task = rows.current(E.store, 'task', args.task_id);
   if (!task) throw err('E_NOT_FOUND', `no task row exists for ${args.task_id}`, { task_id: args.task_id });
   const leaseAtStart = (rows.currentLeaseForTask(E.store, task.id) || {}).id || null; // read with the task, before any await
+  const handAt = (t) => (t.handoff && Number(t.handoff.at)) || null, handAtStart = handAt(task); // a release keeps the lease id, so the hand-back is compared by its own time
   // The same two gates assign applies, checked before any command runs and again inside the write's transaction. `done` is
   // final: a re-run would overwrite its passing evidence, or keep `done` over failing results. An open dependency is refused
   // rather than evaluated without `done`, because a task is not done while its dependency is open (ADR 0013 section 1).
@@ -291,6 +292,8 @@ async function evaluate(E, caller, args, queued = null) {
     if ((fresh.amended || []).length !== (task.amended || []).length) throw err('E_BUSY', `task ${task.id}'s acceptance was amended while it was evaluated; nothing was written. Evaluate it again`, { op: 'evaluate', task_id: task.id, amended: true }); // ADR 0061
     // Assigned again while the commands ran: the evidence is of the earlier hand-back's tree, and `done` would un-earn the new lease.
     if (((rows.currentLeaseForTask(E.store, task.id) || {}).id || null) !== leaseAtStart) throw err('E_BUSY', `task ${task.id} was assigned again while it was evaluated; nothing was written. Evaluate it again after the new hand-back`, { op: 'evaluate', task_id: task.id, reassigned: true });
+    // Handed back while the commands ran: the evidence is of the tree before the hand-back, and `done` would drop the handed-back commit from what merges.
+    if (handAt(fresh) !== handAtStart) throw err('E_BUSY', `task ${task.id} was handed back while it was evaluated, so the evidence is of the tree before the hand-back; nothing was written. Evaluate it again`, { op: 'evaluate', task_id: task.id, handoff_moved: true });
     const checks = [...commandChecks, ...(cmCheck ? [cmCheck] : [])];
     if (fresh.acceptance && fresh.acceptance.verdict === true) checks.push(verdictCheck(E.store, fresh));
     if (fresh.acceptance && fresh.acceptance.handoff) checks.push(require('./handoff-check.cjs').handoffCheck(E.store, fresh)); // ADR 0058 decision 6
