@@ -58,11 +58,19 @@ async function touchedInstructions(core, task, anchor) {
   return [...paths].sort();
 }
 
+// Does this spawn read another worker's tree? The predicate snapshotFor uses: a reviewer, a worker spawned for a review task, or a task that could not be read.
+async function readsReviewedTree({ core, agentType, taskId }) {
+  if (agentType === 'reviewer') return true;
+  if (!taskId) return false;
+  const task = await getTask(core, taskId);
+  return !task || isReviewTask(task);
+}
+
 // The `instructions` record for a Claude Code spawn. `agentType` and `taskId` are the spawn's arguments; `dataDir` and `runId`
 // locate the run's anchor.
 async function snapshotFor({ core, worktree, dir, agentType, taskId, dataDir, runId }) {
   const task = taskId ? await getTask(core, taskId) : null;
-  const trusted = agentType === 'reviewer' || isReviewTask(task) || (!!taskId && !task); // a failed task read fails closed
+  const trusted = agentType === 'reviewer' || isReviewTask(task) || (!!taskId && !task); // a failed task read fails closed (the same predicate: readsReviewedTree)
   if (!trusted) return I.snapshotInstructions(worktree, dir);
   const anchor = dataDir ? readAnchor(dataDir, runId) : null;
   if (!anchor) return I.snapshotTrusted(null, dir, null);
@@ -73,4 +81,4 @@ async function snapshotFor({ core, worktree, dir, agentType, taskId, dataDir, ru
   return { ...out, reviewed_changes_instructions: touched };
 }
 
-module.exports = { snapshotFor, fixAnchor, anchorFile };
+module.exports = { readsReviewedTree, snapshotFor, fixAnchor, anchorFile };

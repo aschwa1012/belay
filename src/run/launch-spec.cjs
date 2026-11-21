@@ -18,10 +18,10 @@ function buildSpec(w, exeFor, { resume = null, prompt = null, viaStdin = false }
       effort: w.effort, tools: w.tools, maxBudgetUsd: w.maxBudgetUsd, addDirs: require('./home.cjs').dirsOf(w).add_dirs, // ADR 0089 piece 1: a home-folder worker's add-dirs, none for any other; ADR 0028 decision 2: every launch, fresh or resumed; ADR 0024: a narrowed list too
     });
   } else if (resume) {
-    args = L.codexResumeArgv({ threadId: resume, adapterArgs: w.adapterArgs, prompt, model: w.model, scratchDir: w.scratchDir, effort: w.effort, promptViaStdin: viaStdin });
+    args = L.codexResumeArgv({ threadId: resume, adapterArgs: w.adapterArgs, prompt, model: w.model, scratchDir: w.scratchDir, effort: w.effort, promptViaStdin: viaStdin, noProjectDoc: w.noProjectDoc === true || w.agentType === 'reviewer', noProjectDoc: w.noProjectDoc === true || w.agentType === 'reviewer' });
   } else {
     args = L.codexLaunchArgv({
-      worktree: w.worktree, adapterArgs: w.adapterArgs, prompt, sandbox: w.sandbox, model: w.model, scratchDir: w.scratchDir, effort: w.effort, promptViaStdin: viaStdin,
+      worktree: w.worktree, adapterArgs: w.adapterArgs, prompt, sandbox: w.sandbox, model: w.model, scratchDir: w.scratchDir, effort: w.effort, promptViaStdin: viaStdin, noProjectDoc: w.noProjectDoc === true || w.agentType === 'reviewer',
     });
   }
   const { command, prefixArgs } = L.resolveExe(exeFor(w.substrate));

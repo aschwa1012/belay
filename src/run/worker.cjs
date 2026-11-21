@@ -127,6 +127,7 @@ async function adopt({ core, workerId, dataDir, runId }) {
   if (launchOpts.error) w.lastError = { where: 'adopt', ...launchOpts.error };
   // A Codex resume loses the reviewer's scratch folder as a writable root unless the record carries it again: the folder exists only for a reviewer, so its existence under the row's run is the marker (the row has no agent type).
   w.scratchDir = row.substrate === 'codex' && row.run_id ? require('../core/scratch-dir.cjs').scratchDir(dataDir, row.run_id, row.id) : null;
+  w.noProjectDoc = row.substrate === 'codex' && (row.agent_type === 'reviewer' || require('node:fs').existsSync(require('node:path').join(w.dir, 'no-project-doc'))); // a Codex worker that reads a coder's tree: the marker the spawn wrote
   w.sessionId = row.session_id || null;
   w.pid = Number.isInteger(row.pid) ? row.pid : null;
   PI.adoptFromRow(w, row);

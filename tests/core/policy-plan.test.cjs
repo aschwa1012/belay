@@ -24,7 +24,7 @@ test('every value outside the allowlist is refused with E_ARGS "not accepted in 
   refused({ follow_up: 'wake' }, notYet);
   refused({ whatever: 1 }, notYet);
   refused({ review: { pool: ['a', 'b'] } }, notYet); // pool is held back with the other values of question 2
-  refused({ review: { spawn: { agent_type: 'coder', substrate: 'codex' } } }, notYet);
+  refused({ fix: { spawn: { agent_type: 'coder', substrate: 'codex' } } }, notYet);
   refused({ fix: { worker: 'w' } }, notYet);
   refused({ fix: { spawn: { agent_type: 'coder' } } }, notYet);
   refused({ fix: 'builder_or_new' }, notYet);
@@ -96,4 +96,21 @@ test('tag: a short, stable reading of the plan', () => {
   assert.strictEqual(PP.tag({ review: { spawn: { agent_type: 'reviewer' } } }), 'r:spawn(reviewer)');
   assert.strictEqual(PP.tag({}), null);
   assert.strictEqual(PP.tag(null), null);
+});
+
+test('a review spawn may name the codex substrate, in every shape a review takes, and the tag shows it', () => {
+  const cx = { spawn: { agent_type: 'reviewer', substrate: 'codex' } };
+  assert.deepStrictEqual(PP.check({ review: cx }), { review: cx });
+  assert.deepStrictEqual(PP.check({ review: { spawn: { agent_type: 'reviewer', substrate: 'claude-code' } } }), { review: { spawn: { agent_type: 'reviewer', substrate: 'claude-code' } } });
+  assert.deepStrictEqual(PP.check({ review: [{ spawn: { agent_type: 'reviewer' } }, cx] }), { review: [{ spawn: { agent_type: 'reviewer' } }, cx] });
+  assert.strictEqual(PP.tag({ review: cx }), 'r:spawn(reviewer,codex)');
+  assert.strictEqual(PP.tag({ review: [{ spawn: { agent_type: 'reviewer' } }, cx] }), 'r:spawn(reviewer)+spawn(reviewer,codex)');
+  refused({ review: { spawn: { agent_type: 'reviewer', substrate: 'gemini' } } }, /substrate must be one of/);
+  refused({ review: { spawn: { agent_type: 'reviewer', substrate: 'codex', model: 'x' } } }, /not accepted in 0.4.0/);
+});
+
+test('a codex reviewer cannot carry a share label: a shared reviewer is handed each review own tree', () => {
+  refused({ review: { spawn: { agent_type: 'reviewer', substrate: 'codex' }, share: 'lbl' } }, /share needs a Claude Code reviewer/);
+  refused({ review: [{ spawn: { agent_type: 'reviewer', substrate: 'codex' }, share: 'lbl' }, { worker: 'w' }] }, /share needs a Claude Code reviewer/);
+  assert.deepStrictEqual(PP.check({ review: { spawn: { agent_type: 'reviewer' }, share: 'lbl' } }), { review: { spawn: { agent_type: 'reviewer' }, share: 'lbl' } });
 });

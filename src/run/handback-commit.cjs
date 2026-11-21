@@ -99,6 +99,7 @@ async function dropOwnLock(lock, existedBefore, startedAt, snapshot = () => PROC
 // (not a Codex worker, or the task has no belay worktree). Never throws.
 async function commitFor(w, task, job = newJob()) {
   if (!w || w.substrate !== 'codex') return null;
+  if (task && task.acceptance && task.acceptance.verdict === true) return null; // a review task: the reviewer reads the work's tree and never changes it, so belay commits nothing there
   const rec = task && task.worktree;
   if (!rec || !rec.path || rec.removed_at) return null;
   const branch = rec.branch || null;

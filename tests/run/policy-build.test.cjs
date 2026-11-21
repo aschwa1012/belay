@@ -232,13 +232,13 @@ test('a task with no tree gets one at its build, made by the real core in the ru
   } finally { await e.close(); }
 });
 
-test('the plan may name codex as the substrate of a build spawn (not of a review), and the build step spawns that substrate', async () => {
+test('the plan may name codex as the substrate of a build spawn, and the build step spawns that substrate', async () => {
   const codex = { build: { spawn: { agent_type: 'coder', substrate: 'codex' } } };
   assert.deepStrictEqual(PP.check(codex), codex);
   assert.deepStrictEqual(PP.check({ build: { spawn: { agent_type: 'coder', substrate: 'claude-code' } } }).build.spawn.substrate, 'claude-code');
   assert.strictEqual(PP.tag(codex), 'b:spawn(coder,codex)');
   assert.throws(() => PP.check({ build: { spawn: { agent_type: 'coder', substrate: 'gemini' } } }), /substrate must be one of claude-code, codex/);
-  assert.throws(() => PP.check({ review: { spawn: { agent_type: 'reviewer', substrate: 'codex' } } }), /policy\.review\.spawn\.substrate is not accepted/);
+  assert.strictEqual(PP.tag({ review: { spawn: { agent_type: 'reviewer', substrate: 'codex' } } }), 'r:spawn(reviewer,codex)');
   const { due } = require('../../src/run/policy-exec.cjs');
   const STEPS = require('../../src/run/policy-steps-run.cjs');
   const t = { id: 'B', seq: 3, run_id: RUN, state: 'open', policy: codex, policy_rev: 1, depends_on: [], lease: null, acceptance: { commands: [] } };

@@ -230,6 +230,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     try { writeFilesFor(w); } catch (e) { await discardUnstarted(workers, w, dirExisted); throw e; } // no row, nothing launched: leave no record and no directory, so a corrected retry with the same id is free
     const scratch = agent_type === 'reviewer' ? require('./review-scratch.cjs').ensure(root, id, runId) : null; // ADR 0054 amendment 1: outside every worktree
     w.scratchDir = scratch; // a Codex launch adds it as a writable root
+    if (substrate === 'codex' && await require('./trusted-instructions.cjs').readsReviewedTree({ core, agentType: agent_type, taskId: task_id })) { w.noProjectDoc = true; try { fs.writeFileSync(path.join(w.dir, 'no-project-doc'), '1'); } catch { /* the launch below still carries the flag; a relaunch of a non-reviewer type would not */ } } // a Codex worker that reads a coder's tree takes no AGENTS.md from it; the marker file carries that across a relaunch
     if (substrate === 'claude-code') w.instructions = await require('./trusted-instructions.cjs').snapshotFor({ core, worktree: hp ? hp.tree : w.worktree, dir: w.dir, agentType: agent_type, taskId: task_id, dataDir: root, runId }); // spawn only; a reviewer's comes from the reviewed work's base commit, never its working copy
 
     // The worker row comes first, with no pid yet: `task.assign` refuses a worker with no row, and the

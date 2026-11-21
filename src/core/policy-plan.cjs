@@ -12,13 +12,13 @@ const { isReservedWorkerId } = require('./reserved-ids.cjs');
 
 // The worker agent types a spawn may name. Kept here because the core imports nothing from src/run; a test pins it to agent-defaults.cjs WORKER_TYPES.
 const AGENT_TYPES = ['coder', 'tester', 'reviewer', 'researcher'];
-// The substrates a build spawn may name (a reviewer is always Claude Code). Absent means claude-code.
+// The substrates a build or review spawn may name. Absent means claude-code.
 const BUILD_SUBSTRATES = ['claude-code', 'codex'];
 
 // field -> the one value (or shape) v1 accepts. `review` is a shape; the rest are a single word.
 const V1_ACCEPTS = Object.freeze({
   build: 'a worker id ({ worker }) or a spawn ({ spawn: { agent_type, worker_id?, substrate? }, share?: <label> }; tasks with one share label use one spawned builder, Claude Code only): who builds an open task once its dependencies are done',
-  review: 'a worker id ({ worker }) or a spawn ({ spawn: { agent_type, worker_id? }, share?: <label> }; tasks with one share label use one spawned reviewer), or a list of up to 4 of these, each making its own review of the work',
+  review: 'a worker id ({ worker }) or a spawn ({ spawn: { agent_type, worker_id?, substrate? }, share?: <label> }; tasks with one share label use one spawned reviewer, Claude Code only), or a list of up to 4 of these, each making its own review of the work',
   fix: Object.freeze(['builder']),
   re_review: Object.freeze(['refuter']),
   integrate: Object.freeze(['on_hold']),
@@ -46,9 +46,9 @@ function checkReview(v, where) {
   if (k !== 'spawn') throw notAccepted(`${where}.${k}`, undefined, 'worker, spawn');
   const s = v.spawn;
   if (!s || typeof s !== 'object' || Array.isArray(s)) throw err('E_ARGS', `${where}.spawn must be an object with agent_type`, { field: `${where}.spawn` });
-  for (const sk of Object.keys(s)) if (sk !== 'agent_type' && sk !== 'worker_id' && !(isBuild && sk === 'substrate')) throw notAccepted(`${where}.spawn.${sk}`, undefined, isBuild ? 'agent_type, worker_id, substrate' : 'agent_type, worker_id');
+  for (const sk of Object.keys(s)) if (sk !== 'agent_type' && sk !== 'worker_id' && !((isBuild || isReview) && sk === 'substrate')) throw notAccepted(`${where}.spawn.${sk}`, undefined, isBuild || isReview ? 'agent_type, worker_id, substrate' : 'agent_type, worker_id');
   if (s.substrate !== undefined && !BUILD_SUBSTRATES.includes(s.substrate)) throw err('E_ARGS', `${where}.spawn.substrate must be one of ${BUILD_SUBSTRATES.join(', ')}`, { field: `${where}.spawn.substrate` });
-  if (isBuild && v.share !== undefined && s.substrate === 'codex') throw err('E_ARGS', `${where}.share needs a Claude Code builder: a shared builder is handed each task's own tree, which a Codex worker cannot work in; drop share or the codex substrate`, { field: `${where}.share` });
+  if ((isBuild || isReview) && v.share !== undefined && s.substrate === 'codex') throw err('E_ARGS', `${where}.share needs a Claude Code ${isBuild ? 'builder' : 'reviewer'}: a shared ${isBuild ? 'builder' : 'reviewer'} is handed each task's own tree, which a Codex worker cannot work in; drop share or the codex substrate`, { field: `${where}.share` });
   if (!AGENT_TYPES.includes(s.agent_type)) throw err('E_ARGS', `${where}.spawn.agent_type must be one of ${AGENT_TYPES.join(', ')}`, { field: `${where}.spawn.agent_type` });
   if (s.worker_id !== undefined && !isPathId(s.worker_id)) throw err('E_ARGS', `${where}.spawn.worker_id: ${pathIdMessage('worker_id', s.worker_id)}`, { field: `${where}.spawn.worker_id` });
   if (s.worker_id !== undefined && isReservedWorkerId(s.worker_id)) throw err('E_ARGS', `${where}.spawn.worker_id: ids starting knowledge-, notereview-, scrub- or archreview- are reserved for belay's own workers`, { field: `${where}.spawn.worker_id`, reason: 'reserved' });

@@ -101,8 +101,8 @@ test('a run with neither a restart nor a spawn path keeps the exception, naming 
 
 // A work judged done by builder-1, refuted by the reviewer rv-1 (a worker of its own, in the work's tree).
 const SPAWNING = { build: { spawn: { agent_type: 'coder' } }, review: { spawn: { agent_type: 'reviewer' } }, ...REST };
-async function refuted(e) {
-  const { work, tree, builder } = await workDone(e, SPAWNING);
+async function refuted(e, plan = SPAWNING) {
+  const { work, tree, builder } = await workDone(e, plan);
   const review = await e.orch.task.create({ spec: 'review', depends_on: [work.id], acceptance: { verdict: true } });
   const w = await e.worker('rv-1', tree);
   const a = await e.orch.task.assign({ task_id: review.id, worker_id: 'rv-1' });
@@ -145,8 +145,8 @@ test('a fix whose builder cannot be restarted goes to a fresh coder of build.spa
 });
 
 // The fix is done by the live builder, then the refuter dies before its re_review is due.
-async function fixedThenRefuterDead(e) {
-  const r = await refuted(e);
+async function fixedThenRefuterDead(e, plan = SPAWNING) {
+  const r = await refuted(e, plan);
   assert.deepStrictEqual(stepsOut(await e.exec().tick(), 'fix'), [['fix', 'done']]);
   const fixId = e.raw('SELECT DISTINCT id FROM task WHERE repairs = ?', r.work.id)[0].id;
   const l = e.raw('SELECT id FROM lease WHERE task_id = ? ORDER BY seq DESC LIMIT 1', fixId)[0];
@@ -319,5 +319,17 @@ test('a tick that lands while the restart may still be on its second launch (100
     assert.deepStrictEqual(fixSteps()(await later(() => x.tick(), 100000)), [['fix_eval', 'skipped']], 'two startup windows later is not yet past the grace');
     assert.deepStrictEqual(spawned, []);
     assert.deepStrictEqual(fixSteps()(await later(() => x.tick(), 160000)), [['fix_eval', 'done']]);
+  } finally { await e.close(); }
+});
+
+test('a fresh reviewer replacing a dead refuter is spawned on the substrate the plan review.spawn names', async () => {
+  const e = await env('dead-rereview-codex');
+  try {
+    const { tree, fixId } = await fixedThenRefuterDead(e, { ...SPAWNING, review: { spawn: { agent_type: 'reviewer', substrate: 'codex' } } });
+    const spawned = [];
+    const out = await e.exec({ restartWorker: async () => { throw Object.assign(new Error('gone'), { code: 'E_NOT_FOUND' }); }, spawnFor: fakeSpawn(e, spawned), stopWorker: async () => {} }).tick();
+    assert.deepStrictEqual(stepsOut(out, 're_review'), [['re_review', 'done']], JSON.stringify(stepRows(e).map((x) => [x.step, x.outcome, x.error])));
+    assert.deepStrictEqual([spawned[0].substrate, spawned[0].agent_type, spawned[0].worktree], ['codex', 'reviewer', tree]);
+    assert.ok(fixId);
   } finally { await e.close(); }
 });
