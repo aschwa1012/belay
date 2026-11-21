@@ -164,7 +164,13 @@ async function run(w, ctx, ev) {
 function startRelease(w, ctx) {
   const pending = w.releaseIds && w.releaseIds.turn === w.turns ? w.releaseIds.ids : null;
   w.releaseIds = null; // from here on w.evaluation (or nothing) is what is reported
-  if (!pending || refused(w, ctx) || !usable(ctx)) return null;
+  if (!pending) return null;
+  if (refused(w, ctx) || !usable(ctx)) { // announced at the turn's end, then an operation, a park or a stop took the worker: nothing starts, and the run process is told now
+    // A park or the run manager closing is a cancel, as the same park a moment later would be (no wake, no re-run); an operation or a stop is a failure.
+    const cancel = w.parkRequested || (ctx.shutdownFlags && (ctx.shutdownFlags.closing || ctx.shutdownFlags.closed));
+    for (const id of pending) recordFailure(ctx, w, id, cancel ? 'E_CANCELLED' : 'E_NOT_STARTED', cancel ? 'a park or the run manager closing' : 'an operation held the worker when its release evaluation was to start', w.turns);
+    return null;
+  }
   if (w.evaluation && !w.evaluation.done) { // a later hand-back waits behind the one being evaluated; a cancel cancels the whole chain
     const ev = w.evaluation;
     for (const id of pending) if (!ev.task_ids.includes(id)) ev.task_ids.push(id);
@@ -274,7 +280,7 @@ function turnEndText(head, tail, evs, evaluating) {
 // held wake first, so a worker's wakes keep their order. `holdMs` 0 holds nothing. `now` is the clock, for a test to set.
 // `workers` (the poll's worker rows, optional): a watched evaluation whose worker is live is not forgotten by age, because a queued release
 // evaluation waits for its slot without bound (ADR 0061 amendment); it leaves `pending` when it lands, is no longer awaiting evaluation, or its worker is gone.
-async function enrichWakes(core, runId, events, seen, { holdMs = 0, now = Date.now, workers = null, dataDir = null, forecaster = forecastTask, exitCeilingMs = FORECAST_EXIT_CEILING_MS, log = (m) => process.stderr.write(`${m}\n`) } = {}) {
+async function enrichWakes(core, runId, events, seen, { holdMs = 0, now = Date.now, workers = null, dataDir = null, activity = null, forecaster = forecastTask, exitCeilingMs = FORECAST_EXIT_CEILING_MS, log = (m) => process.stderr.write(`${m}\n`) } = {}) {
   const pending = seen.pending || (seen.pending = new Map());
   const held = seen.held || (seen.held = new Map());
   if (!events.some((e) => e.event === 'turn_end' || e.event === 'death' || e.event === 'silent') && !pending.size && !held.size && !(seen.deathHeld && seen.deathHeld.size) && !(seen.silentHeld && seen.silentHeld.size)) return events;
@@ -370,6 +376,14 @@ async function enrichWakes(core, runId, events, seen, { holdMs = 0, now = Date.n
   }
   // A held wake's tasks were settled above, so what lands here belongs to a wake already sent.
   const follow = new Map(); // worker id -> the summaries of its watched tasks that landed this poll
+  // Whether the owner shows no check running at all (activity.cjs read whole, at most once a poll). Unknown is not "none": no data dir given, a read that
+  // failed, or a stale file (a dead owner's, or one not stamped lately). A check of ANY task running is not "none" either: activity shows only running
+  // commands, so an evaluation queued for a slot, or waiting in its worker's chain behind an earlier hand-back, has nothing of its own there.
+  let act;
+  const ownerIdle = () => {
+    if (act === undefined) { try { act = typeof activity === 'function' ? (activity() || null) : dataDir ? require('../core/activity.cjs').read(dataDir, t0) : null; } catch { act = null; } }
+    return !!act && !act.stale && Array.isArray(act.items) && act.items.length === 0;
+  };
   for (const [id, p] of [...pending]) {
     const t = byId.get(id);
     if (t && landed(t)) {
@@ -383,6 +397,13 @@ async function enrichWakes(core, runId, events, seen, { holdMs = 0, now = Date.n
       const s = failure(failedOf(t, p.turn));
       if (s && !taken(t)) { if (!follow.has(p.worker_id)) follow.set(p.worker_id, []); follow.get(p.worker_id).push(s); }
     } else if (!t || !unevaluated(t, runId, p.worker_id) || (t0 - p.since > PENDING_MAX_MS && !(liveWorkers && liveWorkers.has(p.worker_id)))) pending.delete(id);
+    else if (!p.told && t0 - p.since > PENDING_MAX_MS && ownerIdle()) {
+      // Aged out with its worker live and the owner running no check: the release evaluation probably never started (a failed turn-end read, an operation that
+      // took the worker's slot and then failed). The orchestrator is told once, with the call that runs it. The entry stays: it keeps holding the close until a
+      // result or a failure record exists, and a result that lands after all still wakes.
+      p.told = true;
+      if (!taken(t)) { if (!follow.has(p.worker_id)) follow.set(p.worker_id, []); follow.get(p.worker_id).push({ task_id: id, error: 'E_NOT_STARTED', seq: Number(t.seq) || 0 }); }
+    }
   }
   for (const [wid, evs] of follow) {
     const head = `belay: worker ${wid}'s hand-back:`;
