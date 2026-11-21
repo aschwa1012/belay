@@ -57,7 +57,10 @@ describe('retrieval models line', () => {
     await openPane($, wd)
     const { text } = await pane($)
     expect(text).toContain('warm-up unfinished')
-    expect(text).not.toContain('failed')
+    // The BELAY section's own line may say a read failed or gave nothing; the claim here is about the MEMORY section.
+    const memory = text.slice(text.indexOf('MEMORY'), text.indexOf('NOTICES'))
+    expect(memory).toContain('warm-up unfinished')
+    expect(memory).not.toContain('failed')
   })
 
   test('a state an older panel does not know is dropped, not drawn', async ($, on) => {

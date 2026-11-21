@@ -37,7 +37,28 @@ export type BelayAgent = {
   /** The worker row's started_at and exited_at (epoch ms), as `belay agents --json` gives them; null when not recorded. */
   startedAtMs: number | null
   exitedAtMs: number | null
+  /** What the worker's recorded stream shows it doing (`doing` of the agents JSON); null when belay read no stream or the field is malformed. */
+  doing?: BelayDoing | null
+  /** When the run manager marked the worker silent while owing a reply (epoch ms), and the last event's kind; null when not marked. */
+  silentSinceMs?: number | null
+  silentKind?: string | null
+  /** Who stopped the worker (`stopped_by`); null when nobody did or belay did not say. */
+  stoppedBy?: string | null
 }
+
+export type BelayDoing = {
+  turn: 'in_turn' | 'between_turns' | 'unknown'
+  lastEventAgeMs: number | null
+  lastTool: { name: string; summary: string | null; ageMs: number | null } | null
+  openTool: { name: string; summary: string | null; ageMs: number | null } | null
+  tailKb: number | null
+}
+
+/** One thing belay itself has in flight: a policy step, a merge, a hand-back evaluation, or a gate it waits on. `ms` is its age at the fetch. */
+export type BelayStep = { kind: string; text: string; taskId: string | null; ms: number | null; /** belay could not prove it running (a claim older than its bound). */ unproven?: boolean }
+
+/** The `belay` field of the agents JSON. The panel holds null when belay could not read it: that is "not known", never idle. */
+export type BelayActivity = { idle: boolean; line: string | null; steps: BelayStep[]; ownerPid: number | null; by: string | null }
 
 export type BelayNotice = {
   key: string
@@ -105,6 +126,10 @@ export type BelayPanelSnap = {
   transcriptAt: number | null
   startedAtMs: number | null
   pausedAtMs: number | null
+  /** Who paused the run (`paused_by`); null when not recorded. */
+  pausedBy?: string | null
+  /** What belay itself is doing now; null or absent: not known. */
+  belay?: BelayActivity | null
   /** The first read at which the orchestrator was dead: the elapsed time stops there. */
   frozenAtMs: number | null
   endedAtMs: number | null

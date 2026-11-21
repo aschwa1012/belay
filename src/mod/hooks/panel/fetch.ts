@@ -190,6 +190,8 @@ export function buildSnapshot(p: Parts): BelayPanelSnap {
     startedAtMs: ag ? ag.startedAtMs : (prev?.startedAtMs ?? null),
     frozenAtMs: ag && runStateOf(ag.agents, orchRaw) === 'dead' ? (prev?.runState === 'dead' && prev.frozenAtMs !== null ? prev.frozenAtMs : p.now) : null,
     pausedAtMs: ag ? ag.pausedAtMs : (prev?.pausedAtMs ?? null),
+    pausedBy: ag ? ag.pausedBy : (prev?.pausedBy ?? null),
+    belay: ag ? ag.belay : (prev?.belay ?? null),
     endedAtMs: ag ? ag.endedAtMs : (prev?.endedAtMs ?? null),
     tasks: ag ? ag.tasks : (prev?.tasks ?? null),
     maxFixRounds: ag ? ag.maxFixRounds : (prev?.maxFixRounds ?? null),

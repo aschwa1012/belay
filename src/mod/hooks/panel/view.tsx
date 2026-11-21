@@ -12,7 +12,8 @@ import { clip, INDENT, Line, Section, shortModel, type Act, type Ctx, type Els }
 import { Table } from './table'
 import { badgeOf } from './memory'
 import { MemoryPane } from './memview'
-import { Fatal, Footer, Header, hhmm, Legend, Notices, taskSegs, widthOf } from './sections'
+import { agentNote, belayView, IDLE_TEXT, pausedText, unknownText } from './activity'
+import { Activity, Fatal, Footer, Header, hhmm, Legend, Notices, taskSegs, widthOf } from './sections'
 import { BRAND, ERR, headSeg, OK, WARN } from './theme'
 import { modelRows } from './warm'
 
@@ -282,6 +283,7 @@ export function Pane(c: Ctx) {
       <Section E={E} k="sa" title="AGENTS" cols={cols} summary={snap.agents.length ? [{ t: `${live} live` }, ...(busy ? [{ t: ` · ${busy} busy`, dim: true } as Seg] : [])] : []}>
         {snap.agents.length ? <Table {...inner} /> : <Line E={E} w={cols - INDENT} k="pn" segs={[{ t: 'no agents read', dim: true }]} />}
       </Section>
+      <Activity {...c} />
       {(snap.held || snap.memoryNotice) && <Held {...c} />}
       <MemoryRow {...c} />
       <Notices {...c} />
@@ -298,9 +300,14 @@ export function Fallback(c: Ctx) {
   const { Box } = E
   const tasks = taskSegs(snap, cols)
   const lines: Seg[][] = [runLine(snap, now), ...(tasks.length ? [tasks] : [])] // the run line carries the cost
+  const bv = belayView(snap), paused = pausedText(snap, now)
+  lines.push(bv.kind === 'doing' ? [{ t: `◐ belay ${bv.a.line}`, c: OK }] : [{ t: bv.kind === 'idle' ? IDLE_TEXT : unknownText(bv), dim: true }])
+  if (paused) lines.push([{ t: `‖ ${paused}`, c: WARN }])
   for (const a of snap.agents) {
     lines.push([markSeg(a.state, snap.settings.marks), { t: ` ${rowName(a)} ${shortModel(a.model)} · ` }, ...ctxSegs(a, snap.settings), { t: ' · ' },
       ...cacheSegs(a, snap.settings, snap.fetchedAt, now), { t: ` · ${money(a.costUsd)}` }, { t: a.task ? ` · ${a.task.id}` : '', dim: true }])
+    const note = agentNote(a, isBusy(a), snap.fetchedAt, now)
+    if (note) lines.push([{ t: '  ', dim: true }, ...note])
   }
   if (snap.memoryNotice) lines.push(memoryFallbackSegs(snap.memoryNotice))
   if (snap.held) { // plain text: the review button is the terminal pane's alone

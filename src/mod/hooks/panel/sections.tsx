@@ -3,6 +3,7 @@
 
 import type { BelayPanelSnap } from '../../types/index'
 import { bar, byNewest, money, NOTICE_ROWS, runBrief, staleLine, TONE, unseenNotices, type Seg } from './model'
+import { activitySummary, belayView, inFlight, IDLE_TEXT, pausedText, stepSegs, unknownText } from './activity'
 import { cells, cmdLines, wordWrap, wrapHard } from './wrap'
 import { clip, INDENT, Line, Section, type Ctx, type Els } from './base'
 import { ATTN, BRAND, cardInner, CARD_MIN_COLS, ERR, MUTED, OK, WARN } from './theme'
@@ -89,6 +90,29 @@ export function Fatal({ E, text, cols }: { E: Els; text: string; cols: number })
   return <Line E={E} w={cols} k="fatal" segs={[{ t: 'belay ', c: BRAND, bold: true }, { t: text, c: ERR }]} />
 }
 
+// ---- what belay itself is doing ---------------------------------------------------------------------
+
+// Three states, told apart: steps in flight (each with its running time, which ticks between fetches), idle with nothing in flight, and not known
+// (the activity could not be read: never drawn as idle). A paused run says so beside them.
+export function Activity({ E, snap, now, cols }: Ctx) {
+  const inner = cols - INDENT
+  const v = belayView(snap)
+  const paused = pausedText(snap, now)
+  const rows: { t: string; c?: string; dim?: boolean; mark: string }[] = []
+  if (v.kind === 'doing') {
+    if (v.a.steps.length) for (const s of v.a.steps) rows.push({ t: stepSegs(s, snap.fetchedAt, now).map(x => x.t).join(''), ...(inFlight(s) ? { c: OK, mark: '◐' } : { dim: true, mark: '◌' }) }) // a wait or an unproven claim is not drawn as in flight
+    else rows.push({ t: v.a.line ?? '', c: OK, mark: '◐' })
+  } else rows.push({ t: v.kind === 'idle' ? IDLE_TEXT : unknownText(v), dim: true, mark: v.kind === 'idle' ? '○' : '?' })
+  if (paused) rows.push({ t: paused, c: WARN, mark: '‖' })
+  return (
+    <Section E={E} k="sb" title="BELAY" cols={cols} summary={activitySummary(v)}>
+      {rows.flatMap((r, i) => wrapHard(r.t, Math.max(8, inner - 2)).map((t, j) => (
+        <Line E={E} w={inner} k={`bz${i}-${j}`} segs={[{ t: j === 0 ? `${r.mark} ` : '  ', ...(r.c ? { c: r.c } : { dim: true }) }, { t, ...(r.dim ? { dim: true } : {}) }]} />
+      )))}
+    </Section>
+  )
+}
+
 // ---- notices ----------------------------------------------------------------------------------------
 
 // The line under a notice. An id wider than the room beside the time moves out to the notice's own indent, whole.
@@ -149,6 +173,9 @@ export function Notices({ E, snap, ui, act, cols }: Ctx) {
 
 // ---- legend and footer ------------------------------------------------------------------------------
 
+// The BELAY section's footnote: what its lines are read from (belay's own basis for the fact), and what "not known" means.
+const BELAY_LEGEND = "BELAY: what belay itself is doing (merges, checks, evaluations, plan steps, waits), read from the run's policy-step claims, merging rows, hand-backs with no result and the store owner's activity file. Not read, read failed or timed out: belay's answer did not carry it (the stale line says why)."
+
 export function Legend({ E, cols }: Ctx) {
   const inner = cols - INDENT
   const m: [string, string, string][] = [
@@ -169,6 +196,7 @@ export function Legend({ E, cols }: Ctx) {
     <Section E={E} k="sl" title="LEGEND" cols={cols} summary={[{ t: '? closes', dim: true }]}>
       {m.map(([col, g, t]) => <Line E={E} w={inner} k={`lg${g}${t}`} segs={[{ t: g, c: col }, { t: ` ${t}`, dim: true }]} />)}
       {c.map((s, i) => <Line E={E} w={inner} k={`lc${i}`} segs={s} />)}
+      {wrapHard(BELAY_LEGEND, inner).map((t, i) => <Line E={E} w={inner} k={`lb${i}`} segs={[{ t, dim: true }]} />)}
       <Line E={E} w={inner} k="lz" segs={[{ t: 'cost as of / @hh:mm: at the last turn end, it moves when a turn ends · → command to act', dim: true }]} />
     </Section>
   )

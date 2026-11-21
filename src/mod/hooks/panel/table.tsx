@@ -1,11 +1,12 @@
 // The agent table: its columns, the task label, an opened agent's detail and the rows. Drawing only.
 
 import type { BelayAgent, BelayPanelSnap } from '../../types/index'
-import { cacheSegs, ctxSegs, type CtxMode, dur, fitSegs, interactiveMark, interactiveOrch, isLive, isReviewWorker, markSeg, markWidth, money, rowName, STATE_NAME, type Seg } from './model'
+import { cacheSegs, ctxSegs, type CtxMode, dur, fitSegs, interactiveMark, interactiveOrch, isBusy, isLive, isReviewWorker, markSeg, markWidth, money, rowName, STATE_NAME, type Seg } from './model'
 import { cells, clipCells, wrapParts } from './wrap'
 import { clip, Line, pad, padName, shortModel, tp, type Act, type Ctx, type Els } from './base'
 import { ATTN, ERR, OK } from './theme'
 import { hhmm } from './sections'
+import { agentNote, doingLine, silentText, stoppedText } from './activity'
 
 type Cols = { mark: number; agent: number; id: number; model: boolean; task: number; ctx: number; ctxMode: CtxMode; cache: number; cost: number }
 
@@ -121,6 +122,11 @@ function Detail({ E, a, snap, now, cols, last }: { E: Els; a: BelayAgent; snap: 
   // so this is the row's age (parked time included), not the uptime of the process now running. The exit shows when one is recorded.
   if (a.startedAtMs !== null) rows.push({ k: 'started', sep: ' · ', parts: [`${hhmm(a.startedAtMs)} (${dur(Math.max(0, now - a.startedAtMs))} ago)`, a.exitedAtMs !== null ? `exited ${hhmm(a.exitedAtMs)}` : ''] })
   const launch = [a.model, a.effort ? `effort ${a.effort}` : null, a.launchMode ? `mode ${a.launchMode}` : null, a.version ? `Claude Code ${a.version}` : null]
+  // What the worker is doing (its stream, as belay reads it; the ages tick from the fetch), that it is silent and since when, and who stopped it.
+  const doing = doingLine(a.doing, now - snap.fetchedAt), silent = silentText(a, now), stop = stoppedText(a)
+  if (doing) rows.push({ k: 'doing', sep: ' ', parts: [doing] })
+  if (silent) rows.push({ k: 'silent', sep: ' ', parts: [silent] })
+  if (stop) rows.push({ k: 'stopped', sep: ' ', parts: [stop.replace(/^stopped by /, 'by ')] })
   rows.push({ k: 'launch', sep: ' · ', parts: launch.filter(Boolean).length ? launch.filter(Boolean) as string[] : ['not recorded'] })
   if (a.task) {
     const src = a.task.title && a.task.titleSource ? (/spec/.test(a.task.titleSource) ? ' (from spec)' : ` (${a.task.titleSource})`) : ''
@@ -171,6 +177,7 @@ function AgentRow(c: Ctx & { a: BelayAgent; c: Cols; last: boolean }) {
   )
   const io = interactiveOrch(a, snap)
   const ctx = ctxSegs(a, snap.settings, w.ctxMode)
+  const note = ui.selected === a.id ? null : agentNote(a, isBusy(a), snap.fetchedAt, now) // the opened detail carries every line itself
   const mk = io ? interactiveMark(snap.settings.marks) : markSeg(a.state, snap.settings.marks)
   return (
     <Box key={`row-${a.id}`} flexDirection="column">
@@ -185,6 +192,7 @@ function AgentRow(c: Ctx & { a: BelayAgent; c: Cols; last: boolean }) {
         {w.cache > 0 && cell('k', w.cache, cacheSegs(a, snap.settings, snap.fetchedAt, now))}
         {cell('$', w.cost, [{ t: a.costUsd === null && io ? 'n/a' : costText(a), dim: a.costUsd === null }], true)}
       </Box>
+      {note && <Box key={`note-${a.id}`} paddingLeft={w.mark + 1}><Line E={E} w={Math.max(1, c.cols - w.mark - 1)} k={`an-${a.id}`} segs={note} /></Box>}
       {ui.selected === a.id && <Detail E={E} a={a} snap={snap} now={now} cols={c.cols} last={c.last} />}
     </Box>
   )

@@ -15,7 +15,7 @@ describe('a wedged belay', () => {
     await later(wd, 11000) // the band alone refreshes 10 s after the last round ended
     const t = (await band($)).text
     expect(t).toContain('reads slow (agents timed out)')
-    expect(t).toContain('stale: last read failed')
+    expect(t).toContain('stale: last read timed out')
     expect(t).not.toContain('● running')
     expect(t).toContain('4 agents') // the last data is kept
     expect(wd.attempts.filter(a => a.verb === 'notices').length).toBe(before) // the rest of the round was skipped

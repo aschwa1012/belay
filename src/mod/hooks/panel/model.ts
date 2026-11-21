@@ -7,6 +7,7 @@ import type {
   BelayPanelUi, BelaySettings, BelayMemoryNotice,
 } from '../../types/index'
 import { cells, clipCells } from './wrap'
+import { agentsReadState, bandBelay, bandTail, belayView, normAgentExtras, normBelay, pausedText } from './activity'
 import { normRetrievalModels } from './warm'
 import { ctxColor, CTX_WARN_PCT, ERR, MUTED, OK, WARN } from './theme'
 
@@ -109,11 +110,11 @@ function normAgent(raw: unknown): BelayAgent | null {
     costUsd: num(a.cost_usd), costSource: str(a.cost_source), costBasis: str(a.cost_basis),
     cache: normCache(a.cache), task,
     launchMode: str(a.permission_mode) ?? str(a.launch_mode), version: str(a.claude_code_version) ?? str(a.version),
-    pid: num(a.pid), startedAtMs: num(a.started_at_ms), exitedAtMs: num(a.exited_at_ms),
+    pid: num(a.pid), startedAtMs: num(a.started_at_ms), exitedAtMs: num(a.exited_at_ms), ...normAgentExtras(a),
   }
 }
 
-export type AgentsRead = Pick<BelayPanelSnap, 'runId' | 'mode' | 'startedAtMs' | 'pausedAtMs' | 'endedAtMs' | 'tasks' | 'maxFixRounds' | 'fixHardCap' | 'fixHardCapSource' | 'embedder' | 'retrievalModels' | 'agents' | 'footer'>
+export type AgentsRead = Pick<BelayPanelSnap, 'runId' | 'mode' | 'startedAtMs' | 'pausedAtMs' | 'pausedBy' | 'belay' | 'endedAtMs' | 'tasks' | 'maxFixRounds' | 'fixHardCap' | 'fixHardCapSource' | 'embedder' | 'retrievalModels' | 'agents' | 'footer'>
 
 // Only belay's two words count; anything else is an unknown mode.
 const modeOf = (m: string | null): 'headless' | 'interactive' | null => (m === 'headless' || m === 'interactive' ? m : null)
@@ -132,7 +133,7 @@ export function normAgents(json: unknown): AgentsRead {
   const tasks = tc ? { done: num(tc.done), total: num(tc.total), held } : held ? { done: null, total: null, held } : null
   return {
     runId: str(j.run_id), mode: modeOf(str(j.mode) ?? str(run.mode)),
-    startedAtMs: num(j.started_at_ms), pausedAtMs: num(j.paused_at_ms), endedAtMs: num(j.ended_at_ms),
+    startedAtMs: num(j.started_at_ms), pausedAtMs: num(j.paused_at_ms), pausedBy: str(j.paused_by), belay: normBelay(j.belay), endedAtMs: num(j.ended_at_ms),
     tasks, maxFixRounds: num(j.max_fix_rounds), fixHardCap: num(j.fix_hard_cap), fixHardCapSource: str(j.fix_hard_cap_source),
     embedder: str(j.embedder) ?? str(run.embedder), retrievalModels: normRetrievalModels(j.retrieval_models), agents, footer,
   }
@@ -365,7 +366,7 @@ export function runBrief(snap: BelayPanelSnap, now: number): Seg[] {
     const el = elapsedMs(snap, now)
     if (el !== null) segs.push({ t: ` ${dur(el)}` })
   }
-  if (snap.stale) segs.push({ t: '  stale: last read failed', dim: true, brk: true })
+  if (snap.stale) segs.push({ t: `  stale: ${({ failed: 'last read failed', timeout: 'last read timed out', unread: 'not read this round' })[agentsReadState(snap)]}`, dim: true, brk: true })
   return segs
 }
 
@@ -417,16 +418,33 @@ export function bandMessage(snap: BelayPanelSnap, ui: BelayPanelUi, cols: number
     const t = TONE[top.tone]
     return [{ t: `${t.glyph} ${top.text}`, c: t.color }]
   }
-  if (snap.mode === 'interactive') return [{ t: 'orchestrator is in its own window', dim: true }]
-  if (snap.mode !== 'headless') return [{ t: 'run mode unknown', dim: true }]
+  const bv = belayView(snap)
+  const doing = bandBelay(bv) // belay's own line leads the plain fallbacks whenever it is not idle
+  if (doing) {
+    // belay's line leads; in a headless run the orchestrator's latest line stays beside it when there is room for it.
+    const last = snap.mode === 'headless' ? lastWords(snap.transcript) : null
+    const lead = clipCells(doing.map(s => s.t).join(''), last ? Math.max(20, Math.floor(cols * 0.6)) : cols)
+    const first: Seg = { ...doing[0]!, t: lead }
+    if (!last) return [first]
+    const stale = !snap.transcriptOk || snap.transcriptAt === null || now - snap.transcriptAt > TRANSCRIPT_STALE_MS
+    const label = `orch${last.ts !== null ? ` ${dur(now - last.ts)} ago` : ''}${stale ? ' (stale)' : ''}: `
+    const left = cols - cells(lead) - 5 - cells(label)
+    return left >= 10 ? [first, { t: '  │  ', dim: true, brk: true }, { t: label, dim: true }, { t: clipCells(last.text, left), dim: stale }] : [first]
+  }
+  const tail = bandTail(bv) // idle or not known: said beside the fallback, dropped whole when the band is narrow
+  const paused = pausedText(snap, now)
+  if (paused) return fitSegs([{ t: paused, c: WARN }, tail], cols)
+  if (snap.mode === 'interactive') return fitSegs([{ t: 'orchestrator is in its own window', dim: true }, tail], cols)
+  if (snap.mode !== 'headless') return fitSegs([{ t: 'run mode unknown', dim: true }, tail], cols)
   const last = lastWords(snap.transcript)
-  if (!last) return [{ t: 'no orchestrator line yet', dim: true }]
+  if (!last) return fitSegs([{ t: 'no orchestrator line yet', dim: true }, tail], cols)
   const stale = !snap.transcriptOk || snap.transcriptAt === null || now - snap.transcriptAt > TRANSCRIPT_STALE_MS
   const age = last.ts !== null ? ` ${dur(now - last.ts)} ago` : ' (kept, age unknown)'
   const room = Math.max(10, cols - 30)
   return [
     { t: `orch${age}${stale ? ' (stale)' : ''}: `, dim: true },
     { t: clipCells(last.text, room), dim: stale },
+    tail,
   ]
 }
 
@@ -435,10 +453,11 @@ export function bandLines(snap: BelayPanelSnap, ui: BelayPanelUi, now: number, c
   const un = unseenNotices(snap.notices, ui)
   if (snap.settings.band === 'minimal') {
     const t = un[0] ? TONE[un[0].tone] : null
-    return [[...runBrief(snap, now), ...(t ? [{ t: `  ${t.glyph}${un.length}`, c: t.color, brk: true as const }] : [])]]
+    return [[...runBrief(snap, now), ...(t ? [{ t: `  ${t.glyph}${un.length}`, c: t.color, brk: true as const }] : belayView(snap).kind === 'doing' ? [{ t: '  ◐ belay busy', c: 'success', brk: true as const }] : [])]]
   }
   const msg = bandMessage(snap, ui, cols, now)
-  if (snap.settings.band === 'one-line') return [[...head, { t: '  │  ', dim: true, brk: true }, ...msg]]
+  // The message is fitted to what is left after the run line (the toggle and badge keep about 16 cells), so Line never drops it whole.
+  if (snap.settings.band === 'one-line') return [[...head, { t: '  │  ', dim: true, brk: true }, ...fitSegs(msg, Math.max(1, cols - width(head) - 5 - 16))]]
   return [head, msg]
 }
 
