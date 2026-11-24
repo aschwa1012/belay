@@ -196,6 +196,8 @@ export type BelayPanelUi = {
   memNote: string | null
   /** Routing picks not saved yet. null: the saved routing is shown. */
   routeDraft: BelayRouteDraft | null
+  /** The id of the awaiting note whose reason and buttons are shown; one at a time. Pure UI state: pressing runs nothing. */
+  openNote?: string | null
 }
 
 /** A routing pick: null is "run default" (the Profiles choice), a profile name, or a custom pair that is kept as it is. */
@@ -240,9 +242,6 @@ export type BelayMenu = {
 /** The Memory menu's last read: the facts, or why there are none. */
 /** `behind` is the main page badge: set by the full menu read and by the light `--badge` read between menu visits. */
 export type BelayPanelMenu = { menu: BelayMenu | null; error: string | null; at: number; behind: number }
-  /** The id of the awaiting note whose reason and buttons are shown; one at a time. Pure UI state: pressing runs nothing. */
-  openNote?: string | null
-}
 
 /** A settle in progress, drawn inside the pane (the session has no AskUserQuestion). `reason`: the Input is asked; `confirm`: the exact reason is shown. `run` is the watch it started under. */
 export type BelayPanelSettle = {
