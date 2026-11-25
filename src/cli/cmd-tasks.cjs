@@ -48,7 +48,7 @@ function specOf(t) {
 function integrationOf(t) {
   const i = t.integration;
   if (!i) return null;
-  const checks = i.state === 'merging' ? (i.stale ? ':stale' : '') : i.state !== 'merged' ? '' : i.passed === true ? ':passed' : i.passed === false ? ':failed' : ':unchecked';
+  const checks = i.state === 'merging' ? (i.stale ? ':stale' : '') : i.state !== 'merged' ? '' : i.passed === true ? ':passed' : i.passed === false ? ':failed' : (i.checks_unfinished && i.checks_unfinished.length) ? ':unfinished' : ':unchecked';
   return `${i.state}${i.into ? `:${i.into}` : ''}${checks}${i.via_fix ? ` (through its fix task ${i.via})` : ''}`; // via_fix: the work landed through a fix of it that was merged (integration-state.cjs)
 }
 

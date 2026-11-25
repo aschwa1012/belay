@@ -1,0 +1,154 @@
+'use strict';
+// integration-budget-rerun.test.cjs — a merge whose checks did not finish is checked again, alone: a repeat integrate re-runs exactly the unfinished commands with a
+// fresh budget (the ones that passed at that head are reused), and the plan does it once by itself (rerun_merge) before the orchestrator is woken. Real git; the short budget is
+// the tests-only BELAY_TEST_MERGE_BUDGET_MS seam, and a marker file makes a command hang the first time and pass the second.
+
+const { test, before, after } = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { core, sandbox, cleanup, callerFor } = require('./helpers.cjs');
+const { makeRepo, write, commit, guarded } = require('./worktree-helpers.cjs');
+const slow = guarded(test);
+const { openCore } = core('index.cjs');
+const RF = require('../../src/run/policy-rounds.cjs');
+const PW = require('../../src/run/policy-wakes.cjs');
+const { due } = require('../../src/run/policy-exec.cjs');
+const { mergeText } = require('../../src/cli/cmd-worktree.cjs');
+const IC = require('../../src/core/integration-checks.cjs');
+
+let dir, orch, op, testCtx;
+before(async () => {
+  testCtx = process.env.NODE_TEST_CONTEXT; delete process.env.NODE_TEST_CONTEXT;
+  dir = sandbox();
+  orch = await openCore({ dataDir: `${dir}/data`, caller: callerFor('orchestrator'), embed: false });
+  await orch.run.attach({ adapter_pid: process.pid });
+  op = await openCore({ dataDir: `${dir}/data`, caller: callerFor('operator'), embed: false });
+});
+after(async () => {
+  delete process.env.BELAY_TEST_MERGE_BUDGET_MS;
+  await op.close(); await orch.shutdownOwner(); await orch.close(); cleanup(dir);
+  if (testCtx !== undefined) process.env.NODE_TEST_CONTEXT = testCtx;
+});
+
+const TRIVIAL = { argv: [process.execPath, '-e', '0'] };
+async function work(repo, files) {
+  const t = await orch.task.create({ spec: 'w', acceptance: { commands: [TRIVIAL] } });
+  const w = (await op.task.worktreeCreate({ task_id: t.id, repo })).worktree;
+  for (const [rel, text] of Object.entries(files)) write(w.path, rel, text);
+  commit(w.path, `task ${t.id}`);
+  return orch.task.evaluate({ task_id: t.id });
+}
+
+slow('a repeat integrate of a merge whose check did not finish re-runs only that check with a fresh budget, and the head is then checked', async () => {
+  const repo = makeRepo(dir), marker = path.join(dir, 'hung.marker'), counter = path.join(dir, 'passed-once.count');
+  const a = await work(repo, { 'a.txt': 'a\n' });
+  const hangOnce = { argv: [process.execPath, '-e', `const fs = require('fs'); const m = ${JSON.stringify(marker)}; if (fs.existsSync(m)) process.exit(0); fs.writeFileSync(m, '1'); setTimeout(() => {}, 30000)`], timeout_ms: 600000 };
+  const countOnce = { argv: [process.execPath, '-e', `require('fs').appendFileSync(${JSON.stringify(counter)}, 'x')`] };
+  process.env.BELAY_TEST_MERGE_BUDGET_MS = '4000';
+  const first = await orch.integration.merge({ task_ids: [a.id], into: 'belay/integrate/test-run', checks: [countOnce, hangOnce], evaluate: false });
+  assert.strictEqual(first.passed, null, 'not checked');
+  assert.deepStrictEqual(first.checks.map((c) => [c.passed, c.not_finished === true]), [[true, false], [null, true]]);
+  assert.strictEqual(first.checks_unfinished.length, 1);
+  const fact = (await orch.task.list({})).tasks.find((t) => t.id === a.id).integration;
+  assert.deepStrictEqual([fact.passed === false, fact.checks_passed], [false, undefined], 'neither failed nor passed on the task fact');
+  assert.strictEqual(fs.readFileSync(counter, 'utf8'), 'x');
+  const again = await orch.integration.merge({ task_ids: [a.id], into: 'belay/integrate/test-run', checks: [countOnce, hangOnce], evaluate: false });
+  assert.strictEqual(fs.readFileSync(counter, 'utf8'), 'x', 'the check that passed at that head was reused, not run again');
+  assert.strictEqual(again.passed, true, 'checked once every command passed');
+  assert.ok(again.checks.some((c) => c.reused_from) && !IC.unfinishedOf(again.checks).length);
+});
+
+slow('a repeat call naming only the tasks (the run merge checks apply by themselves) goes through the standing-merge path and re-runs the unfinished check', async () => {
+  const repo = makeRepo(dir), marker = path.join(dir, 'hung2.marker');
+  const a = await work(repo, { 'b.txt': 'b' + String.fromCharCode(10) });
+  const hangOnce = { argv: [process.execPath, '-e', `const fs = require('fs'); const m = ${JSON.stringify(marker)}; if (fs.existsSync(m)) process.exit(0); fs.writeFileSync(m, '1'); setTimeout(() => {}, 30000)`], timeout_ms: 600000 };
+  await op.run.attach({ adapter_pid: process.pid, merge_checks: [hangOnce] });
+  try {
+    process.env.BELAY_TEST_MERGE_BUDGET_MS = '4000';
+    const first = await orch.integration.merge({ task_ids: [a.id], into: 'belay/integrate/test-run', evaluate: false });
+    assert.strictEqual(first.passed, null);
+    // Make the first row a plan step's (the row the standing-merge answer is for): the orchestrator's repeat would be answered by it, existing: true, were its checks not owed.
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(`${dir}/data/memory.db`);
+    try { db.prepare("UPDATE integration SET acted_by = 'policy' WHERE id = ?").run(first.id); } finally { db.close(); }
+    const again = await orch.integration.merge({ task_ids: [a.id], into: 'belay/integrate/test-run', evaluate: false });
+    assert.notStrictEqual(again.existing, true, 'not answered by the standing row');
+    assert.notStrictEqual(again.id, first.id, 'a new row');
+    assert.strictEqual(again.passed, true);
+  } finally { await op.run.attach({ adapter_pid: process.pid, merge_checks: null }); }
+});
+
+const PLAN = { review: { worker: 'rv' }, fix: 'builder', re_review: 'refuter', integrate: 'on_hold' };
+const T = (id, over = {}) => ({ id, seq: 100, run_id: 'r1', state: 'open', policy: null, policy_rev: null, depends_on: [], repairs: null, results: null, handoff: null, lease: null, review: null, integration: null, written_at: 50, ...over });
+const rel = (at) => ({ trigger: 'release', evaluated_at: at, executable: true, passed: true, checks: [] });
+const un = { argv: ['node', 'slow'], task_ids: ['X'], passed: null, not_finished: true };
+const bad = { argv: ['node', 'red'], task_ids: ['X'], passed: false, exit_code: 1 };
+const row = (id, seq, checks, over = {}) => ({ id, run_id: 'r1', seq, began_seq: seq, state: 'evaluated', into_branch: 'belay/integrate/r1', acted_by: 'policy', head_sha: `h${seq}`, base_sha: 'b', task_ids: ['X'], merged: [{ task_id: 'X' }], checks, passed: IC.headPassed(checks), written_at: seq, ...over });
+const snap = (ints, steps = []) => {
+  const X = T('X', { seq: 5, state: 'done', policy: PLAN, policy_rev: 1, handoff: { by: 'bx', at: 1 }, results: rel(2), review: { state: 'holds', review_id: 'RX' }, integration: { state: 'merged', id: ints[0].id } });
+  const RX = T('RX', { seq: 6, state: 'done', acceptance: { verdict: true }, depends_on: ['X'], handoff: { by: 'rv', at: 3 }, results: rel(4) });
+  return { runId: 'r1', tasks: [X, RX], integrations: ints, steps, failures: [], rounds: { caps: { max: 2, hard: null } } };
+};
+const claim = (id, row_ref) => ({ seq: 50, run_id: 'r1', step: 'rerun_merge', task_id: 'X', outcome: 'done', row_ref, trigger_table: 'integration', trigger_id: id, trigger_seq: 30, at: 35 });
+
+test('the plan re-checks an unfinished head once by itself, wakes nobody first, and wakes E13 only if the re-run does not finish either', () => {
+  const i1 = row('i1', 30, [un]);
+  let s = snap([i1]);
+  assert.deepStrictEqual(due(s).filter((c) => c.step === 'rerun_merge').map((c) => [c.task_id, c.trigger.id, c.task_ids]), [['X', 'i1', ['X']]]);
+  assert.deepStrictEqual(PW.derive(s).map((e) => e.exception), [], 'no wake while the re-check is still to come');
+  const i2 = row('i2', 60, [un], { began_seq: 60 });
+  s = snap([i1, i2], [claim('i1', 'integration:i2')]);
+  assert.deepStrictEqual(due(s).filter((c) => c.step === 'rerun_merge'), [], 'once: the re-run\'s own row is not re-run');
+  assert.deepStrictEqual(PW.derive(s).map((e) => e.exception), ['E13']);
+  assert.match(PW.wakeOf(PW.derive(s)[0]).text, /did not finish/);
+  const i3 = row('i3', 60, [{ argv: ['node', 'slow'], task_ids: ['X'], passed: true }], { began_seq: 60 });
+  assert.deepStrictEqual(PW.derive(snap([i1, i3], [claim('i1', 'integration:i3')])).map((e) => e.exception), [], 'the re-run passed: the head is checked');
+});
+
+test('a real failure found by the re-check (no commit merged, head equal to base) still makes the branch red', () => {
+  const i1 = row('i1', 30, [un]);
+  const i2 = row('i2', 60, [bad], { began_seq: 60, head_sha: 'b', base_sha: 'b' });
+  const s = snap([i1, i2], [claim('i1', 'integration:i2')]);
+  const rf = RF.ctxOf({ ...s, caps: s.rounds.caps });
+  const planFor = () => ({ plan: PLAN, rev: 1 });
+  const red = RF.redOf(rf, planFor);
+  assert.ok(red && red.integration.id === 'i2', 'the re-check row holds the branch red');
+  assert.strictEqual(RF.blamedOf(rf), 'X');
+  const quiet = RF.ctxOf({ ...snap([row('i1', 30, [{ argv: ['a'], task_ids: ['X'], passed: true, reused_from: 'i0' }], { head_sha: 'b', base_sha: 'b' })]), caps: s.rounds.caps });
+  assert.strictEqual(RF.redOf(quiet, planFor), null, 'a row that added nothing and ran nothing is still no head');
+});
+
+test('a re-check row holds the branch red before its step records the row (the row names its own claim)', () => {
+  const i1 = row('i1', 30, [un]);
+  const i2 = row('i2', 60, [bad], { began_seq: 60, head_sha: 'b', base_sha: 'b', trigger: { table: 'integration', id: 'i1', seq: 30 } });
+  const s = snap([i1, i2], []); // no claim finished yet
+  const rf = RF.ctxOf({ ...s, caps: s.rounds.caps });
+  assert.ok(RF.redOf(rf, () => ({ plan: PLAN, rev: 1 })), 'red in the window');
+});
+
+test('a checks-only call at the same head (evaluate: false, a passing extra check) does not lift a real failure or the red hold', () => {
+  const i1 = row('i1', 30, [bad]);
+  const i2 = row('i2', 60, [{ argv: ['node', 'extra'], task_ids: [], source: 'integrate', passed: true, exit_code: 0 }], { began_seq: 60, head_sha: 'b', base_sha: 'b', task_ids: ['X'] });
+  const s = snap([i1, i2]);
+  const rf = RF.ctxOf({ ...s, caps: s.rounds.caps });
+  const planFor = () => ({ plan: PLAN, rev: 1 });
+  assert.strictEqual(RF.mergeAction(i1, rf, planFor).step, 'fix_checks');
+  assert.ok(RF.redOf(rf, planFor), 'still red');
+});
+
+test('a later merge that did not finish does not drop an earlier real failure\'s fix round', () => {
+  const failed = row('i1', 30, [bad]);
+  const later = row('i2', 60, [un], { began_seq: 60, task_ids: ['X', 'Y'] });
+  const s = snap([failed, later]);
+  const rf = RF.ctxOf({ ...s, caps: s.rounds.caps });
+  const m = RF.mergeAction(failed, rf, () => ({ plan: PLAN, rev: 1 }));
+  assert.strictEqual(m && m.step, 'fix_checks');
+});
+
+test('belay worktree merge prints a check that did not finish as UNFINISHED, never FAIL', () => {
+  const r = { id: 'i', into_branch: 'b', worktree: 'w', state: 'evaluated', merged: [], not_merged: [], passed: null, checks: [{ argv: ['x'], task_ids: ['t'], passed: null, not_finished: true }, { argv: ['y'], task_ids: ['t'], passed: false }] };
+  const out = mergeText(r);
+  assert.match(out, /UNFINISHED x/);
+  assert.match(out, /FAIL y/);
+});

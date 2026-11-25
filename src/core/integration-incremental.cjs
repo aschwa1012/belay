@@ -82,8 +82,25 @@ function forcedOf({ by, args, tasks, merged, checks, carried, name }) {
   const reasons = {};
   for (const [id, f] of carried.forced) reasons[id] = f.reason;
   for (const id of unsettled) reasons[id] = args.reason.trim();
-  const failing = (checks || []).filter((c) => !c.passed && (c.source === 'integrate' || c.task_ids.some((id) => ids.includes(id)))).map(name);
+  const failing = (checks || []).filter((c) => !c.passed && !c.not_finished && (c.source === 'integrate' || c.task_ids.some((id) => ids.includes(id)))).map(name);
   return { by, at: Date.now(), reason: unsettled.length ? args.reason.trim() : reasons[ids[ids.length - 1]], reasons, task_ids: ids, failing };
 }
 
-module.exports = { carriedOf, reuseFor, forcedOf, keyOf };
+// The task-level checks of these tasks that did not finish on the newest row that judged each, as they stand (a call with `evaluate: false` runs no task check, so it
+// must not make an unfinished one vanish from the head: it carries them, still not finished, onto its own row).
+function unfinishedTaskChecks(E, repo, into, ids) {
+  const out = [], seen = new Set(), done = new Set();
+  for (const r of newestFirst(E.store)) {
+    if (r.into_branch !== into || !G.samePath(r.repo, repo) || !Array.isArray(r.checks)) continue;
+    for (const id of ids) {
+      if (done.has(id)) continue;
+      const own = r.checks.filter((c) => c && Array.isArray(c.argv) && c.source !== 'integrate' && Array.isArray(c.task_ids) && c.task_ids.includes(id));
+      if (!own.length) continue;
+      done.add(id);
+      for (const c of own) { const k = JSON.stringify([c.argv, c.cwd]); if (c.not_finished === true && !seen.has(k)) { seen.add(k); out.push({ ...c, carried_from: r.id }); } }
+    }
+  }
+  return out;
+}
+
+module.exports = { carriedOf, reuseFor, forcedOf, keyOf, unfinishedTaskChecks };

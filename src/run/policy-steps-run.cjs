@@ -361,7 +361,20 @@ async function followUp(c, env) {
   return RR.giveTask(c, env, b, { taskId: made.id, ref, written: true }); // the claim names the worker that took it
 }
 
-const RUNNERS = { build, review, fix, re_review: reReview, integrate, follow_up: followUp, relaunch: (c, env) => require('./policy-relaunch.cjs').run(c, env), restart_silent: (c, env) => require('./policy-silent.cjs').run(c, env) };
+// rerun_merge: the checks of a merge that did not finish are run again alone, in a merge call of their own (the checks that passed at this head are reused, so only the
+// unfinished ones run, each with the call's full budget). The row it writes says whether they passed; if they still do not finish, E13 wakes the orchestrator.
+async function rerunMerge(c, env) {
+  let row;
+  try { row = await env.core.integration.merge({ task_ids: c.task_ids }); } catch (e) {
+    if (e && e.code === 'E_BUSY' && e.detail && (e.detail.running_integration || /^integrate:/.test(String(e.detail.key || '')))) return { outcome: 'skipped', error: `E_NOT_NOW: a merge into the run's branch is running; the re-check is taken again` };
+    throw e;
+  }
+  const ref = `integration:${row.id}`;
+  if (row.state === 'failed') return exception(`integration ${row.id} failed${row.error ? `: ${String(row.error.message || row.error).slice(0, 200)}` : ''}`, ref);
+  return { outcome: 'done', row_ref: ref };
+}
+
+const RUNNERS = { build, review, fix, re_review: reReview, integrate, rerun_merge: rerunMerge, follow_up: followUp, relaunch: (c, env) => require('./policy-relaunch.cjs').run(c, env), restart_silent: (c, env) => require('./policy-silent.cjs').run(c, env) };
 
 async function run(c, env) {
   const f = RUNNERS[c.step] || require('./policy-rounds-run.cjs').RUNNERS[c.step];

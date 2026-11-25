@@ -10,7 +10,7 @@ const rows = require('./rows.cjs');
 const { err } = require('./errors.cjs');
 
 // Merged, and its checks did not fail: the per-task fact task.get gives (integration-state.cjs), the same test the plan's `mergedOk` makes.
-const landed = (i) => !!i && i.state === 'merged' && i.passed !== false && i.checks_passed !== false;
+const landed = (i) => !!i && i.state === 'merged' && i.passed !== false && i.checks_passed !== false && !(i.checks_unfinished && i.checks_unfinished.length);
 const isReview = (t) => !!(t.acceptance && t.acceptance.verdict === true);
 
 function assertClear(E, id, fu, tree) {

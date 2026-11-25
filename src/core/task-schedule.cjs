@@ -21,7 +21,7 @@ function startOf(store, t) {
   for (const id of Array.isArray(t.depends_on) ? t.depends_on : []) {
     const d = rows.current(store, 'task', id);
     if (!d) continue;
-    if (merges(d)) { if (!(d.state === 'done' && d.integration && d.integration.state === 'merged' && d.integration.passed !== false && d.integration.checks_passed !== false)) waits.push(`${id} (merged, checks green)`); }
+    if (merges(d)) { if (!(d.state === 'done' && d.integration && d.integration.state === 'merged' && d.integration.passed !== false && d.integration.checks_passed !== false && !(d.integration.checks_unfinished && d.integration.checks_unfinished.length))) waits.push(`${id} (merged, checks green)`); }
     else if (d.state !== 'done') waits.push(`${id} (done)`);
   }
   return waits.length ? `after ${waits.join(', ')}` : 'now';

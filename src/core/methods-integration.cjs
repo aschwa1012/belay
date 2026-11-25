@@ -30,7 +30,8 @@ const leftOut = (r) => { const l = (r.merged || []).filter((m) => m && m.left_ou
 const hookChanged = (r) => { const m = (r.merged || []).find((x) => x && x.hook_changed_tree); return m ? { hook_changed_tree: m.hook_changed_tree } : {}; };
 // `reused_checks` names each check that was not run because it passed at this very head (integration-incremental.cjs).
 const reusedOf = (r) => { const l = (r.checks || []).filter((c) => c && c.reused_from).map((c) => ({ argv: c.argv, reused_from: c.reused_from })); return l.length ? { reused_checks: l } : {}; };
-const view = (r) => (r ? { ...r, ...hookChanged(r), ...reusedOf(r), created_worktree: r.created_worktree == null ? null : !!r.created_worktree, passed: r.passed == null ? null : !!r.passed, not_merged: notMerged(r), stale: stale(r), left_out: leftOut(r) } : null);
+const unfinishedNames = (r) => { const u = require('./integration-checks.cjs').unfinishedOf(r.checks); return u.length ? { checks_unfinished: u.map((c) => checkName(c)) } : {}; };
+const view = (r) => (r ? { ...r, ...unfinishedNames(r), ...hookChanged(r), ...reusedOf(r), created_worktree: r.created_worktree == null ? null : !!r.created_worktree, passed: r.passed == null ? null : !!r.passed, not_merged: notMerged(r), stale: stale(r), left_out: leftOut(r) } : null);
 
 // The process that wrote a `merging` row is gone, or is this one. A row this process wrote is not in flight, since the caller
 // holds the in-process lock every merge into that branch holds. Another live pid may be an owner that was stopped without
@@ -231,13 +232,14 @@ async function rerun(tasks, tree, reuse, head, beside = null, extra = [], until 
     if (from) { checks.push({ argv: c.argv, cwd: c.cwd, timeout_ms: c.timeout_ms, task_ids: c.task_ids, ...mark, reused_from: from, head_sha: head, passed: true }); continue; }
     const CE = require('./check-env.cjs'), env = store && until - Date.now() > 0 ? await CE.forCommands(store, [{ argv: c.argv, cwd: c.cwd }]) : null; // ADR 0080: recorded, never read; taken before the budget is measured, so it is charged to it
     const t0 = Date.now();
-    if (until - t0 <= 0) { checks.push({ argv: c.argv, cwd: c.cwd, timeout_ms: c.timeout_ms, task_ids: c.task_ids, ...mark, executable: false, exit_code: null, ms: 0, timed_out: false, passed: false, not_run: `the call's commands share a budget of ${ACCEPTANCE_BUDGET_MS} ms and it was spent` }); continue; }
+    if (until - t0 <= 0) { checks.push({ argv: c.argv, cwd: c.cwd, timeout_ms: c.timeout_ms, task_ids: c.task_ids, ...mark, executable: false, exit_code: null, ms: 0, timed_out: false, passed: null, not_finished: true, not_run: `the call's commands share a budget of ${ACCEPTANCE_BUDGET_MS} ms and it was spent` }); continue; }
     const allowed = Math.min(c.timeout_ms, until - t0);
     const r = await runCommand(c.argv, c.cwd, allowed, { keep: 'ends', register: 'check', activity: true }); // the ends and the failure section, as task.evaluate keeps
     const concurrent = beside ? beside(t0, Date.now()) : [];
+    const killedByBudget = r.timed_out && allowed < c.timeout_ms; // the call's budget ended it, not its own timeout: it did not finish, which is not a failure
     checks.push({
       argv: c.argv, cwd: c.cwd, timeout_ms: c.timeout_ms, task_ids: c.task_ids, ...mark, executable: r.executable, exit_code: r.exit_code, ms: r.ms, timed_out: r.timed_out,
-      passed: r.executable && r.exit_code === 0 && !r.timed_out, spawn_error: r.spawn_error || null, ...CE.brief(env), ...(allowed < c.timeout_ms ? { budget_capped_ms: allowed } : {}), ...(concurrent.length ? { concurrent } : {}), ...outputTails(r),
+      passed: killedByBudget ? null : r.executable && r.exit_code === 0 && !r.timed_out, ...(killedByBudget ? { not_finished: true } : {}), spawn_error: r.spawn_error || null, ...CE.brief(env), ...(allowed < c.timeout_ms ? { budget_capped_ms: allowed } : {}), ...(concurrent.length ? { concurrent } : {}), ...outputTails(r),
     });
   }
   return checks;
@@ -252,6 +254,11 @@ async function recordHead(E, treePath, base, by) {
   E.store.tx(() => rows.append(E.store, 'integration', { ...base, state: 'merging' }, by, Date.now()));
   E.noteWrite();
 }
+
+// The call's shared budget. BELAY_TEST_MERGE_BUDGET_MS (tests only) can shorten it, never lengthen it.
+const budgetMs = () => { const t = Number(process.env.BELAY_TEST_MERGE_BUDGET_MS); return t > 0 ? Math.min(t, ACCEPTANCE_BUDGET_MS) : ACCEPTANCE_BUDGET_MS; };
+
+const landed0 = (out) => new Set(out.merged.map((m) => m.task_id));
 
 async function merge(E, caller, args) {
   W.ownBootProbe(E);
@@ -287,7 +294,7 @@ async function merge(E, caller, args) {
       const place = await MUG.placement(E, repo, into, args, tasks, fold);
       const g = MUG.authorize(E, caller, args, MUG.requestOf(repo, into, args.task_ids, targets, place, args, tasks));
       if (g.response) return g.response;
-      return require('./merge-user.cjs').mergeIntoUser(E, caller, args, { repo, into, tasks, targets, place, approver: g.approver, takeOver, fold, view, mergeOne, rerun, abandonStale, extra, until: t0call + ACCEPTANCE_BUDGET_MS });
+      return require('./merge-user.cjs').mergeIntoUser(E, caller, args, { repo, into, tasks, targets, place, approver: g.approver, takeOver, fold, view, mergeOne, rerun, abandonStale, extra, until: t0call + budgetMs() });
     }
     const elsewhere = mergedElsewhere(E, caller, args, view, targets); // the orchestrator already merged these tasks, on any branch
     if (elsewhere) return elsewhere;
@@ -347,8 +354,8 @@ async function merge(E, caller, args) {
         const older = carried.entries.map((c) => rows.current(E.store, 'task', c.task_id)).filter(Boolean);
         const reuse = INC.reuseFor(E, repo, into, out.head_sha, (await G.dirtyPaths(tree.path)).length === 0);
         const endSpan = EC.beginSpan(`integration ${base.id}`); // ADR 0061 section 4 (b): it ran beside the evaluations that overlapped it, and they beside it
-        try { out.checks = await require('./activity.cjs').within({ dir: E.dataDir, task_ids: [...landed], integration_id: base.id }, () => rerun(args.evaluate === false ? [] : [...tasks, ...older].filter((t) => landed.has(t.id)), tree.path, reuse, out.head_sha, (a, b) => EC.during(`integration ${base.id}`, a, b), extra, t0call + ACCEPTANCE_BUDGET_MS, E.store)); } finally { endSpan(); }
-        out.passed = out.checks.length > 0 ? out.checks.every((c) => c.passed) : null;
+        try { out.checks = await require('./activity.cjs').within({ dir: E.dataDir, task_ids: [...landed], integration_id: base.id }, () => rerun(args.evaluate === false ? [] : [...tasks, ...older].filter((t) => landed.has(t.id)), tree.path, reuse, out.head_sha, (a, b) => EC.during(`integration ${base.id}`, a, b), extra, t0call + budgetMs(), E.store)); } finally { endSpan(); }
+        out.passed = require('./integration-checks.cjs').headPassed(out.checks);
         if (!stop) {
           if (!out.checks.length) out.error = { message: 'the merged tasks declare no acceptance commands, so nothing was re-run and nothing is proven' };
           out.state = 'evaluated';
@@ -357,6 +364,11 @@ async function merge(E, caller, args) {
         out.checks = null; out.passed = null;
         if (!stop) { out.state = 'failed'; out.error = { code: e.code || 'E_INTERNAL', message: `the checks could not be run: ${e.message}`, detail: e.detail || null }; }
       }
+    }
+    // `evaluate: false` runs no task check, so a task check that did not finish stays unfinished on this row: the head is not checked, whatever else this call ran.
+    if (args.evaluate === false && out.merged.length && (!stop || stop.tree_clean === true)) {
+      const keep = INC.unfinishedTaskChecks(E, repo, into, [...landed0(out)]);
+      if (keep.length) { out.checks = [...(out.checks || []), ...keep]; out.passed = require('./integration-checks.cjs').headPassed(out.checks); }
     }
     // A step that stopped did not integrate what was asked, so it is never passed, whether or not any check ran: the checks on what landed stay on the row, each with its own result.
     if (out.state === 'conflict' || out.state === 'failed') out.passed = false;

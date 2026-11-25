@@ -44,8 +44,13 @@ function checksOf(r, id) {
   const all = Array.isArray(r.checks) ? r.checks.filter((c) => c && Array.isArray(c.argv)) : [];
   const own = all.filter((c) => Array.isArray(c.task_ids) && c.task_ids.includes(id));
   const top = all.filter((c) => c.source === 'integrate');
-  const failing = top.filter((c) => !c.passed).map(checkName);
-  return { passed: own.length ? own.every((c) => c.passed) : null, ...(top.length ? { checks_passed: failing.length === 0, ...(failing.length ? { checks_failing: failing } : {}) } : {}) };
+  // A check that did not finish (the call's budget ended it) is neither passed nor failed: it is named in `checks_unfinished`, `passed` and
+  // `checks_passed` are never true while one is, and never false for it alone (readers of `passed !== false` also test `checks_unfinished`).
+  const failing = top.filter((c) => c.passed === false).map(checkName);
+  const unfinished = all.filter((c) => c.not_finished === true && (c.source === 'integrate' || (Array.isArray(c.task_ids) && c.task_ids.includes(id)))).map(checkName);
+  const ownPassed = !own.length ? null : own.some((c) => c.passed === false) ? false : unfinished.length ? null : own.every((c) => c.passed === true) ? true : null; // not passed while anything on that head did not finish
+  const topPassed = failing.length ? false : top.every((c) => c.passed === true);
+  return { passed: ownPassed, ...(top.length && (failing.length || topPassed) ? { checks_passed: topPassed, ...(failing.length ? { checks_failing: failing } : {}) } : {}), ...(unfinished.length ? { checks_unfinished: unfinished } : {}) };
 }
 
 // What one integration says about one task, or null when it says nothing (the task was named but not tried).

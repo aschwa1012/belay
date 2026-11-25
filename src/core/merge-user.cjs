@@ -99,7 +99,7 @@ async function mergeIntoUser(E, caller, args, c) {
       const reuse = INC.reuseFor(E, repo, into, merged, (await G.dirtyPaths(tree.path)).length === 0);
       const endSpan = EC.beginSpan(`integration ${id}`);
       try { out.checks = await require('./activity.cjs').within({ dir: E.dataDir, task_ids: entries.map((m) => m.task_id), integration_id: id }, () => rerun(args.evaluate === false ? [] : tasks.filter((t) => entries.some((m) => m.task_id === t.id)), tree.path, reuse, merged, (a, b) => EC.during(`integration ${id}`, a, b), extra, until, E.store)); } finally { endSpan(); }
-      out.passed = out.checks.length > 0 ? out.checks.every((x) => x.passed) : null;
+      out.passed = require('./integration-checks.cjs').headPassed(out.checks);
       ran = out.checks.length > 0;
     } catch (e) {
       out.checks = null; out.passed = null;
@@ -109,7 +109,7 @@ async function mergeIntoUser(E, caller, args, c) {
   let landed = false;
   if (out.state === 'evaluated' && (place.head === null || merged !== place.head) && entries.length) {
     if (ran && out.passed !== true) {
-      out.error = { message: `a check failed on the merged head ${merged}; ${into} was not moved`, merge_head: merged, unapplied: unapplied() };
+      out.error = { message: out.passed === null ? `a check did not finish on the merged head ${merged} (the call's budget ended it); ${into} was not moved` : `a check failed on the merged head ${merged}; ${into} was not moved`, merge_head: merged, unapplied: unapplied() };
     } else {
       if (!ran) out.error = { message: `applied unchecked: ${args.evaluate === false ? 'evaluate was false and the call named no checks' : 'the merged tasks declare no acceptance commands'}, so nothing is proven` };
       // The last look before the move: the branch may have been checked out since the placement was read. What happens between this look and the update-ref is not closed by a lock (git has none for it); the compare-and-swap is what catches a branch that moved.

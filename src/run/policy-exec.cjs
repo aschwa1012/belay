@@ -38,6 +38,7 @@ const keyOf = BG.keyOf;
 const isRelease = BG.isRelease; // the plan's own evaluation of a hand-back (build-gate.cjs: one definition for the pass and the readers)
 const RESTART_GRACE_MS = 150000; // a restart claim younger than this may still be coming up: no other worker is started for its step
 const MAX_PARALLEL_BUILDS = 10; // the default cap on builds in flight when the run states none (ten since 2026-11-12, the operator's choice; it was four)
+const MERGING = new Set(['integrate', 'rerun_merge']); // the steps that merge into the run's branch: one at a time, beside the rest of the pass
 const SENDS = new Set(['build', 'review', 'fix', 're_review', 'follow_up', 'relaunch', 'restart_silent', ...RF.SENDING]); // the steps that send a worker work (the budget rule); integrate sends none
 const leftOver0 = STEPS.leftOver; // a review a paused step made and did not hand over (never leased, never evaluated: policy-steps-run.cjs)
 const isReviewTask = (t) => !!(t.acceptance && t.acceptance.verdict === true);
@@ -208,6 +209,11 @@ function due(snap) {
   if (rf) for (const i of rf.integrations) {
     const m = RF.mergeAction(i, rf, (t) => planOf(t, byId));
     if (m && m.step) out.push({ step: m.step, task_id: m.root.id, trigger: { table: 'integration', id: i.id, seq: Number(i.seq) || 0 }, policy_rev: m.rev, worker: m.worker, ...((planOf(m.task, byId) || { plan: {} }).plan.build ? { build: planOf(m.task, byId).plan.build } : {}), conflict_task: m.task.id, spec: RF.mergeSpec(m, runId) });
+  }
+  // An integration whose checks did not finish inside the call's budget (and no check really failed) is checked again, only those checks, in a call of its own with the full budget (once per integration).
+  if (rf) for (const i of rf.integrations) {
+    const m = RF.rerunMergeAction(i, rf, (t) => planOf(t, byId));
+    if (m && !m.wait) out.push({ step: 'rerun_merge', task_id: m.root.id, trigger: { table: 'integration', id: i.id, seq: Number(i.seq) || 0 }, policy_rev: m.rev, task_ids: m.task_ids });
   }
   return out.sort((a, b) => a.trigger.seq - b.trigger.seq || (a.step < b.step ? -1 : a.step > b.step ? 1 : 0));
 }
@@ -434,20 +440,20 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     const beside = []; // the integrate step runs beside the rest of the pass: a build, review or fix for another task is not held behind a merge's checks
     try { for (const c of dueNow) {
       if (stopped()) break;
-      if (c.step === 'integrate' && merging && !beside.length) continue; // another pass's merge is in flight: one merge at a time, and a later pass takes this one
+      if (MERGING.has(c.step) && merging && !beside.length) continue; // another pass's merge is in flight: one merge at a time, and a later pass takes this one
       if (c.capped || (c.waits && c.waits.spawn)) continue; // a task behind a label's builder still being spawned waits with no step to take; // max_parallel_builds: the task waits for a slot, no exception (ADR 0074 amendment 4)
       if (halted.has(c.task_id) || claimed.has(keyOf(c.step, c.trigger))) continue;
       const now = (await g.run.get({})).run; // a pause that began during this pass stops the next claim
       if (!now || now.ended_at != null || now.paused_at != null) { out.held = now && now.ended_at == null ? 'paused' : 'ended'; break; }
       try { for (const id of haltsOf(snap, await readSteps())) halted.add(id); } catch (e) { log(`policy halt re-read: ${errText(e)}`); } // a read that fails leaves the halts the pass already has // the halts the step log shows now (a side pass's exception, a detached step's) on the snapshot's other rows
       if (halted.has(c.task_id)) continue;
-      if (c.step === 'integrate' && merging && !beside.length) continue; // checked again with no await before the set: a side pass and this one cannot both start a chain
+      if (MERGING.has(c.step) && merging && !beside.length) continue; // checked again with no await before the set: a side pass and this one cannot both start a chain
       const settled = (res) => { if (res && res.outcome === 'exception' && !/^E_BUDGET/.test(res.error || '')) for (const id of PW.haltScope(c.task_id, tasks)) halted.add(id); };
-      const wait = c.step === 'integrate' ? null : await busyGate(c, allSteps, tasks); // integrate names no worker
+      const wait = MERGING.has(c.step) ? null : await busyGate(c, allSteps, tasks); // integrate names no worker
       if (wait && wait.skip) continue; // already waiting for this worker, on this task: nothing to claim until it frees
       const cw = await require('./step-wait.cjs').carry(wait ? { ...c, waitSince: wait.since } : c, allSteps, tasks); // a step that waits on a temporary refusal names the task it wrote (step-wait.cjs)
       claimed.set(keyOf(c.step, c.trigger), true);
-      if (c.step === 'integrate') {
+      if (MERGING.has(c.step)) {
         merging = true; // this pass's merges are chained, each after the one before it; the rest of the pass does not wait for them
         const prev = beside.length ? beside[beside.length - 1] : Promise.resolve();
         // Every link ends fulfilled, so none is ever an unhandled rejection and a failed one does not skip the merges after it: a claim the store refused is

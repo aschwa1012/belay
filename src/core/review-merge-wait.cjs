@@ -32,7 +32,7 @@ function find(E, deps, override = null) {
     const D = require('./task-derived.cjs');
     ctx = ctx || D.context(E);
     const i = D.of(rows.current(E.store, 'task', id), ctx).integration;
-    return !!(i && i.state === 'merged' && i.passed !== false && i.checks_passed !== false);
+    return !!(i && i.state === 'merged' && i.passed !== false && i.checks_passed !== false && !(i.checks_unfinished && i.checks_unfinished.length));
   };
   for (const a of deps) for (const b of deps) if (a !== b && waitsForMerge(get, b, a, merged)) return { waiting: b, merge_of: a };
   return null;

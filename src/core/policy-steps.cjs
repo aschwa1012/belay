@@ -69,7 +69,7 @@ function effectOf(E, r) {
   const find = (table) => {
     try { const row = E.store.p(`SELECT id FROM ${table} WHERE run_id = ? AND acted_by = 'policy' AND "trigger" = ? ORDER BY seq LIMIT 1`).get(r.run_id, trig); return row ? row.id : null; } catch { return null; } // an old store without the columns has none
   };
-  if (r.step === 'integrate') { const i = find('integration'); return { effect: i ? `integration:${i}` : null, partial: null }; }
+  if (r.step === 'integrate' || r.step === 'rerun_merge') { const i = find('integration'); return { effect: i ? `integration:${i}` : null, partial: null }; }
   const t = find('task'); const l = find('lease');
   if (t && l) return { effect: `task:${t}`, partial: null };
   if (t) return { effect: null, partial: `task:${t}` };

@@ -24,8 +24,9 @@ const cut = (s, n) => { const x = String(s == null ? '' : s); return x.length > 
 function recheck(r) {
   const checks = Array.isArray(r.checks) ? r.checks.filter((c) => c && Array.isArray(c.argv)) : [];
   if (!checks.length) return { rechecked: null, checks_failing: [] };
-  const failing = checks.filter((c) => !c.passed).map((c) => cut(c.argv.join(' '), 100));
-  return { rechecked: failing.length === 0, checks_failing: failing };
+  const failing = checks.filter((c) => c.passed === false).map((c) => cut(c.argv.join(' '), 100));
+  const unfinished = checks.filter((c) => c.not_finished === true).map((c) => cut(c.argv.join(' '), 100));
+  return { rechecked: failing.length ? false : unfinished.length ? null : true, checks_failing: failing, ...(unfinished.length ? { checks_unfinished: unfinished } : {}) }; // a check that did not finish is no re-check: not passed, not failed
 }
 
 const idsOf = (r) => (Array.isArray(r.task_ids) ? r.task_ids : []);

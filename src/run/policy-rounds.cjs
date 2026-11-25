@@ -11,6 +11,7 @@
 //   fix_conflict an integrate conflict goes to the builder of the conflicting task as a fix task (a round: a `repairs` row)
 //   fix_checks   integration checks that failed go to the builder as a fix task (a round)
 //   fix_commit   a done hand-back with no commit past its base (or work left uncommitted) goes to the builder as a fix task (a round)
+//   rerun_merge  a merge whose checks did not finish in the call's budget is checked again, only those, with a full budget (no round, once per integration)
 //   note_flaky   a pass on a retry is recorded as a fact (no round, no wake)
 // A round is counted on the work the chain began from, against the run's max_fix_rounds (and fix_hard_cap): the fix tasks (`repairs`) and
 // the round steps above, so every kind spends the one cap. At the cap nothing is due and E2 wakes (policy-wakes.cjs).
@@ -19,7 +20,7 @@ const ROUND_STEPS = new Set(['fix_eval', 'fix_run']); // steps that spend a roun
 const MERGE_FIX_STEPS = new Set(['fix_conflict', 'fix_checks', 'fix_commit']); // steps that make a fix task (a `repairs` row spends the round)
 const RERUN_STEPS = new Set(['rerun_alone', 'rerun_eval']);
 const SENDING = new Set(['fix_eval', 'fix_run', 'reask', 'fix_conflict', 'fix_checks', 'fix_commit']); // the steps that send a worker work (the budget rule)
-const STEP_NAMES = new Set([...ROUND_STEPS, ...MERGE_FIX_STEPS, ...RERUN_STEPS, 'reask', 'note_flaky']);
+const STEP_NAMES = new Set([...ROUND_STEPS, ...MERGE_FIX_STEPS, ...RERUN_STEPS, 'rerun_merge', 'reask', 'note_flaky']);
 const REASK_MAX = 1; // a reviewer is asked again once; past it the evaluation that could not judge wakes (E5)
 const COUNTED = new Set(['done', 'started', 'superseded']);
 // A claim still `started` this long after it was made is not in flight: the evaluation budget (540 s) and slack. Its adapter is gone, or the step is stuck; the wait and the
@@ -142,11 +143,16 @@ const flakyDue = (x, rf) => !!(x.state === 'done' && x.results && x.results.trig
 // head equals its base added nothing. Such a row says nothing about whether the head is red.
 // When an integration began (integration.list's `began_seq`), not its row `seq`: removing a merge's tree appends a row for that older merge, which must not make it the newest again (done-wake.cjs).
 const began = (i) => Number(i.began_seq ?? i.seq);
-const moved = (i) => !['failed', 'conflict', 'abandoned'].includes(i.state) && !(i.head_sha && i.base_sha && i.head_sha === i.base_sha);
+// A re-check (rerun_merge) merges no commit, so its head equals its base; it still says whether the head is red, because it ran checks of its own on it.
+const ranChecks = (i) => i.state === 'evaluated' && (Array.isArray(i.checks) ? i.checks : []).some((c) => c && !c.reused_from && (c.not_finished === true || c.exit_code != null || c.executable === false));
+// Only a rerun_merge row counts when it moved nothing: a checks-only call by anyone else (evaluate: false, a passing extra check) never re-ran the failing work's checks, so it lifts nothing.
+// The row names the claim it was written under (its `trigger`: an integration, for a re-check), so it counts before the step records its row_ref.
+const isRerunRow = (i, rf) => (i.acted_by === 'policy' && !!i.trigger && i.trigger.table === 'integration') || (rf.steps || []).some((s) => s.step === 'rerun_merge' && s.row_ref === `integration:${i.id}`);
+const moved = (i, rf) => !['failed', 'conflict', 'abandoned'].includes(i.state) && (!(i.head_sha && i.base_sha && i.head_sha === i.base_sha) || (ranChecks(i) && isRerunRow(i, rf)));
 // The newest integration into the run's own branch that moved the head: the one whose checks say whether it is red. A later GREEN evaluated merge clears the red; a later row that did not move the head does not.
 function headRow(rf) {
   const own = `belay/integrate/${rf.runId}`;
-  return rf.integrations.filter((i) => (!i.into_branch || i.into_branch === own) && moved(i)).reduce((a, b) => (!a || began(b) > began(a) ? b : a), null);
+  return rf.integrations.filter((i) => (!i.into_branch || i.into_branch === own) && moved(i, rf)).reduce((a, b) => (!a || began(b) > began(a) ? b : a), null);
 }
 // The work the newest evaluated-and-failed integration into the run's own branch blames, WHOEVER started that merge (the plan or the orchestrator by hand): its root work id, else null.
 // The red hold and the plan's merge fix read only the plan's merges (redOf); the repair exemption reads this, so a red merge made by hand is repaired the same way.
@@ -171,7 +177,7 @@ function mergeAction(i, rf, planFor) {
   const ids = Array.isArray(i.task_ids) ? i.task_ids : [];
   // Superseded means a later merge of THAT task (task_ids are cumulative: a later row names the earlier tasks it carries). A later red merge that names it does not lift a failure.
   const tid = conflict ? ((i.conflict && i.conflict.task_id) || ids[0]) : failedTask(i, ids);
-  if (rf.integrations.some((o) => o.id !== i.id && began(o) > began(i) && (Array.isArray(o.task_ids) ? o.task_ids : []).includes(tid) && (conflict || (moved(o) && o.passed !== false)))) return null;
+  if (rf.integrations.some((o) => o.id !== i.id && began(o) > began(i) && (Array.isArray(o.task_ids) ? o.task_ids : []).includes(tid) && (conflict || (moved(o, rf) && o.passed !== false && !require('../core/integration-checks.cjs').unfinishedOf(o.checks).length)))) return null; // a later merge that did not finish its checks lifts nothing
   const w = rf.byId.get(tid);
   const P = w && w.state === 'done' ? planFor(w) : null;
   if (!P || P.plan.fix !== 'builder') return null;
@@ -195,6 +201,20 @@ function mergeAction(i, rf, planFor) {
   const cap = conflict ? conflictCap : capFact;
   if (conflict ? !conflictLeft(rf, root.id) : !left(rf, root.id)) return { ...base, ...cap(rf, root.id, base.cause, conflict ? ((i.conflict && i.conflict.files) || []).slice(0, 3).join(', ') : (Array.isArray(i.checks) ? i.checks.filter((c) => c && c.passed === false).map((c) => require('./digest-result.cjs').cmdOf(c)).join('; ') : '')) }; // the digest's naming: a node --test check names its test files
   return { ...base, step: conflict ? 'fix_conflict' : 'fix_checks', worker: handBy(w) };
+}
+
+// An integration the plan made whose checks did not finish in the call's budget, none really failed, and that is the newest to move the run's branch: its unfinished
+// checks are run again alone in a call of their own (rerun_merge), once for each integration (a row that a rerun_merge wrote is not run again: E13 wakes).
+// -> { root, rev, task_ids } | { wait: true } while it is claimed and in flight | null.
+function rerunMergeAction(i, rf, planFor) {
+  if (i.acted_by !== 'policy' || i.state !== 'evaluated' || i.passed !== null) return null;
+  if (!require('../core/integration-checks.cjs').unfinishedOf(i.checks).length) return null;
+  if (headRow(rf) !== i && headRow(rf) && headRow(rf).id !== i.id) return null;
+  const ids = Array.isArray(i.task_ids) ? i.task_ids : [], tid = ids[ids.length - 1], w = rf.byId.get(tid), P = w && w.state === 'done' ? planFor(w) : null;
+  if (!P) return null;
+  const claims = rf.steps.filter((s) => s.step === 'rerun_merge' && !reopened(s) && (s.trigger_id === i.id || s.row_ref === `integration:${i.id}`));
+  if (claims.length) return claims.some((s) => s.outcome === 'started') ? { wait: true } : null; // in flight: it may be waiting for an evaluation slot, and no row is written until it runs
+  return { root: rootOf(w, rf.byId), rev: P.rev, task_ids: ids };
 }
 
 // The branch is red when the newest integration into the run's own branch ran its checks and they failed. Nothing else is merged onto it only while the PLAN carries
@@ -261,4 +281,4 @@ async function readFailures(core, runId) {
   try { return (((await core.memory.events({ run_id: runId, kinds: ['release_failed'] })) || {}).events || []).map((e) => ({ ...e, task_id: e.task_id || (Array.isArray(e.row_ids) ? e.row_ids[0] : null) })); } catch { return []; }
 }
 
-module.exports = { blamedOf, conflictTasks, waitingIds, redOf, RERUN_STEPS, commitAction, commitHeld, noCommit, readFailures, ctxOf, capsOf, action, flakyDue, mergeAction, mergeFixOf, isMergeFix, mergeSpec, stepRounds, used, left, failing, checkName, ROUND_STEPS, MERGE_FIX_STEPS, SENDING, STEP_NAMES, REASK_MAX };
+module.exports = { rerunMergeAction, blamedOf, conflictTasks, waitingIds, redOf, RERUN_STEPS, commitAction, commitHeld, noCommit, readFailures, ctxOf, capsOf, action, flakyDue, mergeAction, mergeFixOf, isMergeFix, mergeSpec, stepRounds, used, left, failing, checkName, ROUND_STEPS, MERGE_FIX_STEPS, SENDING, STEP_NAMES, REASK_MAX };

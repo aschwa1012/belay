@@ -23,4 +23,14 @@ function checkShape(v, who = 'integration.merge', field = 'checks') {
   return v;
 }
 
-module.exports = { checkShape, MAX_CHECKS };
+// A check the call's shared budget ended, or never started, is `not_finished` with `passed: null`: it neither passed nor failed. A command that
+// exceeded its OWN timeout is a failure (`passed: false`). The head's `passed` is false when any check really failed, null while any did not
+// finish (the head is not checked), true only when every check passed.
+const unfinishedOf = (checks) => (Array.isArray(checks) ? checks.filter((c) => c && c.not_finished === true) : []);
+function headPassed(checks) {
+  if (!checks.length) return null;
+  if (checks.some((c) => c && c.passed === false)) return false;
+  return checks.every((c) => c && c.passed === true) ? true : null;
+}
+
+module.exports = { checkShape, MAX_CHECKS, unfinishedOf, headPassed };

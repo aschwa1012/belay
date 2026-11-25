@@ -164,8 +164,8 @@ test('a command cut short by the call budget carries budget_capped_ms, and one t
   const out = await rerun([], tree, () => null, 'h', null, [{ argv: slow, timeout_ms: 600000 }, { argv: [process.execPath, '-e', '0'] }], Date.now() + 1500);
   assert.strictEqual(out[0].timed_out, true);
   assert.ok(out[0].budget_capped_ms > 0 && out[0].budget_capped_ms <= 1500, 'the cap is recorded');
-  assert.strictEqual(out[0].passed, false);
-  assert.strictEqual(out[1].passed, false);
+  assert.deepStrictEqual([out[0].passed, out[0].not_finished], [null, true], 'killed by the budget: did not finish, not failed');
+  assert.deepStrictEqual([out[1].passed, out[1].not_finished], [null, true], 'never started: did not finish, not failed');
   assert.match(out[1].not_run, /share a budget/);
   const none = await rerun([], tree, () => null, 'h', null, [{ argv: [process.execPath, '-e', '0'] }], Date.now() - 1);
   assert.match(none[0].not_run, /budget/);

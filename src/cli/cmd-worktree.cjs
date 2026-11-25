@@ -75,7 +75,7 @@ function mergeText(r) {
     : r.state === 'failed' ? [`  failed: ${r.error && r.error.message}`] : [];
   const missed = (r.not_merged || []).map((m) => `  not merged ${m.task_id} (${m.reason})`);
   // A stopped integration still checks what landed before it, so the checks print whatever the state.
-  const checks = r.checks ? [...r.checks.map((c) => `  ${c.passed ? 'pass' : 'FAIL'} ${c.argv.join(' ')} (${c.task_ids.join(',')})`), `  passed: ${r.passed}`]
+  const checks = r.checks ? [...r.checks.map((c) => `  ${c.passed ? 'pass' : c.not_finished ? 'UNFINISHED' : 'FAIL'} ${c.argv.join(' ')} (${c.task_ids.join(',')})`), `  passed: ${r.passed}`]
     : r.merged.length && r.state !== 'merging' ? ['  merged work unchecked'] : [];
   return [head, ...merged, ...stop, ...missed, ...checks, ''].join('\n');
 }
@@ -187,4 +187,4 @@ async function run(ctx) {
   }
 }
 
-module.exports = { run, parse, pruneText };
+module.exports = { run, parse, pruneText, mergeText };

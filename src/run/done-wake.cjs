@@ -60,7 +60,7 @@ function doneOf(snap, exceptions = [], extra = {}, opts = {}) {
   }
   const own = `belay/integrate/${runId}`;
   const newest = (snap.integrations || []).filter((i) => i.run_id === runId && i.into_branch === own).reduce((a, b) => (!a || Number(b.began_seq ?? b.seq) > Number(a.began_seq ?? a.seq) ? b : a), null);
-  if (integrates && (!newest || !['merged', 'evaluated'].includes(newest.state) || newest.passed === false)) return null; // evaluated: merged, then its checks ran on the head
+  if (integrates && (!newest || !['merged', 'evaluated'].includes(newest.state) || newest.passed === false || require('../core/integration-checks.cjs').unfinishedOf(newest.checks).length)) return null; // a head with a check that did not finish is not done (E13 wakes); evaluated: merged, then its checks ran on the head
   // A halt on a finished task (done or cancelled) holds nothing back when it is an E1 for a step the finished work does not need (a missing re_review, fix or build:
   // the work was judged and merged by its own steps, checked above). The other halts name a failure, or an absent review or integrate (work the plan never did): they hold it.
   const finishedE1 = (e) => PW.finishedE1(e, byId.get(e.task_id));

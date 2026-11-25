@@ -101,7 +101,7 @@ function reportOf(a) {
   const nm = s.not_merged || [];
   const base = {
     note: NOTE,
-    head: newest ? { branch: own, commit: String(newest.head_sha).slice(0, 12), checks: newest.passed === true ? 'passed' : 'not run', land: landCommand(own) } : null,
+    head: newest ? { branch: own, commit: String(newest.head_sha).slice(0, 12), checks: newest.passed === true ? 'passed' : require('../core/integration-checks.cjs').unfinishedOf(newest.checks).length ? 'did not finish' : 'not run', land: landCommand(own) } : null,
     works_total: roots.length,
     works: [],
     open_findings: { severity: 'should_fix', count: findings, listed: listedF, ...(findings > listedF.length ? { more: `and ${findings - listedF.length} more: task_list task_ids [the review above]` } : {}) },
