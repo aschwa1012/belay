@@ -81,9 +81,9 @@ function createStallWatcher({ core, runId, planned = () => false, now = Date.now
     const { st, halts } = read;
     if (tm.since === null) tm.since = t;
     // The reminder slot from store facts and the clock (stall-remind.cjs); the first wake stays on this process's own sight of the quiet (tm.since), so a restart only delays it.
-    const q = RM.quietSince(snap), span = q === null ? null : t - Math.max(q, tm.paused, tm.moved), slot = span === null ? -1 : RM.indexOf(span);
+    const q = RM.quietSince(snap, workers), span = q === null ? null : t - Math.max(q, tm.paused, tm.moved), slot = span === null ? -1 : RM.indexOf(span);
     const remind = reminders && SQ.thresholdMs() === SQ.STALL_WAKE_MS && tm.fired !== null && slot >= 1 && slot > tm.idx; // only after a wake of this stall (the time wake or a hand-back's) has gone
-    if (!remind && (tm.fired !== null || t - tm.since < SQ.thresholdMs())) return [];
+    if (t - tm.since < SQ.thresholdMs() || (!remind && tm.fired !== null)) return []; // a reminder waits the threshold of this process's own sight too: none on the first quiet poll after a hand-back wake
     tm.fired = fp; tm.idx = remind ? slot : Math.max(tm.idx, 0);
     const ids = ST.idsOf(st, halts);
     const secs = Math.round((t - tm.since) / 1000), lead = remind ? RM.head(span) : `belay: stalled ${secs}s`;
@@ -99,7 +99,7 @@ function createStallWatcher({ core, runId, planned = () => false, now = Date.now
     let act = null; // the owner's recorded checks: read once a poll, and only when an evaluation older than its start grace asks (stall-moving.cjs)
     const ctx = { now: t, ...(pidAlive ? { pidAlive } : {}), activity: () => act || (act = activity ? activity() : dataDir ? require('../core/activity.cjs').read(dataDir, t).items : []) };
     const owed = SQ.stallOf(snap, workers, seen, ctx), halts = SQ.haltedOf(snap, workers, seen, ctx); // a halted task hides from stallOf (its wake has gone): named beside
-    return !owed && !halts.length ? null : { st: { ...ST.NONE, ...(owed || {}) }, halts };
+    return !owed && !halts.length ? null : { st: { ...ST.NONE, ...(owed || {}), runTasks: mine(snap.tasks, runId).map((x) => x.id) }, halts }; // runTasks: a held step's holder task is named only when it is a task row of the run
   }
 
   // At the idle close, with nothing else holding it: -> the wake to write instead of closing, or null to close. `snap` as for poll; without a

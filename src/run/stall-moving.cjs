@@ -34,11 +34,13 @@ function ctxOf(snap, ctx = {}) {
   return { runIds, now: ctx.now, silentMs, pidAlive: ctx.pidAlive || pidAlive, activity: () => (act || (act = typeof ctx.activity === 'function' ? (ctx.activity() || []) : [])) };
 }
 
+// How long after its last stream event a mid-turn worker still counts as moving. Codex writes no event inside a command: twenty minutes, or the run's lever when that is longer.
+const silentBound = (w, silentMs) => (w.substrate === 'codex' ? Math.max(CODEX_MS, silentMs) : silentMs);
 function workerMoves(w, c) {
   if (!isMidTurn(w) || w.silent_since != null) return false;
   if (c.now === undefined) return true;
   const last = [num(w.last_event_at), num(w.started_at), num(w.written_at)].find(Number.isFinite);
-  return last !== undefined && c.now - last < (w.substrate === 'codex' ? Math.max(CODEX_MS, c.silentMs) : c.silentMs); // Codex writes no event inside a command: twenty minutes, or the run's lever when that is longer
+  return last !== undefined && c.now - last < silentBound(w, c.silentMs);
 }
 
 function evalMoves(t, c) {
@@ -81,4 +83,4 @@ function leftOf(q, snap, blocked) {
   return { unknown, onPause, due: q.due.map((d) => ({ id: d.task_id, text: `${d.step} ${d.task_id}` })) };
 }
 
-module.exports = { ctxOf, workerMoves, evalMoves, stepMoves, mergeMoves, leftOf, SILENT_MS, EVAL_GRACE_MS, STEP_MS, CHECK_MS, CODEX_MS };
+module.exports = { ctxOf, workerMoves, silentBound, evalMoves, stepMoves, mergeMoves, leftOf, SILENT_MS, EVAL_GRACE_MS, STEP_MS, CHECK_MS, CODEX_MS };

@@ -24,9 +24,14 @@ const NONE = { open: [], handed: [], unmerged: [], waiting: [], paused: [], due:
 function idsOf(st, halts) {
   const more = st.due.concat(st.onPause, st.unknown).map((x) => x.id).filter(Boolean);
   const waitIds = st.waiting.concat(st.paused).map((w) => w.split(' ')[1]).filter(Boolean); // a held step names its task: ids come from the step rows
-  const ids = st.open.concat(st.handed, st.unmerged, more, waitIds, halts.map((h) => h.task)).filter((id, i, a) => a.indexOf(id) === i);
+  const ids = st.open.concat(st.handed, st.unmerged, more, waitIds, halts.map((h) => h.task), st.waiting.map(heldTask).filter((id) => id && (st.runTasks || []).includes(id))).filter((id, i, a) => a.indexOf(id) === i);
   return ids;
 }
+// A held step whose wait names a busy worker. These readings exist only when no worker of the run moves (stall-quiet.cjs quietOf), so that holder
+// is not moving: between turns (idle, stopped, dead) or mid-turn by its row on a stream past its bound (silent, a Codex command over twenty minutes).
+// The words say "not moving", which is true of all of those, never "not mid-turn". A wait on a tree keeps its own wording.
+const onHolder = (w) => /\(\S+ busy with \S+\)$/.test(w);
+const heldTask = (w) => (/\(\S+ busy with (\S+)\)$/.exec(w) || [])[1]; // the task the busy holder still holds: named with the step's own
 
 // -> the text. `lead`: its opening, `stale`: a worker is mid-turn on a stream gone quiet, `tail`: closing words counted in the cap, `everyKind`: when the cap would drop a whole kind of work, name every kind with fewer ids (the close; the time wake keeps its counted parts).
 function compose({ st, halts, lead, stale = false, tail = '', everyKind = false }) {
@@ -37,7 +42,7 @@ function compose({ st, halts, lead, stale = false, tail = '', everyKind = false 
     if (st.open.length || st.handed.length) seg.push(`${st.open.length + st.handed.length} open or handed back, nobody assigned (waits on you): ${names(st.open.concat(st.handed), k)}`);
     if (st.unmerged.length) seg.push(`${st.unmerged.length} done, not merged, no step or fix round at work (waits on you): ${names(st.unmerged, k)}`);
     if (st.paused.length) seg.push(`step held on E_NOT_NOW, waits on the pause: ${st.paused.slice(0, k).join(', ')}`);
-    if (st.waiting.length) seg.push(`step held on E_NOT_NOW (waits on belay): ${st.waiting.slice(0, k).map((w) => (short ? w.replace(/, tree of \S+\)/, ')') : w)).join(', ')}`);
+    if (st.waiting.length) seg.push(`step held on E_NOT_NOW (waits on ${st.waiting.some(onHolder) ? 'you: its holder is not moving' : 'belay'}): ${st.waiting.slice(0, k).map((w) => (short ? w.replace(/, tree of \S+\)/, ')') : w)).join(', ')}`);
     if (st.waiting.some((w) => / \(tree_\w+/.test(w))) seg.unshift(seg.pop()); // a wait on a tree names its holder: first, so the wake's cap cuts the open tasks and not it
     const list = (xs) => `${xs.slice(0, k).map((x) => x.text).join(', ')}${xs.length > k ? `, and ${xs.length - k} more` : ''}`;
     if (st.due.length) seg.push(`${st.due.length} step due, not taken (waits on belay): ${list(st.due)}`);
