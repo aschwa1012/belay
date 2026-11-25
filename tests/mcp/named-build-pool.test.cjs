@@ -38,6 +38,6 @@ test('named builder, two tasks: task_create answers the plan, task_list shows on
   const [x, y] = ['p-a', 'p-b'].map((id) => r.find((z) => z.id === id));
   assert.deepStrictEqual([x.state, x.lease.holder, x.branch], ['assigned', 'b1', 'belay/p-a'], 'the first is held by the builder, in a tree of its own');
   assert.deepStrictEqual([y.state, y.lease, y.branch], ['open', undefined, undefined], 'the second has no lease and no tree yet');
-  assert.deepStrictEqual([y.blocked_by.for, y.blocked_by.code], ['build', 'waiting_now'], 'it queues behind the builder');
+  assert.deepStrictEqual([y.blocked_by.for, y.blocked_by.code], ['build', 'waiting_builder'], 'it queues behind the builder');
   assert.match(y.blocked_by.text, /waiting for builder b1, busy with task p-a/);
 });

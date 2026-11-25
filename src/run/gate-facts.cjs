@@ -57,8 +57,9 @@ function blockedBy(snap, { runAlive = null } = {}) {
     if (c) return { for: forWhat, ...c };
     if (halted.has(x.id)) return { for: forWhat, code: 'halted', text: EX.reason(haltsOf(x)) };
     if (held) return { for: forWhat, code: 'run_held', text: held };
+    if (d.waits) return { for: forWhat, code: 'waiting_builder', ...(d.waits.worker ? { worker: d.waits.worker } : {}), task: d.waits.task, text: require('./builder-wait.cjs').words(d.waits) }; // queued behind its builder: no slot spent (builder-wait.cjs)
     if (d.capped) { // the executor gives the run's slots to the due builds in order (policy-exec.cjs due): the tasks ahead of this one take what is left of them this pass
-      const ahead = dueNow.filter((e) => (e.step === 'build' || e.step === 'relaunch') && !e.capped).length;
+      const ahead = dueNow.filter((e) => (e.step === 'build' || e.step === 'relaunch') && !e.capped && !e.waits).length;
       return { for: forWhat, code: 'no_slot', text: `${inFlight} build${inFlight === 1 ? '' : 's'} in flight and ${ahead} task${ahead === 1 ? '' : 's'} ahead of it take the run's ${snap.maxBuilds} build slots this pass (max_parallel_builds); it starts when one frees` };
     }
     return { for: forWhat, code: 'ready', text: forWhat === 'merge' ? 'nothing in the rows holds its merge: the plan takes it on its next pass, unless a merge of the plan\'s own adapter is in flight (a reader cannot see that)' : 'nothing holds it: the plan takes it on its next pass' };

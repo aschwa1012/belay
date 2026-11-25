@@ -60,11 +60,12 @@ const mergedOk = PW.mergedOk; // landed, and its integration's checks did not fa
 function buildsInFlight({ runId, tasks, steps }) {
   const byId = new Map((tasks || []).map((t) => [t.id, t]));
   const leasedNow = (t) => t.lease && !t.lease.expired;
+  const busy = require('./builder-wait.cjs').busyMap(tasks);
   const out = new Set((tasks || []).filter((t) => t.run_id === runId && t.state !== 'cancelled' && !isReviewTask(t) && leasedNow(t) && t.state !== 'done').map((t) => t.id));
   for (const s of steps || []) {
     if (s.run_id !== runId || (s.step !== 'build' && s.step !== 'relaunch') || s.outcome !== 'started') continue;
     const t = byId.get(s.task_id);
-    if (t && !isReviewTask(t) && t.state !== 'done' && t.state !== 'cancelled' && !leasedNow(t)) out.add(t.id);
+    if (t && !isReviewTask(t) && t.state !== 'done' && t.state !== 'cancelled' && !leasedNow(t) && !(s.worker_id && busy.has(s.worker_id) && busy.get(s.worker_id) !== t.id)) out.add(t.id); // a task handed to a builder that holds another is a wait on it (builder-wait.cjs): no slot
   }
   return out;
 }
@@ -102,6 +103,8 @@ function due(snap) {
   const merging = (snap.integrations || []).find((i) => i.run_id === runId && i.state === 'merging' && i.stale !== true) || null; // `stale` is read from the row: integration.list sets it, and the pass adds a reused pid (policy-stale.cjs)
   const out = [];
   const spawning = new Map(); // share label -> the review candidate of this pass that spawns the label's reviewer (the lowest trigger seq)
+  const BW = require('./builder-wait.cjs'), BS = require('../core/build-share.cjs');
+  const busyW = BW.busyNow(all, snap.steps, runId); // worker id -> the task it holds or is being handed; a build for such a worker waits on it
   const bst = { spawning: new Map(), shares: null }; // the pass's build share labels (build-share-run.cjs place)
   let shares = null; // label -> { worker, outcome } of the review claims: read when a task with a label comes due
   let driven = null; // the review tasks a review step already took (made-review.cjs): read when a made review is looked at
@@ -141,7 +144,11 @@ function due(snap) {
       const spent = taken.has(keyOf('build', tref(x))) || !!(snap.halted && snap.halted.has(x.id)); // a claimed or halted candidate will not be taken this pass: it does not hold a slot
       const cand = { step: 'build', task_id: x.id, trigger: tref(x), policy_rev: rev, build: plan.build, worker: plan.build.worker || (plan.build.spawn && plan.build.spawn.worker_id) || null, from_run: (Array.isArray(x.depends_on) ? x.depends_on : []).some((d) => merged(byId.get(d) || {})), ...(plan.integrate ? { integrate: true } : {}) };
       const at = BSR.place(cand, plan, { spent, steps: snap.steps, st: bst, out }); // a build share label: one task spawns the builder, the others are handed to it (build-share-run.cjs)
-      if (at === 'push') { const capped = slots <= 0 && !spent; if (!capped && !spent) slots -= 1; out.push(capped ? { ...cand, capped: true } : cand); }
+      if (at === 'skip') out.push(BW.spawnWait(cand, BS.labelOf(plan), bst.waitOn));
+      if (at === 'replaced') { const pv = bst.replaced; if (pv && !pv.waits) out.push(BW.spawnWait(pv, BS.labelOf(plan), x.id)); }
+      const busyOn = at === 'push' && !spent && cand.worker ? busyW.get(cand.worker) : null;
+      if (busyOn && busyOn !== x.id) out.push({ ...cand, waits: { worker: cand.worker, task: busyOn } }); // queued behind a busy builder: listed, never capped, no slot (builder-wait.cjs)
+      else if (at === 'push') { const capped = slots <= 0 && !spent; if (!capped && !spent) slots -= 1; out.push(capped ? { ...cand, capped: true } : cand); }
     }
     // relaunch (E4): a builder the plan gave this task died and its row is dead; the plan restarts it once (policy-relaunch.cjs), under the build cap.
     const rl = require('./policy-relaunch.cjs').due(x, plan, rev, snap, root.id);
@@ -428,7 +435,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     try { for (const c of dueNow) {
       if (stopped()) break;
       if (c.step === 'integrate' && merging && !beside.length) continue; // another pass's merge is in flight: one merge at a time, and a later pass takes this one
-      if (c.capped) continue; // max_parallel_builds: the task waits for a slot, no exception (ADR 0074 amendment 4)
+      if (c.capped || (c.waits && c.waits.spawn)) continue; // a task behind a label's builder still being spawned waits with no step to take; // max_parallel_builds: the task waits for a slot, no exception (ADR 0074 amendment 4)
       if (halted.has(c.task_id) || claimed.has(keyOf(c.step, c.trigger))) continue;
       const now = (await g.run.get({})).run; // a pause that began during this pass stops the next claim
       if (!now || now.ended_at != null || now.paused_at != null) { out.held = now && now.ended_at == null ? 'paused' : 'ended'; break; }

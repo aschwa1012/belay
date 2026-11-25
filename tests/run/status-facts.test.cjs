@@ -31,7 +31,7 @@ test('a task that waits on a dependency says which one, and a task nothing holds
   const rows = [
     a, open, doneNotMerged,
     task('free'), task('onA', { depends_on: ['a'] }), task('onOpen', { depends_on: ['open'] }), task('onDnm', { depends_on: ['dnm'] }),
-    task('leased', { lease: { holder: 'b1', expired: false } }), task('plain', { policy: null }),
+    task('leased', { lease: { holder: 'other', expired: false } }), task('plain', { policy: null }),
   ];
   const snap = snapOf(rows);
   const b = GF.blockedBy(snap);
@@ -62,7 +62,7 @@ test('a dependency merged with a failing check names the command and the end of 
 });
 
 test('no free slot, one merge at a time, a red branch and a missing review are each named', () => {
-  const lease = { holder: 'b1', expired: false };
+  const lease = { holder: 'other', expired: false };
   const busy = snapOf([task('w1', { lease }), task('w2'), task('w3', { depends_on: [] })], { maxBuilds: 1 });
   assert.strictEqual(GF.blockedBy(busy).get('w2').code, 'no_slot');
   assert.match(GF.blockedBy(busy).get('w2').text, /1 build in flight and 0 tasks ahead of it take the run's 1 build slots this pass/);

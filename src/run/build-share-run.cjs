@@ -16,17 +16,18 @@ function place(cand, plan, { spent, steps, st, out }) {
   if (!label) return 'push';
   const lw = (st.shares || (st.shares = BS.fromSteps(steps))).get(label);
   if (lw) {
-    if (lw.outcome === 'started') return spent ? 'push' : 'skip';
+    if (lw.outcome === 'started') { st.waitOn = require('./builder-wait.cjs').spawnerOf(steps, label); return spent ? 'push' : 'skip'; }
     Object.assign(cand, { build: { worker: lw.worker, share: label }, worker: lw.worker });
     return 'push';
   }
   if (spent) return 'push';
   const prev = st.spawning.get(label);
-  if (prev && prev.trigger.seq < cand.trigger.seq) return 'skip';
+  if (prev && prev.trigger.seq < cand.trigger.seq) { st.waitOn = prev.task_id; return 'skip'; }
   st.spawning.set(label, cand);
   if (!prev) return 'push';
   if (prev.capped) cand.capped = true;
   out[out.indexOf(prev)] = cand;
+  st.replaced = prev;
   return 'replaced';
 }
 

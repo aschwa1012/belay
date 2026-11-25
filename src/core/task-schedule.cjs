@@ -27,23 +27,44 @@ function startOf(store, t) {
   return waits.length ? `after ${waits.join(', ')}` : 'now';
 }
 
+// The builder a build task is queued behind, or null: { worker, task } for a named builder (or a label's) that holds another task, { spawn, share, task } for a label whose builder
+// is not up yet and another earlier task spawns it. Such a task spends no build slot (run/builder-wait.cjs, the executor's own rule).
+function builderWait(store, t, all) {
+  const b = t.policy && t.policy.build;
+  if (!b || typeof b !== 'object' || t.state !== 'open' || t.repairs) return null;
+  const heldBy = (w) => { const o = all.find((x) => x.id !== t.id && x.run_id === t.run_id && x.state !== 'done' && x.state !== 'cancelled' && (() => { const l = rows.currentLeaseForTask(store, x.id); return !!(l && !l.released_at && l.holder === w && !(Number.isFinite(l.expires_at) && l.expires_at <= Date.now())); })()); return o ? o.id : null; };
+  const BS = require('./build-share.cjs');
+  const label = BS.labelOfTask(t);
+  let w = typeof b.worker === 'string' ? b.worker : null;
+  if (label) {
+    const lw = BS.serving(store, t.run_id).get(label);
+    if (lw) { if (lw.outcome === 'started') return { spawn: true, share: label, task: null }; w = lw.worker; }
+    else { const first = BS.queueOf(all, t.run_id, label).find((o) => o.id !== t.id && Number(o.seq) < Number(t.seq)); return first ? { spawn: true, share: label, task: first.id } : null; }
+  }
+  const task = w ? heldBy(w) : null;
+  return task ? { worker: w, task } : null;
+}
+
 // The builds the plan may run at once: the run's max_parallel_builds, else 10. A task that could start now but is past the cap waits for a slot.
 function slotNote(store, t, all) {
-  if (!(t.policy && t.policy.build) || t.state !== 'open' || t.repairs) return null;
+  if (!(t.policy && t.policy.build) || t.state !== 'open' || t.repairs || builderWait(store, t, all)) return null; // a wait on its builder spends no slot
   const run = rows.current(store, 'run', t.run_id);
   const cap = run && Number.isInteger(run.max_parallel_builds) && run.max_parallel_builds > 0 ? run.max_parallel_builds : DEFAULT_BUILDS;
   const mine = all.filter((o) => o.run_id === t.run_id && !isReview(o) && !o.repairs && o.state !== 'cancelled');
   // In flight as the executor counts them: every work task (a fix too) with an unreleased lease that is not done.
   const inUse = all.filter((o) => o.run_id === t.run_id && !isReview(o) && o.state !== 'done' && o.state !== 'cancelled' && (() => { const l = rows.currentLeaseForTask(store, o.id); return !!(l && !l.released_at && !(Number.isFinite(l.expires_at) && l.expires_at <= Date.now())); })()).length; // an expired lease holds no slot, as the executor reads it
-  const ahead = mine.filter((o) => o.state === 'open' && o.policy && o.policy.build && startOf(store, o) === 'now' && Number(o.seq) < Number(t.seq)).length;
+  const ahead = mine.filter((o) => o.state === 'open' && o.policy && o.policy.build && startOf(store, o) === 'now' && Number(o.seq) < Number(t.seq) && !builderWait(store, o, all)).length;
   return inUse + ahead >= cap ? `after a build slot frees (${cap} build${cap === 1 ? '' : 's'} at a time; ${cap} of ${cap} in use or ahead of it)` : null;
 }
 
 // A task on a build share label waits behind the label's earlier open tasks: one builder takes them in turn (build-share.cjs).
-function queueNote(t, all) {
+function queueNote(t, all, store = null) {
+  const bw = store ? builderWait(store, t, all) : null;
+  if (bw && !bw.spawn) return `after builder ${bw.worker} is free (busy with task ${bw.task}; no build slot is spent while it waits)`;
   const BS = require('./build-share.cjs');
   const label = BS.labelOfTask(t);
   const ahead = label ? BS.queueOf(all, t.run_id, label).filter((o) => o.id !== t.id && Number(o.seq) < Number(t.seq)).map((o) => o.id) : [];
+  if (!ahead.length && bw) return `after the builder of share ${bw.share} is up (its spawn is under way; no build slot is spent while it waits)`;
   return ahead.length ? `after builder share ${label} is free (one builder takes its tasks in turn; ahead of it: ${ahead.slice(0, 4).join(', ')}${ahead.length > 4 ? ` and ${ahead.length - 4} more` : ''})` : null;
 }
 
@@ -71,7 +92,7 @@ function annotate(E, made) {
     const start = startOf(E.store, t);
     const run = rows.current(E.store, 'run', t.run_id);
     const now = run && run.paused_at != null ? 'after the run resumes (it is paused)' : (slotNote(E.store, t, all) || start);
-    const queued = start === 'now' && now === 'now' ? queueNote(t, all) : null; // one shared builder takes its tasks one after another
+    const queued = start === 'now' && now === 'now' ? queueNote(t, all, E.store) : null; // one shared builder takes its tasks one after another
     return { ...r, start: start === 'now' ? queued || now : start, ...(side ? { side_by_side: side } : {}) };
   });
   // What the plans of this call spawn if left as they are (facts for sizing the swarm): on the answer of a batch, on the row of a single create.

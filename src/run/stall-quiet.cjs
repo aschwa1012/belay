@@ -103,7 +103,7 @@ function quietOf(snap, workers, seen, ctx = {}) {
   const c = carriage(snap, { executable: true });
   c.halted = new Set(PW.haltedIds(PW.derive({ ...snap, failures: snap.failures || [] }).filter((e) => !PW.finishedE1(e, c.byId.get(e.task_id), c.tasks)), c.tasks)); // a finished E1 holds nothing back: neither it nor what depends on it is hidden from the stall wake
   const waiting = c.firstDue.filter((d) => waitingOn(steps, d));
-  const due = c.firstDue.filter((d) => !waitingOn(steps, d)); // due and untaken: not movement, named
+  const due = c.firstDue.filter((d) => !waitingOn(steps, d) && !d.waits); // a task queued behind a busy or spawning builder (builder-wait.cjs) waits on that builder, not on belay: the builder's lease is movement // due and untaken: not movement, named
   for (const s of mineSteps) if (waiting1(s) && !waiting.some((d) => d.step === s.step && d.task_id === s.task_id)) waiting.push({ step: s.step, task_id: s.task_id }); // a claim reopened from a wait: still the wait
   return { own, steps, c, waiting, trees, busy, due, workers };
 }
