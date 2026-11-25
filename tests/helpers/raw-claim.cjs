@@ -14,7 +14,12 @@ const net = require('node:net');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 
-const [, , target, mode, outFile] = process.argv;
+// The owner's loopback secret (its first line on the port) comes as `<port>:<secret>` or in BELAY_RAW_CLAIM_SECRET: this stand-in can
+// read the data directory, as a same-user process can, so what it tests is the process check. Mode `no-secret` sends none.
+const [, , targetArg, mode, outFile] = process.argv;
+const [target, argSecret] = /^\d+:[0-9a-f]+$/.test(String(targetArg)) ? String(targetArg).split(':') : [targetArg, null];
+const SECRET = mode === 'no-secret' ? null : (argSecret || process.env.BELAY_RAW_CLAIM_SECRET || null);
+const hello = (connectArg) => (SECRET && connectArg && typeof connectArg === 'object' ? JSON.stringify({ method: 'hello', secret: SECRET }) + String.fromCharCode(10) : '');
 const RUN = 'run-opcheck';
 const claim = { role: 'operator', run_id: RUN, pid: process.pid };
 
@@ -26,7 +31,7 @@ function ask(connectArg, method, params) {
     const timer = setTimeout(() => done({ error: { code: 'E_TIMEOUT', message: 'no answer in 20 s' } }), 20000);
     s.on('data', (d) => { buf += d; if (buf.includes('\n')) { clearTimeout(timer); done(JSON.parse(buf.split('\n')[0])); } });
     s.on('error', (e) => { clearTimeout(timer); done({ error: { code: 'E_CONN', message: e.message } }); });
-    s.on('connect', () => s.write(JSON.stringify({ id: 1, method, params }) + '\n'));
+    s.on('connect', () => s.write(hello(connectArg) + JSON.stringify({ id: 1, method, params }) + '\n'));
   });
 }
 
@@ -48,7 +53,7 @@ function askVerified(connectArg, method, params) {
     });
     s.on('error', (e) => { clearTimeout(timer); done({ error: { code: 'E_CONN', message: e.message } }); });
     s.on('connect', () => {
-      s.write(JSON.stringify({ id: 1, method: 'ping', params: { caller: claim, verify_operator: true } }) + NL);
+      s.write(hello(connectArg) + JSON.stringify({ id: 1, method: 'ping', params: { caller: claim, verify_operator: true } }) + NL);
     });
   });
 }
@@ -58,7 +63,7 @@ const write = () => ['memory.store', { text: 'forged as the operator', embed: fa
 (async () => {
   if (mode === 'pipe') { console.log(JSON.stringify(await ask(target, ...write()))); return; }
   const tcp = { host: '127.0.0.1', port: Number(target) };
-  if (mode === 'tcp') { console.log(JSON.stringify(await ask(tcp, ...write()))); return; }
+  if (mode === 'tcp' || mode === 'no-secret') { console.log(JSON.stringify(await ask(tcp, ...write()))); return; }
   if (mode === 'search') { console.log(JSON.stringify(await askVerified(tcp, 'memory.search', { query: 'anything', namespace: 'run/some-other-run', caller: claim }))); return; }
   if (mode === 'bind') { console.log(JSON.stringify(await ask(tcp, 'bind.open', { identity: { role: 'worker', run_id: RUN, worker_id: 'forged' }, caller: claim }))); return; }
   if (mode === 'orch-bind') { console.log(JSON.stringify(await ask(tcp, 'bind.open', { identity: { role: 'orchestrator', run_id: RUN }, caller: claim }))); return; }
@@ -70,7 +75,7 @@ const write = () => ['memory.store', { text: 'forged as the operator', embed: fa
     return;
   }
   if (mode === 'orphan') {
-    const kid = spawn(process.execPath, [__filename, target, 'orphan-child', `${outFile}|${process.pid}`], { windowsHide: true, stdio: 'ignore', detached: true });
+    const kid = spawn(process.execPath, [__filename, targetArg, 'orphan-child', `${outFile}|${process.pid}`], { windowsHide: true, stdio: 'ignore', detached: true });
     kid.unref();
   }
 })();

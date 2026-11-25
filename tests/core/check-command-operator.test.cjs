@@ -34,7 +34,7 @@ const lastJson = (text) => JSON.parse(String(text).trim().split('\n').pop());
 test('a check command run by task.evaluate that claims the operator is refused; the same call from an unregistered parent is vouched for', { skip: SKIP, timeout: 120000 }, async () => {
   ownSpawnRegistry();
   await withOwner(async (o, dir) => {
-    const argv = [process.execPath, CLIENT, String(o.tcpPort), 'tcp'];
+    const argv = [process.execPath, CLIENT, `${o.tcpPort}:${o.tcpSecret}`, 'tcp']; // with the owner's secret, so the process check is what answers
     const checks = await runAcceptance({ commands: [{ argv, timeout_ms: 60000 }] }, dir, []);
     assert.strictEqual(checks[0].executable, true, JSON.stringify(checks[0]));
     const tail = checks[0].detail.stdout_tail; // cut at 400 characters, so matched, not parsed
@@ -136,7 +136,7 @@ test('a hard-killed owner mid-check: a process the check started after its first
     fs.writeFileSync(f('flag'), 'x'); // the check ends now, with nothing to observe it
     assert.ok(await G.waitGone(G.recorded(checkPid, checkCreatedText ? Number(checkCreatedText) : null), { deadlineMs: 20000 }), 'the check did not end');
     await withOwner(async (o) => {
-      fs.writeFileSync(f('port'), String(o.tcpPort));
+      fs.writeFileSync(f('port'), `${o.tcpPort}:${o.tcpSecret}`);
       await waitFor(() => fs.existsSync(f('out')), 60000, 'the detached process to get an answer');
       const forged = JSON.parse(fs.readFileSync(f('out'), 'utf8').trim().split('\n').pop());
       assert.strictEqual(forged.error && forged.error.code, 'E_UNBOUND', `the check's orphan was vouched for as the operator: ${JSON.stringify(forged)}`);

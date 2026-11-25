@@ -119,6 +119,7 @@ async function withBound(opts, fn) {
   const dir = sandbox();
   const o = new Owner(dir, { embed: false, mode: 'bound', ...opts });
   await o.start();
+  process.env.BELAY_RAW_CLAIM_SECRET = o.tcpSecret; // the stand-in opens with the owner's secret, so the process check is what answers
   try { return await fn(o, dir); } finally { await o.stop().catch(() => {}); cleanup(dir); }
 }
 

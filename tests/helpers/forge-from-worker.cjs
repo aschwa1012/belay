@@ -22,7 +22,9 @@ function ask(arg, method, params) {
     const timer = setTimeout(() => done({ error: { code: 'E_TIMEOUT', message: 'no answer in 30 s' } }), 30000);
     s.on('data', (d) => { buf += d; if (buf.includes('\n')) { clearTimeout(timer); done(JSON.parse(buf.split('\n')[0])); } });
     s.on('error', (e) => { clearTimeout(timer); done({ error: { code: 'E_CONN', message: e.message } }); });
-    s.on('connect', () => s.write(JSON.stringify({ id: 1, method, params }) + '\n'));
+    // On the port it opens with the owner's secret, which a worker can read (same user, same data directory): the process check is what must refuse it.
+    const secret = arg && typeof arg === 'object' ? require(path.join(ROOT, 'src/core/owner-tcp.cjs')).readSecret(dataDir) : null;
+    s.on('connect', () => s.write((secret ? JSON.stringify({ method: 'hello', secret }) + '\n' : '') + JSON.stringify({ id: 1, method, params }) + '\n'));
   });
 }
 

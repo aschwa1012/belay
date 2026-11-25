@@ -36,6 +36,7 @@ async function withOtherStoreOwner(fn) {
   const stopped = { n: 0 };
   const o = new Owner(dir, { embed: false, mode: 'bound', controls: { 'run.stop': () => { stopped.n++; return { stopped: true }; } } });
   await o.start();
+  process.env.BELAY_RAW_CLAIM_SECRET = o.tcpSecret; // the stand-in opens with the owner's secret, so the process check is what answers
   try { return await fn(o, stopped); } finally { await o.stop().catch(() => {}); cleanup(dir); }
 }
 

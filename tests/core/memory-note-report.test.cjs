@@ -152,7 +152,9 @@ test('R11: the owner\'s admission ignores a pid or peer_pid the request carries 
   const { admit } = require('../../src/core/owner-admit.cjs');
   const owner = { opts: { operatorCheck: async () => ({ ok: true, via: 'peer', peer: { pid: 777 } }) }, binds: { lookup: () => null } };
   const req = { method: 'memory.noteReport', params: { caller: { role: 'operator', run_id: 'cli', pid: 1, peer_pid: 2 }, note_id: 'x', why: 'y' } };
-  const refusal = await admit(owner, { belayTransport: 'tcp' }, req);
+  const refusal = await admit(owner, { belayTransport: 'tcp', belayAuthed: true }, req); // a connection that opened with the owner's secret, as the operator's client does
+  const bare = await admit(owner, { belayTransport: 'tcp' }, { method: req.method, params: { ...req.params, caller: { role: 'operator', run_id: 'cli', pid: 1, peer_pid: 2 } } });
+  assert.strictEqual(bare && bare.detail.reason, 'operator_secret', 'without the secret the claim is refused before the check');
   assert.strictEqual(refusal, null);
   assert.deepStrictEqual([req.params.caller.role, req.params.caller.peer_pid], ['operator', 777]);
   const a = await X.written('w-a11', 'K11');

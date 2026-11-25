@@ -96,7 +96,7 @@ class Owner {
       this.store.heartbeat(process.pid, this.pipe, this.startedAt);
       this.engine = new Engine({ dataDir: this.dataDir, store: this.store, getEmbedder: () => this.getEmbedder(), owner: this, establishedBy: 'owner' });
       await this._listen();
-      if (this.mode === 'bound') { this.tcpServer = await require('./owner-tcp.cjs').listenTcp(this); this.tcpPort = this.tcpServer.address().port; }
+      if (this.mode === 'bound') { this.tcpServer = await require('./owner-tcp.cjs').listenTcp(this); this.tcpPort = this.tcpServer.address().port; this.tcpSecret = require('./owner-tcp.cjs').writeSecret(this.lockDir); }
       // An owner no reader can see as listening is never dialled, so serving on would hold the lock
       // for nothing. Not marked means not started: the whole start is undone and the caller told.
       if (!lockApi.markListening(this.lockDir, Date.now(), this.tcpPort ? { tcp_port: this.tcpPort } : {})) {
@@ -326,6 +326,8 @@ class Owner {
       if (!c.destroyed) c.end(JSON.stringify({ id: null, error: { code: 'E_ARGS', message: 'the request line was not valid JSON; nothing was run and the connection is closed: send one JSON object per line' } }) + '\n', () => c.destroy());
       return;
     }
+    if (c.belayTransport === 'tcp' && req && req.method === 'hello') return require('./owner-tcp.cjs').hello(this, c, req); // the loopback secret, first line only
+    c.belaySeenRequest = true;
     this.counters.calls++;
     // A claimed owner with an unkeyed request is the path every existing client takes: it stays synchronous and unchanged.
     if (req.key === undefined && this.mode !== 'bound') {

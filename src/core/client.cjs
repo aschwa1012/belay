@@ -169,7 +169,8 @@ class Client {
     const lock = readOwnerLock(this.dataDir);
     if (!lock || lock.mode !== 'bound' || !pidAlive(lock.pid)) return { pipe: this.pipe };
     if (!Number.isInteger(lock.tcp_port)) throw err('E_NO_OWNER', 'the owner serves bound callers and has not published its loopback port yet', { data_dir: this.dataDir });
-    return { port: lock.tcp_port, host: '127.0.0.1' };
+    // The owner's loopback secret, read only on this path (an operator dialling a bound owner): one small file read, nothing written.
+    return { port: lock.tcp_port, host: '127.0.0.1', secret: require('./owner-tcp.cjs').readSecret(this.dataDir) };
   }
 
   // ADR 0045 decision 4: on the loopback port the owner vouches for this process by reading the connection table and a process
@@ -208,7 +209,7 @@ class Client {
       const dec = new StringDecoder('utf8'); // a multi-byte character can be split across two chunks
       const timer = setTimeout(() => { if (!settled) { settled = true; try { s.unref(); } catch { /* best effort */ } s.destroy(); reject(err('E_TIMEOUT', `connecting to ${this.pipe} took longer than ${timeoutMs} ms`)); } }, timeoutMs);
       timer.unref();
-      s.once('connect', () => { if (settled) return; settled = true; clearTimeout(timer); this.sock = s; resolve(); });
+      s.once('connect', () => { if (settled) return; settled = true; clearTimeout(timer); if (target.port && target.secret) s.write(JSON.stringify({ method: 'hello', secret: target.secret }) + '\n'); this.sock = s; resolve(); });
       s.once('error', e => { clearTimeout(timer); if (!settled) { settled = true; reject(e); } else this._lost(e); });
       s.on('close', () => { if (settled && this.sock === s) this._lost(new Error('the owner closed the pipe')); });
       s.on('data', d => {

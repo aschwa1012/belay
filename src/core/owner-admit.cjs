@@ -47,7 +47,7 @@ function admit(owner, c, req) {
   // bound mode, no key from here on
   if (req.method === 'ping') {
     // a keyless operator on the loopback port asks to be checked now (client.cjs _verifyOperator), so the check's cost is not its first call's
-    if (params.verify_operator === true && sent.role === 'operator' && c.belayTransport === 'tcp' && typeof owner.opts.operatorCheck === 'function') {
+    if (params.verify_operator === true && sent.role === 'operator' && c.belayTransport === 'tcp' && c.belayAuthed === true && typeof owner.opts.operatorCheck === 'function') {
       return Promise.resolve(owner.opts.operatorCheck({ conn: c, caller: sent, method: 'ping' })).then((v) => {
         c.belayVerified = !!(v && v.ok === true);
         c.belayVerifyReason = c.belayVerified ? undefined : boundedReason(v && v.reason);
@@ -68,13 +68,15 @@ function admit(owner, c, req) {
     return null;
   };
   const refuse = (reason, message, extra = {}) => ({ code: 'E_UNBOUND', message, detail: { reason, method: req.method, role: sent.role === undefined ? null : sent.role, ...extra } });
-  const checks = sent.role === 'operator' && typeof owner.opts.operatorCheck === 'function' && c.belayTransport === 'tcp';
+  const checks = sent.role === 'operator' && typeof owner.opts.operatorCheck === 'function' && c.belayTransport === 'tcp' && c.belayAuthed === true;
   // The operator's own reads (a search of another run's namespace) need the operator, so a claim on the loopback port is checked first;
   // a refused claim on an open read falls back to anonymous rather than to a refusal, which is all an unverified caller could have had.
   // An unverified claim on an open read is not checked here: the check costs a second and two host tools, and an open read needs none
   // of it. The client asks for the check (a ping with verify_operator) when a call needs the operator; a verified connection is served as one.
   if (open && (!checks || !c.belayPeer)) return anonymous();
   if (sent.role !== 'operator') return refuse('unbound', `${req.method} needs a bound caller on this owner (it serves bound callers): a role is taken from a bound process or from the operator check, never from a request`);
+  // The loopback port vouches for the operator only on a connection that opened with the owner's secret (owner-tcp.cjs): the process check is not asked without it.
+  if (c.belayTransport === 'tcp' && c.belayAuthed !== true) return refuse('operator_secret', `${req.method} claims the operator on the owner's loopback port, and this connection did not open with the owner's secret, which belay's client reads from ${owner.dataDir ? `${String(owner.dataDir).replace(/\\/g, '/')}/` : 'the data directory\'s '}owner.lock/tcp.secret: if this was the belay CLI, it could not read that file (check that it exists and that this user may read it, then run the command again); any other program must go through the belay CLI`);
   if (typeof owner.opts.operatorCheck !== 'function') return refuse('unverifiable', `${req.method} claims the operator, and this owner has no check that can vouch for a pipe client, so it fails closed`);
   return Promise.resolve(owner.opts.operatorCheck({ conn: c, caller: sent, method: req.method, persist: !!spec && spec.kind === 'write' })).then((v) => {
     if (!v || v.ok !== true) return open ? anonymous() : refuse('operator_check', `${req.method}: the operator check refused this connection${v && v.reason ? ` (${boundedReason(v.reason)})` : ''}`, causeOf(v) ? { operator_cause: causeOf(v) } : {});
