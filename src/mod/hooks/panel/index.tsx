@@ -23,7 +23,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, Timer } from 'claude-code'
 import type { BelayMenu as BelayMenuT, BelayPanelMenu, BelayPanelSettled, BelayPanelSnap, BelayPanelWatch } from '../../types/index'
-import { argvFor, buildSnapshot, sameWatch, fatalSnapshot, fwd, launcherLine, isWindowsPath, needsRun, parseRan, parseRunFile, projectRootOf, refreshEvery, repoCliGuess, roundParts, type Ran, type RunFileRead } from './fetch'
+import { argvFor, buildSnapshot, sameWatch, fatalSnapshot, fwd, launcherLine, isWindowsPath, needsRun, parseRan, parseRunFile, projectRootOf, rebindDue, rebindTarget, watchOfRunFile, refreshEvery, repoCliGuess, roundParts, type Ran, type RunFileRead } from './fetch'
 import { CONFIRM_MS, reasonProblem, reviewProject, SETTLE_ACTIONS, SETTLE_UNKNOWN, PENDING_STALE_MS, pruneSettled, settleArgs, settleKind, settleLine, settledActive, shortId, type SettleAction } from './held'
 import { COMMAND_TIMEOUT_MS, MEM_TIMEOUT_MS, MENU_EVERY_MS, MENU_OPEN_EVERY_MS, ROUND_TIMEOUT_MS, SETTINGS_EVERY_MS, START_TIMEOUT_MS, TRANSCRIPT_TAIL } from './limits'
 import { calm, DEFAULT_SETTINGS, DEFAULT_UI, noticesSeen } from './model'
@@ -62,6 +62,8 @@ let timeoutStreak = 0
 let backoffUntil = 0
 let lastMenuAt = 0
 let menuForce = false // a write, or opening the menu, asks for a fresh read now
+let unwatched = false // the person ran /belay unwatch: a null watch is then deliberate and is not re-read from the run file
+let lastRebindAt = 0
 let menuInflight = false // the menu read runs beside the rounds, never inside one, and one at a time
 const starting = new Set<string>() // projects whose launcher is running now (up to START_TIMEOUT_MS); the store's claim is the authority past that
 
@@ -72,6 +74,25 @@ async function readRunFile($: Host): Promise<RunFileRead | null> {
   try { exists = await $.fs.exists(path) } catch { return { error: 'belay-run.json could not be checked' } }
   if (!exists) return null
   try { return parseRunFile((await $.fs.read(path)) as string) } catch { return { error: 'belay-run.json could not be read' } }
+}
+
+// The watch, bound lazily: a null watch (the state did not survive a /resume, and no session.start came) is re-read from belay-run.json in
+// this plugin's own copy, the one file the launcher recorded, and bound exactly as session.start binds it. A missing file stays null.
+let rebinding: Promise<BelayPanelWatch | null> | null = null // one look at a time: a caller that comes in mid-look waits for its answer
+async function boundWatch($: Host): Promise<BelayPanelWatch | null> {
+  if (rebinding) return rebinding
+  const cur = await read($, watchA)
+  const now = await $.clock.now()
+  if (!rebindDue(cur, unwatched, now, lastRebindAt)) return cur
+  lastRebindAt = now
+  rebinding = (async () => {
+    try {
+      const next = rebindTarget(cur, await readRunFile($))
+      if (next) await watchRun($, next)
+      return await read($, watchA)
+    } finally { rebinding = null }
+  })()
+  return rebinding
 }
 
 // Bound by belay-run.json: exactly [node, belay_cli]. A watching session (no file): `node <repo>/src/cli/belay.cjs`
@@ -156,7 +177,7 @@ async function setOpen($: Host, open: boolean): Promise<void> {
 
 async function tick($: Host): Promise<void> {
   try {
-    const watch = await read($, watchA)
+    const watch = await boundWatch($)
     if (!watch) { timer?.cancel(); timer = null; return }
     if (watch.error) return
     const ui = await read($, uiA)
@@ -248,7 +269,7 @@ async function watchRun($: Host, next: BelayPanelWatch): Promise<void> {
 // panel toasts what it printed (the proof) or why it refused or failed. The review itself is read back through belay's notices.
 // Called from reviewPress below and from nowhere else.
 async function dispatchReview($: Host, project: string): Promise<void> {
-  const watch = await read($, watchA)
+  const watch = await boundWatch($)
   if (!watch || watch.error) { $.ui.toast('belay: no run is watched, so the review was not started.'); return }
   const r = await resolveCli($, watch)
   if ('error' in r) { $.ui.toast(`belay: the review was not started: ${r.error}`); return }
@@ -291,7 +312,7 @@ async function reviewPress($: Host): Promise<void> {
 // ---- the Memory menu: tabs and routing picks change what is drawn; a write needs two presses and goes through belay's own commands -------------------
 // Called from memPress below and from nowhere else. The argv comes from writeArgv (memory.ts): a settings key from a short list, or a model the menu lists.
 async function dispatchMenu($: Host, a: MemAction, menu: BelayMenuT): Promise<void> {
-  const watch = await read($, watchA)
+  const watch = await boundWatch($)
   if (!watch || watch.error) { $.ui.toast('belay: no run is watched, so nothing was written.'); return }
   const r = await resolveCli($, watch)
   if ('error' in r) { $.ui.toast(`belay: nothing was written: ${r.error}`); return }
@@ -386,7 +407,7 @@ async function settleStart($: Host, action: SettleAction, id: string): Promise<v
   const snap = await read($, snapA)
   const listed = (snap?.held?.awaitingNotes ?? []).find(n => n.id === id)
   if (!listed) { $.ui.toast(`belay: note ${shortId(id)} no longer awaits you.`); return } // only a note belay named as waiting on the operator
-  const watch = await read($, watchA)
+  const watch = await boundWatch($)
   if (!watch || watch.error) { $.ui.toast('belay: no run is watched, so a note cannot be settled.'); return }
   if (settling.has(id) || settledActive((await read($, settledA))[id], snap, id)) { $.ui.toast(`belay: note ${shortId(id)} was just settled; wait for the next read before acting on it again.`); return }
   await update($, uiA, calm)
@@ -430,7 +451,7 @@ async function settlePress($: Host, pressed: string): Promise<void> {
   try {
     await update($, settleA, () => null) // consumed: a second press of the button finds nothing
     // The reason stage can stay open for minutes: the note and the watched run are checked again before anything is written.
-    const watch = await read($, watchA)
+    const watch = await boundWatch($)
     if (!watch || watch.error) { $.ui.toast('belay: no run is watched, so the note was not settled.'); return }
     if (watch.runId !== p.run.runId || watch.dataDir !== p.run.dataDir || watch.cli !== p.run.cli || watch.node !== p.run.node) { $.ui.toast('belay: the watched run changed since you started, so the note was not settled.'); return }
     const now = await read($, snapA)
@@ -512,12 +533,13 @@ async function drawCtx($: Host, E: Els, snap: BelayPanelSnap, cols: number, focu
 
 export function registerPanel(on: On): void {
   on('session.start', async ($, e, next) => {
+    unwatched = false
     const rf = await readRunFile($)
     if (rf && 'error' in rf) {
-      await watchRun($, { runId: null, dataDir: null, cli: null, node: null, error: rf.error, fixed: true })
+      await watchRun($, watchOfRunFile(rf))
       return next(e) // the error state: no commands are registered and nothing is read
     }
-    if (rf) await watchRun($, { runId: rf.file.runId, dataDir: rf.file.dataDir, cli: rf.file.cli, node: rf.file.node, orchDir: rf.file.orchDir, error: null, fixed: true })
+    if (rf) await watchRun($, watchOfRunFile(rf))
     await $.command.register({ name: 'orch', description: "Toggle belay's panel for the watched run" })
     if (!rf) await $.command.register({ name: 'belay', description: 'Watch a belay run: watch [run-id] | unwatch', argumentHint: 'watch [run-id] | unwatch' })
     const w = await read($, watchA)
@@ -526,7 +548,7 @@ export function registerPanel(on: On): void {
   })
 
   on('command.run', { command: 'orch' }, async $ => {
-    const w = await read($, watchA)
+    const w = await boundWatch($)
     if (!w || w.error) { $.ui.toast('belay: no run is watched. /belay watch [run-id]'); return {} }
     ensureTicker($)
     const ui = await read($, uiA)
@@ -537,6 +559,7 @@ export function registerPanel(on: On): void {
   on('command.run', { command: 'belay' }, async ($, e) => {
     const [verb, id, ...extra] = e.args.trim().split(/\s+/)
     if (verb === 'unwatch') {
+      unwatched = true
       await update($, watchA, () => null)
       await update($, snapA, () => null)
       timer?.cancel(); timer = null
@@ -545,6 +568,7 @@ export function registerPanel(on: On): void {
       $.ui.toast('belay: no longer watching a run.')
     } else if (verb === 'watch' && extra.length === 0 && (id === undefined || RUN_ID.test(id))) {
       const cur = await read($, watchA)
+      unwatched = false
       if (cur?.fixed) $.ui.toast(`belay: this session is bound by belay-run.json to run ${cur.runId}; it cannot be changed.`)
       else {
         await watchRun($, { runId: id ?? null, dataDir: null, cli: null, node: null, error: null, fixed: false })
@@ -562,7 +586,7 @@ export function registerPanel(on: On): void {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const E = $.ui.resolve(e) as unknown as Els
     const { Box, Text } = E
-    const watch = await read($, watchA)
+    const watch = await boundWatch($)
     const snap = await read($, snapA)
     if (!watch) return <Box><Text dimColor>No belay run is watched. /belay watch [run-id]</Text></Box>
     if (!snap) return <BandWaiting E={E} runId={watch.runId} errors={[]} cols={e.props.bodyColumns} />
@@ -571,7 +595,7 @@ export function registerPanel(on: On): void {
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const watch = await read($, watchA)
+    const watch = await boundWatch($)
     if (e.props.hasSurvey || !watch) return next(e)
     const E = $.ui.resolve(e) as unknown as Els
     const { Box } = E

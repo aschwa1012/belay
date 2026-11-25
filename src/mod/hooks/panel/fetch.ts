@@ -243,3 +243,29 @@ export function roundParts(r: Ran): { parts: RoundParts; slow: boolean } {
 // The same watch: a repeated session.start (a hot reload) with it keeps the snapshot and the seen notices.
 export const sameWatch = (a: BelayPanelWatch | null, b: BelayPanelWatch): boolean =>
   !!a && a.runId === b.runId && a.dataDir === b.dataDir && a.cli === b.cli && a.node === b.node && a.orchDir === b.orchDir && a.fixed === b.fixed && a.error === b.error
+
+// A session whose watch atom reads null is not necessarily unbound: the plugin state is not carried over a /resume (and no
+// session.start need follow it), while belay-run.json still sits in the plugin copy the launcher recorded. So a null watch is
+// re-read from that file, never cached as "unbound". It is NOT re-read after the person ran `/belay unwatch` (`unwatched`), and a
+// failed look is retried no sooner than REBIND_EVERY_MS. The file is still the only source: no run is ever guessed.
+export const REBIND_EVERY_MS = 2000
+// Due when the watch is null, or fixed (bound by the file: it is compared with the live file, since a restored state may name an earlier run).
+// A watch from `/belay watch` is the person's and is never replaced by a file.
+export const rebindDue = (watch: BelayPanelWatch | null, unwatched: boolean, now: number, lastTryAt: number): boolean =>
+  (watch === null || watch.fixed) && !unwatched && (lastTryAt === 0 || now - lastTryAt >= REBIND_EVERY_MS || now < lastTryAt)
+
+// The watch a run file read gives: fixed, an error state for an invalid file. The one place session.start and the rebind build it.
+export const watchOfRunFile = (rf: RunFileRead): BelayPanelWatch =>
+  'error' in rf
+    ? { runId: null, dataDir: null, cli: null, node: null, error: rf.error, fixed: true }
+    : { runId: rf.file.runId, dataDir: rf.file.dataDir, cli: rf.file.cli, node: rf.file.node, orchDir: rf.file.orchDir, error: null, fixed: true }
+
+// What a rebind binds: nothing for a missing file (rf null: an unbound watch stays unbound, a bound one is kept), nothing for a file that
+// failed to read or parse while a good watch is bound (one bad read, or a half-written file, must not reset the panel or a settle in progress),
+// nothing when the current watch already is the file's, else the file's watch. Never a run the file does not name.
+export const rebindTarget = (cur: BelayPanelWatch | null, rf: RunFileRead | null): BelayPanelWatch | null => {
+  if (!rf) return null
+  if ('error' in rf && cur && !cur.error) return null
+  const next = watchOfRunFile(rf)
+  return sameWatch(cur, next) ? null : next
+}

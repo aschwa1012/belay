@@ -538,3 +538,39 @@ describe('the last review round', () => {
     expect(open).toContain('worker_wait worker_id=w-')
   })
 })
+
+describe('rebind after /resume', () => {
+  test('a fixed watch that differs from the live belay-run.json is rebound to the file, and only to the file', async ($, on) => {
+    const w: World = { file: true, runFile: { ...FULL_RUNFILE, run_id: 'run-A' } }
+    const wd = await boot($, on, w)
+    expect(wd.rounds[wd.rounds.length - 1]!.argv).toContain('run-A')
+    w.runFile = { ...FULL_RUNFILE, run_id: 'run-B' } // the state kept an earlier run; the file in this plugin copy names the live one
+    await later(wd, 20000)
+    const last = wd.rounds[wd.rounds.length - 1]!.argv
+    expect(last).toContain('run-B')
+    expect(last).not.toContain('run-A')
+  })
+
+  test('a watch the state lost after /resume (null, no session.start) is rebound from the file and /orch opens', async ($, on) => {
+    const wd = world(on, { file: true, runFile: { ...FULL_RUNFILE, run_id: 'run-B' } }) // no session.start: the plugin state is empty, as after a /resume
+    await cmd($, 'orch')
+    await later(wd, 20000)
+    expect(wd.opened.length).toBeGreaterThan(0)
+    expect(wd.rounds.length).toBeGreaterThan(0)
+    expect(wd.rounds[wd.rounds.length - 1]!.argv).toContain('run-B')
+  })
+
+  test('one bad re-read of belay-run.json keeps the bound watch: the rounds go on and nothing is reset', async ($, on) => {
+    const w: World = { file: true, runFile: { ...FULL_RUNFILE, run_id: 'run-A' } }
+    const wd = await boot($, on, w)
+    w.runFile = '{"role":"orchestrator","run_' // a half-written file
+    const before = wd.rounds.length
+    await later(wd, 20000)
+    expect(wd.rounds.length).toBeGreaterThan(before)
+    expect(wd.rounds[wd.rounds.length - 1]!.argv).toContain('run-A')
+    expect(wd.toasts.some(t => /watched run changed/.test(t))).toBe(false)
+    w.runFile = { ...FULL_RUNFILE, run_id: 'run-B' } // the next good read still rebinds
+    await later(wd, 20000)
+    expect(wd.rounds[wd.rounds.length - 1]!.argv).toContain('run-B')
+  })
+})
