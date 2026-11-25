@@ -87,6 +87,11 @@ function checksLine(task, inTree) {
 // ADR 0074 amendment 4: a worker that needs the orchestrator says so in its hand-back, and that always wakes it, planned task or not.
 const ESCALATE_LINE = ' If you need the orchestrator (a question, blocked, a scope or plan change, a conflict, an unclear spec), add "escalate": { "kind": "question|blocked|scope|conflict|spec", "reason": "..." } to the result: it is woken with your reason.';
 
+// The commit convention for a coder in its own tree. belay does not know a repository's scopes: it points at the repository's own rule in the
+// instruction file the worker has and names the minimum it reports to the orchestrator (a fact on the hand-back's results, never a failure).
+const COMMIT_LINE = ' Commits: follow the commit convention your instruction file (CLAUDE.md) states, if it states one. belay reports to the orchestrator each commit you add with a subject over 72 characters or no body, so give each commit one change, a short imperative subject and a body that says why.';
+const COMMIT_LINE_CODEX = " belay's commit takes the first line of your summary as its subject: make it a short imperative subject of 72 characters at most, in the convention the repository's instruction file (CLAUDE.md or AGENTS.md in your worktree) states, if it has one; belay cuts a longer one to 72 characters.";
+
 // A Codex worker's sandbox cannot commit, so belay commits its worktree changes when it hands back: its rule says so and does not ask for a commit.
 function rule(assigned, fact = '', substrate = null) {
   const lease = assigned && assigned.new_lease ? assigned.new_lease.id : null;
@@ -101,8 +106,8 @@ function rule(assigned, fact = '', substrate = null) {
   }
   const commits = !!(task.worktree && task.worktree.path && !task.worktree.removed_at);
   const judged = checksLine(task, commits) + (fact || ''); // the work shape's `fact` is the run's merge-check line (facts), '' when none
-  if (commits && substrate === 'codex') return `${judged}\n\nWhen you are finished, call lease_release with lease_id ${lease} and a result object (summary, tests, findings). Do not run git commit: belay commits your changes in your worktree when you hand back.${ESCALATE_LINE}${requiredLine(task)}`;
-  return `${judged}\n\nWhen you are finished, ${commits ? 'commit your work in your worktree, then ' : ''}call lease_release with lease_id ${lease} and a result object (branch, head, tests, findings).${ESCALATE_LINE}${requiredLine(task)}`;
+  if (commits && substrate === 'codex') return `${judged}\n\nWhen you are finished, call lease_release with lease_id ${lease} and a result object (summary, tests, findings). Do not run git commit: belay commits your changes in your worktree when you hand back.${COMMIT_LINE_CODEX}${ESCALATE_LINE}${requiredLine(task)}`;
+  return `${judged}\n\nWhen you are finished, ${commits ? 'commit your work in your worktree, then ' : ''}call lease_release with lease_id ${lease} and a result object (branch, head, tests, findings).${commits ? COMMIT_LINE : ''}${ESCALATE_LINE}${requiredLine(task)}`;
 }
 
-module.exports = { rule, facts, reviewStandard, isVerdict, STANDARD_FILE, ESCALATE_LINE };
+module.exports = { rule, facts, reviewStandard, isVerdict, STANDARD_FILE, ESCALATE_LINE, COMMIT_LINE, COMMIT_LINE_CODEX };

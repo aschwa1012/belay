@@ -49,11 +49,21 @@ function followUpText(row, id, r) {
   return r.worker_id && row.policy_made === true ? `builder ${r.worker_id} is gone: ${base} in its own tree` : `${base} in its own tree`;
 }
 
+// The work a review judges: its commits that break what is mechanical (results.commit_convention, a fact and never a failure), counted: "; 2 commits break the convention". '' when none or unknown.
+async function conventionText(core, review) {
+  try {
+    const of = Array.isArray(review && review.depends_on) && review.depends_on.length === 1 ? review.depends_on[0] : null;
+    const cc = of ? ((await core.task.get({ task_id: of })).results || {}).commit_convention : null;
+    const n = cc ? Number(cc.count) : 0;
+    return n > 0 ? `; ${n} commit${n === 1 ? '' : 's'} break${n === 1 ? 's' : ''} the convention` : '';
+  } catch { return ''; }
+}
+
 // -> the result text of one finished step, or null (the line then shows the step's own outcome). Never throws.
 async function resultOf(core, r) {
   if (!r || r.outcome !== 'done') return null;
   try {
-    if (REVIEWS.has(r.step)) { const id = idOf(r.row_ref, 'task'); return id ? reviewText(await core.task.get({ task_id: id }), r) : null; }
+    if (REVIEWS.has(r.step)) { const id = idOf(r.row_ref, 'task'); if (!id) return null; const row = await core.task.get({ task_id: id }); return reviewText(row, r) + await conventionText(core, row); }
     if (r.step in HANDED) return r.worker_id ? `${HANDED[r.step]}handed to ${r.worker_id}` : null;
     if (r.step === 'integrate') { const id = idOf(r.row_ref, 'integration'); return id ? integrationText(await core.integration.get({ id })) : null; }
     if (r.step === 'follow_up') { const id = idOf(r.row_ref, 'task'); return id ? followUpText(await Promise.resolve().then(() => core.task.get({ task_id: id })).catch(() => null), id, r) : null; } // an unreadable row keeps the plain line // the new task is the follow-up; the line already names the work it follows (`#seq follow_up <work>: ...`)

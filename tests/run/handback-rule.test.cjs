@@ -27,7 +27,7 @@ test('the rule for a work task names the lease and the result shape; in the task
   const plain = HB.rule(assigned({ id: 't1', acceptance: { commands: [] } }));
   assert.strictEqual(plain, '\n\nWhen you are finished, call lease_release with lease_id L1 and a result object (branch, head, tests, findings).' + ESC);
   const tree = HB.rule(assigned({ id: 't1', worktree: TREE }));
-  assert.match(tree, /^\n\nWhen you are finished, commit your work in your worktree, then call lease_release with lease_id L1 and a result object \(branch, head, tests, findings\)\. If you need the orchestrator/);
+  assert.match(tree, /^\n\nWhen you are finished, commit your work in your worktree, then call lease_release with lease_id L1 and a result object \(branch, head, tests, findings\)\. Commits: follow the commit convention your instruction file \(CLAUDE\.md\) states.* If you need the orchestrator/);
   assert.ok(!HB.rule(assigned({ id: 't1', worktree: { ...TREE, removed_at: 5 } })).includes('commit your work'), 'a removed tree is no tree');
   assert.ok(!HB.rule(assigned({ id: 't1', worktree: TREE, acceptance: { verdict: true } })).includes('commit your work'), 'a reviewer never commits in the tree it judges');
 });
@@ -85,7 +85,7 @@ test('a spawn ends the first message with the rule: the resume line, the prompt,
   assert.strictEqual(await firstMessage({ id: 't1', acceptance: { commands: [{ argv: ['x'] }] } }),
     'task t1 lease=lease-1.\n\nthe brief' + PL + '\n\nbelay judges your hand-back by this command, which must exit 0: 1) x.\n\nWhen you are finished, call lease_release with lease_id lease-1 and a result object (branch, head, tests, findings).' + ESC);
   const own = await firstMessage({ id: 't1', worktree: TREE });
-  assert.ok(own.endsWith('When you are finished, commit your work in your worktree, then call lease_release with lease_id lease-1 and a result object (branch, head, tests, findings).' + ESC));
+  assert.ok(own.endsWith('When you are finished, commit your work in your worktree, then call lease_release with lease_id lease-1 and a result object (branch, head, tests, findings).' + HB.COMMIT_LINE + ESC));
 });
 
 test('a spawn for a verdict task ends with the verdict rule and the Review standard, so the orchestrator copies neither', async () => {
@@ -146,7 +146,7 @@ test('a task that declares required hand-back fields says so in the rule, at a s
 
 test('the rule for a Codex worker in the task\'s own tree says belay commits at hand-back and does not ask for a commit; Claude and other cases are unchanged', () => {
   const codex = HB.rule(assigned({ id: 't1', worktree: TREE }), '', 'codex');
-  assert.strictEqual(codex, '\n\nWhen you are finished, call lease_release with lease_id L1 and a result object (summary, tests, findings). Do not run git commit: belay commits your changes in your worktree when you hand back.' + ESC);
+  assert.strictEqual(codex, '\n\nWhen you are finished, call lease_release with lease_id L1 and a result object (summary, tests, findings). Do not run git commit: belay commits your changes in your worktree when you hand back.' + HB.COMMIT_LINE_CODEX + ESC);
   assert.strictEqual(HB.rule(assigned({ id: 't1', worktree: TREE }), '', 'claude-code'), HB.rule(assigned({ id: 't1', worktree: TREE })), 'a Claude Code worker\'s rule is as it was');
   assert.strictEqual(HB.rule(assigned({ id: 't1' }), '', 'codex'), HB.rule(assigned({ id: 't1' })), 'no belay tree, no commit by belay: the plain rule');
   assert.strictEqual(HB.rule(assigned({ id: 'r1', acceptance: { verdict: true } }), '', 'codex'), HB.rule(assigned({ id: 'r1', acceptance: { verdict: true } })), 'a verdict task\'s rule is the same');

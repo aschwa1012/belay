@@ -274,11 +274,12 @@ async function evaluate(E, caller, args, queued = null) {
   // The commit messages the task added: a Co-Authored-By or "Generated with" line fails the evaluation unless the run allows them. A pass is
   // a fact on the results, never a check, so it cannot make a task with no criteria done; a failure opens it. Not judged: a review (its range
   // is the judged work's tree) and a tree with no recorded or given base (the default base would blame a feature branch's own history).
-  let cmCheck = null, cmFact = null;
+  let cmCheck = null, cmFact = null, cmConvention = null; // cmConvention: commit-convention.cjs, a fact on the results and never a check
   const runRow = rows.current(E.store, 'run', task.run_id);
-  if (at.base && !(task.acceptance && task.acceptance.verdict === true) && !(runRow && runRow.allow_commit_attribution)) {
-    const cm = await require('./commit-messages.cjs').check(at.worktree, await require('./evaluate.cjs').resolveRefs(at.worktree, at.base), IE.exclude);
-    if (cm && cm.check) cmCheck = cm.check; else if (cm) cmFact = cm.fact;
+  if (at.base && !(task.acceptance && task.acceptance.verdict === true)) {
+    const cm = await require('./commit-messages.cjs').check(at.worktree, await require('./evaluate.cjs').resolveRefs(at.worktree, at.base), IE.exclude, { attribution: !(runRow && runRow.allow_commit_attribution), belayHeads: require('./commit-convention.cjs').belayHeads(E.store, task) });
+    if (cm && cm.check) cmCheck = cm.check; else if (cm && cm.fact) cmFact = cm.fact;
+    if (cm && cm.convention) cmConvention = cm.convention;
   }
   // The commands can run for minutes, so the row is read again inside the transaction that writes it: a
   // release that landed meanwhile (its handoff, its state) is what the verdict check reads and what the
@@ -300,7 +301,7 @@ async function evaluate(E, caller, args, queued = null) {
     const executable = counted.length > 0 && counted.every(c => c.executable);
     const passed = counted.length > 0 && counted.every(c => c.passed);
     const results = {
-      evaluated_at: Date.now(), executable, passed, checks, ...(unfinished.length ? { run_level_unfinished: unfinished.map(c => ({ argv: c.argv })) } : {}), ...(cmFact ? { commit_messages: cmFact } : {}), ...(args.trigger ? { trigger: args.trigger } : {}), ...(queued ? { queued } : {}), ...J.fields(judged), ...(IE.anomaly ? { integration_anomaly: IE.anomaly, warning: [J.fields(judged).warning, IE.anomaly.message].filter(Boolean).join('; ') } : {}), ...(env ? { env } : {}), ...(checks.some(c => c.flaky) ? { flaky: true } : {}), // ADR 0060: what was judged (4, 6); a pass only on a retry is never silent (2)
+      evaluated_at: Date.now(), executable, passed, checks, ...(unfinished.length ? { run_level_unfinished: unfinished.map(c => ({ argv: c.argv })) } : {}), ...(cmFact ? { commit_messages: cmFact } : {}), ...(cmConvention ? { commit_convention: cmConvention } : {}),...(args.trigger ? { trigger: args.trigger } : {}), ...(queued ? { queued } : {}), ...J.fields(judged), ...(IE.anomaly ? { integration_anomaly: IE.anomaly, warning: [J.fields(judged).warning, IE.anomaly.message].filter(Boolean).join('; ') } : {}), ...(env ? { env } : {}), ...(checks.some(c => c.flaky) ? { flaky: true } : {}), // ADR 0060: what was judged (4, 6); a pass only on a retry is never silent (2)
       ...(checks.length === 0 ? { note: 'the task declares no acceptance criteria, so nothing was executed and nothing is proven' } : {}),
     };
     require('./check-flake.cjs').record(E.store, checks, judged); // 0.4.0: the store-wide flaky-check record, in this write

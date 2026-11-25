@@ -29,19 +29,19 @@ function linesIn(message) {
 // The commits the task added: base..HEAD, but not what the run's own integration branch holds or an integration row of the run recorded (`exclude`: refs
 // and shas, missing ones ignored), so commits it merged in from the run's branch (which it cannot rewrite) are not charged to it. -> { notJudged: reason } when git cannot say (its output passed the limit, or it failed), else { checked, commits, truncated }.
 async function scan(worktree, baseSha, headSha, exclude = []) {
-  const r = await safeGit(['log', '--ignore-missing', `-n${LIMIT + 1}`, '--format=%H%x1f%B%x1e', `${baseSha}..${headSha}`, ...(exclude.length ? ['--not', ...exclude] : [])], worktree, 30000, { tail: tailLimit() });
+  const r = await safeGit(['log', '--ignore-missing', `-n${LIMIT + 1}`, '--format=%H%x1f%P%x1f%B%x1e', `${baseSha}..${headSha}`, ...(exclude.length ? ['--not', ...exclude] : [])], worktree, 30000, { tail: tailLimit() });
   if (r.truncated) return { notJudged: `git log listed more than ${tailLimit()} bytes of commit messages, so they are not known whole` };
   if (!r.executable || r.exit_code !== 0) return { notJudged: `git log failed${r.exit_code != null ? ` (exit ${r.exit_code})` : ''}` };
   const recs = String(r.stdout).split('\x1e').map((x) => x.replace(/^\s+/, '')).filter(Boolean);
   const truncated = recs.length > LIMIT;
-  const commits = [];
+  const commits = [], records = [];
   for (const rec of recs.slice(0, LIMIT)) {
-    const i = rec.indexOf('\x1f');
-    const sha = rec.slice(0, i), msg = rec.slice(i + 1);
+    const [sha, parents, ...rest] = rec.split('\x1f'), msg = rest.join('\x1f');
+    records.push({ sha, parents: String(parents).trim().split(/\s+/).filter(Boolean).length, message: msg }); // for commit-convention.cjs
     const lines = linesIn(msg);
     if (lines.length) commits.push({ sha, subject: msg.split(/\r?\n/)[0].slice(0, 120), lines });
   }
-  return { checked: Math.min(recs.length, LIMIT), commits, truncated };
+  return { checked: Math.min(recs.length, LIMIT), commits, records, truncated };
 }
 
 // A way out that needs no editor and no terminal, with the base filled in. Only the commits that carry a line are rewritten, and merges are kept
@@ -51,17 +51,23 @@ const REWRITE = `if git log -1 --format=%B | LC_ALL=C grep -qiE '${PATTERN}'; th
 const remedy = (baseSha, n) => `Rewrite ${n === 1 ? 'that commit message' : 'those commit messages'} without such lines. For the last commit alone: git commit --amend -m "<the message without them>". For several: git rebase --rebase-merges ${String(baseSha).slice(0, 12)} --exec "${REWRITE}" (no editor is needed; never git rebase -i). If a message is only the trailer, nothing is left of it and the rebase stops there: run git commit --amend -m "<a subject>" and then git rebase --continue. Then hand back again. This run does not allow such lines; a run that wants them states allow_commit_attribution: true in its spec`;
 
 // The check to add to an evaluation, or { fact } for the results when it passed, or null when not judged.
-async function check(worktree, refs, exclude = []) {
+// opts.attribution false (a run that allows such lines) leaves the attribution check and fact out; `convention` (commit-convention.cjs, a fact only) is
+// returned either way, as is whatever else the call returns. opts.belayHeads: the shas belay itself committed for a Codex worker.
+async function check(worktree, refs, exclude = [], opts = {}) {
   if (!refs || refs.failed) return null;
   const t0 = Date.now();
   const s = await scan(worktree, refs.base_sha, refs.head_sha, exclude);
+  if (s.notJudged && opts.attribution === false) return { convention: { judged: 0, count: 0, rules: require('./commit-convention.cjs').RULES, not_judged: s.notJudged } }; // the run allows such lines: nothing to fail, only a note
   if (s.notJudged) { // as files_within_owned does when it cannot know the changed set whole: a check that could not judge, which does not pass
     return { check: { kind: 'commit_messages', executable: false, ms: Date.now() - t0, passed: false, detail: { reason: `commit messages not judged: ${s.notJudged}`, base_sha: refs.base_sha, head_sha: refs.head_sha } } };
   }
   const common = { base_sha: refs.base_sha, head_sha: refs.head_sha, ...(s.truncated ? { truncated: true } : {}) };
-  if (!s.commits.length) return { fact: { checked: s.checked, ...common } };
+  const convention = { ...require('./commit-convention.cjs').evaluate(s.records, opts.belayHeads || []), ...(s.truncated ? { truncated: true } : {}) };
+  if (opts.attribution === false) return { convention };
+  if (!s.commits.length) return { fact: { checked: s.checked, ...common }, convention };
   const first = s.commits[0];
   return {
+    convention,
     check: {
       kind: 'commit_messages', executable: true, ms: Date.now() - t0, passed: false,
       detail: {
