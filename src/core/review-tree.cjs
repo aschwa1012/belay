@@ -19,6 +19,21 @@ const GIT_BOUND_MS = 15000;
 const ENTRIES_MAX = 100; // kept by name on the lease row; past it only the count and the hash are kept
 const PATHS_MAX = 20; // changed paths named in the hand-back
 const LIST_TAIL = 1024 * 1024;
+const HASH_BUDGET_MS = 30000; // all the hashing of one snapshot, the batch and its one-by-one retries together
+const FLAGS_TAIL =16 * 1024 * 1024; // every tracked path is listed once, to find the flagged ones
+const FLAGGED_MAX = 20; // flagged paths named in a snapshot
+
+// ONE deadline for a whole review snapshot, at the grant and at the hand-back alike: the listing, the hashing, the clean proof, the flag and stash reads and
+// every other tree of a review over several. It is well inside the 30 s the client waits for task.assign and lease.release (call-limits.cjs), so the row is
+// written before the client gives up. Each git call gets the lesser of its own bound and what is left; a call not reached in time is not made and reads as a
+// timeout, so what it would have read is unread, which is an author. `now` is the test seam for the clock.
+const SNAPSHOT_BUDGET_MS = 20000;
+const deadlineOf = (now) => { const clock = typeof now === 'function' ? now : Date.now; return { at: clock() + SNAPSHOT_BUDGET_MS, now: clock }; };
+const leftOf = (dl) => (dl ? Math.min(GIT_BOUND_MS, dl.at - dl.now()) : GIT_BOUND_MS);
+const git = (dl, args, worktree, opts) => {
+  const bound = leftOf(dl);
+  return bound <= 0 ? Promise.resolve({ executable: true, exit_code: null, timed_out: true, stdout: '', stderr: 'the snapshot deadline passed' }) : safeGit(args, String(worktree), bound, opts);
+};
 
 const isReview = (task) => !!(task && task.acceptance && task.acceptance.verdict === true);
 
@@ -26,34 +41,197 @@ function signature(worktree, xy, rel) {
   try { const s = fs.statSync(path.join(String(worktree), rel)); return `${xy} ${s.size} ${Math.floor(s.mtimeMs)}`; } catch { return `${xy} gone`; }
 }
 
-// `{ worktree, head, count, hash, entries | null, at, error }`.
-async function snapshot(worktree) {
+// The content of each changed path, for a review's two snapshots (`blobs: true`): path -> the git blob id of what the file holds (hashed as git add
+// would store it), 'deleted' when the file is gone, null when it cannot be read (a link, a directory, a failed hash). The reviewer's hand-back decides by
+// this content, not by size and modification time (classify).
+// A regular file is hashed (one batch, and one by one when the batch fails, so one unreadable file leaves only itself unread); a link by what readlink says,
+// as `link:<target>` (what git stores for it); a directory (an embedded repository) is not read at all.
+// The hashing of one snapshot has ONE budget, HASH_BUDGET_MS from its start (the batch and every retry together), so a stalled disk costs a bounded wait and not
+// 15 s per file: a batch that TIMED OUT is not retried (the paths are unread), a batch that merely FAILED is retried file by file only while the budget lasts, and
+// the files left when it is spent are unread, which is an author. `opts.now` is the test seam for the clock.
+async function blobsOf(worktree, paths, prepared, opts = {}) {
+  const dl = opts.deadline || null; // the whole snapshot's deadline: the hashing ends at whichever comes first
+  const now = dl ? dl.now : typeof opts.now === 'function' ? opts.now : Date.now, deadline = Math.min(now() + HASH_BUDGET_MS, dl ? dl.at : Infinity);
+  const out = {}, todo = [];
+  for (const p of paths) {
+    let st = null;
+    try { st = fs.lstatSync(path.join(String(worktree), p)); } catch (e) { out[p] = e && (e.code === 'ENOENT' || e.code === 'ENOTDIR') ? 'deleted' : null; continue; }
+    if (st.isFile()) todo.push(p);
+    else if (st.isSymbolicLink()) { try { out[p] = `link:${fs.readlinkSync(path.join(String(worktree), p))}`; } catch { out[p] = null; } }
+    else out[p] = null;
+  }
+  const hashed = async (list, bound) => {
+    if (bound <= 0) return { lines: null, timedOut: true }; // no time left: not read
+    const r = await safeGit(['hash-object', '--', ...list], String(worktree), bound, { prepared, tail: LIST_TAIL }); // the list tail: the default one cuts the answer from 49 ids on
+    const lines = String(r.stdout || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    return { lines: r.executable && r.exit_code === 0 && !r.truncated && lines.length === list.length && lines.every((l) => /^[0-9a-f]{40,64}$/.test(l)) ? lines : null, timedOut: r.timed_out === true };
+  };
+  if (todo.length) {
+    const all = await hashed(todo, Math.min(GIT_BOUND_MS, deadline - now()));
+    if (all.lines) todo.forEach((p, i) => { out[p] = all.lines[i]; });
+    else {
+      for (const p of todo) out[p] = null; // unread unless a retry reads it
+      for (const p of all.timedOut ? [] : todo) {
+        const left = deadline - now();
+        if (left <= 0) break; // the budget is spent: the rest stay unread
+        const one = await hashed([p], Math.min(GIT_BOUND_MS, left));
+        if (one.lines) out[p] = one.lines[0];
+      }
+    }
+  }
+  return out;
+}
+
+// The index's version of each changed path (`git commit` commits the index, so text staged there is in the next commit whatever the working file holds):
+// path -> the entry as `<mode> <blob id>`; a conflicted path keeps every stage (`1:<mode> <blob>,2:...`) so an untouched conflict compares equal; 'absent' when
+// the index has no entry; null only when the call failed.
+async function indexOf(worktree, paths, prepared, dl) {
+  const out = {};
+  if (!paths.length) return out;
+  const r = await git(dl, ['ls-files', '-s', '-z', '--', ...paths.map((p) => `:(literal)${p}`)], worktree, { prepared, tail: LIST_TAIL });
+  if (!r.executable || r.exit_code !== 0 || r.truncated) { for (const p of paths) out[p] = null; return out; }
+  const found = {};
+  for (const e of String(r.stdout || '').split('\0')) {
+    const m = /^(\d+) ([0-9a-f]{40,64}) (\d)\t([\s\S]+)$/.exec(e);
+    if (m) (found[m[4]] = found[m[4]] || []).push({ stage: m[3], mode: m[1], blob: m[2] }); // mode and blob, since a commit carries the mode too
+  }
+  for (const p of paths) {
+    const l = found[p];
+    out[p] = !l ? 'absent' : l.length === 1 && l[0].stage === '0' ? `${l[0].mode} ${l[0].blob}` : l.map((x) => `${x.stage}:${x.mode} ${x.blob}`).join(',');
+  }
+  return out;
+}
+
+// HEAD's entry for each path (`git ls-tree`): `<mode> <blob id>`, 'absent' when HEAD has none, null for every path when the call failed.
+// `sha` is the commit the same snapshot read as HEAD: the proof is against that commit, not against a HEAD that moved since (which `head_moved` never saw).
+async function headOf(worktree, paths, prepared, dl, sha) {
+  const out = {};
+  if (!paths.length) return out;
+  const r = await git(dl, ['--literal-pathspecs', 'ls-tree', '-z', typeof sha === 'string' && /^[0-9a-f]{40,64}$/.test(sha) ? sha : 'HEAD', '--', ...paths], worktree, { prepared, tail: LIST_TAIL });
+  if (!r.executable || r.exit_code !== 0 || r.truncated) { for (const p of paths) out[p] = null; return out; }
+  const found = {};
+  for (const e of String(r.stdout || '').split('\0')) { const m = /^(\d+) \w+ ([0-9a-f]{40,64})\t([\s\S]+)$/.exec(e); if (m) found[m[3]] = `${m[1]} ${m[2]}`; }
+  for (const p of paths) out[p] = found[p] || 'absent';
+  return out;
+}
+
+// The tracked paths that carry an assume-unchanged or skip-worktree flag (`git ls-files -v`: a lowercase tag, or `S`), at most FLAGGED_MAX of them named; null when
+// the list could not be read whole. Git does not look at such a path's working file, so `git status` cannot be trusted about it.
+async function flaggedOf(worktree, prepared, dl) {
+  const r = await git(dl, ['ls-files', '-v', '-z'], worktree, { prepared, tail: FLAGS_TAIL });
+  if (!r.executable || r.exit_code !== 0 || r.truncated) return null;
+  const out = [];
+  for (const e of String(r.stdout || '').split('\0')) if (e.length > 2 && (e[0] === 'S' || (e[0] >= 'a' && e[0] <= 'z'))) out.push(e.slice(2));
+  return out.slice(0, FLAGGED_MAX);
+}
+
+// The stash's commit id (`refs/stash`), 'absent' when there is none, null when it cannot be read. A stash can carry the reviewer's text out of the tree and back
+// (the reviewer stashes, the builder pops); the ref is shared by every worktree of the repository, so another worker's stash makes a hand-back unread too.
+async function stashOf(worktree, prepared, dl) {
+  const r = await git(dl, ['rev-parse', '-q', '--verify', 'refs/stash'], worktree, { prepared });
+  const sha = String(r.stdout || '').trim();
+  if (r.executable && r.exit_code === 0 && /^[0-9a-f]{40,64}$/.test(sha)) return sha;
+  return r.executable && r.exit_code === 1 && !sha ? 'absent' : null;
+}
+
+// The proof that a path listed at the grant and absent from the hand-back's status listing is really back to HEAD (absence from `git status` proves nothing:
+// a reviewer can silence it with an exclude file, assume-unchanged, skip-worktree or a stash): its working content, its index entry and HEAD's entry, each
+// read now. -> path -> `{ blob, index, head }`, each null when it could not be read.
+async function cleanProof(worktree, paths, prepared, dl, sha) {
+  const out = {};
+  if (!paths.length) return out;
+  const [blobs, index, head] = [await blobsOf(worktree, paths, prepared, { deadline: dl }), await indexOf(worktree, paths, prepared, dl), await headOf(worktree, paths, prepared, dl, sha)];
+  for (const p of paths) out[p] = { blob: blobs[p], index: index[p], head: head[p] };
+  return out;
+}
+
+// `{ worktree, head, count, hash, entries | null, [blobs | null, index | null], at, error }`. `blobs` (the working files) and `index` only when asked for, and null past ENTRIES_MAX paths.
+async function snapshot(worktree, opts = {}) {
   const out = { worktree, head: null, count: 0, hash: null, entries: null, at: Date.now(), error: null };
   if (!worktree || !fs.existsSync(String(worktree))) return { ...out, error: `worktree ${worktree} does not exist` };
-  const prepared = await prepare(String(worktree), GIT_BOUND_MS); // the filter overrides, read once for both reads
-  const h = await safeGit(['rev-parse', 'HEAD'], String(worktree), GIT_BOUND_MS, { prepared });
+  const dl = opts.deadline || null; // the whole snapshot's deadline (a review's); none for any other caller
+  const prepared = await prepare(String(worktree), Math.max(1, leftOf(dl)), process.env, opts.blobs ? { lineEndings: true } : {}); // the filter overrides, read once for every read
+  const h = await git(dl, ['rev-parse', 'HEAD'], worktree, { prepared });
   const sha = String(h.stdout || '').trim();
   if (h.executable && h.exit_code === 0 && /^[0-9a-f]{40,64}$/.test(sha)) out.head = sha;
   else out.error = `git rev-parse HEAD exited ${h.exit_code}: ${String(h.stderr || h.spawn_error || '').trim().slice(0, 160)}`;
-  const s = await safeGit(['status', '--porcelain', '-z', '--untracked-files=all', '--ignore-submodules=all'], String(worktree), GIT_BOUND_MS, { tail: LIST_TAIL, prepared });
+  const s = await git(dl, ['status', '--porcelain', '-z', '--untracked-files=all', '--ignore-submodules=all'], worktree, { tail: LIST_TAIL, prepared });
   if (!s.executable || s.exit_code !== 0 || s.truncated) {
     out.error = `${out.error ? `${out.error}; ` : ''}git status ${s.truncated ? 'listed more than belay reads' : `exited ${s.exit_code}: ${String(s.stderr || s.spawn_error || '').trim().slice(0, 160)}`}`;
     return out;
   }
-  const sigs = [];
+  const sigs = [], named = [];
   const parts = String(s.stdout).split('\0');
   for (let i = 0; i < parts.length; i++) {
     const e = parts[i];
     if (!e) continue;
     const xy = e.slice(0, 2), rel = e.slice(3);
     sigs.push([rel, signature(worktree, xy, rel)]);
-    if (xy[0] === 'R' || xy[0] === 'C') i++; // the original path of a rename or copy
+    named.push(rel);
+    const moved = xy[0] === 'R' || xy[1] === 'R', copied = xy[0] === 'C' || xy[1] === 'C'; // a rename in either column (an intent-to-add path renamed in the working tree is ` R`)
+    if (moved || copied) { i++; if (moved && parts[i]) named.push(parts[i]); } // the original path follows; a rename's is gone from the tree, which a hand-back sees as a deletion
   }
   sigs.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   out.count = sigs.length;
   out.hash = crypto.createHash('sha256').update(JSON.stringify(sigs)).digest('hex');
   out.entries = sigs.length <= ENTRIES_MAX ? Object.fromEntries(sigs) : null;
+  if (opts.blobs) {
+    const keep = sigs.length <= ENTRIES_MAX;
+    out.blobs = keep ? await blobsOf(worktree, named, prepared, { deadline: dl }) : null; out.index = keep ? await indexOf(worktree, named, prepared, dl) : null;
+    out.flagged = await flaggedOf(worktree, prepared, dl);
+    out.stash = await stashOf(worktree, prepared, dl);
+  }
   return out;
+}
+
+// What the reviewer did to each path between its two snapshots, by content. A path listed at the hand-back whose content differs from what it was at the
+// grant is `left` (it still differs from the committed state; `blob` is what it holds); a path listed at the grant and clean at the hand-back is `restored`
+// (back to the committed state, working file and index); a path with the same working content AND the same index entry (mode, blob and every stage) in both
+// is noise (the clock, the size of a rewrite) and is neither: text staged in the index and hidden by putting the working file back is still left. `unknown`
+// when a snapshot kept no content (an older lease, more than ENTRIES_MAX paths), a listed path was not read at either snapshot (a failed hash, a directory,
+// a failed index read) or more than PATHS_MAX paths were left: nothing is ruled out, and authorship is `unread`.
+function classify(grant, now) {
+  const out = { left: [], restored: [], unknown: false, kept: false }; // `kept`: both snapshots kept content, so this comparison decides authorship whatever the status signature says
+  if (!grant || !now || !grant.blobs || !now.blobs || !grant.index || !now.index) return { ...out, unknown: true };
+  out.kept = true;
+  if (!Array.isArray(now.flagged) || now.flagged.length) out.unknown = true; // a path git was told not to look at (or a flag list that could not be read): status says nothing about it
+  if (typeof grant.stash !== 'string' || typeof now.stash !== 'string' || grant.stash !== now.stash) out.unknown = true; // the stash moved, or could not be read at either snapshot (an older grant has no stash field)
+  const keys = [...new Set([...Object.keys(grant.blobs), ...Object.keys(now.blobs)])].sort();
+  for (const k of keys) {
+    const g = grant.blobs[k], n = now.blobs[k]; // undefined: not listed, so the committed state, in the working tree and in the index
+    const gi = grant.index[k], ni = now.index[k];
+    const read = (x) => x !== null && x !== undefined;
+    if (n === undefined) { // absent from the hand-back's status listing, which is not proof of anything: read what is there now (`now.clean`) and compare it with HEAD
+      const c = now.clean && now.clean[k];
+      if (!c || !read(c.blob) || !read(c.index) || !read(c.head)) { out.unknown = true; out.left.push({ path: k, blob: c ? c.blob : null, index: c ? c.index : null }); continue; }
+      if (c.index === c.head && c.blob === (c.head === 'absent' ? 'deleted' : c.head.split(' ')[1])) out.restored.push(k); // working file and index are HEAD's entry
+      else out.left.push({ path: k, blob: c.blob, index: c.index });
+      continue;
+    }
+    if (!read(n) || !read(ni) || (g !== undefined && !read(g)) || (gi !== undefined && !read(gi))) out.unknown = true; // a path that could not be read at either snapshot proves nothing
+    else if (g === n && gi === ni) continue; // identical working content and index entry (mode, blob, every stage): noise. Nothing else is
+    out.left.push({ path: k, blob: n, index: ni });
+  }
+  if (out.left.length > PATHS_MAX) { out.unknown = true; out.left_total = out.left.length; out.left = out.left.slice(0, PATHS_MAX); }
+  return out;
+}
+
+// Who wrote what is in a judged head, for one tree (ADR 0058 amendment 5): 'none' (nothing the reviewer wrote can be in a head), 'head' (it committed on the
+// branch), 'left' (it left content that differs from the committed state; whether a later commit took it is settled by review-left.cjs, and until it is the
+// reviewer is an author), 'unread' (the snapshot, the baseline or the left content could not be read, so a write is not ruled out).
+function authorship(out, grant, now) {
+  if (grant.baseline_late) return { author: 'unread' };
+  if (out.changed === null) return { author: 'unread' };
+  if (out.head_moved) return { author: 'head' };
+  const f = now.left;
+  // `none` is a positive proof and nothing else yields it: HEAD did not move, both snapshots kept the content of every listed path (working file and index
+  // entry), every one was read, and each is identical at grant and hand-back (or clean now). The status signature (code, working size, modification time)
+  // never decides: it does not see an index-only rewrite of a dirty path (`git apply --cached`) or a rewrite with the time put back. A path not kept
+  // (more than ENTRIES_MAX, an older lease) or not read at either snapshot is `unread`, an author.
+  if (!f || !f.kept || f.unknown) return { author: 'unread', left_unknown: true };
+  const kept = f.restored.slice(0, PATHS_MAX);
+  const restored = f.restored.length ? { restored_count: f.restored.length, restored_paths: kept } : {};
+  return f.left.length ? { author: 'left', left: f.left, left_count: f.left.length, ...restored } : { author: 'none', ...restored };
 }
 
 // The hand-back's `tree`: `{ worktree, head_at_grant, head_at_release, head_moved, changed, changed_paths, changed_count,
@@ -73,6 +251,10 @@ function compare(grant, now) {
   }
   // A baseline taken after the worker had already acted under the lease cannot show what it did before: treated as changed.
   if (grant.baseline_late) { out.baseline_late = true; out.baseline_late_by = grant.baseline_late_by || []; out.changed = true; }
+  Object.assign(out, authorship(out, grant, now));
+  if (out.author === 'left' && out.changed === false) { // an index-only change: the tree did differ while the reviewer judged, which the signature could not show
+    out.changed = true; out.changed_count = now.left.left.length; out.changed_paths = now.left.left.map((i) => i.path).slice(0, PATHS_MAX);
+  }
   if (out.changed) {
     out.note = [
       out.baseline_late ? `the grant snapshot was taken after the worker had acted under the lease (${out.baseline_late_by.join(', ')}), so a change before it cannot be seen` : null,
@@ -177,10 +359,11 @@ async function afterGrant(E, caller, out, target) {
   if (!lease) return out;
   const review = reviewBlock(E, lease.holder, target);
   try {
-    const tree = target.worktree ? await module.exports.snapshot(target.worktree) // through the export: the test seam for a change between the grant and here
+    const deadline = deadlineOf(); // one for the primary and every other tree
+    const tree = target.worktree ? await module.exports.snapshot(target.worktree, { blobs: true, deadline }) // through the export: the test seam for a change between the grant and here
       : { worktree: null, head: null, at: Date.now(), error: target.error };
     // The other trees of a review over several tasks: each snapshotted on its own, kept on the primary's `tree` as `others` (no new column).
-    const others = target.trees && target.trees.length > 1 ? await Promise.all(target.trees.slice(1).map(async (o) => ({ task_id: o.task_id, task_ids: o.task_ids, ...(await module.exports.snapshot(o.worktree)) }))) : null;
+    const others = target.trees && target.trees.length > 1 ? await Promise.all(target.trees.slice(1).map(async (o) => ({ task_id: o.task_id, task_ids: o.task_ids, ...(await module.exports.snapshot(o.worktree, { blobs: true, deadline })) }))) : null;
     const t = Date.now();
     const kept = E.store.tx(() => {
       const cur = rows.currentLeaseForTask(E.store, lease.task_id);
@@ -227,14 +410,33 @@ function lateBy(E, l) {
   return out;
 }
 
+// Reads, at the hand-back, every path the grant snapshot listed that the hand-back's status listing no longer does (`now.clean`, see cleanProof). Never throws:
+// a read that fails leaves the path out, and a path with no proof is `unread`.
+async function proveClean(grant, now, dl) {
+  try {
+    if (!grant || !now || !grant.blobs || !now.blobs || !now.worktree || now.error) return;
+    const gone = Object.keys(grant.blobs).filter((k) => now.blobs[k] === undefined);
+    if (!gone.length) return;
+    now.clean = await cleanProof(now.worktree, gone, await prepare(String(now.worktree), Math.max(1, leftOf(dl)), process.env, { lineEndings: true }), dl, now.head);
+  } catch { /* no proof is written, and a path without proof reads as unread */ }
+}
+
+// The hand-back snapshot of a lease's grant snapshot `tree`, every tree of it under ONE deadline (deadlineOf). `opts.now` is the test seam for the clock.
+async function handBackSnapshot(tree, opts = {}) {
+  const deadline = deadlineOf(opts.now);
+  const now = await module.exports.snapshot(tree.worktree, { blobs: true, deadline });
+  await proveClean(tree, now, deadline);
+  now.left = classify(tree, now);
+  if (Array.isArray(tree.others) && tree.others.length) now.others = await Promise.all(tree.others.map(async (o) => { const n = await module.exports.snapshot(o.worktree, { blobs: true, deadline }); await proveClean(o, n, deadline); return { task_id: o.task_id, ...n, left: classify(o, n) }; })); // each other tree, in the worktree its grant snapshot was
+  return now;
+}
+
 // release: the hand-back snapshot, taken in the worktree the grant snapshot was, or null when the lease carries none.
 async function releaseSnapshot(E, args) {
   if (args.result === undefined || !args.lease_id) return null;
   const l = rows.current(E.store, 'lease', args.lease_id);
   if (!(l && l.tree && l.tree.worktree)) return null;
-  const now = await module.exports.snapshot(l.tree.worktree);
-  if (Array.isArray(l.tree.others) && l.tree.others.length) now.others = await Promise.all(l.tree.others.map(async (o) => ({ task_id: o.task_id, ...(await module.exports.snapshot(o.worktree)) }))); // each other tree, in the worktree its grant snapshot was
-  return now;
+  return handBackSnapshot(l.tree);
 }
 
-module.exports = { snapshot, compare, reviewedTree, grantTarget, afterGrant, lateBy, isReview, releaseSnapshot, shown, handBack, scratchFacts: SD.facts, ENTRIES_MAX, PATHS_MAX };
+module.exports = { snapshot, compare, classify, blobsOf, indexOf, headOf, cleanProof, flaggedOf, stashOf, reviewedTree, grantTarget, afterGrant, lateBy, isReview, releaseSnapshot, handBackSnapshot, SNAPSHOT_BUDGET_MS, shown, handBack, scratchFacts: SD.facts, ENTRIES_MAX, PATHS_MAX };

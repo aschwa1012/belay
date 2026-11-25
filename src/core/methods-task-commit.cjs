@@ -28,6 +28,7 @@ async function recordCommit(E, caller, args) {
     return rows.append(E.store, 'task', { ...task, handoff: { ...h, commit: { ...fact, at: Date.now() }, ...(c.made ? { committed_by: 'belay' } : {}) } }, E.writtenBy(caller), Date.now());
   });
   E.noteWrite();
+  await require('./review-left.cjs').settle(E, caller, args.task_id); // belay's commit may hold what a reviewer left in the tree
   return out;
 }
 

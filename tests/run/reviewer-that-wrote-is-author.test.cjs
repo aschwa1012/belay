@@ -44,10 +44,10 @@ async function scene(e, { plan, act, result = REFUTE, builder = 'B' }) {
 }
 
 // The refusal the plan ends with, as the orchestrator sees it: the step's exception, a wake for it, and R was never given the review.
-async function assertRefused(e, step, reviewOfId) {
+async function assertRefused(e, step, reviewOfId, why) {
   const err = stepErr(e, step);
   assert.match(err, /E_SELF_REVIEW/, `the ${step} step ended in the self-review exception: ${JSON.stringify(M.stepsOf(e).map((s) => `${s.step}:${s.outcome}`))}`);
-  assert.match(err, /worker R wrote in the tree of/);
+  assert.match(err, why);
   assert.match(err, /different worker/, 'it names its remedy');
   const wakes = await e.poll();
   assert.strictEqual(wakes.length, 1, JSON.stringify(wakes));
@@ -71,10 +71,12 @@ test('path 1: R edits an owned file while refuting; belay commits it for a Codex
     const [{ id: fixId }] = M.fixesOf(e, t.id);
     fs.appendFileSync(path.join(wt, 'a.txt'), 'fix by B\n');
     await (await e.worker('B')).lease.release({ lease_id: M.leaseOf(e, fixId).id, reason: 'done', result: { summary: 'fix a.txt' } });
-    assert.strictEqual((await HC.commitFor({ id: 'B', substrate: 'codex', worktree: wt }, await M.rowOf(e, fixId))).made, true);
+    const made = await HC.commitFor({ id: 'B', substrate: 'codex', worktree: wt }, await M.rowOf(e, fixId));
+    assert.strictEqual(made.made, true);
+    await e.h.task.recordCommit({ task_id: fixId, worker_id: 'B', lease_id: M.leaseOf(e, fixId).id, commit: made }); // the commit belay made takes what R left: the fact is settled here
     assert.strictEqual((await evalIn(e, fixId, wt)).state, 'done');
     await e.tick(); // the re_review step: to the refuter
-    await assertRefused(e, 're_review', fixId);
+    await assertRefused(e, 're_review', fixId, /worker R left a.txt in the tree of .*, and commit [0-9a-f]{12} took it/);
     assert.ok(!(await M.rowOf(e, t.id)).integration || (await M.rowOf(e, t.id)).integration.state !== 'merged', 'X did not merge');
     assert.ok(!git(repo, 'branch', '--list', BRANCH).includes('belay/integrate') || !git(repo, 'show', `${BRANCH}:a.txt`).includes('R WAS HERE'), 'R\'s line is not on the integration branch');
   } finally { await e.close(); }
@@ -90,7 +92,7 @@ test('path 2: R commits in X\'s tree while refuting, the builder commits on top;
     await (await e.worker('B')).lease.release({ lease_id: M.leaseOf(e, fixId).id, reason: 'done', result: { summary: 'fix' } });
     assert.strictEqual((await evalIn(e, fixId, wt)).state, 'done');
     await e.tick();
-    await assertRefused(e, 're_review', fixId);
+    await assertRefused(e, 're_review', fixId, /worker R committed on the branch of .*HEAD moved while it judged/);
     assert.ok(!(git(repo, 'branch', '--list', BRANCH) && files(repo).includes('r.txt')), 'R\'s commit is not on an integration branch');
   } finally { await e.close(); }
 });
@@ -110,7 +112,7 @@ test('path 3: R commits while holding X with a should-fix; the same-tree follow-
     await (await e.worker('B')).lease.release({ lease_id: M.leaseOf(e, fu.id).id, reason: 'done', result: { summary: 'follow-up' } });
     assert.strictEqual((await evalIn(e, fu.id, wt)).state, 'done');
     await e.tick();
-    await assertRefused(e, 'review', fu.id);
+    await assertRefused(e, 'review', fu.id, /worker R committed on the branch of /);
     const fuRow = await M.rowOf(e, fu.id);
     assert.ok(!fuRow.integration || fuRow.integration.state !== 'merged', 'the follow-up did not merge');
     assert.ok(!files(repo).includes('r.txt'), 'R\'s commit did not reach the merged head');
@@ -131,7 +133,7 @@ test('refuse-before-revive: a retired R that wrote in the tree is not restarted 
     await e.exec({ restartWorker, spawnFor: () => async () => { throw new Error('a named step must not spawn'); } }).tick();
     const step = M.stepsOf(e).find((s) => s.step === 'review' && s.outcome === 'exception' && /E_SELF_REVIEW/.test(s.error || ''));
     assert.ok(step, JSON.stringify(M.stepsOf(e).map((s) => `${s.step}:${s.outcome}:${String(s.error || '').slice(0, 80)}`)));
-    assert.match(step.error, /E_SELF_REVIEW: worker R wrote in the tree of .*R was not restarted/);
+    assert.match(step.error, /E_SELF_REVIEW: worker R left a.txt in the tree of .*R was not restarted/);
     assert.deepStrictEqual(calls, [], 'refused before the worker was woken');
     assert.strictEqual((await reviewsOn(e, y.id)).length, 0, 'no review task was made');
   } finally { await e.close(); }
@@ -200,7 +202,7 @@ test('history: R wrote under a review whose row was then reassigned and handed b
     const cur = await M.rowOf(e, rv.id);
     assert.strictEqual(cur.handoff.by, 'other', 'the current hand-back is the other worker\'s');
     const rv2 = await e.orch.task.create({ spec: 'review again', depends_on: [t.id], acceptance: { verdict: true } });
-    await assert.rejects(e.orch.task.assign({ task_id: rv2.id, worker_id: 'R' }), (err) => err.code === 'E_SELF_REVIEW' && /wrote in the tree of/.test(err.message) && /different worker/.test(err.message));
+    await assert.rejects(e.orch.task.assign({ task_id: rv2.id, worker_id: 'R' }), (err) => err.code === 'E_SELF_REVIEW' && /left r.txt in the tree of/.test(err.message) && /different worker/.test(err.message));
   } finally { await e.close(); }
 });
 

@@ -436,6 +436,8 @@ async function releaseNow(E, caller, args) {
     return { ...row, last_checkpoint_id: ck ? ck.id : null, released_reason: args.reason || null, ...(prep ? NM.commit(E, caller, prep, { task_id: task.id }) : {}), ...(dropped || {}), ...(late ? LHD.lateReceipt(l) : {}) };
   });
   E.noteWrite();
+  // A work or fix release (with or without a result) settles what reviewers left in the tree: did a commit take it (review-left.cjs). After the transaction, as git runs outside one.
+  if (out && out.id && !(out.acceptance && out.acceptance.verdict === true)) await require('./review-left.cjs').settle(E, caller, out.id);
   return out;
 }
 

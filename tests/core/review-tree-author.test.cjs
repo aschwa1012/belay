@@ -60,7 +60,7 @@ async function doneWork(label, wt) {
 }
 const verdictOf = (row) => row.results.checks.find((c) => c.kind === 'verdict');
 const newReview = (work) => orch.task.create({ spec: `review ${work.id}`, depends_on: [work.id], acceptance: { verdict: true } });
-const selfReview = (err) => err.code === 'E_SELF_REVIEW' && /wrote in the tree of/.test(err.message) && /different worker/.test(err.message);
+const selfReview = (err) => err.code === 'E_SELF_REVIEW' && /left a.txt in the tree of/.test(err.message) && /different worker/.test(err.message);
 
 test('end to end: R changes the tree while holding X; its own verdict is judged and flagged; a later review of X by R is refused at assign', async () => {
   const wt = repo('e2e');
@@ -96,7 +96,7 @@ test('the verdict check refuses a later hand-back of the same worker on the tree
   const c2 = verdictOf(await orch.task.evaluate({ task_id: r2.id, worktree: wt }));
   assert.strictEqual(c2.passed, false);
   assert.strictEqual(c2.executable, false, 'the second hand-back cannot stand as a judgement');
-  assert.match(c2.detail.reason, /wrote in the tree of .* during review .*, and a worker cannot judge its own work/);
+  assert.match(c2.detail.reason, /left a.txt in the tree of .* during review .*, and a worker cannot judge its own work/);
 });
 
 // The predicate over plain rows.

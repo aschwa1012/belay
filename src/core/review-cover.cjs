@@ -46,39 +46,67 @@ function unitOf(tasks, ids) {
   return out;
 }
 
-// The first lease `workerId` ever held on a reviewed task or on a task of its unit, as { task_id, id, reviewed_task_id }, or null.
-// The reviewed tasks themselves are looked at first, so a worker that built the work itself is named for the work.
-// A reviewer that WRITES in the tree it reviews is an author of what is in that tree (ADR 0058 amendment, proposed): every review hand-back of
-// `workerId` that recorded the tree changed (`handoff.tree.changed`, review-tree.cjs), as { review_id, lease_id, reviewed: Set(task ids), keys: Set(branch key),
-// unread }. A hand-back whose snapshot could not be read whole (`changed: null`, whatever the reason: the snapshot failed, the grant snapshot was never
-// attached, the hand-back snapshot is missing) counts too, and says so (`unread`): a write that cannot be ruled out is not ruled out, when a reviewed task is
-// on a belay branch (the only work integrate merges; work with no branch of its own cannot carry a write to a merged head).
-// `tasks` are plain task rows; `history` are older versions of review rows (a hand-back overwritten by a later one is still evidence).
+// A reviewer is an author of the work on a branch when content it wrote is, or cannot be ruled out to be, in a head that is judged (ADR 0058 amendment 5).
+// `handoff.tree` is the review's comparison of its tree between the grant and the hand-back (review-tree.cjs), with its own fact `author` beside `changed`
+// (which stays the flag it was: the tree differed while the reviewer judged):
+//   'none'    every path that changed is back to its committed state, working file and index, and HEAD did not move: nothing of the reviewer's can be in a head.
+//             Not an author.
+//   'head'    HEAD moved while the review lease was held (the reviewer committed). Author.
+//   'left'    paths still differ from the committed state in the working file or the index (`left`: path, the working file's blob id and the index entry). Author,
+//             always: whether a path holds the original again later does not show the reviewer's text is gone (it can sit in the index, in another path or in a
+//             later commit). review-left.cjs only names the commit that took a left path (`left_settled.took`), so the refusal can say which.
+//   'unread'  the snapshot, the baseline or the left content could not be read, or more was left than is kept. Author.
+// A hand-back with no `author` (written before the fact existed) keeps the old rule: `changed` true is an author, `changed` null one when the reviewed task is
+// on a belay branch. Anything this function cannot read is an author too.
+// -> one state per tree comparison: null (not an author) or { kind, bare, path?, commit? }.
+function stateOf(t) {
+  if (!t || typeof t !== 'object') return null;
+  if (t.author === undefined) return t.changed === true ? { kind: 'changed' } : t.changed === null ? { kind: 'unread', bare: true } : null;
+  if (t.author === 'none') return null;
+  if (t.author === 'head') return { kind: 'head' };
+  if (t.author === 'left') {
+    const s = t.left_settled, c = s && Array.isArray(s.took) ? s.took[0] : null; // a commit named only improves the refusal's words; left is an author either way
+    if (c) return { kind: 'took', path: String(c.path), commit: String(c.commit) };
+    return { kind: 'left', path: Array.isArray(t.left) && t.left[0] ? String(t.left[0].path) : null };
+  }
+  return { kind: 'unread', bare: t.changed === null };
+}
+const RANK = { head: 0, took: 1, left: 2, changed: 3, unread: 4 };
+
+// The state of a hand-back's tree: a review over several trees keeps one comparison per tree in `trees`, and the worker is an author when any of them says so.
+function stateOfTree(tree) {
+  const each = Array.isArray(tree.trees) && tree.trees.length ? tree.trees : [tree];
+  return each.map(stateOf).filter(Boolean).sort((x, y) => RANK[x.kind] - RANK[y.kind])[0] || null;
+}
+
+// `workerId`'s review hand-backs that make it an author, as { review_id, lease_id, reviewed: Set(task ids), keys: Set(branch key), why }. `tasks` are plain task
+// rows; `history` are older versions of review rows, oldest first (a hand-back overwritten by a later one is still evidence; of two versions of one hand-back,
+// the later wins, since it may carry the settlement).
 function treeWrites(tasks, workerId, history = []) {
   const byId = new Map(tasks.map((t) => [t.id, t]));
-  const seen = new Set();
-  const out = [];
+  const latest = new Map();
   for (const t of [...history, ...tasks]) {
     const h = t.handoff && typeof t.handoff === 'object' ? t.handoff : null;
     if (!isReview(t) || !h || h.by !== workerId || !h.tree || typeof h.tree !== 'object') continue;
-    const changed = h.tree.changed === true;
-    const unread = h.tree.changed === null; // the key is the reviewed task's branch, so the hand-back need not have kept its worktree
-    if (!changed && !unread) continue;
-    const mark = `${t.id}\0${h.lease_id}`;
-    if (seen.has(mark)) continue;
-    seen.add(mark);
+    latest.set(`${t.id}\0${h.lease_id}`, t);
+  }
+  const out = [];
+  for (const t of latest.values()) {
+    const h = t.handoff;
+    const why = stateOfTree(h.tree);
+    if (!why) continue;
     const reviewed = new Set(Array.isArray(t.depends_on) ? t.depends_on : []);
     const keys = new Set([...reviewed].map((d) => (byId.has(d) ? keyOf(byId.get(d)) : null)).filter(Boolean));
-    if (unread && !keys.size) continue; // an unreadable snapshot only matters for work on a belay branch, the only thing integrate merges
-    out.push({ review_id: t.id, lease_id: h.lease_id, reviewed, keys, unread: !changed });
+    if (why.bare && !keys.size) continue; // an unreadable snapshot only matters for work on a belay branch, the only thing integrate merges
+    out.push({ review_id: t.id, lease_id: h.lease_id, reviewed, keys, why });
   }
   return out;
 }
 
-// Every version of the review rows `workerId` handed back, as plain rows: what treeWrites reads beside the current rows.
+// Every version of the review rows `workerId` handed back, as plain rows, oldest first: what treeWrites reads beside the current rows.
 function reviewHistory(store, workerId) {
   const parse = (s) => { try { return s == null ? null : JSON.parse(s); } catch { return null; } };
-  const found = store.p("SELECT id, depends_on, acceptance, handoff FROM task WHERE json_extract(handoff, '$.by') = ? AND json_extract(acceptance, '$.verdict') = 1").all(workerId);
+  const found = store.p("SELECT id, depends_on, acceptance, handoff FROM task WHERE json_extract(handoff, '$.by') = ? AND json_extract(acceptance, '$.verdict') = 1 ORDER BY seq").all(workerId);
   return found.map((r) => ({ id: r.id, depends_on: parse(r.depends_on) || [], acceptance: parse(r.acceptance), handoff: parse(r.handoff) }));
 }
 
@@ -108,12 +136,20 @@ function treeAuthored(tasks, workerId, ids, unit = unitOf(tasks, ids), history =
   for (const m of new Set([...ids, ...unit.keys()])) {
     const k = byId.has(m) ? keyOf(byId.get(m)) : null;
     const w = writes.find((x) => x.reviewed.has(m) || (k && x.keys.has(k)));
-    if (w) return { task_id: w.review_id, id: w.lease_id, reviewed_task_id: unit.get(m) || m, tree: w.unread ? 'unread' : 'changed' };
+    if (w) return { task_id: w.review_id, id: w.lease_id, reviewed_task_id: unit.get(m) || m, tree: w.why.kind, ...(w.why.path ? { path: w.why.path } : {}), ...(w.why.commit ? { commit: w.why.commit } : {}) };
   }
   return null;
 }
 
-// The refusal text for a `heldOnUnit` hit that is a tree write; `by` is the worker.
-const treeWhy = (own, by) => `worker ${by} wrote in the tree of ${own.reviewed_task_id} during review ${own.task_id} (its hand-back recorded the tree ${own.tree === 'unread' ? 'as unreadable, so a write cannot be ruled out' : 'changed'}), so it is an author of the work on that branch`;
+// The refusal text for a `heldOnUnit` hit that is a tree write; `by` is the worker. It says the true reason (committed, left a path a commit took, left a path
+// no commit is known to have taken, could not be read).
+const clip = (p) => (String(p).length > 80 ? `${String(p).slice(0, 77)}...` : String(p));
+function treeWhy(own, by) {
+  const head = `worker ${by}`, at = `the tree of ${own.reviewed_task_id} during review ${own.task_id}`, end = 'so it is an author of the work on that branch';
+  if (own.tree === 'head') return `${head} committed on the branch of ${own.reviewed_task_id} during review ${own.task_id} (HEAD moved while it judged), ${end}`;
+  if (own.tree === 'took') return `${head} left ${clip(own.path)} in ${at}, and commit ${String(own.commit).slice(0, 12)} took it, ${end}`;
+  if (own.tree === 'left') return `${head} left ${own.path ? clip(own.path) : 'a path'} in ${at}, and no commit is known to have taken it, but it can sit in the tree, the index or a later commit, ${end}`;
+  return `${head} wrote in ${at} (its hand-back recorded the tree ${own.tree === 'unread' ? 'as unreadable, so a write cannot be ruled out' : 'changed'}), ${end}`;
+}
 
-module.exports = { unitOf, heldOnUnit, treeAuthored, treeWhy, keyOf };
+module.exports = { unitOf, heldOnUnit, treeAuthored, treeWhy, keyOf, stateOfTree, isReview };
