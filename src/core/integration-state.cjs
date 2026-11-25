@@ -85,6 +85,13 @@ function fixOf(task, p, peers) {
   for (let cur = p, n = 0; cur && cur.repairs && n < 20; n += 1) { if (cur.repairs === task.id) return true; cur = byId.get(cur.repairs); }
   return false;
 }
+// A task landed by a peer's merge reads the peer's result only while no check on the row names the task itself: when one does (its own
+// commands ran on that head), its result is its own checks', failed or not finished included.
+function ownResult(r, f, id) {
+  if (!(Array.isArray(r.checks) ? r.checks : []).some((c) => c && Array.isArray(c.argv) && Array.isArray(c.task_ids) && c.task_ids.includes(id))) return f;
+  const { passed, checks_passed, checks_failing, checks_unfinished, ...rest } = f;
+  return { ...rest, ...checksOf(r, id) };
+}
 function factFor(r, task, peers) {
   let own = Array.isArray(r.task_ids) && r.task_ids.includes(task.id) ? factOf(r, task.id) : null;
   // Its own entry counts as merged only when the merged commit contains what it was judged on: an `empty` or older commit did not
@@ -95,9 +102,9 @@ function factFor(r, task, peers) {
     if (!Array.isArray(r.task_ids) || !r.task_ids.includes(p.id)) continue;
     const f = factOf(r, p.id);
     if (!f || f.state !== 'merged') continue;
-    if (contains(r, p.id, task)) return { ...f, via: p.id };
+    if (contains(r, p.id, task)) return { ...ownResult(r, f, task.id), via: p.id };
     const entry = (r.merged || []).find((x) => x.task_id === p.id);
-    if (entry && !entry.empty && fixOf(task, p, peers)) return { ...f, via: p.id, via_fix: true }; // landed through its fix: the fix's merge is the work's
+    if (entry && !entry.empty && fixOf(task, p, peers)) return { ...ownResult(r, f, task.id), via: p.id, via_fix: true }; // landed through its fix: the fix's merge is the work's
   }
   return own;
 }

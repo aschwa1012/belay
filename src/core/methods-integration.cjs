@@ -258,7 +258,9 @@ async function recordHead(E, treePath, base, by) {
 // The call's shared budget. BELAY_TEST_MERGE_BUDGET_MS (tests only) can shorten it, never lengthen it.
 const budgetMs = () => { const t = Number(process.env.BELAY_TEST_MERGE_BUDGET_MS); return t > 0 ? Math.min(t, ACCEPTANCE_BUDGET_MS) : ACCEPTANCE_BUDGET_MS; };
 
-const landed0 = (out) => new Set(out.merged.map((m) => m.task_id));
+// Every task whose commit is on the head: the merged entries, each task an entry covers (it landed inside another's merge), and the tasks left out of
+// the carry (their branch was judged again; the merged commit is still there). The commands of all of them are this head's checks.
+const onHead = (out, carried) => new Set([...out.merged.flatMap((m) => [m.task_id, ...(m.covers || [])]), ...carried.notCarried.map((n) => n.task_id)]);
 
 async function merge(E, caller, args) {
   W.ownBootProbe(E);
@@ -349,9 +351,10 @@ async function merge(E, caller, args) {
     // a tree that is not clean leaves merged work unchecked, with checks null.
     const stop = out.conflict || out.error;
     if ((args.evaluate !== false || extra.length) && out.merged.length && (!stop || stop.tree_clean === true)) {
-      const landed = new Set(out.merged.map((m) => m.task_id));
+      const landed = onHead(out, carried); // a covered task and a not-carried one run their own commands here too, each under its own id
       try {
-        const older = carried.entries.map((c) => rows.current(E.store, 'task', c.task_id)).filter(Boolean);
+        const listed = new Set(tasks.map((t) => t.id));
+        const older = [...landed].filter((id) => !listed.has(id)).map((id) => rows.current(E.store, 'task', id)).filter(Boolean);
         const reuse = INC.reuseFor(E, repo, into, out.head_sha, (await G.dirtyPaths(tree.path)).length === 0);
         const endSpan = EC.beginSpan(`integration ${base.id}`); // ADR 0061 section 4 (b): it ran beside the evaluations that overlapped it, and they beside it
         try { out.checks = await require('./activity.cjs').within({ dir: E.dataDir, task_ids: [...landed], integration_id: base.id }, () => rerun(args.evaluate === false ? [] : [...tasks, ...older].filter((t) => landed.has(t.id)), tree.path, reuse, out.head_sha, (a, b) => EC.during(`integration ${base.id}`, a, b), extra, t0call + budgetMs(), E.store)); } finally { endSpan(); }
@@ -367,7 +370,7 @@ async function merge(E, caller, args) {
     }
     // `evaluate: false` runs no task check, so a task check that did not finish stays unfinished on this row: the head is not checked, whatever else this call ran.
     if (args.evaluate === false && out.merged.length && (!stop || stop.tree_clean === true)) {
-      const keep = INC.unfinishedTaskChecks(E, repo, into, [...landed0(out)]);
+      const keep = INC.unfinishedTaskChecks(E, repo, into, [...onHead(out, carried)]);
       if (keep.length) { out.checks = [...(out.checks || []), ...keep]; out.passed = require('./integration-checks.cjs').headPassed(out.checks); }
     }
     // A step that stopped did not integrate what was asked, so it is never passed, whether or not any check ran: the checks on what landed stay on the row, each with its own result.

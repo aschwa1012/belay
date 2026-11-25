@@ -160,7 +160,11 @@ function blamedOf(rf) {
   const newest = headRow(rf);
   if (!newest || newest.state !== 'evaluated' || newest.passed !== false) return null;
   const ids = Array.isArray(newest.task_ids) ? newest.task_ids : [];
-  const tid = failedTask(newest, ids);
+  // No listed task's own check failed: the failing check is of a task that is on the head without being listed (it landed inside another's merge, or was left out
+  // of the carry). That task reads failed on this head, so it is the one a repair names, and the one blamed here.
+  const bad = (Array.isArray(newest.checks) ? newest.checks : []).filter((k) => k && k.passed === false && Array.isArray(k.task_ids) && k.task_ids.length);
+  const other = bad.some((k) => ids.includes(k.task_ids[0])) ? null : (bad.map((k) => k.task_ids[0]).find((id) => rf.byId.get(id)) || null);
+  const tid = other || failedTask(newest, ids);
   return tid ? rootIdOf(rf, tid) : null;
 }
 const failedTask = (i, ids) => {

@@ -96,9 +96,11 @@ async function mergeIntoUser(E, caller, args, c) {
   let ran = false;
   if (!stop && (args.evaluate !== false || extra.length) && entries.length) {
     try {
+      // A task landed inside another's merge (in its `covers`) has its own commands run on this head too.
+      const also = [...new Set(entries.flatMap((m) => m.covers || []))].filter((c) => !tasks.some((t) => t.id === c)).map((c) => require('./rows.cjs').current(E.store, 'task', c)).filter(Boolean);
       const reuse = INC.reuseFor(E, repo, into, merged, (await G.dirtyPaths(tree.path)).length === 0);
       const endSpan = EC.beginSpan(`integration ${id}`);
-      try { out.checks = await require('./activity.cjs').within({ dir: E.dataDir, task_ids: entries.map((m) => m.task_id), integration_id: id }, () => rerun(args.evaluate === false ? [] : tasks.filter((t) => entries.some((m) => m.task_id === t.id)), tree.path, reuse, merged, (a, b) => EC.during(`integration ${id}`, a, b), extra, until, E.store)); } finally { endSpan(); }
+      try { out.checks = await require('./activity.cjs').within({ dir: E.dataDir, task_ids: entries.map((m) => m.task_id), integration_id: id }, () => rerun(args.evaluate === false ? [] : [...tasks.filter((t) => entries.some((m) => m.task_id === t.id)), ...also], tree.path, reuse, merged, (a, b) => EC.during(`integration ${id}`, a, b), extra, until, E.store)); } finally { endSpan(); }
       out.passed = require('./integration-checks.cjs').headPassed(out.checks);
       ran = out.checks.length > 0;
     } catch (e) {
