@@ -49,6 +49,11 @@ function verifyClaudeReady(w, ready) {
   if (keySource !== 'none') {
     return { ok: false, reason: `the session reported apiKeySource "${keySource}" in its system/init, and belay runs on the subscription only (apiKeySource "none"); remove the credential that source names from the environment` };
   }
+  // The mode the session says it runs in: outside the allowed list, or different from the one asked for other than auto falling
+  // back to default, is a mode something outside the launch chose. Refused for a spawn, a restart, a resume and the headless orchestrator, each of which
+  // passes the mode it asked for as `w.permissionMode`; a caller that passes none gets the list check only.
+  const modeRefusal = require('./permission-modes.cjs').effectiveRefusal((w && w.permissionMode) || null, ready && ready.permission_mode);
+  if (modeRefusal) return { ok: false, reason: modeRefusal };
   const servers = ready && ready.mcp_servers;
   if (!Array.isArray(servers)) {
     return { ok: false, reason: `the ${L.MCP_SERVER_NAME} MCP server was not verified at ready: the system/init event carried no mcp_servers list` };
@@ -90,8 +95,8 @@ async function verifyReady(w, ready, deadline) {
 }
 
 // ADR 0021 decisions 3 and 4: the permission mode a Claude Code launch asked for beside the one its
-// system/init says it got, and the substrate's version. A mismatch is reported, never refused: `auto`
-// falls back to `default` on a model without auto mode, which is stricter, not looser. All null when
+// system/init says it got, and the substrate's version. `auto` falling back to `default` on a
+// model without auto mode is reported here (stricter, not looser); any other mismatch never gets this far (verifyClaudeReady). All null when
 // the ready event carried no mode (Codex, or an init that omits it), so nothing is claimed.
 function initFacts(requested, ready) {
   const effective = (ready && ready.permission_mode) || null;

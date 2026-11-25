@@ -202,7 +202,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
       model = agent.model.value;
       effort = agent.effort.value;
     }
-    validateSpawnArgs({ substrate, worktree, prompt, task_id, permission_prompt, permit_wait_ms, effort, worker_id, native_memory: nativeMemory });
+    validateSpawnArgs({ substrate, worktree, prompt, task_id, permission_prompt, permit_wait_ms, effort, worker_id, native_memory: nativeMemory, permission_mode });
     const codexSurface = CS.forSpawn(substrate, effort, agent); // a Codex worker: what belay set and what it left to the user's config
     const indexQueries = checkMemoryQueries(memory_queries);
     const id = worker_id || await freshWorkerId(core, root, agent_type, (k) => [...workers.keys(), ...pendingIds].some((x) => x.toLowerCase() === k)); // readable and unique in the store; its directory is made by the choice, so it is this spawn's own

@@ -40,9 +40,10 @@ async function checkIdFree(core, dataDir, id, runId) {
   return true;
 }
 
-function validateSpawnArgs({ substrate, worktree, prompt, permission_prompt, permit_wait_ms, effort, worker_id, native_memory = null, task_id = null }) {
+function validateSpawnArgs({ substrate, worktree, prompt, permission_prompt, permit_wait_ms, effort, worker_id, native_memory = null, task_id = null, permission_mode = null }) {
   checkWorkerId(worker_id);
   if (substrate !== 'claude-code' && substrate !== 'codex') fail('E_ARGS', 'substrate must be claude-code or codex', { substrate });
+  require('./permission-modes.cjs').checkRequested(permission_mode, { worker_id: worker_id || null }); // the caller is a model: a fixed list, never the mode that turns checks off
   if (!worktree) fail('E_ARGS', 'spawn needs a worktree');
   if (task_id ? prompt != null && typeof prompt !== 'string' : typeof prompt !== 'string' || !prompt) fail('E_ARGS', 'spawn needs a prompt (optional only with a task_id: belay sends the task\'s spec)');
   if (typeof permission_prompt !== 'boolean') fail('E_ARGS', 'spawn permission_prompt must be a boolean', { permission_prompt });

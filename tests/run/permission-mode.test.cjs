@@ -90,6 +90,94 @@ for (const [label, fakeMode, effective, degraded] of [
   });
 }
 
+// The caller of a spawn is a model: the mode it names is held to a fixed list, and the gate refuses a mode the launch did not ask for.
+const PM = require('../../src/run/permission-modes.cjs');
+
+test('the allowed permission modes pass, and anything else is refused with the list as the remedy', () => {
+  assert.deepStrictEqual([...PM.PERMISSION_MODES], ['auto', 'default', 'acceptEdits', 'plan', 'dontAsk']);
+  for (const m of PM.PERMISSION_MODES) PM.checkRequested(m);
+  PM.checkRequested(null); PM.checkRequested(undefined);
+  for (const m of ['bypassPermissions', 'not-a-mode', '', '--dangerously-skip-permissions', 7]) {
+    assert.throws(() => PM.checkRequested(m), (e) => e.code === 'E_ARGS' && /auto, default, acceptEdits, plan, dontAsk/.test(e.message), String(m));
+  }
+  assert.equal(PM.effectiveRefusal('auto', 'auto'), null);
+  assert.equal(PM.effectiveRefusal('auto', 'default'), null, 'the known fallback');
+  assert.equal(PM.effectiveRefusal('auto', null), null);
+  assert.match(PM.effectiveRefusal('auto', 'bypassPermissions'), /bypassPermissions/);
+  assert.match(PM.effectiveRefusal('plan', 'acceptEdits'), /asked for "plan"/);
+  assert.match(PM.effectiveRefusal(null, 'bypassPermissions'), /bypassPermissions/, 'the orchestrator, whose gate call names no requested mode');
+});
+
+for (const bad of ['bypassPermissions', 'not-a-mode', '']) {
+  test(`spawn refuses permission_mode ${JSON.stringify(bad)} with E_ARGS before any directory or row`, async () => {
+    const sb = sandbox();
+    const core = createFakeCore();
+    const m = mgr(sb, core);
+    try {
+      await assert.rejects(
+        m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hello', worker_id: 'w-bad', permission_mode: bad }),
+        (e) => e.code === 'E_ARGS' && /permission_mode/.test(e.message) && /acceptEdits/.test(e.message),
+      );
+      assert.equal(fs.existsSync(path.join(sb.data, 'workers', 'w-bad')), false, 'no worker directory');
+      const stored = await core.worker.get({ worker_id: 'w-bad' }).catch(() => null);
+      assert.equal(stored, null, 'no row');
+    } finally { await m.shutdown(); cleanup(sb.data); }
+  });
+}
+
+test('a session that reports a mode outside the list is refused at the ready gate and never runs', async () => {
+  const sb = sandbox();
+  const core = createFakeCore();
+  const m = mgr(sb, core);
+  const saved = process.env.FAKE_PERMISSION_MODE;
+  process.env.FAKE_PERMISSION_MODE = 'bypassPermissions';
+  try {
+    await assert.rejects(
+      m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hello', worker_id: 'w-wide' }),
+      (e) => e.code === 'E_NO_READY' && /bypassPermissions/.test(JSON.stringify(e.details || e.detail || e.message)),
+    );
+    const stored = await core.worker.get({ worker_id: 'w-wide' });
+    assert.equal(stored.state, 'dead', 'a refused launch leaves a dead row, never a running one');
+  } finally {
+    if (saved === undefined) delete process.env.FAKE_PERMISSION_MODE; else process.env.FAKE_PERMISSION_MODE = saved;
+    await m.shutdown(); cleanup(sb.data);
+  }
+});
+
+test('the headless orchestrator is refused at its ready check when its session reports a listed mode it did not ask for', async () => {
+  const { runOrchestrator } = require('../../src/run/orchestrator.cjs');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-perm-orch-'));
+  const f = (p) => path.join(d, p).replace(/\\/g, '/');
+  fs.mkdirSync(f('wt')); fs.mkdirSync(f('.belay'));
+  const core = createFakeCore();
+  core.worker = { ...core.worker, list: async () => ({ workers: [] }) };
+  const saved = { exe: process.env.BELAY_CLAUDE_EXE, mode: process.env.FAKE_PERMISSION_MODE };
+  process.env.BELAY_CLAUDE_EXE = FAKE; process.env.FAKE_PERMISSION_MODE = 'acceptEdits';
+  try {
+    let out; let thrown = null;
+    try {
+      out = await runOrchestrator({ core, runId: 'run-perm-orch', dataDir: f('.belay'), onAttached: async () => ({ ok: true }), spec: {
+        worktree: f('wt'), promptText: 'hello', orchestratorDir: f('orch'), model: 'claude-sonnet-5-5',
+        allowedTools: null, startupTimeoutMs: 8000, timeoutMs: 0, mcpToolTimeoutMs: 60000, pollMs: 100, closeGraceMs: 3000,
+      } });
+    } catch (e) { thrown = e; }
+    const said = JSON.stringify(thrown ? { code: thrown.code, message: thrown.message, detail: thrown.detail } : out);
+    assert.match(said, /ready check failed/, said.slice(0, 600));
+    assert.match(said, /acceptEdits/);
+    assert.match(said, /asked for \\?"auto\\?"/);
+  } finally {
+    if (saved.exe === undefined) delete process.env.BELAY_CLAUDE_EXE; else process.env.BELAY_CLAUDE_EXE = saved.exe;
+    if (saved.mode === undefined) delete process.env.FAKE_PERMISSION_MODE; else process.env.FAKE_PERMISSION_MODE = saved.mode;
+    cleanup(d.replace(/\\/g, '/'));
+  }
+});
+
+test('a relaunch refuses a stored mode outside the list before any process', () => {
+  const { checkLaunch } = require('../../src/run/native-memory.cjs');
+  assert.throws(() => checkLaunch({ id: 'w-old', substrate: 'claude-code', permissionMode: 'bypassPermissions' }),
+    (e) => e.code === 'E_ARGS' && /bypassPermissions/.test(e.message));
+});
+
 test('the real core stores the three columns, which reach every store through the additive migrations, and a later write inherits them', async (tcx) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-perm-core-')).replace(/\\/g, '/');
   try {

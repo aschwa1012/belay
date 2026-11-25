@@ -85,8 +85,11 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
   fs.writeFileSync(path.join(written.dir, 'prompt.txt'), promptText);
 
   const instructions = I.snapshotInstructions(worktree, written.dir); // ADR 0024 amendment 1: at spawn
+  // The one mode this launch asks for: checked against the list, passed to the launch, and held against the mode the session reports.
+  const permissionMode = L.DEFAULT_PERMISSION_MODE;
+  require('./permission-modes.cjs').checkRequested(permissionMode);
   const argv = L.orchestratorLaunchArgv({
-    mcpJsonPath: written.mcpJsonPath, settingsPath: written.settingsPath, model, allowedTools,
+    mcpJsonPath: written.mcpJsonPath, settingsPath: written.settingsPath, model, allowedTools, permissionMode,
     appendSystemPromptFile: instructions.path, effort, // ADR 0028 decision 5
   });
   const { command, prefixArgs } = L.resolveExe(L.claudeExe());
@@ -327,7 +330,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
         return;
       }
       state.readyGateStarted = true;
-      state.sessionId = ev.session_id; state.init = initFacts(L.DEFAULT_PERMISSION_MODE, ev); // ADR 0021
+      state.sessionId = ev.session_id; state.init = initFacts(permissionMode, ev); // ADR 0021
       // S2 fix round 3 (review 2 should-fix): fix round 2 called checkSurface alone, ahead of the
       // version and mcp_servers checks, so a belay connection failure — whose real init lists no
       // mcp__belay__* tools at all, same as a worker's — was reported as "no mcp__belay__* tool is
@@ -337,7 +340,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
       // the Claude Code orchestrator: verifyReady's own `.then`/`.catch` are gone (nothing else used
       // them), and a turn ending before this line can no longer race it, because there is nothing left
       // to race — the whole check has already run by the time `pollOnce` is reached.
-      const gate = verifyClaudeReady({ substrate: 'claude-code', tools: S.ORCHESTRATOR_TOOLS }, ev); // ADR 0054: held to its list
+      const gate = verifyClaudeReady({ substrate: 'claude-code', tools: S.ORCHESTRATOR_TOOLS, permissionMode }, ev); // ADR 0054: held to its list
       if (!gate.ok) {
         abortForReadyFailure(`the orchestrator's ready check failed: ${gate.reason}`);
         return;
