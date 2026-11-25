@@ -12,7 +12,7 @@ Ask, for each pair:
 3. Is it the same lesson plus a caveat? (`refines`) The older note is archived and its history moves to the newer one.
 4. Are they distinct? (`new`) Nothing changes; the pair is marked judged and is not offered again unless a note's text, vector model or template changes.
 
-Nothing is deleted: an archived note can be restored. belay applies your answer directly when the pair is close enough (a stored similarity or a worker's report naming the pair) and both notes are live; otherwise it refuses the entry. Do not quote evidence: state the shared claim, the new information or the caveat in the reason.
+Nothing is deleted: an archived note can be restored. When the run's scrub_action is apply, belay applies your answer directly when the pair is close enough (a stored similarity or a worker's report naming the pair) and both notes are live, and otherwise refuses the entry; in propose mode, the default, it only records your answer as a proposal and changes no note. Do not quote evidence: state the shared claim, the new information or the caveat in the reason.
 
 Entry shapes. Relations are one of {{relations}}.
 
