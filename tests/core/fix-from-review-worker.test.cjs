@@ -84,7 +84,7 @@ test('a check that fails writes nothing and names the remedy: a worker that is n
   await assert.rejects(orch.task.fixFromReview({ review_id: review.id, worker_id: 'nobody-here' }), (e) => {
     assert.strictEqual(e.code, 'E_WORKER_NOT_LIVE');
     assert.match(e.message, /nothing was written/);
-    assert.match(e.message, /leave worker_id out and the plan assigns the fix/);
+    assert.match(e.message, /leave worker_id out and task_assign the fix$/);
     return true;
   });
   await live('stopped-c', { state: 'stopped' });

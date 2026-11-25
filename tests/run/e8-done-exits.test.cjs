@@ -28,22 +28,24 @@ for (const seed of ['e8-done-stopped', 'e8-done-unrecorded', 'e8-done-merged']) 
     assert.strictEqual(w.length, 1);
     text = w[0].text;
   } finally { await e.close(); }
-  assert.doesNotMatch(text, /worker_restart|task_assign/);
-  if (seed === 'e8-done-merged') assert.ok(text.includes('Step fix_checks failed: stopped by orchestrator; lifted by plan amend, or a review (build-b)'), text);
+  assert.doesNotMatch(text, /worker_restart/);
+  const merged = seed === 'e8-done-merged'; // a failed fix_checks: the amend retakes nothing there, so it is not named; the repair made by hand is (failed-step-exits.test.cjs does it)
+  if (merged) assert.match(text, /field fix_checks\. (Step fix_checks failed: )?stopped by orchestrator; lifted by task_create repairs, then task_assign/);
+  else assert.doesNotMatch(text, /task_assign/);
   assert.ok(Buffer.byteLength(text) <= WF.CAP, text);
   const { halt, acts } = await C.observeAll(seed, ['amend_plan', 'fix_from_review', 'new_review']);
   const named = EX.liftsOf(halt).filter((x) => ACT_OF[x]);
-  assert.ok(named.length >= 2, `exits named: ${named}`);
+  assert.ok(named.length >= (merged ? 0 : 2), `exits named: ${named}`); // the repair by hand is no act of this list
   for (const n of named) {
     assert.ok(acts[ACT_OF[n]].accepted && acts[ACT_OF[n]].lifted, `${n} named by "${text}" does not lift it: ${JSON.stringify(acts[ACT_OF[n]])}`);
   }
-  assert.match(text, /plan amend/);
-  assert.match(text, /review/);
+  assert[merged ? 'doesNotMatch' : 'match'](text, /plan amend/);
+  assert[merged ? 'doesNotMatch' : 'match'](text, /a review/); // a review that holds moves nothing after a failed fix_checks
 });
 
 test('a kill on done work is told the same way, with the id whole inside the cap', () => {
   const id = 'a'.repeat(36);
-  const w = PW.wakeOf({ exception: 'E8', task_id: id, trigger: { table: 'task', id, seq: 6 }, field: 'review', seq: 1, key: 'k', detail: { step: 'review', error: "reviewer rv killed by an operator's command; worker_restart it or task_assign; belay does not undo a kill", lift: 'lifted by plan amend, or a review' } });
+  const w = PW.wakeOf({ exception: 'E8', task_id: id, trigger: { table: 'task', id, seq: 6 }, field: 'review', seq: 1, key: 'k', detail: { step: 'review', error: "reviewer rv killed by an operator's command; task_assign the task (worker_restart first to keep this worker); belay does not undo a kill", lift: 'lifted by plan amend, or a review' } });
   assert.doesNotMatch(w.text, /worker_restart|task_assign/);
   assert.match(w.text, /killed by an operator's command; lifted by plan amend, or a review/);
   assert.ok(Buffer.byteLength(w.text) <= WF.CAP, w.text);
@@ -53,7 +55,7 @@ test('a kill on done work is told the same way, with the id whole inside the cap
 test('a 64-character task id keeps the longest lift words whole', () => {
   const id = 'a'.repeat(64);
   const lift = 'lifted by plan amend, a fix_from_review, or a review';
-  const w = PW.wakeOf({ exception: 'E8', task_id: id, trigger: { table: 'task', id: `${id}-review`, seq: 6 }, field: 'review', seq: 1, key: 'k', detail: { step: 'review', error: 'reviewer rv stopped by orchestrator; worker_restart it or task_assign; belay does not undo that', lift } });
+  const w = PW.wakeOf({ exception: 'E8', task_id: id, trigger: { table: 'task', id: `${id}-review`, seq: 6 }, field: 'review', seq: 1, key: 'k', detail: { step: 'review', error: 'reviewer rv stopped by orchestrator; task_assign the task (worker_restart first to keep this worker); belay does not undo that', lift } });
   assert.ok(w.text.includes(lift), w.text);
   assert.ok(w.text.includes(id));
   assert.ok(Buffer.byteLength(w.text) <= WF.CAP, w.text);

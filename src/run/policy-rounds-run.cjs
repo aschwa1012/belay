@@ -9,6 +9,15 @@ const KM = require('../core/kill-mark.cjs');
 const BELAY_STOPS = new Set(['retire', 'idle_stop']); // the stopped_by values that are belay's own close of a worker whose work is done
 const SW = require('./step-wait.cjs');
 const steps = () => require('./policy-steps-run.cjs'); // required when a step runs: policy-steps-run.cjs requires this file back
+// The way out of a step that failed because its worker was stopped or killed, on work that is open or handed back: task_assign lifts the halt, to any live worker; a
+// restart alone lifts nothing, and is needed first only to give the task back to the same worker. policy-wakes.cjs reads these words (the E8 wake keeps the assign whole).
+const ASSIGN_IT = 'task_assign the task (worker_restart first to keep this worker)';
+// On done work the core refuses that assign (done is final), so the step's row names what lifts the halt there, in explain.cjs's words (the same words as its wake).
+async function wayOut(c, env) {
+  let t = null;
+  try { t = c.task_id ? await env.core.task.get({ task_id: c.task_id }) : null; } catch { /* the row could not be read: the words for work not done */ }
+  return (t && t.state === 'done' && require('./policy-wakes.cjs').doneLift(t, c.step).lift) || ASSIGN_IT;
+}
 const errText = (e) => `${(e && e.code) || 'E_INTERNAL'}: ${String((e && e.message) || e).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 200)}`;
 
 // The worker a step goes to, ready to take it: the builder of a round, or the refuter of a re_review. A worker that is already dead when its step comes due (it died
@@ -81,10 +90,10 @@ async function readyWorker(c, env, treeTask, role = 'builder', label = role) { /
   // orchestrator or the operator, a pause, a restart, the run's close, a row from before the column and an unattributed stop are not undone.
   const belayStopped = !!w && w.state === 'stopped' && BELAY_STOPS.has(w.stopped_by);
   if (!dead && !belayStopped) {
-    if (w && w.state === 'stopped') return { res: S.exception(`${label} ${c.worker} stopped by ${w.stopped_by ? w.stopped_by : 'an unrecorded stopper'}; worker_restart it or task_assign; belay does not undo that`) };
+    if (w && w.state === 'stopped') return { res: S.exception(`${label} ${c.worker} stopped by ${w.stopped_by ? w.stopped_by : 'an unrecorded stopper'}; ${await wayOut(c, env)}; belay does not undo that`) };
     return { res: S.exception(why) };
   }
-  if (KM.isKilled(env.dataDir, c.worker, w.pid, w.pid_created)) return { res: S.exception(`${label} ${c.worker} killed by an operator's command; worker_restart it or task_assign; belay does not undo a kill`) };
+  if (KM.isKilled(env.dataDir, c.worker, w.pid, w.pid_created)) return { res: S.exception(`${label} ${c.worker} killed by an operator's command; ${await wayOut(c, env)}; belay does not undo a kill`) };
   const run = env.core.run ? ((await env.core.run.get({})) || {}).run : null;
   if (run && run.paused_at != null) return { res: { outcome: 'skipped', error: 'E_PAUSED: the run is paused; the claim is reopened and the step retaken after the resume' } };
   const tried = [why];

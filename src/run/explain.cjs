@@ -48,9 +48,29 @@ const mergedOf = (origin) => origin.state === 'done' && !!origin.integration && 
 const cellOf = (h) => `${h.kind}/${h.via || 'self'}/${h.merged ? 'merged' : h.state}`; // a done and merged task is a state of its own
 // null: not known, it depends. A fix made with fix_from_review needs a refuted review of the work with a round left (the core refuses it otherwise), so it is named only then.
 // An E2 on done work is answered by a fix while no declared hard cap is spent (the soft limit does not refuse one); an E8 by a fix only while the refuting review has a round left.
-const liftsOf = (h) => { const a = TABLE[cellOf(h)]; return a ? a.filter((x) => x !== 'fix' || (h.kind === 'E2' ? h.fixable === true : h.refuted === true)) : null; };
+// A plan amend lifts the halt of a failed step, but a step whose claim is keyed by a row the amend does not write (the fix step: the review row; fix_checks: the
+// integration row) is never taken again, so the amend is an exit that leads nowhere there and the words leave it out (`h.step`: the failed step of an E8).
+// A review lifts that halt as well, and moves nothing: one that holds leaves the work refuted (or the merged head red), one that refutes leads to the same fix step
+// with the same stopped builder. So after such a step the words name the one act that gets the work fixed, and neither the amend nor a review.
+// The merge-side steps are the same: fix_conflict is keyed by the conflicting integration row and integrate by the review row, so an amend retakes neither.
+const NO_RETAKE = new Set(['fix', 'fix_checks', 'fix_conflict', 'integrate']);
+const spent = (h) => h.kind === 'E8' && h.state === 'done' && NO_RETAKE.has(h.step);
+const canFix = (h) => h.fixable === true; // a refuted review and no declared hard cap spent: fix_from_review with worker_id is accepted (past the soft limit and on merged work too)
+const liftsOf = (h) => {
+  const a = TABLE[cellOf(h)];
+  if (!a) return null;
+  if (spent(h) && (h.step !== 'fix' || canFix(h))) return h.step === 'fix' ? ['fix'] : h.step === 'integrate' ? ['review'] : []; // a failed fix step with no fix left to make keeps the cell's words below
+  return a.filter((x) => (x !== 'fix' || (h.kind === 'E2' ? h.fixable === true : h.refuted === true)) && !(x === 'amend_plan' && spent(h)));
+};
+// The exit after each such step, in the wake's few words. After a failed fix step nothing assigns a fix made without a worker, so the fix names one; after a failed
+// fix_checks the exit is a repair task made by hand (task_create with repairs: it lifts the halt as any fix of the work the orchestrator makes does), which no
+// step assigns, so the assign is named with it. After a failed fix_conflict it is the conflict fix src/core/api.md documents: a repair in the conflicting task's
+// own tree, assigned, which merges the run's branch there and resolves, then a merge of the task. After a failed integrate, a merge the orchestrator makes itself
+// once the cause is gone; a new review of the work that holds is a new trigger, so the plan merges it then.
+const STEP_EXIT = { fix: 'fix_from_review with worker_id', fix_checks: 'task_create repairs, then task_assign', fix_conflict: 'task_create repairs+tree_of, task_assign, then integrate', integrate: 'integrate, or a review' };
+const wordOf = (a, h) => (a === 'amend_plan' && h.via ? 'plan amend (root work)' : ACT[a]);
 
-// Every halt that is active in the derived exceptions `exs` (PW.derive's): { task (the root the halt is filed under), kind, state (of the task it is answered on), merged, on (the id of the fix or review an
+// Every halt that is active in the derived exceptions `exs` (PW.derive's): { task (the root the halt is filed under), kind, step (an E8's failed step), state (of the task it is answered on), merged, on (the id of the fix or review an
 // escalation is answered on, else null), via (`fix`, `review` or null) }. `tasks`: the run's and the store's task rows; a cancelled or other run's task is left out.
 function halts(exs, tasks, runId) {
   const byId = new Map(tasks.map((t) => [t.id, t]));
@@ -61,7 +81,7 @@ function halts(exs, tasks, runId) {
     seen.add(`${t.id} ${e.exception}`);
     const origin = e.exception === 'escalation' && e.detail && e.detail.task && byId.get(e.detail.task) ? byId.get(e.detail.task) : t; // an escalation is answered on the task that escalated (a fix, a review), not on its root
     const via = origin === t ? null : origin.repairs ? 'fix' : origin.acceptance && origin.acceptance.verdict === true ? 'review' : 'fix';
-    out.push({ task: t.id, kind: e.exception, state: origin.state, merged: mergedOf(origin), fixable: !!t.review && t.review.state === 'refuted' && (t.review.fix_hard_cap_left == null || t.review.fix_hard_cap_left > 0), refuted: !!t.review && t.review.state === 'refuted' && t.review.rounds_left !== 0, on: origin !== t ? origin.id : null, via });
+    out.push({ task: t.id, kind: e.exception, step: e.exception === 'E8' ? e.field : null, state: origin.state, merged: mergedOf(origin), fixable: !!t.review && t.review.state === 'refuted' && (t.review.fix_hard_cap_left == null || t.review.fix_hard_cap_left > 0), refuted: !!t.review && t.review.state === 'refuted' && t.review.rounds_left !== 0, capped: !!t.review && t.review.state === 'refuted' && t.review.fix_hard_cap_left != null && t.review.fix_hard_cap_left <= 0, on: origin !== t ? origin.id : null, via });
   }
   return out.sort((a, b) => (a.task < b.task ? -1 : a.task > b.task ? 1 : a.kind < b.kind ? -1 : 1));
 }
@@ -73,9 +93,13 @@ const orList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} or ${xs[x
 function phrase(h) {
   const acts = liftsOf(h);
   if (!acts) return UNKNOWN;
+  if (spent(h) && (h.step !== 'fix' || acts.includes('fix'))) return `lifted by ${STEP_EXIT[h.step]}`;
   const on = acts.filter((a) => ON_TASK.has(a)).map((a) => ACT[a]);
-  const items = [...(on.length ? [`${orList(on)}${h.via ? ` (the ${h.via})` : ''}`] : []), ...acts.filter((a) => !ON_TASK.has(a)).map((a) => (a === 'amend_plan' && h.via ? 'plan amend (root work)' : ACT[a]))];
-  return `lifted by ${items.length > 2 ? `${items.slice(0, -1).join(', ')}, or ${items[items.length - 1]}` : items.length === 2 ? `${items[0]}, or ${items[1]}` : items[0]}`;
+  const items = [...(on.length ? [`${orList(on)}${h.via ? ` (the ${h.via})` : ''}`] : []), ...acts.filter((a) => !ON_TASK.has(a)).map((a) => wordOf(a, h))];
+  // A declared fix hard cap that is spent: the amend lifts the halt and nothing can follow it, since the core refuses every fix task for the work (fix_from_review and task_create with repairs alike).
+  // No act of the orchestrator's moves the work then, so the words send the question to the user.
+  const dead = h.kind === 'E2' && h.capped === true ? '; no fix can be made (hard cap spent): ask the user' : '';
+  return `lifted by ${items.length > 2 ? `${items.slice(0, -1).join(', ')}, or ${items[items.length - 1]}` : items.length === 2 ? `${items[0]}, or ${items[1]}` : items[0]}${dead}`;
 }
 // The lift words for a list of halts: one phrase when they agree, else each phrase under the kinds it holds for.
 function liftWords(hs) {

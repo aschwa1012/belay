@@ -70,8 +70,8 @@ test('multi-byte characters at the cut never leave a broken character', () => {
 const UU = (n) => `${String(n).padStart(8, '0')}-1111-2222-3333-444455556666`;
 
 test('E8 stop wake at uuid ids keeps its way out; the id of the stopped worker takes what is left', () => {
-  const t = fits(ex('E8', UU(1), 'build', { step: 'build', error: `builder ${UU(7)} stopped by orchestrator; worker_restart it or task_assign` }, trig(UU(2))), { ids: [UU(1)], remedy: ['worker_restart it or task_assign', 'Halted.'] });
-  assert.ok(!/\(\S*\.\.\.\S*\)/.test(t) || t.includes('worker_restart it or task_assign'));
+  const t = fits(ex('E8', UU(1), 'build', { step: 'build', error: `builder ${UU(7)} stopped by orchestrator; task_assign the task` }, trig(UU(2))), { ids: [UU(1)], remedy: ['task_assign the task', 'Halted.'] });
+  assert.ok(!/\(\S*\.\.\.\S*\)/.test(t) || t.includes('task_assign the task'));
 });
 
 test('E5 could not judge keeps its count and its pointer at uuid ids', () => {
@@ -130,7 +130,7 @@ const VARIANTS = [
   ['E7', (i) => ex('E7', i.task, 'none', { review: i.rev, n: 3, titles: [WIDE.slice(0, 80), PLAIN.slice(0, 40)] }, trig(i.trig)), ['holds with 3 should-fix']],
   ['E9', (i) => ex('E9', i.task, 'fix', { step: 'fix', error: `${PLAIN} ${i.dt}` }, trig(i.trig)), ['Step fix not taken']],
   ['E13', (i) => ex('E13', i.task, 'none', { task: i.dt, commands: [PLAIN.slice(0, 80), 'npm test', 'npm run lint'] }, trig(i.trig)), ['narrow them']],
-  ['E8 stop', (i) => ex('E8', i.task, 'build', { step: 'build', error: `builder ${i.wk} stopped by orchestrator; worker_restart it or task_assign` }, trig(i.trig)), ['worker_restart it or task_assign']],
+  ['E8 stop', (i) => ex('E8', i.task, 'build', { step: 'build', error: `builder ${i.wk} stopped by orchestrator; task_assign the task` }, trig(i.trig)), ['task_assign the task']],
   ['E8 sharer', (i) => ex('E8', i.task, 'integrate', { step: 'integrate', error: `E_SHARER: a task the work shares a tree with is not held; sharer ${i.shar}` }, trig(i.trig)), ['not held']],
   ['E8 fix_checks', (i) => ex('E8', i.task, 'fix_checks', { step: 'fix_checks', error: `${PLAIN} ${i.dt}` }, trig(i.trig)), ['fix_checks:']],
   ['E8 generic', (i) => ex('E8', i.task, 're_review', { step: 're_review', error: `E_SELF_REVIEW: task ${i.dt} ${WIDE} so give the review to a different worker` }, trig(i.trig)), ['E_SELF_REVIEW']],
@@ -224,7 +224,7 @@ test('the review probes, exactly: an id that is a word of the wake leaves every 
   const rc = 'review-cleanup';
   assert.match(line(ex('E1', rc, 'fix', { review: 'rv' }, trig('rv'))), /fix_from_review makes the fix; assign it\./);
   assert.match(line(ex('E1', rc, 're_review', { unreviewed: true }, trig(rc))), /field re_review\. Unreviewed fix: review it \(depends_on it\) or merge\./);
-  assert.match(line(ex('E8', 'worker-pool', 'build', { step: 'build', error: 'builder worker-pool stopped by orchestrator; worker_restart it or task_assign' }, trig('worker-pool'))), /worker_restart it or task_assign/);
+  assert.match(line(ex('E8', 'worker-pool', 'build', { step: 'build', error: 'builder worker-pool stopped by orchestrator; task_assign the task' }, trig('worker-pool'))), /task_assign the task/);
   assert.match(line(ex('escalation', 't1', 'none', { task: 't1', by: 'worker-12', kind: 'question', reason: 'which worker_id should the build use?', planned: true })), /which worker_id should the build use\?/);
   assert.match(line(ex('E9', 'evaluate-all', 'fix', { step: 'fix', error: 'evaluate it again' }, trig('evaluate-all'))), /Step fix not taken: evaluate it again/);
   const t = line(ex('E8', 't4-stale-fix-1', 're_review', { step: 're_review', error: 'E_SELF_REVIEW: task t4-stale-fix-2 was built by the worker that would review it, so give the review to a different worker' }, trig('t4-stale-fix-1')));

@@ -97,13 +97,13 @@ for (const by of ['orchestrator', 'operator', 'pause', 'restart', 'run_close', '
       assert.deepStrictEqual(names(out), [['fix_checks', b.t.id, 'exception']]);
       assert.deepStrictEqual(calls, [], 'not restarted');
       const err = stepRows(e).find((s) => s.step === 'fix_checks').error;
-      assert.ok(err.includes(`stopped by ${by === null ? 'an unrecorded stopper' : by}; worker_restart it or task_assign`), err);
+      assert.ok(err.includes(`stopped by ${by === null ? 'an unrecorded stopper' : by}; lifted by task_create repairs, then task_assign;`), err); // the root is done: an assign of it is refused, so the row names the repair
       if (by === 'orchestrator') {
         const w = (await e.poll()).find((x) => x.exception === 'E8' && x.field === 'fix_checks');
         assert.ok(w, 'the E8 wakes');
-        // the root is done and merged: a restart or an assign lifts nothing there
-        assert.ok(w.text.includes('Step fix_checks failed: stopped by orchestrator; lifted by plan amend, or a review (build-b)'), w.text);
-        assert.ok(!/worker_restart|task_assign/.test(w.text), w.text);
+        // the root is done and merged: a restart or an assign lifts nothing there, and a plan amend retakes no fix_checks step, so the repair made by hand is named
+        assert.match(w.text, /field fix_checks\. (Step fix_checks failed: )?stopped by orchestrator; lifted by task_create repairs, then task_assign/);
+        assert.ok(!/worker_restart|task_assign the task/.test(w.text), w.text);
         assert.ok(M.B(w.text) <= require('../../src/run/release-eval.cjs').WAKE_TEXT_MAX, `${M.B(w.text)} bytes`);
       }
     } finally { await e.close(); }

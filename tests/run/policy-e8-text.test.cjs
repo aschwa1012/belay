@@ -23,7 +23,7 @@ const wakeFor = (error) => PW.wakeOf({ exception: 'E8', task_id: U, trigger: { t
 
 const CAUSES = [
   ['an unrecorded stop', { state: 'stopped', pid: 99999999, pid_alive: false }, undefined, 'stopped by an unrecorded stopper'],
-  ['the orchestrator\'s stop', { state: 'stopped', stopped_by: 'orchestrator', pid: 99999999, pid_alive: false }, undefined, 'stopped by orchestrator; worker_res'],
+  ['the orchestrator\'s stop', { state: 'stopped', stopped_by: 'orchestrator', pid: 99999999, pid_alive: false }, undefined, 'stopped by orchestrator; task_assign the task'],
   ['an operator\'s kill', { state: 'dead', pid: 99999998, pid_created: '5', pid_alive: false }, 'kill', 'killed by an operator\'s command'],
   ['no spawn to replace it', { state: 'stopped', stopped_by: 'retire', pid: 99999999, pid_alive: false }, 'restart-fails', 'is stopped: the plan has no build s'],
   ['a Codex builder', { state: 'dead', substrate: 'codex', pid: 99999999, pid_alive: false }, 'no-restart', 'is dead: a Codex worker is not repl'],

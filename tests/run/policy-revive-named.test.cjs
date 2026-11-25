@@ -70,11 +70,11 @@ for (const by of ['operator', 'orchestrator']) {
       const calls = [];
       let out = await e.exec({ dataDir: `${e.dir}/data`, restartWorker: revive(e, calls) }).tick();
       assert.deepStrictEqual(steps(out), [['build', 'exception']]);
-      assert.match(stepRows(e).find((s) => s.step === 'build').error, new RegExp(`^builder b1 stopped by ${by}; worker_restart it or task_assign`));
+      assert.match(stepRows(e).find((s) => s.step === 'build').error, new RegExp(`^builder b1 stopped by ${by}; task_assign the task`));
       const work = await reviewCase(e, by);
       out = await e.exec({ dataDir: `${e.dir}/data`, restartWorker: revive(e, calls) }).tick();
       assert.deepStrictEqual(steps(out), [['review', 'exception']]);
-      assert.match(stepRows(e).find((s) => s.step === 'review').error, new RegExp(`^reviewer rv stopped by ${by}; worker_restart it or task_assign`));
+      assert.match(stepRows(e).find((s) => s.step === 'review').error, new RegExp(`^reviewer rv stopped by ${by}; lifted by plan amend, or a review;`)); // the work is done: an assign of it is refused, and a failed review step is retaken after an amend
       assert.deepStrictEqual(calls, [], 'nothing was restarted');
       assert.strictEqual(reviewsOf(e, work.id).length, 0, 'no review task was made for a worker that could not take it');
     } finally { await e.close(); }
@@ -164,12 +164,12 @@ test('a revived worker that comes back holding another task: the step queues beh
 test('the E8 wake for a stop belay does not undo names the stopper and the remedy first, at a 64-character id, inside the wake cap', () => {
   const id = 'w'.repeat(64); // at this length the id does not fit beside the stopper and the remedy, which are kept; a shorter id is shown
   const task = '26e46008-1111-4222-8333-444455556666';
-  const w = PW.wakeOf({ exception: 'E8', task_id: task, trigger: { table: 'task', id: task, seq: 6 }, field: 'build', seq: 1, key: 'k', detail: { step: 'build', error: `builder ${id} stopped by orchestrator; worker_restart it or task_assign; belay does not undo that` } });
+  const w = PW.wakeOf({ exception: 'E8', task_id: task, trigger: { table: 'task', id: task, seq: 6 }, field: 'build', seq: 1, key: 'k', detail: { step: 'build', error: `builder ${id} stopped by orchestrator; task_assign the task; belay does not undo that` } });
   assert.ok(Buffer.byteLength(w.text) <= RE.WAKE_TEXT_MAX, `${Buffer.byteLength(w.text)} bytes`);
-  assert.ok(w.text.includes('stopped by orchestrator; worker_restart it or task_assign'), w.text);
+  assert.ok(w.text.includes('stopped by orchestrator; task_assign the task'), w.text);
   assert.ok(!w.text.includes(id), 'the 64-character id is dropped, not the remedy');
-  const short = PW.wakeOf({ exception: 'E8', task_id: task, trigger: { table: 'task', id: task, seq: 6 }, field: 'build', seq: 1, key: 'k', detail: { step: 'build', error: 'builder b1 stopped by operator; worker_restart it or task_assign; belay does not undo that' } });
-  assert.ok(short.text.includes('stopped by operator; worker_restart it or task_assign') && short.text.includes('(b1)'), short.text);
+  const short = PW.wakeOf({ exception: 'E8', task_id: task, trigger: { table: 'task', id: task, seq: 6 }, field: 'build', seq: 1, key: 'k', detail: { step: 'build', error: 'builder b1 stopped by operator; task_assign the task; belay does not undo that' } });
+  assert.ok(short.text.includes('stopped by operator; task_assign the task') && short.text.includes('(b1)'), short.text);
 });
 
 test('a restart the manager refuses (the old process may still be running) ends the step in the exception with the manager remedy, and assigns nothing', async () => {

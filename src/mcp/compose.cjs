@@ -127,7 +127,7 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
   }
 
   // fix_from_review: the core writes the fix, and with `worker_id` its lease to that worker in the same transaction, under task_assign's own checks (task.fixFromReview), so the plan's fix step can never
-  // see the fix open and unleased and stands down. Here the worker is told: the message is the only step left, and when it fails the lease stands and the answer says so. Without a worker_id the plan assigns the fix.
+  // see the fix open and unleased and stands down. Here the worker is told: the message is the only step left, and when it fails the lease stands and the answer says so. Without a worker_id the plan's fix step assigns the fix while that step can still be taken; once it ended, or in a plan with none, the fix stays open until a task_assign.
   async function fixFromReview(args) {
     const workerId = args && args.worker_id;
     const here = workerId ? manager() : null;

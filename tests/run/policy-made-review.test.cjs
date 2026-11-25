@@ -54,7 +54,7 @@ test('a worker belay stopped is brought back; one the operator stopped is an exc
   const s = store({ tasks: [A, R], workers: [idle('b1'), { id: 'rv', state: 'stopped', stopped_by: 'operator', substrate: 'claude-code', pid_alive: false }] });
   const out = await s.exec().tick();
   assert.deepStrictEqual(pairs(out), [['review', 'R', 'exception']]);
-  assert.match(s.rows[0].error, /stopped by operator; worker_restart it or task_assign/);
+  assert.match(s.rows[0].error, /stopped by operator; task_assign the task/);
   // The orchestrator amends the review to name another worker: a new row version is a new trigger, so the step is taken again (an exception does not strand it).
   s.workers.push(idle('rv2'));
   Object.assign(R, { seq: R.seq + 10, policy_rev: 2, policy: { review: { worker: 'rv2' } }, written_by: 'orchestrator', written_at: Date.now() + 5000 });

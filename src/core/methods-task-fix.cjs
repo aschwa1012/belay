@@ -144,7 +144,7 @@ async function fixFromReview(E, caller, args) {
   const refusing = (fn, what) => {
     try { return fn(); } catch (e) {
       if (!e || !e.grantRefusal) throw e;
-      const msg = `${e.message}; ${what === 'no fix was made' ? 'nothing was written' : what}: name a live worker in this run's tree, or leave worker_id out and the plan assigns the fix`;
+      const msg = `${e.message}; ${what === 'no fix was made' ? 'nothing was written' : what}: name a live worker in this run's tree, or leave worker_id out and task_assign the fix`;
       throw Object.assign(new Error(msg), { code: e.code, detail: { ...(e.detail || {}), worker_id: workerId } });
     }
   };

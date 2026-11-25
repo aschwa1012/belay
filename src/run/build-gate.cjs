@@ -36,11 +36,20 @@ function claimedMap(steps) {
 }
 
 // Why a due candidate ({ step, trigger }) is not taken though its gates are open: a claim for its key already ended. null when none holds it.
-function claimBlock(c, claimed) {
+// `x`: the task, when the caller has it. On done work the core refuses an assign and a cancel, and a plan amend does not retake a merge step (its claim is keyed by the
+// review or integration row), so the words there name what does move it: for a merge that ended in a conflict the conflict fix, else a merge by hand or a new review.
+function claimBlock(c, claimed, x = null) {
   const s = claimed.get(keyOf(c.step, c.trigger));
   if (!s) return null;
   const why = String(s.error || '').replace(/[\x00-\x1f\x7f]+/g, ' ').trim();
-  return { code: 'step_claimed', step: c.step, text: `the plan already tried to ${c.step} this and the step ended ${s.outcome}${why ? `: ${why.length > 140 ? `${why.slice(0, 40)}...${why.slice(-95)}` : why}` : ''}; nothing retakes it until the task changes: assign it to a worker, amend it, or cancel it` };
+  const tried = `the plan already tried to ${c.step} this and the step ended ${s.outcome}${why ? `: ${why.length > 140 ? `${why.slice(0, 40)}...${why.slice(-95)}` : why}` : ''}`;
+  if (x && x.state === 'done' && s.outcome !== 'started') {
+    const way = x.integration && x.integration.state === 'conflict'
+      ? `its merge ended in a conflict and no step fixes that now: task_create a fix with repairs and tree_of this task, task_assign it (it merges the run's branch in that tree and resolves), then integrate this task`
+      : 'integrate it yourself, or make a new review of it: when that holds, the plan merges it';
+    return { code: 'step_claimed', step: c.step, text: `${tried}; the step is not taken again and a plan amend does not retake it: ${way}` };
+  }
+  return { code: 'step_claimed', step: c.step, text: `${tried}; nothing retakes it until the task changes: assign it to a worker, amend it, or cancel it` };
 }
 const isMerged = (t) => !!(t && t.integration && t.integration.state === 'merged');
 const names = (i) => arr(i && i.checks_failing).slice(0, 3).join('; ');
@@ -50,7 +59,7 @@ const names = (i) => arr(i && i.checks_failing).slice(0, 3).join('; ');
 function depBlock(id, ctx) {
   const u = ctx.byId.get(id);
   if (!u) return { code: 'dep_missing', task: id, text: `task ${id} it depends on was not found` };
-  if (u.state === 'cancelled') return { code: 'dep_cancelled', task: id, text: `task ${id} it depends on was cancelled, so it never becomes done: amend this task's depends_on` };
+  if (u.state === 'cancelled') return { code: 'dep_cancelled', task: id, text: `task ${id} it depends on was cancelled, so it never becomes done: cancel this task and create it again without ${id}` };
   if (u.state !== 'done') return { code: 'dep_not_done', task: id, text: `waiting for task ${id} to be done (it is ${u.state})` };
   if (!(PW.policyOf(u, ctx.byId) || {}).integrate || PW.mergedOk(u)) return null;
   const i = u.integration;
@@ -69,7 +78,7 @@ function depBlock(id, ctx) {
 // The build step's gate for a work task. `plan`: the task's plan or null. `ctx.built`: a Map or Set of the ids a build step already took.
 // Null when the executor may build it now (a free slot is a further condition, the caller's).
 function buildBlock(x, plan, ctx) {
-  if (x.repairs) return { code: 'fix_task', text: 'a fix task: the step that made it assigns its builder' };
+  if (x.repairs) return plan && plan.fix === 'builder' ? { code: 'fix_task', text: 'a fix task: the step that made it assigns its builder' } : { code: 'fix_task', text: 'a fix task, and its plan has no fix step: the orchestrator assigns it (task_assign)' };
   if (x.follows_up && x.worktree && x.worktree.inherited_from != null) return { code: 'follow_up_task', text: "a follow-up in its work's own tree: the step that made it gives it to the work's builder" };
   if (!plan) return { code: 'no_plan', text: 'carries no plan: the orchestrator assigns it (task_assign)' };
   if (!plan.build) return { code: 'no_build_step', text: 'its plan has no build step: the orchestrator assigns it (task_assign)' };
@@ -132,6 +141,38 @@ function mergeBlock(x, ctx) {
   return null;
 }
 
+// Done work its review refuted, not halted: is a fix coming? `c`: { tasks, byId, runId, dueNow (policy-exec.cjs due), claimed (claimedMap), steps, halted, plan }.
+// A fix that is open with no worker and that no step assigns (fixTaskBlock) is named with the act that assigns it. Null while one is
+// (a fix that answers the review exists, a hand-made repair is at work, or the plan's fix step is due and unclaimed): mergeBlock's words stand. Otherwise the line
+// says that none is, why, and the act that makes one: a fix step whose claim ended is never taken again (a plan amend lifts its halt and retakes nothing).
+function refutedBlock(x, c) {
+  if (!x.review || x.review.state !== 'refuted') return null;
+  const fixes = c.tasks.filter((t) => t.repairs && !t.follows_up && t.run_id === c.runId && t.state !== 'cancelled' && PW.rootOf(t, c.byId).id === x.id);
+  const idle = fixes.find((t) => t.state === 'open' && !t.lease && !stepAssigns(t, c));
+  if (idle) return { code: 'review_not_holding', text: `its review refuted it and fix ${idle.id} is open with no worker and no step assigns it: task_assign it` };
+  if (fixes.some((t) => (Array.isArray(t.answers) && t.answers.includes(x.review.review_id)) || t.state !== 'done')) return null;
+  const cand = c.dueNow.find((d) => d.step === 'fix' && d.task_id === x.id);
+  if (cand && !c.claimed.has(keyOf(cand.step, cand.trigger))) return null;
+  // A declared hard cap that is spent: the core refuses every fix task for the work, whoever makes it, so no act in the run makes one.
+  if (x.review.fix_hard_cap_left != null && x.review.fix_hard_cap_left <= 0) return { code: 'review_not_holding', text: `its review refuted it and no fix is coming: this run's fix_hard_cap (${x.review.fix_hard_cap}) is spent, so the core refuses any fix task for it (fix_from_review and task_create with repairs alike); nothing in this run fixes it: put the question to the user` };
+  const why = cand ? "the plan's fix step for this review already ended and is not taken again" : !(c.plan && c.plan.fix === 'builder') ? 'its plan has no fix step' : 'the plan has no fix round left for it';
+  return { code: 'review_not_holding', text: `its review refuted it and no fix is coming (${why}): fix_from_review with a live worker_id makes one and assigns it` };
+}
+
+// An open fix nobody holds: does a step assign it? `c`: { byId, dueNow, claimed, steps, halted }. A step does while one that made it is still `started`, or while the
+// plan's fix step for its work (which picks up a fix the orchestrator made without a worker) or a relaunch of it is due, unclaimed and not halted. Otherwise
+// nothing does (the fix step's claim ended, the plan has none, or the work is halted) and the line names the act that does.
+function stepAssigns(x, c) {
+  const root = PW.rootOf(x, c.byId).id;
+  const free = (d) => !c.claimed.has(keyOf(d.step, d.trigger)) && !c.halted.has(d.task_id);
+  return arr(c.steps).some((s) => s.outcome === 'started' && (s.task_id === x.id || s.task_id === root))
+    || c.dueNow.some((d) => (d.task_id === x.id || (d.step === 'fix' && d.task_id === root)) && free(d));
+}
+function fixTaskBlock(x, c) {
+  return stepAssigns(x, c) ? { code: 'fix_task', text: 'a fix task: the step that made it, or the plan\'s fix step, assigns its builder' }
+    : { code: 'fix_task', text: 'a fix task no step assigns (the plan\'s fix step for it ended or is halted, or the plan has none): the orchestrator assigns it (task_assign)' };
+}
+
 // The latest row of every step by key, a reopened skip included: what the plan last did with a step it is waiting to retake.
 function latestMap(steps) {
   const m = new Map();
@@ -139,4 +180,4 @@ function latestMap(steps) {
   return m;
 }
 
-module.exports = { isRelease, buildBlock, mergeBlock, unmergedFixOf, unmergedFixesOf, depBlock, claimedMap, claimBlock, keyOf, repairsHeadOf, latestMap };
+module.exports = { isRelease, buildBlock, mergeBlock, refutedBlock, fixTaskBlock, unmergedFixOf, unmergedFixesOf, depBlock, claimedMap, claimBlock, keyOf, repairsHeadOf, latestMap };

@@ -137,7 +137,7 @@ test('the reviewer belay stopped between reviews is brought back; a dead one is 
       assert.strictEqual(s.by('R-W2').lease.holder, rev);
     } else {
       assert.deepStrictEqual(pairs(out), [['review', 'W2', 'exception']], what);
-      assert.match(s.exceptions()[0].error, new RegExp(`reviewer ${rev} stopped by operator; worker_restart it or task_assign`));
+      assert.match(s.exceptions()[0].error, new RegExp(`reviewer ${rev} stopped by operator; lifted by plan amend, or a review;`)); // the judged work is done: an assign of it is refused
       assert.deepStrictEqual(s.restarts, []);
     }
     assert.strictEqual(s.spawned.length, 1, `${what}: no second reviewer in its place`);

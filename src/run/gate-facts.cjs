@@ -53,7 +53,7 @@ function blockedBy(snap, { runAlive = null } = {}) {
     const d = dueNow.find((e) => e.task_id === x.id && step.includes(e.step));
     if (!d) return { for: forWhat, code: 'not_due', text: 'no step is due for it: nothing holds it back and nothing is about to take it; if it should move, the orchestrator assigns or amends it' };
     if (x.state === 'done' && halted.has(x.id)) return { for: forWhat, code: 'halted', text: EX.reason(haltsOf(x)) }; // a claimed step's words say assign or cancel, which the core refuses on done work: what lifts the halt comes first
-    const c = BG.claimBlock(d, claimed);
+    const c = BG.claimBlock(d, claimed, x);
     if (c) return { for: forWhat, ...c };
     if (halted.has(x.id)) return { for: forWhat, code: 'halted', text: EX.reason(haltsOf(x)) };
     if (held) return { for: forWhat, code: 'run_held', text: held };
@@ -74,12 +74,13 @@ function blockedBy(snap, { runAlive = null } = {}) {
     const p = planOf(x, byId);
     if (x.state === 'open' && !x.lease) {
       const b = BG.buildBlock(x, p && p.plan, ctx);
-      out.set(x.id, b ? { for: 'build', ...b } : pass(x, ['build', 'relaunch'], 'build'));
+      out.set(x.id, b ? { for: 'build', ...(b.code === 'fix_task' ? BG.fixTaskBlock(x, { byId, dueNow, claimed, steps: snap.steps, halted }) : b) } : pass(x, ['build', 'relaunch'], 'build'));
     } else if (x.state === 'done' && p && !x.repairs && x.results && x.results.evaluated_at != null && !BG.isRelease(x) && (p.plan.review || p.plan.integrate) && !x.review && !(x.integration && x.integration.state !== 'not_merged')) {
       out.set(x.id, { for: 'merge', code: 'outside_plan', text: 'evaluated outside the plan (before any hand-back, or while a worker holds it): review and merge it yourself' });
     } else if (x.state === 'done' && p && p.plan.integrate === 'on_hold' && !x.repairs) {
       const b = BG.mergeBlock(x, { ...ctx, rf, mf: RF.mergeFixOf(rf, x.id), merging, red, RF });
-      if (b && b.code !== 'merged') out.set(x.id, { for: 'merge', ...b });
+      if (b && b.code === 'review_not_holding' && halted.has(x.id)) out.set(x.id, { for: 'merge', code: 'halted', text: EX.reason(haltsOf(x)) }); // refuted and halted: no fix is coming, so what lifts the halt is said, not "its builder fixes it first"
+      else if (b && b.code !== 'merged') out.set(x.id, { for: 'merge', ...b, ...(b.code === 'review_not_holding' ? BG.refutedBlock(x, { tasks: all, byId, runId, dueNow, claimed, steps: snap.steps, halted, plan: p.plan }) : null) });
       else if (!b) out.set(x.id, pass(x, ['integrate'], 'merge'));
     }
   }

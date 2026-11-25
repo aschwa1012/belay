@@ -64,6 +64,10 @@ function assertDependenciesDone(E, task) {
       throw err('E_DEPENDENCY_OPEN', `task ${task.id} depends on task ${dep}, a review whose last evaluation returned refuted; it is not done unless it is re-judged and holds. A fix task depends on the work it fixes, never on the review`,
         { task_id: task.id, blocked_by: dep, dependency_state: d.state, dependency_verdict: 'refuted', holder: dl && !dl.released_at ? dl.holder : null, holder_role: dl && !dl.released_at ? dl.holder_role : null });
     }
+    if (d.state === 'cancelled') { // cancelled is final, and depends_on cannot change on an existing task: the exit is a new task without the dependency
+      throw err('E_DEPENDENCY_OPEN', `task ${task.id} depends on task ${dep}, which was cancelled and never becomes done; cancel task ${task.id} (task_cancel) and create it again without ${dep}`,
+        { task_id: task.id, blocked_by: dep, dependency_state: d.state, holder: null, holder_role: null });
+    }
     throw err('E_DEPENDENCY_OPEN', `task ${task.id} depends on task ${dep}, which is ${d.state} and held by ${held}; assign this task again once ${dep} is done`,
       { task_id: task.id, blocked_by: dep, dependency_state: d.state, holder: dl && !dl.released_at ? dl.holder : null, holder_role: dl && !dl.released_at ? dl.holder_role : null });
   }

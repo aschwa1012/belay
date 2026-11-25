@@ -36,6 +36,11 @@ const SEED_CELL = {
 // What the real core does that the words leave out, because it holds for one field of the exception and not the kind (the words never say "only").
 const OMITTED = {
   'E1/self/done': { review: 'a review row lifts an E1 on the plan\'s review field only; an E1 on fix or re_review is lifted by a plan amend alone' },
+  // After a failed fix or fix_checks step the amend lifts the halt and the step is never taken again (its claim is keyed by the review or integration row), so the
+  // words leave the amend out there; a failed review step is retaken after an amend, and its words keep it (tests/run/failed-step-exits.test.cjs does each exit).
+  // A review lifts the halt there too and moves nothing (one that holds leaves the work refuted, or the merged head red), so it is left out with the amend.
+  'E8/self/done': { amend_plan: 'left out for a failed fix step only: the amend retakes nothing there', review: 'left out for a failed fix step only: a review that holds fixes nothing' },
+  'E8/self/merged': { amend_plan: 'left out for a failed fix_checks step: the amend retakes nothing there', review: 'left out for a failed fix_checks step: a review that holds leaves the head red' },
 };
 // Cells no real-core seed reaches here, and why; the words for each say that what lifts the halt depends.
 const UNREACHED = [
@@ -108,13 +113,13 @@ async function stallWake(seed) {
   } finally { await e.close(); }
 }
 
-test('a done task halted by an E8: the wake names the fix made with fix_from_review beside the plan amend', async () => {
+test('a done task halted by an E8 of the fix step: the wake names the fix made with fix_from_review and a worker, and no plan amend', async () => {
   const { made, out, halts } = await stallWake('E8/done');
   assert.deepStrictEqual(halts.map((h) => [h.task, h.kind, h.state]), [[made.root, 'E8', 'done']]);
   assert.strictEqual(out.length, 1, JSON.stringify(out));
   assert.match(out[0].text, /\(E8, done\)/);
-  assert.match(out[0].text, /lifted by plan amend, a fix_from_review, or a review/);
-  assert.doesNotMatch(out[0].text, /\bonly\b/);
+  assert.match(out[0].text, /lifted by fix_from_review with worker_id\.$/);
+  assert.doesNotMatch(out[0].text, /\bonly\b|plan amend|a review/);
   assert.ok(Buffer.byteLength(out[0].text) <= PW.WAKE_TEXT_MAX, `${Buffer.byteLength(out[0].text)} bytes`);
 });
 
