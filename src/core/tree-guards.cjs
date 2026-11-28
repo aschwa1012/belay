@@ -40,24 +40,61 @@ function workerInTree(cwd, dir, runLive) {
   return anc && below(anc, rd) ? { match: true, unresolved: true } : { match: false, unresolved: false };
 }
 
+// The reads strayLinks makes, behind one object so a test can count them (tests/core/tree-guards-walk.test.cjs).
+const io = { readdirSync: (...a) => fs.readdirSync(...a), lstatSync: (...a) => fs.lstatSync(...a) };
+
+const walkFailed = (p, e) => err('E_PRECONDITION', `${G.fwd(p)} could not be read (${e.code || e.message}), so belay cannot tell whether it holds a link; nothing was removed`, { walk_failed: true, path: G.fwd(p), error: e.code || e.message });
+const knownSet = (recorded) => new Set((recorded || []).map((j) => G.fwd(j.path).toLowerCase()));
+
 // Every link in `root` that is not in `recorded`, found by lstat and never followed. A directory or entry that cannot be read is an
 // error, not a gap: a link in it would stop git removing the tree, or be followed (19-S5-3). A path that vanished meanwhile is not.
-function strayLinks(root, recorded) {
-  const known = new Set((recorded || []).map((j) => G.fwd(j.path).toLowerCase()));
-  const found = [], stack = [root];
-  const walkFailed = (p, e) => err('E_PRECONDITION', `${G.fwd(p)} could not be read (${e.code || e.message}), so belay cannot tell whether it holds a link; nothing was removed`, { walk_failed: true, path: G.fwd(p), error: e.code || e.message });
+// The result carries `listing` (not enumerable): each directory walked, and each name it held with whether the walk went into it.
+function strayLinks(root, recorded, into) {
+  const known = knownSet(recorded);
+  const found = [], stack = [root], listing = into || new Map();
   while (stack.length) {
     const dir = stack.pop();
     let entries;
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { if (e.code === 'ENOENT') continue; throw walkFailed(dir, e); }
+    try { entries = io.readdirSync(dir, { withFileTypes: true }); } catch (e) { if (e.code === 'ENOENT') continue; throw walkFailed(dir, e); }
+    const names = new Map(); // name -> true when this walk went into it as a directory
+    listing.set(dir, names);
     for (const d of entries) {
       const p = G.fwd(path.join(dir, d.name));
       let st;
-      try { st = fs.lstatSync(p); } catch (e) { if (e.code === 'ENOENT') continue; throw walkFailed(p, e); }
-      if (st.isSymbolicLink()) { if (!known.has(p.toLowerCase())) found.push({ path: p }); continue; }
-      if (st.isDirectory() && d.name !== '.git') stack.push(p);
+      try { st = io.lstatSync(p); } catch (e) { if (e.code === 'ENOENT') continue; throw walkFailed(p, e); }
+      if (st.isSymbolicLink()) { names.set(d.name, false); if (!known.has(p.toLowerCase())) found.push({ path: p }); continue; }
+      const into = st.isDirectory() && d.name !== '.git';
+      names.set(d.name, into);
+      if (into) stack.push(p);
     }
   }
+  Object.defineProperty(found, 'listing', { value: listing });
+  return found;
+}
+
+// The check just before git, in place of a second full walk: re-read each directory the first walk listed (names and entry types;
+// what it already saw and is unchanged is not lstat-ed) and look only at what is new. An entry whose type is now a link is a stray link (a directory
+// swapped for a junction shows in the entry type); a new name is lstat-ed, and a new directory is walked in full, since it was
+// never read. Anything unreadable refuses, as in the first walk. `first` is the first walk's result.
+function lateLinks(root, recorded, first) {
+  const known = knownSet(recorded), seen = first.listing, found = [], fresh = [], links = []; // links: every entry met that is a link, recorded or not
+  for (const [dir, names] of seen) {
+    if (links.some((l) => below(dir, l))) continue; // a seen directory now a link (a recorded junction included), or under one: its target is outside the tree and is never read
+    let entries;
+    try { entries = io.readdirSync(dir, { withFileTypes: true }); } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') continue; throw walkFailed(dir, e); } // gone, or now a file: nothing in it to be a link
+    for (const d of entries) {
+      const p = G.fwd(path.join(dir, d.name));
+      // A name the first walk went into as a directory is read again through its own listing. Any other entry (a new name, or a seen
+      // file or link now made a real directory, as an install re-making node_modules does) is checked, and a directory is walked in full.
+      if (d.isSymbolicLink()) links.push(p);
+      if (names.get(d.name) === true && !d.isSymbolicLink()) continue;
+      if (names.has(d.name) && !d.isSymbolicLink() && !d.isDirectory()) continue;
+      let st;
+      try { st = io.lstatSync(p); } catch (e) { if (e.code === 'ENOENT') continue; throw walkFailed(p, e); }
+      if (st.isSymbolicLink()) { links.push(p); if (!known.has(p.toLowerCase())) found.push({ path: p }); } else if (st.isDirectory() && d.name !== '.git') fresh.push(p);
+    }
+  }
+  for (const dir of fresh) found.push(...strayLinks(dir, recorded));
   return found;
 }
 
@@ -80,4 +117,4 @@ async function pinHead(rec, owner) {
   return { ref, sha };
 }
 
-module.exports = { workerInTree, strayLinks, pinHead, below, real };
+module.exports = { workerInTree, strayLinks, lateLinks, io, pinHead, below, real };

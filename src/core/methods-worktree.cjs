@@ -396,15 +396,15 @@ async function removeTree(E, rec, args, what) {
     if (dirty.length && args.force !== true) throw err('E_PRECONDITION', `${what}'s worktree has ${dirty.length} uncommitted path(s); commit them, or pass force to discard them`, { path: rec.path, dirty: dirty.slice(0, 50) });
     if (rec.branch && args.force !== true) await assertOnBranch(rec, what);
     // Nothing is touched until the walk has read every directory and the head is pinned (ADR 0065 amendment 3): a tree whose links
-    // cannot all be found, or whose head cannot be kept by a ref, stays. The walk is repeated just before git, after the unlinks.
-    const stray = strayLinks(rec.path, rec.junctions);
+    // cannot all be found, or whose head cannot be kept by a ref, stays. Just before git, after the unlinks, only what the walk had not seen is checked.
+    const stray = T.strayLinks(rec.path, rec.junctions);
     if (args.noPin !== true) {
       if (!args.owner) throw err('E_INTERNAL', `a removal of ${what}'s worktree named no owner for its pin`);
       out.kept_by = await T.pinHead(rec, args.owner);
     }
     out.junctions_unlinked = unlinkJunctions(rec.junctions);
     out.links_unlinked = unlinkJunctions(stray);
-    const late = strayLinks(rec.path, rec.junctions);
+    const late = T.lateLinks(rec.path, rec.junctions, stray);
     if (late.length) out.links_unlinked.push(...unlinkJunctions(late));
     const r = await G.run(rec.repo, ['worktree', 'remove', ...(args.force === true ? ['--force'] : []), '--', rec.path]);
     // A failed remove that git still lists can be retried, so it is refused. One git has dropped (it deleted part of the tree,
