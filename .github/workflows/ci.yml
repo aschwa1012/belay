@@ -21,7 +21,7 @@ jobs:
   test:
     name: npm test (Windows)
     runs-on: windows-latest
-    timeout-minutes: 55
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@v5
 
@@ -36,5 +36,7 @@ jobs:
       - name: Test
         run: npm test
         env:
-          # A hosted runner is slower than a developer machine; a green run takes about 40 minutes in all.
-          BELAY_TEST_PHASE1_TIMEOUT_MS: '2700000'
+          # A hosted runner is slower than a developer machine: the suite takes about an hour there, so its own limit is 80 minutes.
+          # The concurrency is pinned to what a 4-core hosted runner uses by default, so a change of runner size does not change the load.
+          BELAY_TEST_PHASE1_TIMEOUT_MS: '4800000'
+          BELAY_TEST_CONCURRENCY: '3'
