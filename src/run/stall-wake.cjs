@@ -66,8 +66,35 @@ function createStallWatcher({ core, runId, planned = () => false, now = Date.now
     const ids = untaken(snap);
     if (!ids.length) return [];
     if (SQ.usable(snap)) tm.fired = SQ.fingerprint(snap); // this wake is the stall's one: the time check does not repeat it
-    return [wake(ids, fit((l) => `belay: worker ${last.worker_id} handed back ${last.task_ids.join(', ')} and the plan took the hand-back; ${plural(ids.length)} nobody is assigned, no policy step due: ${l}.`, ids), 'hand-back', snap.tasks)];
+    const say = (some) => fit((l) => `belay: worker ${last.worker_id} handed back ${last.task_ids.join(', ')} and the plan took the hand-back; ${plural(some.length)} nobody is assigned, no policy step due: ${l}.`, some);
+    const w = wake(ids, say(ids), 'hand-back', snap.tasks);
+    saying.set(w, say);
+    return [w];
   }
+  // A hand-back wake is decided on rows read before it leaves, the tasks first and the steps after: a step that assigns a task and ends between the two reads leaves the task
+  // open in the first and its step over in the second, so the task reads as free. Before the wake goes, each task it names is read again; one now assigned (or no longer open)
+  // is dropped, and when none is left nothing is sent. A task that cannot be read again stays named: a wake that may be a moment late-false is better than a stall nobody hears.
+  const saying = new WeakMap(); // a hand-back wake -> how it says a shorter list of tasks
+  async function settle(wakes) {
+    const out = [];
+    for (const w of wakes) {
+      const say = saying.get(w);
+      if (!say || !core || !core.task || typeof core.task.get !== 'function') { out.push(w); continue; }
+      const keep = [];
+      for (const id of w.task_ids) {
+        let t = null;
+        try { t = await core.task.get({ task_id: id }); } catch { t = null; }
+        if (!t || (t.state === 'open' && !(t.lease && !t.lease.released_at && !t.lease.expired))) keep.push(id);
+      }
+      if (keep.length === w.task_ids.length) { out.push(w); continue; }
+      const entry = rec.raised.find((r) => r.task_ids === w.task_ids);
+      if (!keep.length) { if (entry) rec.raised.splice(rec.raised.indexOf(entry), 1); continue; }
+      if (entry) entry.task_ids = keep;
+      out.push({ ...w, task_ids: keep, text: say(keep) });
+    }
+    return out;
+  }
+  const pollSettled = async (seen, snap, workers) => settle(poll(seen, snap, workers));
 
   // The time-based check: -> [] or [the wake]. `workers`: the poll's worker rows (without them nothing is known to be idle).
   function timed(seen, snap, workers) {
@@ -144,7 +171,7 @@ function createStallWatcher({ core, runId, planned = () => false, now = Date.now
     return null;
   }
 
-  return { poll, atClose, record: () => ({ raised: rec.raised.slice(), closed_open: rec.closed_open, ...(rec.close_read_failed ? { close_read_failed: true } : {}) }) };
+  return { poll, pollSettled, settle, atClose, record: () => ({ raised: rec.raised.slice(), closed_open: rec.closed_open, ...(rec.close_read_failed ? { close_read_failed: true } : {}) }) };
 }
 
 // The run's one watcher, kept on its state, so the poll and the idle close share what each has named.

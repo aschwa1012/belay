@@ -67,13 +67,19 @@ function carriage(snap, { executable = false } = {}) {
   for (const id of require('./review-wait.cjs').queuedIds(firstDue, tasks, null, snap.steps)) named.add(id); // a review queued behind a busy reviewer is a wait on it, not a task nobody is assigned (review-wait.cjs)
   const stepRoots = new Set(); // a step in flight owns every row of its work's tree, such as the review it has just written and not yet assigned
   for (const s of snap.steps || []) if (s.run_id === runId && s.outcome === 'started' && byId.get(s.task_id)) stepRoots.add(PW.rootOf(byId.get(s.task_id), byId).id);
+  // A follow-up row is written by the plan's follow_up step and assigned a moment later by the same step: while that step is in flight or due on the work the
+  // follow-up follows, the plan is carrying it (rootOf follows `repairs` only, so the step on the work does not cover a row that follows it).
+  const followRoots = new Set();
+  for (const s of snap.steps || []) if (s.run_id === runId && s.outcome === 'started' && s.step === 'follow_up' && byId.get(s.task_id)) followRoots.add(PW.rootOf(byId.get(s.task_id), byId).id);
+  for (const c of firstDue) if (c.step === 'follow_up' && byId.get(c.task_id)) followRoots.add(PW.rootOf(byId.get(c.task_id), byId).id);
+  const followed = (t) => { const f = t.follows_up; const j = f && byId.get(f.task_id); return j ? PW.rootOf(j, byId).id : (f && f.root) || null; };
   const atWork = new Set(carried);
   for (const t of mine(tasks, runId)) {
     if (t.state === 'done' || t.state === 'cancelled' || (t.state === 'released' && !evalPending(t))) continue; // released: a refuted review ends so, and one still owed its fix is carried through due()
     atWork.add(PW.rootOf(t, byId).id);
     if (t.acceptance && t.acceptance.verdict === true) for (const d of Array.isArray(t.depends_on) ? t.depends_on : []) if (byId.get(d)) atWork.add(PW.rootOf(byId.get(d), byId).id);
   }
-  const inStep = (t) => stepRoots.has(PW.rootOf(t, byId).id) || (!!t.acceptance && t.acceptance.verdict === true && (Array.isArray(t.depends_on) ? t.depends_on : []).some((d) => byId.get(d) && stepRoots.has(PW.rootOf(byId.get(d), byId).id)));
+  const inStep = (t) => stepRoots.has(PW.rootOf(t, byId).id) || (!!t.follows_up && followRoots.has(followed(t))) || (!!t.acceptance && t.acceptance.verdict === true && (Array.isArray(t.depends_on) ? t.depends_on : []).some((d) => byId.get(d) && stepRoots.has(PW.rootOf(byId.get(d), byId).id)));
   return { runId, tasks, byId, named, atWork, inStep, firstDue, halted, red: redHead };
 }
 
