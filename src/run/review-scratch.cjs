@@ -96,11 +96,14 @@ const firstLine = (dir) => `\n\nYour scratch folder, outside the tree under revi
 // elsewhere, would otherwise read and run in its own cwd. `review` is the core's assign answer block ({ tree, cwd }).
 const flat = (d) => String(d).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 const sameDir = (a, b) => flat(a) === flat(b);
+// Claude Code resets the shell's directory after a cd outside its working directories, so the reviewer is told commands that
+// work from where it is: absolute paths to read, git -C, and a cd that lives inside the one call that needs it.
+const HOW_IN = (tree) => `read files by absolute path, run git as \`git -C ${tree} ...\`, and run a test or any other command with the tree as its working directory inside the same call (\`cd ${tree} && <command>\`).`;
 const treeLine = (review) => (review && Array.isArray(review.trees) && review.trees.length > 1
-  ? `\n\nThis review judges ${review.trees.reduce((n, t) => n + (Array.isArray(t.task_ids) ? t.task_ids.length : 1), 0)} tasks in ${review.trees.length} trees: ${review.trees.map((t) => `${Array.isArray(t.task_ids) && t.task_ids.length > 1 ? 'tasks' : 'task'} ${(Array.isArray(t.task_ids) && t.task_ids.length ? t.task_ids : [t.task_id]).join(', ')} at ${t.tree}`).join('; ')}${review.cwd ? ` (your working directory is ${review.cwd})` : ''}; cd to a task's tree before you read or run anything for it, and judge each task in its own tree.`
+  ? `\n\nThis review judges ${review.trees.reduce((n, t) => n + (Array.isArray(t.task_ids) ? t.task_ids.length : 1), 0)} tasks in ${review.trees.length} trees: ${review.trees.map((t) => `${Array.isArray(t.task_ids) && t.task_ids.length > 1 ? 'tasks' : 'task'} ${(Array.isArray(t.task_ids) && t.task_ids.length ? t.task_ids : [t.task_id]).join(', ')} at ${t.tree}`).join('; ')}${review.cwd ? ` (your working directory is ${review.cwd})` : ''}; ${HOW_IN('<tree>')} Judge each task in its own tree.`
   : treeLine1(review));
 const treeLine1 = (review) => review && review.tree && review.cwd && !sameDir(review.tree, review.cwd)
-  ? `\n\nReview the tree at ${review.tree} (your working directory is ${review.cwd}); cd there before you read or run anything.` : '';
+  ? `\n\nReview the tree at ${review.tree} (your working directory is ${review.cwd}); ${HOW_IN(review.tree)}` : '';
 
 // Run close: remove every scratch folder this run made, or keep them with the lever, after sweeping `.gone-` leftovers. The
 // receipt's `review_scratch` block, or {} when there was nothing. A folder that fails a check is never touched; it is named.

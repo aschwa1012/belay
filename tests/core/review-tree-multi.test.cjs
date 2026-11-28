@@ -67,6 +67,9 @@ async function multiReview(works, reviewer, cwd, during = () => {}) {
   return { a, row, check: row.results.checks.find((c) => c.kind === 'verdict') };
 }
 
+// The wording both tree lines share (review-scratch.cjs), with the placeholder the several-trees line uses.
+const MULTI_HOW = 'read files by absolute path, run git as `git -C <tree> ...`, and run a test or any other command with the tree as its working directory inside the same call (`cd <tree> && <command>`). Judge each task in its own tree.';
+
 test('a review over two tasks in two trees names both trees to the reviewer and snapshots both at the grant', async () => {
   const X = repo('x1'), Y = repo('y1');
   const wx = await doneWork('x1', X), wy = await doneWork('y1', Y);
@@ -79,6 +82,8 @@ test('a review over two tasks in two trees names both trees to the reviewer and 
   const line = treeLine(a.review);
   assert.ok(line.includes(`task ${wx.id} at ${X}`) && line.includes(`task ${wy.id} at ${Y}`), line);
   assert.match(line, /2 tasks in 2 trees/);
+  assert.ok(line.includes(MULTI_HOW), 'the several-trees line says how to work from where the reviewer is');
+  assert.ok(!line.includes('cd to a task'), line);
 });
 
 test('untouched: neither tree changed; a write in the SECOND tree during the lease is flagged by tree, and the verdict still passes', async () => {
@@ -112,5 +117,6 @@ test('three tasks in two trees: the reviewer is told all three tasks and which t
   assert.deepStrictEqual(a.review.trees.map((t) => [t.tree, t.task_ids]), [[X, [w1.id, w2.id]], [Y, [w3.id]]]);
   const line = treeLine(a.review);
   assert.match(line, /3 tasks in 2 trees/);
+  assert.ok(line.includes(MULTI_HOW), line);
   assert.ok(line.includes(`tasks ${w1.id}, ${w2.id} at ${X}`) && line.includes(`task ${w3.id} at ${Y}`), line);
 });

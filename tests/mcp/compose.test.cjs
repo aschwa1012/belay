@@ -114,7 +114,8 @@ test('task_assign names the reviewed tree when it is not the reviewer\'s working
     await createCompose({ callCore, manager: () => mgr }).assign({ task_id: 't1', worker_id: 'r1' });
     return sent[sent.length - 1];
   };
-  assert.match(await run({ tree: 'C:/p/tree-b', cwd: 'C:/p/tree-a', reviewed_task_id: 't0' }), /Review the tree at C:\/p\/tree-b \(your working directory is C:\/p\/tree-a\); cd there before you read or run anything\./);
+  const said = await run({ tree: 'C:/p/tree-b', cwd: 'C:/p/tree-a', reviewed_task_id: 't0' });
+  assert.ok(said.includes('Review the tree at C:/p/tree-b (your working directory is C:/p/tree-a); read files by absolute path, run git as `git -C C:/p/tree-b ...`, and run a test or any other command with the tree as its working directory inside the same call (`cd C:/p/tree-b && <command>`).'), said);
   assert.doesNotMatch(await run({ tree: 'C:/p/tree-a', cwd: 'C:/P/TREE-A/', reviewed_task_id: 't0' }), /Review the tree at/);
   assert.doesNotMatch(await run(undefined), /Review the tree at/);
 });
