@@ -321,7 +321,13 @@ async function integrate(c, env) {
   if (row.existing === true) { const left = await unlanded(); return left ? exception(`integration ${row.id} did not land ${left}; merge it by hand`, ref) : { outcome: row.superseded === true ? 'superseded' : 'done', row_ref: ref }; }
   if (row.state === 'failed') return exception(`integration ${row.id} failed${row.error ? `: ${String(row.error.message || row.error).slice(0, 200)}` : ''}`, ref);
   if (row.state === 'conflict') return { outcome: 'done', row_ref: ref }; // a conflict is a finished step: the row carries passed:false too, but only E3 wakes for it
-  if (row.passed === false) return c.fixable ? { outcome: 'done', row_ref: ref } : exception(`integration ${row.id} checks failed`, ref); // fixable: the plan's fix step takes the failed checks as a round (policy-rounds.cjs)
+  if (row.passed === false) { // fixable: the plan's fix step takes the failed checks as a round (policy-rounds.cjs), but only of the task whose check failed: a task landed earlier may have no plan or no fix step
+    if (!c.fixable) return exception(`integration ${row.id} checks failed`, ref);
+    const RF = require('./policy-rounds.cjs'), byId = new Map((((await env.core.task.list({})) || {}).tasks || []).map((t) => [t.id, t]));
+    const blamed = RF.failedTask(row, Array.isArray(row.task_ids) ? row.task_ids : [c.task_id]);
+    if (RF.fixingPlan(byId.get(blamed), (t) => require('./policy-exec.cjs').planOf(t, byId))) return { outcome: 'done', row_ref: ref };
+    return exception(`E_RED_HEAD: ${row.id} ${String(row.head_sha || '').slice(0, 7)} ${blamed}`, ref); // nothing carries this red: the wake names the task, the merge and the head (policy-wakes.cjs E8)
+  }
   const left = await unlanded();
   if (left) return exception(`integration ${row.id} did not land ${left}; merge it by hand`, ref);
   return { outcome: 'done', row_ref: ref }; // a conflict is a finished step too: the integration row says so and the exception wake carries it

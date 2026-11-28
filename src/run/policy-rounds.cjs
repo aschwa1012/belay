@@ -171,6 +171,9 @@ const failedTask = (i, ids) => {
   const c = (Array.isArray(i.checks) ? i.checks : []).find((k) => k && k.passed === false && Array.isArray(k.task_ids) && k.task_ids.length && ids.includes(k.task_ids[0]));
   return c ? c.task_ids[0] : ids[ids.length - 1];
 };
+// The plan that fixes a merge's failure on task `w`: the plan `w` acts under when it has a fix step (`fix: builder`), else null (no plan, no fix step, or `w` not done).
+// The one definition mergeAction and the plan's integrate step share: a red head the plan does not carry must be an exception, never a step that ends done.
+const fixingPlan = (w, planFor) => { const P = w && w.state === 'done' ? planFor(w) : null; return P && P.plan.fix === 'builder' ? P : null; };
 // An integration the plan made that stopped on a conflict, or whose checks failed, and no newer integration names its tasks.
 // -> { kind, integration, task (the one to fix), root, rev, step, worker, ... } | the same with { cap: true, used, max } | null.
 // `planFor(task)`: { plan, rev } or null (policy-exec.cjs planOf).
@@ -183,8 +186,8 @@ function mergeAction(i, rf, planFor) {
   const tid = conflict ? ((i.conflict && i.conflict.task_id) || ids[0]) : failedTask(i, ids);
   if (rf.integrations.some((o) => o.id !== i.id && began(o) > began(i) && (Array.isArray(o.task_ids) ? o.task_ids : []).includes(tid) && (conflict || (moved(o, rf) && o.passed !== false && !require('../core/integration-checks.cjs').unfinishedOf(o.checks).length)))) return null; // a later merge that did not finish its checks lifts nothing
   const w = rf.byId.get(tid);
-  const P = w && w.state === 'done' ? planFor(w) : null;
-  if (!P || P.plan.fix !== 'builder') return null;
+  const P = fixingPlan(w, planFor);
+  if (!P) return null;
   const root = rootOf(w, rf.byId);
   const base = { kind: conflict ? 'conflict' : 'checks', integration: i, task: w, root, rev: P.rev, cause: conflict ? 'integrate conflict' : 'integration checks failed' };
   // Already answered: a merge fix (fix_conflict, fix_checks) was claimed for THIS integration and its fix is out or done (and the retry follows it). Its round is the one
@@ -285,4 +288,4 @@ async function readFailures(core, runId) {
   try { return (((await core.memory.events({ run_id: runId, kinds: ['release_failed'] })) || {}).events || []).map((e) => ({ ...e, task_id: e.task_id || (Array.isArray(e.row_ids) ? e.row_ids[0] : null) })); } catch { return []; }
 }
 
-module.exports = { rerunMergeAction, blamedOf, conflictTasks, waitingIds, redOf, RERUN_STEPS, commitAction, commitHeld, noCommit, readFailures, ctxOf, capsOf, action, flakyDue, mergeAction, mergeFixOf, isMergeFix, mergeSpec, stepRounds, used, left, failing, checkName, ROUND_STEPS, MERGE_FIX_STEPS, SENDING, STEP_NAMES, REASK_MAX };
+module.exports = { rerunMergeAction, blamedOf, failedTask, fixingPlan, conflictTasks, waitingIds, redOf, RERUN_STEPS, commitAction, commitHeld, noCommit, readFailures, ctxOf, capsOf, action, flakyDue, mergeAction, mergeFixOf, isMergeFix, mergeSpec, stepRounds, used, left, failing, checkName, ROUND_STEPS, MERGE_FIX_STEPS, SENDING, STEP_NAMES, REASK_MAX };
