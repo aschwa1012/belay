@@ -332,7 +332,7 @@ async function onTurnEnd(w, e, ctx) {
     w.iterationsLastTurn = typeof e.num_turns === 'number' ? e.num_turns : null;
   }
   w.lastTurnUsage = e.usage;
-  w.turnEnded = true;
+  w.turnEnded = true; w.turnClosing = true; // the turn's end is being recorded: release-eval.cjs startRelease clears it, and a hand-back's evaluation starts after
   w.turnSince = w.lastTurnEndAt || 0; // the previous turn's end: this turn's window opens there
   w.lastTurnEndAt = now(); // the pause's cache-deadline receipt's own basis
   // build step 6e-4: every result subtype seen after the park's own interrupt is recorded, in order, so

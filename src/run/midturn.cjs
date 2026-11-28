@@ -28,6 +28,10 @@ function reset(w) { // a new process: no turn is open, and a write still undecid
 
 const isMid = (w) => !w.turnEnded || !!w.streamTurnOpen;
 const toolOpen = (w) => (w.openTools || 0) > 0;
+// A turn whose end can still start a release evaluation: open, or ended in the stream and not yet handed to startRelease. `pendingTurnEnd` is a parsed
+// result whose onTurnEnd has not begun (set at ingest); `turnClosing` is set where onTurnEnd marks the turn ended and cleared by startRelease, so the
+// two cover the whole span from the parsed result to the evaluation's start, whatever write is in flight on the worker's queue.
+const turnOwed = (w) => isMid(w) || !!w.pendingTurnEnd || !!w.turnClosing;
 
 function save(w) {
   try { fs.writeFileSync(path.join(w.dir, FILE), JSON.stringify({ worker_id: w.id, messages: w.midWrites || [] })); } catch { /* the answer never depended on this file */ }
@@ -84,4 +88,4 @@ function read(dataDir, workerId) {
   } catch { return null; }
 }
 
-module.exports = { reset, isMid, toolOpen, noteWrite, onEvent, plainFacts, read, FILE };
+module.exports = { reset, isMid, turnOwed, toolOpen, noteWrite, onEvent, plainFacts, read, FILE };

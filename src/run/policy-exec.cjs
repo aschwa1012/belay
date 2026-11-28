@@ -224,7 +224,7 @@ function due(snap) {
 // `spawnFor(stepCore)`: the run manager's spawn made over a step's view (policy-steps-run.cjs spawnFor); null when the run has none. `turnOf(id)`:
 // the turn a message to that live worker starts (the claim records it, so the step log can join the turn's cost); null when unknown.
 // `stopWorker(id)`: the run manager's graceful stop, for a worker a step spawned once its work needs it no more (null: never stopped).
-function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restartWorker = null, dataDir = null, turnOf = null, closing = () => false, closeWaitMs = 2000, log = () => {}, identity = null, aliveBy = null, stopWorker = null, ownerInfo = null }) {
+function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restartWorker = null, dataDir = null, turnOf = null, closing = () => false, closeWaitMs = 2000, log = () => {}, identity = null, aliveBy = null, stopWorker = null, ownerInfo = null, recordOf = null }) {
   const spawnedFor = new Map(); // worker id -> the work task a build or review step spawned it for (this adapter's life)
   const retired = new Set();
   const gate = { aborted: false };
@@ -247,7 +247,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   const readSteps = () => stepLog.read();
   const shareOf = new Map(); // worker id -> the share label of the review step that spawned it
   const buildShareOf = new Map(); // worker id -> the share label of the build step that spawned it
-  const retire = createRetire({ spawnedFor, shareOf, buildShareOf, retired, read, g, stopWorker, log, errText, runId });
+  const retire = createRetire({ spawnedFor, shareOf, buildShareOf, retired, read, g, stopWorker, log, errText, runId, recordOf });
   // What policy-rounds.cjs needs beside the rows: the run's fix caps, and the evaluations that ended with no result (read only when a hand-back waits on one).
   const extras = async (tasks, run) => ({ rounds: { caps: RF.capsOf(run) }, failures: tasks.some((t) => t.run_id === runId && t.state === 'released' && t.handoff) ? await RF.readFailures(g, runId) : [] });
 

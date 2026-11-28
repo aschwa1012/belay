@@ -42,7 +42,8 @@ function namedByPlans(rows, runId, halted, shareOf = new Map(), buildShareOf = n
 }
 
 // `spawnedFor`: worker id -> the work task a step spawned it for; `retired`: the ids already closed (both the executor's); `read(fn, field, fallback)`: its core read.
-function createRetire({ spawnedFor, shareOf = new Map(), buildShareOf = new Map(), retired, read, g, stopWorker, log, errText, runId }) {
+function createRetire({ spawnedFor, shareOf = new Map(), buildShareOf = new Map(), retired, read, g, stopWorker, log, errText, runId, now = () => Date.now(), recordOf = null }) {
+  const RE = () => require('./release-eval.cjs'); // loaded on the first stop only
   // A worker a step spawned is stopped (the manager's graceful stop, never a kill) once the work it was spawned for needs it no more: the work
   // is merged or cancelled, or its plan merges nothing and its review holds. Until then the builder takes the fixes and the reviewer the
   // re-reviews. A worker holding a lease on any unfinished task is left alone. Once per worker.
@@ -65,6 +66,7 @@ function createRetire({ spawnedFor, shareOf = new Map(), buildShareOf = new Map(
       try { tasks = await read(g.task.list, 'tasks', []); } catch (e) { log(`policy retire read: ${errText(e)}`); return; }
       if (!candidates(tasks).some(([id]) => id === wid)) continue;
       if (tasks.some((t) => t.lease && t.lease.holder === wid && !t.lease.expired && t.state !== 'done' && t.state !== 'cancelled')) continue;
+      if (tasks.some((t) => RE().awaitsEvaluation(t, runId, wid, now(), recordOf ? recordOf(wid) : null))) continue; // a hand-back no evaluation has read yet: a stop now makes the run manager skip it or cancel it, so the worker goes on a later pass, once the evaluation has ended (the same rule as the guard inside the stop)
       if (await pausedNow(wid)) continue; // a pause (the operator's, a run's or the orchestrator's) holds it: a stop would let a queued round revive it and lift the pause by another route; retried once it is resumed
       retired.add(wid);
       // the stop path refuses again, inside its own op, for a live lease (policy-wire.cjs): that refusal is not a retirement, and the next pass looks again

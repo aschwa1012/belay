@@ -13,6 +13,7 @@
 
 const crypto = require('node:crypto');
 const reviewWake = require('./review-wake.cjs');
+const MT = require('./midturn.cjs'); // whether a worker's turn is open (awaitsEvaluation)
 const { forecastTask } = require('../core/conflict-forecast.cjs');
 
 const WAKE_TEXT_MAX = 221;
@@ -83,6 +84,19 @@ function summaryOf(row, byId, forecasts) {
 
 const unevaluated = (t, runId, workerId) => t.run_id === runId && t.state === 'released' && t.handoff && t.handoff.by === workerId && !t.handoff.stood_down
   && !(t.results && Number(t.results.evaluated_at) >= Number(t.handoff.at));
+
+// A hand-back whose evaluation may still come. The belay close of finished work (policy-retire.cjs, and the guard inside its stop) waits on it: a stop
+// before the worker's turn ends is refused by notePending, which writes nothing, and a stop during the evaluation cancels it with no wake.
+// With the worker's run manager record `w` the record decides: an evaluation queued or running holds it (the evaluation has its own budget); an open turn, or one
+// whose end is not yet handed to startRelease (MT.turnOwed), holds it while the hand-back is younger than PENDING_MAX_MS; neither (the evaluation ended,
+// done or failed, or never began) lets it go at once. Without a record (an adopted worker) only that age bound is left. The evaluation clause is seen by the
+// retire pass only: a stop's own op cancels the worker's evaluation before its guard runs (lifecycle.cjs runOp), so there the open-turn terms are what is left.
+const awaitsEvaluation = (t, runId, workerId, nowMs, w = null) => {
+  if (!unevaluated(t, runId, workerId)) return false;
+  if (w && w.evaluation && !w.evaluation.done) return true;
+  const young = !(nowMs - Number(t.handoff.at) >= PENDING_MAX_MS);
+  return w ? young && MT.turnOwed(w) : young;
+};
 
 // Why a hand-back's evaluation may not start: a lifecycle operation, a park or a stop holds the worker, or the run manager closes.
 const refused = (w, ctx) => !!(w.op || w.parkRequested || w.stopRequested || (ctx.shutdownFlags && (ctx.shutdownFlags.closing || ctx.shutdownFlags.closed)));
@@ -162,6 +176,7 @@ async function run(w, ctx, ev) {
 // Called by onTurnEnd once the turn's row is written; not awaited. One evaluation per worker at a time, none while a lifecycle
 // operation, a park or a stop holds the worker, and none after the run manager closed.
 function startRelease(w, ctx) {
+  w.turnClosing = false;
   const pending = w.releaseIds && w.releaseIds.turn === w.turns ? w.releaseIds.ids : null;
   w.releaseIds = null; // from here on w.evaluation (or nothing) is what is reported
   if (!pending) return null;
@@ -452,4 +467,4 @@ function drainHeld(seen) {
   return evs;
 }
 
-module.exports = { __recordFailure: recordFailure, unevaluated, notePending, evaluatingHolds, drainHeld, startRelease, cancelEvaluation, evalOf, enrichWakes, clause, turnEndText, summaryOf, workOf, cut, holdMs, WAKE_TEXT_MAX, PENDING_MAX_MS, RELEASE_WAKE_HOLD_MS };
+module.exports = { __recordFailure: recordFailure, unevaluated, awaitsEvaluation, notePending, evaluatingHolds, drainHeld, startRelease, cancelEvaluation, evalOf, enrichWakes, clause, turnEndText, summaryOf, workOf, cut, holdMs, WAKE_TEXT_MAX, PENDING_MAX_MS, RELEASE_WAKE_HOLD_MS };
