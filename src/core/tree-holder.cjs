@@ -83,14 +83,21 @@ function folderIsTree(E, dir) {
 }
 
 // A worker that only reads: it holds no unreleased WORK lease and its newest lease (open or released) is on a review task. A reviewer the
-// plan keeps for the re-review, or one mid-review on another task, is in the tree by folder (folderWorkers and inTree still see it: a tree
-// under a live session is not removed) but occupies nothing against a writer sent there. A folder worker with no lease at all, one whose
-// newest lease is work, or one holding an open work lease anywhere, still occupies.
-function onlyReviews(E, workerId) {
+// plan keeps for the re-review is in the tree by folder (folderWorkers and inTree still see it: a tree under a live session is not
+// removed) but occupies nothing against a writer sent there. An OPEN review lease is skipped only when its review judges work elsewhere
+// (the review's own tree, or the tree of a task it depends on, is not `dir`): a reviewer mid-review of this very tree still occupies it.
+// A folder worker with no lease at all, one whose newest lease is work, or one holding an open work lease, still occupies.
+function onlyReviews(E, workerId, dir = null) {
+  const { under } = W();
+  const judges = (t) => {
+    if (!dir) return true;
+    const near = (x) => { const p = treePath(x); return !!p && (under(p, dir) || under(dir, p)); };
+    return near(t) || (Array.isArray(t.depends_on) ? t.depends_on : []).some((id) => near(rows.current(E.store, 'task', id)));
+  };
   let newest = null;
   for (const l of rows.currentAll(E.store, 'lease')) {
     if (l.holder !== workerId) continue;
-    if (!l.released_at && !isReview(rows.current(E.store, 'task', l.task_id))) return false;
+    if (!l.released_at) { const t = rows.current(E.store, 'task', l.task_id); if (!isReview(t) || judges(t)) return false; }
     if (!newest || l.seq > newest.seq) newest = l;
   }
   return !!newest && isReview(rows.current(E.store, 'task', newest.task_id));
