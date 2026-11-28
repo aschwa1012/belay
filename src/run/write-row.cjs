@@ -27,7 +27,7 @@ function requestHead(w, ctx, requestedState) {
     // reason stays on the record for any later row.
     if (!sha && reason === NO_REPO) return;
     w.queue = w.queue.then(() => {
-      if (w.launches !== launches) return null;
+      if (w.launches !== launches || w.exitUndecided) return null; // undecided exit: the decision's own row carries the head (exit.cjs)
       const st = w.settledState || (w.state === 'starting' || w.state === 'running' || w.state === 'stopping' ? requestedState : w.state);
       return ctx.writeRow(w, st, { guard: true });
     }).catch((e) => {
@@ -118,7 +118,7 @@ function restateBase(w, ctx) {
   if ((!w.baseSha && (!w.baseError || w.baseError === NO_REPO)) || w.lastRowHadBase !== false || !w.state || w.state === 'forgotten') return;
   const launches = w.launches;
   w.queue = w.queue.then(() => {
-    if (w.launches !== launches || w.lastRowHadBase) return null;
+    if (w.launches !== launches || w.lastRowHadBase || w.exitUndecided) return null; // undecided exit: no terminal row before the decision (exit.cjs)
     // As restatePidCreated: a process gone before its exit was processed is not restated (a `starting` row opens a new life for dead-pids.cjs).
     if (!w.settled && w.pid != null && !P.pidAlive(w.pid)) return null;
     return ctx.writeRow(w, w.settledState || w.state, { guard: true, refresh: true });
@@ -134,7 +134,7 @@ function restatePidCreated(w, ctx, force = false) {
   if ((!force && w.lastRowHadPidCreated !== false) || !w.state || w.state === 'forgotten' || (w.pidCreated == null && !w.pidCreatedError)) return;
   const launches = w.launches;
   w.queue = w.queue.then(() => {
-    if (w.launches !== launches || (!force && w.lastRowHadPidCreated)) return null;
+    if (w.launches !== launches || (!force && w.lastRowHadPidCreated) || w.exitUndecided) return null; // undecided exit: as restateBase
     // A process that is gone before its exit was processed is not restated as it was: the settle writes its terminal row, and a
     // `starting` restatement here would open a new life for the run's dead-pid memory (dead-pids.cjs) while the number may be reused.
     if (!w.settled && w.pid != null && !P.pidAlive(w.pid)) return null;

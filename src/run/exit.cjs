@@ -109,13 +109,17 @@ function settle(w, code, signal, establishedBy, ctx) {
   for (const r of w.exitWaiters.splice(0)) r({ code, signal, at: w.exitedAt, established_by: establishedBy });
   for (const r of w.readyWaiters.splice(0)) r(null);
   if (w.deferDead && w.launches > w.deferFrom && state === 'dead') { w.deadDeferred = true; return; } // a failed resume that a second launch replaces (resume-fallback.cjs): not a death, no row, no wake
+  // Until the decision no restater (write-row.cjs) writes a row and no death is announced (`w.exitUndecided`). It is taken at the child's close, which the
+  // bound timer above forces by dropping the pipes; a backstop of one more bound covers a close that never comes. So a turn_end delivered late still finds it open.
   // A clean Codex exit handled before its stdout's turn_end was parsed (no pendingTurnEnd yet) is decided once the child's streams have closed, when that turn_end has been
   // parsed: a turn that ended is between turns (idle), a process that never ended one is dead. The close is bounded like the waiters' above.
   if (child && state === 'dead' && w.substrate === 'codex' && code === 0 && !w.turnEnded && !w.pendingTurnEnd) {
     let wrote = false;
-    const decide = () => { if (wrote) return; wrote = true; if (w.settledChild !== child) return; const st = terminalState(w); w.settledState = st; lifeWrite(w, ctx, st, 'worker.write/exit'); };
-    const t2 = setTimeout(decide, EXIT_CLOSE_BOUND_MS); if (t2.unref) t2.unref();
-    child.once('close', () => { clearTimeout(t2); decide(); });
+    w.exitUndecided = true;
+    const decide = () => { if (wrote) return; wrote = true; clearTimeout(t2); clearTimeout(t3); if (w.settledChild !== child) return; w.exitUndecided = false; const st = terminalState(w); w.settledState = st; lifeWrite(w, ctx, st, 'worker.write/exit'); };
+    let t3 = null;
+    const t2 = setTimeout(() => { t3 = setTimeout(decide, EXIT_CLOSE_BOUND_MS); if (t3.unref) t3.unref(); }, EXIT_CLOSE_BOUND_MS); if (t2.unref) t2.unref();
+    child.once('close', decide);
     return;
   }
   lifeWrite(w, ctx, state, 'worker.write/exit');

@@ -132,7 +132,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     const spec = LS.buildChecked(w, exeFor, { resume, prompt }, (sp) => AL.checkCommandLine(sp.exe, sp.args, { workerId: w.id, path })); // before any state change: an oversized line is refused, not thrown by spawn; a Codex prompt that does not fit goes on stdin
     w.argvHash = L.writeArgvJson(w.dir, spec);
     w.settled = false; w.pidGoneAt = null; w.pidGonePid = null; w.settleWaitedMs = 0; // the exit-event hold is per launch
-    w.settledState = null; // the last process's end; a restatement of this one's row must never carry it
+    w.exitUndecided = false; w.settledState = null; // the last process's end; a restatement of this one's row must never carry it
     w.exitedAt = null;
     w.turnEnded = false;
     w.readyAt = null; w.stderrLaunch = ''; require('./cost-carry.cjs').arm(w, root); // this launch's own stderr; its first cost report decides whether the session total carried (cost-carry.cjs)

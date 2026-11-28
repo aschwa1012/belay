@@ -349,7 +349,9 @@ async function onTurnEnd(w, e, ctx) {
   // only one a park ever produces, so the store never claims a non-live state for a still-live process.
   // Nor while a stop is under way: a turn ending after doStop's `stopping` row must not restate `running` over it
   // (the stop's terminal row carries this turn's facts), exactly as refreshRow already holds off for a stop.
-  if (!w.parkRequested && !w.stopRequested) {
+  // Nor once the process has settled: settle() chose its terminal row, idle or dead, with this turn's end in view (exit.cjs), and a turn
+  // parsed after the exit must not write over it, or after a dead row of the same process.
+  if (!w.parkRequested && !w.stopRequested && !w.settled) {
     try {
       await writeRow(w, w.substrate === 'codex' ? 'idle' : 'running');
     } catch (err) {

@@ -11,7 +11,7 @@ const RE = require('./release-eval.cjs');
 const LATE_HANDBACK_MS = 10000; // ADR 0029: Claude Code ends its MCP server 300 to 400 ms after its stdin closes; a wide margin
 
 function check(w, ctx, now = Date.now()) {
-  if (!w.settled || w.settledState !== 'dead') return;
+  if (!w.settled || w.exitUndecided || w.settledState !== 'dead') return;
   if (!w.lateHandback || w.lateHandback.launches !== w.launches) w.lateHandback = { launches: w.launches, until: (w.exitedAt || now) + LATE_HANDBACK_MS, busy: false, done: false };
   const lh = w.lateHandback;
   if (lh.done || lh.busy) return;

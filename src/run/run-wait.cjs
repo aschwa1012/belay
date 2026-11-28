@@ -62,7 +62,7 @@ function createRunWait({ core, runId, dataDir, armed = () => true, settled = nul
   const deathsOf = (workers) => {
     const out = [];
     for (const w of workers) {
-      const event = w.staleSince ? 'stale' : (w.settled && (w.settledState != null ? w.settledState : w.state) === 'dead') ? 'dead' : null;
+      const event = w.staleSince ? 'stale' : (w.settled && !w.exitUndecided && (w.settledState != null ? w.settledState : w.state) === 'dead') ? 'dead' : null;
       const life = D.lifeOf(w.pid, w.pidCreated);
       const key = `${w.id}:${life}:${event}`;
       if (!event || reported.has(key)) continue;
