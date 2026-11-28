@@ -86,7 +86,7 @@ test('an empty prompt_file and a UTF-16 one without a byte-order mark say what i
   try {
     const spec = (n) => { fs.writeFileSync(`${dir}/s.json`, JSON.stringify({ worktree: '.', prompt_file: n })); return parseSpec(`${dir}/s.json`, dir, { found: { found: false } }).error; };
     fs.writeFileSync(`${dir}/e.md`, ' \n');
-    assert.match(spec('e.md'), /e\.md is empty: put belay's template in it \(belay prompt --interactive --out <file> --force\), or remove "prompt_file" to use belay's own/);
+    assert.match(spec('e.md'), /e\.md is empty: put belay's template in it \(belay prompt --headless --out <file> --force\), or remove "prompt_file" to use belay's own/);
     fs.writeFileSync(`${dir}/u.md`, Buffer.from('<!-- belay-mode: interactive -->\nhello', 'utf16le'));
     assert.match(spec('u.md'), /u\.md is UTF-16 text with no byte-order mark, which belay cannot read: save it as UTF-8/);
   } finally { cleanup(dir); }

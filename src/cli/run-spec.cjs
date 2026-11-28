@@ -85,10 +85,11 @@ function parseSpec(specPath, cwd, opts = {}) {
     if (!briefText.trim()) return { error: `brief_file ${briefFile} is empty` };
   } else {
     promptFile = resolveRel(spec.prompt_file);
+    const promptMode = spec.mode === 'interactive' || opts.interactive ? 'interactive' : 'headless'; // the remedy names the template of the run's own mode (the --interactive flag wins over the key)
     try { promptText = require('./text-read.cjs').readText(promptFile); }
     catch (e) { return { error: `prompt_file ${promptFile} could not be read: ${e.message}` }; }
-    if (!promptText.trim()) return { error: `prompt_file ${promptFile} is empty: put belay's template in it (belay prompt --interactive --out <file> --force), or remove "prompt_file" to use belay's own` };
-    if (promptText.includes('\u0000')) return { error: `prompt_file ${promptFile} is UTF-16 text with no byte-order mark, which belay cannot read: save it as UTF-8 (belay prompt --interactive --out <file> --force writes one)` };
+    if (!promptText.trim()) return { error: `prompt_file ${promptFile} is empty: put belay's template in it (belay prompt --${promptMode} --out <file> --force), or remove "prompt_file" to use belay's own` };
+    if (promptText.includes('\u0000')) return { error: `prompt_file ${promptFile} is UTF-16 text with no byte-order mark, which belay cannot read: save it as UTF-8 (belay prompt --${promptMode} --out <file> --force writes one)` };
   }
 
   if (spec.allowed_tools !== undefined) {

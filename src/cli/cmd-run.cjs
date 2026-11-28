@@ -69,7 +69,7 @@ async function run(ctx) {
   const chosen = require('./run-default-spec.cjs').resolveSpec(fl.rest, fl.interactive, ctx.cwd, found);
   if (chosen.error) return usageError(chosen.error);
   const specPath = chosen.specPath;
-  const parsed = parseSpec(specPath, ctx.cwd, { found, effort: eff.effort, defaultSpec: chosen.defaultSpec });
+  const parsed = parseSpec(specPath, ctx.cwd, { found, effort: eff.effort, defaultSpec: chosen.defaultSpec, interactive: !!fl.interactive });
   if (parsed.error) return usageError(parsed.error);
   if (chosen.root && !ctx.json) process.stderr.write(specPath ? `belay: spec ${specPath}\n` : `belay: no spec: belay's defaults for ${chosen.root}\n`); // which one a bare --interactive used
   eff.effort = parsed.effort; // --effort, else the config's agents.orchestrator.effort; parsed.agentSettings names which
@@ -224,7 +224,7 @@ async function run(ctx) {
   }
   if (!became.owner) {
     await core.close();
-    const endedBy = `this process did not become the store owner for the run, so it refuses to hold the orchestrator: pid ${became.pid} already holds it`;
+    const endedBy = `this process did not become the store owner for the run, so it refuses to hold the orchestrator: pid ${became.pid} already holds it; wait until it finishes, or if it is another run stop it with belay stop <run-id>, then start this run again`;
     const receipt = refusal(endedBy, became.pid, became.established_by);
     return { code: 1, text: renderText(receipt), json: receipt };
   }

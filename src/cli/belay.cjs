@@ -61,7 +61,7 @@ const COMMANDS = {
   embedder: { mode: 'W', module: './cmd-embedder.cjs', summary: 'embedder fetch|verify|delete [--model <id>]: delete one nothing in this project settings or runs uses, or fetch the embedding model into belay\'s cache (the only network use), or re-hash it against the table' },
   pause:   { mode: 'C', module: './cmd-pause.cjs', summary: "pause <worker-id|run-id>: park a worker over the adapter's pipe, or hold a run's wakes and park every live worker over the owner's pipe" },
   settings: { mode: 'W', module: './cmd-settings.cjs', summary: 'settings [<key> [<value>]]: the display settings, notes levers and per-agent defaults; with a value, writes the config file only' },
-  worktree: { mode: 'W', module: './cmd-worktree.cjs', summary: "worktree create|remove|merge <task-id>...: a task's own git worktree and branch from a recorded base, removed junction first; merge done tasks into an integration branch and re-run their checks" },
+  worktree: { mode: 'W', module: './cmd-worktree.cjs', summary: "worktree create|remove|merge <task-id>... | prune [--run <id>] [--yes] [--drop-pins]: a task's own git worktree and branch from a recorded base, removed junction first; merge done tasks into an integration branch and re-run their checks; prune removes the trees of runs proven dead (a list only, without --yes)" },
   worktrees: { mode: 'R', module: './cmd-worktree.cjs', summary: "list the tasks' recorded worktrees and a run's integration rows" },
   resume:  { mode: 'C', module: './cmd-pause.cjs', summary: "resume <worker-id|run-id> [--message <text>]: relaunch a parked worker on its session, or resume a paused run and deliver its held wakes" },
 };
@@ -83,7 +83,7 @@ function usage() {
     '  --json            print machine-readable JSON instead of a table',
     '  --data <dir>      data directory (default: the config file\'s data_dir, else .belay beside the config file,',
     '                    else <cwd>/.belay when no config file is found)',
-    '  --fix             repair what it reports (belay doctor only; any other command refuses it)',
+    '  --fix             create a missing data directory (belay doctor only; any other command refuses it)',
     '  -h, --help        print this usage',
     '  --                (message and deny) end options: every later word is text',
     '',
@@ -199,7 +199,7 @@ async function main(argv) {
     return 2;
   }
   if (g.fix && name !== 'doctor') {
-    process.stderr.write(`belay ${name}: --fix is an option of belay doctor only; belay ${name} would ignore it. Run it without --fix${name === 'status' ? ', or run belay doctor --fix to repair what status reports' : ''}\n`);
+    process.stderr.write(`belay ${name}: --fix is an option of belay doctor only; belay ${name} would ignore it. Run it without --fix${name === 'status' ? ', or run belay doctor --fix to create a missing data directory' : ''}\n`);
     return 2;
   }
 
