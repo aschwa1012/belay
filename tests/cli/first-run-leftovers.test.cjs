@@ -19,10 +19,11 @@ const { usage } = require('../../src/cli/belay.cjs');
 
 const ROOT = path.resolve(__dirname, '..', '..').split(path.sep).join('/');
 const CLI = `${ROOT}/src/cli/belay.cjs`;
+const FAKE = `${ROOT}/tests/run/fakes/fake-claude.cjs`; // doctor's claude-binary check must not depend on Claude Code being installed
 const fwd = (p) => String(p).split(path.sep).join('/');
 const cleanup = (d) => { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* temp */ } };
 const repo = () => { const d = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-leftovers-'))); fs.mkdirSync(`${d}/.git`); return d; };
-const cli = (dir, args, env = {}) => { const r = spawnSync(process.execPath, [CLI, ...args], { cwd: dir, env: { ...process.env, BELAY_MODEL_CACHE: `${dir}/.cache`, ...env }, encoding: 'utf8', windowsHide: true, timeout: 90000 }); return { status: r.status, stdout: r.stdout, stderr: r.stderr }; };
+const cli = (dir, args, env = {}) => { const r = spawnSync(process.execPath, [CLI, ...args], { cwd: dir, env: { ...process.env, BELAY_CLAUDE_EXE: FAKE, BELAY_MODEL_CACHE: `${dir}/.cache`, ...env }, encoding: 'utf8', windowsHide: true, timeout: 90000 }); return { status: r.status, stdout: r.stdout, stderr: r.stderr }; };
 
 test('a missing model blocks a run only under on_embedder_failure required (doctor and init)', () => {
   const missing = [{ check: 'claude-binary', verdict: 'ok' }, { check: 'embedder', verdict: 'missing' }];
