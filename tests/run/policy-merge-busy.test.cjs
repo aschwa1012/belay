@@ -44,6 +44,9 @@ test('the plan\'s step is merging: a caller\'s integrate is refused, names the r
     assert.match(err.message, new RegExp(`integration ${running} into .* is already running \\(started by the plan's integrate step`));
     assert.deepStrictEqual([err.detail.running_integration, err.detail.started_by], [running, 'policy']);
     assert.match(err.message, /read its result with task_list, passing those task ids \(that answer carries the integration id/);
+    assert.match(err.message, /These tasks are the plan's to merge, so nothing is needed from you for them; your own tasks not among them still need your integrate after it ends: read its result with task_list/);
+    assert.doesNotMatch(err.message, /wake/, 'no wake is promised: which wakes follow depends on the outcome and the plan');
+    assert.ok(err.message.includes(t.id), 'the plan\'s tasks are named');
     return true;
   });
   s.release();
@@ -84,10 +87,58 @@ test('the refusal names only the tasks the running merge was called with, not th
     assert.strictEqual(err.code, 'E_BUSY');
     assert.deepStrictEqual(err.detail.task_ids, [b.id], 'the carried task is not listed');
     assert.ok(!err.message.includes(a.id), err.message);
+    assert.match(err.message, /\(started by an integrate call, tasks /);
+    assert.doesNotMatch(err.message, /plan|nothing is needed/, 'a caller\'s merge is not said to be the plan\'s: the caller\'s own wording, as before');
     return true;
   });
   s.release(); await mine;
 }));
+
+// The holder said only as far as the row shows it. The row is read with the real rows module's `currentAll`, replaced for the call.
+function named(rowsIn, over = {}) {
+  const IB = require('../../src/core/integrate-busy.cjs');
+  const R = require('../../src/core/rows.cjs');
+  const busy = Object.assign(new Error('E_BUSY: the branch lock'), { code: 'E_BUSY', detail: { key: 'integrate:/r:b' } });
+  const saved = R.currentAll;
+  R.currentAll = (store, table) => (table === 'integration' ? rowsIn : []);
+  try { return IB.named({ store: {} }, busy, '/r', 'b', ...(over.args || [])); } finally { R.currentAll = saved; }
+}
+const mrow = (over) => ({ id: 'i1', state: 'merging', into_branch: 'b', repo: '/r', task_ids: ['A'], merged: [], acted_by: null, trigger: null, owner_pid: process.pid, ...over });
+
+test('the refusal says who holds the lane and tells the caller nothing is needed only when the holder is the plan', () => {
+  const planStep = named([mrow({ acted_by: 'policy', trigger: { table: 'task', id: 'R', seq: 1 } })]);
+  assert.match(planStep.message, /\(started by the plan's integrate step, tasks A\); nothing was done, and a second merge is never started\. These tasks are the plan's to merge, so nothing is needed from you for them; your own tasks not among them still need your integrate after it ends: read its result with task_list/);
+  assert.doesNotMatch(planStep.message, /wait for it to end|wake/, 'no poll is taught and no wake is promised');
+  const recheck = named([mrow({ id: 'i2', acted_by: 'policy', trigger: { table: 'integration', id: 'i0', seq: 1 }, task_ids: ['A'] }), mrow({ id: 'i0', state: 'evaluated', merged: [{ task_id: 'A' }] })]);
+  assert.match(recheck.message, /\(started by the plan's re-check of a merge whose checks did not finish, tasks A\)/, 'a re-check merges nothing new: its tasks are the ones already merged');
+  assert.match(recheck.message, /Nothing is needed from you for it; your own tasks still need your integrate after it ends: read its result with task_list/);
+  assert.doesNotMatch(recheck.message, /plan's to merge|wake/);
+  assert.deepStrictEqual(recheck.detail.task_ids, ['A'], 'the detail carries the ids the text names');
+  for (const holder of [mrow({ acted_by: null }), mrow({ acted_by: null, trigger: { table: 'task', id: 'R', seq: 1 } })]) {
+    const caller = named([holder]);
+    assert.match(caller.message, /\(started by an integrate call, tasks A\); nothing was done, and a second merge is never started: wait for it to end/);
+    assert.doesNotMatch(caller.message, /plan|nothing is needed/);
+    assert.strictEqual(caller.detail.started_by, 'caller');
+  }
+  assert.strictEqual(planStep.detail.started_by, 'policy');
+});
+
+test('a merging row whose process is gone is not named as the holder: the refusal stays the plain one, which says nothing false', () => {
+  const dead = require('../helpers/dead-pid.cjs').deadPid();
+  const out = named([mrow({ acted_by: 'policy', trigger: { table: 'task', id: 'R', seq: 1 }, owner_pid: dead })]);
+  assert.strictEqual(out.code, 'E_BUSY');
+  assert.doesNotMatch(out.message, /plan|nothing is needed|already running/);
+  assert.strictEqual(out.detail.running_integration, undefined);
+  const live = named([mrow({ id: 'gone', acted_by: 'policy', owner_pid: dead }), mrow({ id: 'live', acted_by: null })]);
+  assert.match(live.message, /integration live /, 'the live holder is named, not the leftover');
+});
+
+test('the plan wording fits a refusal at 64-character ids and keeps its remedy', () => {
+  const id = 'a'.repeat(64);
+  const out = named([mrow({ id: 'i'.repeat(36), task_ids: [id], acted_by: 'policy', trigger: { table: 'task', id: 'R', seq: 1 } })]);
+  assert.ok(out.message.includes(id) && /nothing is needed from you for them; .* read its result with task_list, passing those task ids/.test(out.message), out.message);
+  assert.ok(Buffer.byteLength(out.message) < 700, `${Buffer.byteLength(out.message)} bytes`); // no byte cap is set on this refusal; the worst case is a 64-character task id and a 36-character integration id
+});
 
 test('a merging row whose owner is gone does not hold the plan\'s integrate: the step goes on and the core closes the row abandoned', () => race('busy-stale', async (e) => {
   const repo = makeRepo(e.dir);
