@@ -216,11 +216,15 @@ const assignView = (answer) => {
   return out && typeof out === 'object' && out.new_lease && typeof out.new_lease === 'object' ? { ...out, new_lease: leaseOf(out.new_lease) } : out;
 };
 
+// The orchestrator's listings are its run's: a row of another run is left out when the adapter knows its run; a row with no run_id stays.
+const ofRun = (rows, runId) => (runId == null || !Array.isArray(rows) ? rows : rows.filter((r) => !r || typeof r !== 'object' || r.run_id == null || r.run_id === runId));
+
 // status: a store with no note held says so by saying nothing (notes_held is 20 keys of zero otherwise).
 function statusView(answer, facts = null, args = null) {
   if (args && args.done_full === true) return require('../run/done-read.cjs').closingAnswer(answer, facts && facts.call, args).then((a) => (a && a.closing_report ? a : statusView(a, facts))); // a run that is done now: the closing report, composed from the rows at this read (done-read.cjs); otherwise the whole status
   const h = answer && typeof answer === 'object' ? answer.notes_held : null;
-  const out = !h || typeof h !== 'object' || h.total > 0 || h.malformed > 0 ? answer : (({ notes_held, ...rest }) => rest)(answer);
+  let out = !h || typeof h !== 'object' || h.total > 0 || h.malformed > 0 ? answer : (({ notes_held, ...rest }) => rest)(answer);
+  if (facts && facts.runId != null && out && Array.isArray(out.workers)) out = { ...out, workers: ofRun(out.workers, facts.runId) };
   return facts && facts.dataDir ? require('./status-context.cjs').add(out, facts.dataDir, facts.runId) : out; // the orchestrator's status adds each worker's role and context (status-context.cjs)
 }
 
@@ -328,12 +332,14 @@ async function viewed(name, args, run, facts = null) { // `facts`: { call, dataD
     delete rest.task_ids;
     if (ids !== undefined && ids !== null && (!Array.isArray(ids) || ids.some((x) => typeof x !== 'string'))) throw bad('task_list: task_ids must be an array of task ids', { tool: name, field: 'task_ids', expected: 'array' });
   }
-  const answer = await run(rest);
+  let answer = await run(rest);
   if (view === 'debug') {
     if (!Array.isArray(ids) || !ids.length || !answer || !Array.isArray(answer.tasks)) return answer;
     return narrow(answer, ids, (t) => t);
   }
   if (name !== 'task_list') return shape(answer, facts, rest);
+  // task_ids names tasks of any run and is not scoped; the listing without it is this run's (view debug is the core's whole answer, above).
+  if (facts && facts.runId != null && !(Array.isArray(ids) && ids.length) && answer && Array.isArray(answer.tasks)) answer = { ...answer, tasks: ofRun(answer.tasks, facts.runId) };
   // A filtered listing (states, or any other narrowing the core applies) holds only some of a work's fixes and reviews: the work's fix_round is read from the whole list.
   const all = Object.keys(rest).length && answer && Array.isArray(answer.tasks) && answer.tasks.length ? await run({}) : answer;
   const out = require('./views-lean.cjs').lean(taskList(answer, { task_ids: ids }), answer, facts && facts.runId, all); // the plan, search lines, environment facts and run caps are left out of every row (views-lean.cjs); view debug has them

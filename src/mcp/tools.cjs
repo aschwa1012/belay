@@ -141,7 +141,7 @@ const BOTH = [
   },
   {
     name: 'status',
-    description: 'The liveness ladder: each rung, whether it held and what established it, the run, and per worker pid_alive, last-event age, turns, tokens and cost. last_done: the done wake\'s result.',
+    description: 'The liveness ladder: each rung, whether it held and what established it, the run, and this run\'s workers, each with pid_alive, last-event age, turns, tokens and cost. last_done: the done wake\'s result.',
     inputSchema: S({ deep: bool('Also query the substrate registry; slower'), done_full: bool('Closing report.') }),
   },
   {
@@ -160,7 +160,7 @@ const BOTH = [
 // the core's rows with view debug. The worker's listing keeps the plain one above, so its bytes are unchanged.
 const ORCH_TASK_LIST = {
   name: 'task_list',
-  description: 'Tasks: id, state, spec_head, depends_on, branch, lease, last results (failing named), hand-back field names. blocked_by: what holds an unstarted or unmerged task; evaluating, merging: what runs. task_ids: those tasks with hand-back and checks whole. view debug: full rows.',
+  description: 'This run\'s tasks: id, state, spec_head, depends_on, branch, lease, last results (failing named), hand-back field names. blocked_by: what holds an unstarted or unmerged task; evaluating, merging: what runs. task_ids: those tasks, of any run, with hand-back and checks whole. view debug: full rows.',
   inputSchema: S({ states: strs('open, assigned, released, done or cancelled'), task_ids: strs(), view: DEBUG }),
 };
 
