@@ -20,7 +20,7 @@ function unprovenWorkers(closed) {
 
 // Returns the `worktrees_closed` block. `endedRow` is run.end's answer (null when it failed); `ce` the console (interactive)
 // or null. `late` is unused on purpose: a cut sweep is named in `skipped` and never changes the exit code.
-async function closeTrees({ core, runId, keep = false, endedRow, closed, ce, late, deps = {} }) {
+async function closeTrees({ core, runId, keep = false, endedRow, closed, ce, late, say, deps = {} }) {
   if (!endedRow || endedRow.ended_at == null) return empty('run_end_failed');
   if (keep) return { ...empty('keep_task_worktrees'), keep_lever: true }; // the run spec's keep_task_worktrees: nothing is judged or removed, and the receipt says so
   const fast = RI.fastOf(ce);
@@ -31,6 +31,20 @@ async function closeTrees({ core, runId, keep = false, endedRow, closed, ce, lat
   for (const sig of ['SIGINT', 'SIGBREAK']) process.on(sig, onInterrupt);
   try {
     const left = ce ? ce.leftMs(RI.SHUTDOWN_RESERVE_MS) : Infinity; // the fast close's time for the steps after this one
+    // A long removal is silent otherwise: say how many trees are recorded for the run (a read of the task rows, no git), and when
+    // the sweep ends say the summary with the time taken. The count is bounded and cut like the sweep: a Ctrl-C or the fast close
+    // returns before any sweep starts. Nothing is said when no tree is recorded; a failed count says nothing.
+    let announced = false;
+    if (say) {
+      const count = Promise.resolve().then(async () => {
+        const { tasks } = await (deps.tasks || ((a) => core.task.list(a)))({});
+        return new Set((tasks || []).filter((t) => t.run_id === runId && t.worktree && t.worktree.path && !t.worktree.removed_at).map((t) => String(t.worktree.path).toLowerCase())).size;
+      }).catch(() => 0);
+      const n = await Promise.race([RI.within(ce, count, 'the task-tree count', CUT, () => {}), stop.then(() => CUT)]);
+      if (n === CUT || interrupted) return empty(interrupted ? 'interrupted' : 'fast_close');
+      if (n > 0) { announced = true; say(`worktrees: clean-up of ${n} tree${n === 1 ? '' : 's'} is running; it can take a while, keep this window open`); }
+    }
+    const t0 = Date.now();
     const call = Promise.resolve().then(() => (deps.sweep || ((a) => core.task.worktreeSweep(a)))({ run_id: runId, unproven_workers: unprovenWorkers(closed), ...(Number.isFinite(left) ? { deadline_ms: left } : {}) }));
     // A cut sweep exits no sooner than its call settles: the owner's store closes after this returns, and a removal still running
     // would finish its git and then fail to record it. The call stops before its next tree once told to, so the wait is at most one
@@ -50,6 +64,10 @@ async function closeTrees({ core, runId, keep = false, endedRow, closed, ce, lat
       if (outcome === TIMEOUT) return { ...empty(why), possibly_unrecorded: inFlight ? [inFlight] : [] };
       // A sweep that finished before the cut was seen is not called interrupted.
       return outcome ? { ...outcome, skipped: outcome.skipped === 'interrupted' ? why : outcome.skipped } : empty(why);
+    }
+    if (announced && got && !got.error) {
+      const first = lines({ worktrees_closed: got })[0];
+      if (first) say(`${first} (took ${((Date.now() - t0) / 1000).toFixed(1)} s)`);
     }
     return got;
   } catch (e) {
