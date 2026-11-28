@@ -110,3 +110,29 @@ test('a run control that arrives after stop() began is refused E_OWNER_STOPPING 
   assert.equal(reply.error.detail.sent, false);
   assert.equal(effect, 0, 'the refused control did not run');
 });
+
+test('E_OWNER_STOPPING is a listed code, so a CoreError built from the refusal keeps it', () => {
+  const { CODES, err } = require('../../src/core/errors.cjs');
+  assert.ok(CODES.has('E_OWNER_STOPPING'), 'the code list names E_OWNER_STOPPING');
+  const e = err('E_OWNER_STOPPING', 'the store owner is stopping, so run.stop was not run', { method: 'run.stop', sent: false, owner_stopping: true });
+  assert.equal(e.code, 'E_OWNER_STOPPING');
+  assert.equal(e.message, 'the store owner is stopping, so run.stop was not run');
+});
+
+test('a run control sent through the client to a stopping owner fails E_OWNER_STOPPING and has no effect', async (t) => {
+  let effect = 0;
+  const { dir, owner } = await started(t, { controls: { 'run.pause': async () => { effect++; return { ok: true }; } } });
+  const c = await openCore({ dataDir: dir, caller: callerFor('operator'), embed: false });
+  t.after(async () => { try { await c.close(); } catch { /* closed */ } });
+  let release;
+  owner.inFlightCalls.add(new Promise((res) => { release = res; })); // holds stop() open
+  const stopping = owner.stop();
+  let failure = null;
+  try { await c.control('run.pause', {}); } catch (e) { failure = e; }
+  release();
+  await stopping;
+  assert.ok(failure, 'the control was refused');
+  assert.equal(failure.code, 'E_OWNER_STOPPING', failure.message);
+  assert.equal(failure.detail.sent, false);
+  assert.equal(effect, 0, 'the refused control did not run');
+});
