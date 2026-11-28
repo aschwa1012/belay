@@ -174,13 +174,16 @@ async function adopt({ core, workerId, dataDir, runId }) {
 }
 
 // The worker row of contract §2. `seq`, `written_at` and `written_by` belong to the core. `mid_turn`
-// (5b) is the harness's own claim: 1 on a `starting`/`running` row written while a message is on this
-// worker's stdin (or a Codex process launched with a prompt) and no `result` has landed since, 0
+// (5b) is the harness's own claim: 1 on a `starting`/`running` row while a turn is open, whether belay wrote
+// into it (a message on this worker's stdin, or a Codex process launched with a prompt) or the stream opened
+// it (midturn.cjs isMid: a text queued to a new turn, a background task's, another session's), 0
 // otherwise. `death_established_by` carries what settle()/adopt() recorded, but only on a `stopped` or
 // `dead` row — gating on `state` here (the one place every row passes through) keeps that true
 // regardless of what `w.deathEstablishedBy` still holds from an earlier death (5b fix round).
 function rowOf(w, state, { runId, adapterPid }) {
   w.lastRowAt = Date.now(); // refreshRow() below measures the age of the stored row from this
+  const mid = (state === 'starting' || state === 'running') && MT.isMid(w); // the one definition of mid-turn (midturn.cjs), the one worker_message answers by
+  w.rowMid = mid; // what the store now says, so refreshRow can tell when the stream has moved past it
   // build step 6i item 1 (C2): a live row's park is over — reset the carry, so a later plain stop or the
   // next park never inherits a stale value; every other state carries whatever `w.parkTurns` holds.
   if (state === 'starting' || state === 'running') w.parkTurns = null;
@@ -201,7 +204,7 @@ function rowOf(w, state, { runId, adapterPid }) {
     ...(w.substrate !== 'claude-code' ? { tools: null } : w.toolsUnknown ? {} : { tools: w.tools || require('./surface.cjs').CLAUDE_TOOLS }), // a refused adopt writes no tools: its row keeps whatever it had, never the six // ADR 0024 amendment 4: the built-in list this worker runs with, on the row; a relaunch reads it here and never from argv.json
     memory_queries: Array.isArray(w.indexQueries) && w.indexQueries.length ? w.indexQueries : null, // the orchestrator's index queries, kept for a relaunch
     // 6e-5 item 3: `paused` dropped — a parked worker has no process, so it is never mid-turn.
-    mid_turn: (state === 'starting' || state === 'running') && !w.turnEnded ? 1 : 0,
+    mid_turn: mid ? 1 : 0,
     death_established_by: (state === 'stopped' || state === 'dead') ? w.deathEstablishedBy : null,
     stopped_by: state === 'stopping' || state === 'stopped' ? (w.stoppedBy || null) : null, // who asked for this stop (do-stop.cjs): written in the row of the stop itself, never from a worker's words
     // build step 6e-4: read from `w.parkRequested`, set synchronously at the very start of a park — the
@@ -261,12 +264,14 @@ const refreshMs = () => {
   return process.env.BELAY_TEST_MODE === '1' && Number.isInteger(n) && n > 0 ? n : 60000; // the knob is test-only
 };
 
+// A turn belay did not write into (a queued text's own turn, a background task's, another session's message) opens on the stream while `turnEnded` is set:
+// the row is written at once, not at the next refresh, when it says between turns and the stream says a turn is open.
 function refreshRow(w, ctx) {
-  if (w.refreshQueued || w.state !== 'running' || w.settled || w.turnEnded || w.parkRequested || w.stopRequested) return;
-  if (Date.now() - (w.lastRowAt || 0) < refreshMs()) return;
+  if (w.refreshQueued || w.state !== 'running' || w.settled || !MT.isMid(w) || w.parkRequested || w.stopRequested) return;
+  if (w.rowMid !== false && Date.now() - (w.lastRowAt || 0) < refreshMs()) return;
   w.refreshQueued = true;
   w.queue = w.queue.then(() => {
-    if (w.settled || w.state !== 'running' || w.turnEnded || w.parkRequested || w.stopRequested) return null;
+    if (w.settled || w.state !== 'running' || !MT.isMid(w) || w.parkRequested || w.stopRequested) return null;
     return ctx.writeRow(w, 'running', { refresh: true });
   }).catch((e) => {
     w.lastError = { where: 'worker.write/refresh', code: e && e.code, message: e && e.message };

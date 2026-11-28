@@ -134,7 +134,8 @@ function workerDisplay(w, { pending, stall, stallMs = STALL_MS, now = Date.now()
   if (w.state === 'stopping') return ds('stopping', `worker row state stopping, ${live}`);
   if (w.pid_alive !== true) return ds('unknown', `worker row state ${w.state}, ${live}; a state word alone is only a claim`);
   // ADR 0074 amendment 17: the run manager marked the row silent (a model reply owed, no tool call open, no stream event since). It is shown whatever mid_turn says:
-  // a turn Claude Code started on its own (a background task's notice) leaves mid_turn 0, and a worker silent in one read idle.
+  // the row's mid_turn follows the stream's own turn boundaries (worker.cjs rowOf), so a turn Claude Code started on its own (a background task's notice) reads mid-turn;
+  // the silent mark is shown first so a worker whose reply never comes reads stalled, not running.
   const sil = Number(w.silent_since);
   if (w.state === 'running' && w.silent_since != null && Number.isFinite(sil)) {
     return { ...ds('stalled', `worker row silent_since ${sil}: the run manager's stream shows a model reply owed, no tool call open and no event since; last event ${w.silent_kind || 'unknown'}; row state ${w.state}, ${live}`), silent_since_ms: sil, silent_for_ms: Math.max(0, now - sil) };

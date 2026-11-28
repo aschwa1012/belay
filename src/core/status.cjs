@@ -127,8 +127,8 @@ async function get(E, caller, args = {}) {
     let age = null, present = false;
     try { age = Date.now() - fs.statSync(p).mtimeMs; present = true; } catch { /* no stream yet */ }
     // Only a worker that owes work is held to the window. It owes work when belay started its turn (row mid_turn), while it starts, or when its
-    // own stream says a turn is open (a turn Claude Code started itself leaves the row's mid_turn clear). The stream is read only for a worker
-    // whose stream has been quiet longer than the window, which is the only case the answer changes.
+    // own stream says a turn is open (a turn Claude Code started itself is written to the row too, at once, by the run manager; the stream
+    // is a second source for a row that has not caught up). The stream is read only for a worker whose stream has been quiet longer than the window, which is the only case the answer changes.
     let owes = !!w.mid_turn || w.state === 'starting', owes_by = owes ? (w.mid_turn ? 'row mid_turn' : 'state starting') : null;
     if (!owes && present && age > RESPONSIVE_WINDOW_MS) {
       try { if (require('./stream-doing.cjs').read(p).turn === 'in_turn') { owes = true; owes_by = 'its stream: a turn is open'; } } catch { /* unreadable: not owing */ }
