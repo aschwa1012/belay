@@ -95,6 +95,18 @@ async function boundWatch($: Host): Promise<BelayPanelWatch | null> {
   return rebinding
 }
 
+// What a render sees of the watch: a READ. Drawing is pure and the host refuses a state write made while ui.render is dispatched (and skips the hook), so a
+// render never binds. When a rebind is due it starts one as a timer dispatch of its own, which runs after the render; the bind redraws the readers of the watch.
+let rebindQueued = false
+async function watchToDraw($: Host): Promise<BelayPanelWatch | null> {
+  const cur = await read($, watchA)
+  if (rebinding || rebindQueued) return cur
+  if (!rebindDue(cur, unwatched, await $.clock.now(), lastRebindAt)) return cur
+  rebindQueued = true
+  $.clock.after(0, () => { rebindQueued = false; void boundWatch($).then(() => $.ui.invalidate('ui.render')).catch(() => { /* the next draw asks again */ }) })
+  return cur
+}
+
 // Bound by belay-run.json: exactly [node, belay_cli]. A watching session (no file): `node <repo>/src/cli/belay.cjs`
 // when the plugin sits at <repo>/src/mod, else `belay` on PATH, which on Windows cannot be started without
 // a shell and so is an error naming the fix.
@@ -586,7 +598,7 @@ export function registerPanel(on: On): void {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const E = $.ui.resolve(e) as unknown as Els
     const { Box, Text } = E
-    const watch = await boundWatch($)
+    const watch = await watchToDraw($)
     const snap = await read($, snapA)
     if (!watch) return <Box><Text dimColor>No belay run is watched. /belay watch [run-id]</Text></Box>
     if (!snap) return <BandWaiting E={E} runId={watch.runId} errors={[]} cols={e.props.bodyColumns} />
@@ -595,7 +607,7 @@ export function registerPanel(on: On): void {
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const watch = await boundWatch($)
+    const watch = await watchToDraw($)
     if (e.props.hasSurvey || !watch) return next(e)
     const E = $.ui.resolve(e) as unknown as Els
     const { Box } = E

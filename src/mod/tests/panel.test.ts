@@ -560,6 +560,25 @@ describe('rebind after /resume', () => {
     expect(wd.rounds[wd.rounds.length - 1]!.argv).toContain('run-B')
   })
 
+  // The plugin kit's host refuses a state write made while ui.render is dispatched and fails the test with "the engine reported": these two draw before
+  // anything is bound (no session.start), so a render that wrote would fail here as it fails a launch.
+  test('a band drawn with a null watch and a run file present writes nothing, and the watch is bound after it', async ($, on) => {
+    const wd = world(on, { file: true })
+    await band($)
+    await later(wd, 2000)
+    expect(wd.rounds.length).toBeGreaterThan(0)
+    expect(wd.rounds[wd.rounds.length - 1]!.argv).toContain(RUN)
+    expect((await band($)).text).toContain(`belay ${RUN}`)
+  })
+
+  test('a pane drawn after /resume with a lost watch writes nothing, and the watch is bound from the file', async ($, on) => {
+    const wd = world(on, { file: true, runFile: { ...FULL_RUNFILE, run_id: 'run-B' } })
+    await pane($)
+    await later(wd, 20000)
+    expect(wd.rounds.length).toBeGreaterThan(0)
+    expect(wd.rounds[wd.rounds.length - 1]!.argv).toContain('run-B')
+  })
+
   test('one bad re-read of belay-run.json keeps the bound watch: the rounds go on and nothing is reset', async ($, on) => {
     const w: World = { file: true, runFile: { ...FULL_RUNFILE, run_id: 'run-A' } }
     const wd = await boot($, on, w)
