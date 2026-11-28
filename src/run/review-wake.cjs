@@ -15,14 +15,41 @@ const cut = (s, max) => {
   if (bytes(s) <= max) return s;
   return `${Buffer.from(s, 'utf8').subarray(0, max - 3).toString('utf8').replace(/\uFFFD+$/, '')}...`;
 };
-// Reviewer words are data. Control, bidi and zero-width characters go, whitespace runs become one space, curly and straight double
-// quotes become a single quote so the quoting stays unambiguous, and a look-alike of belay's own wake line ("belay: worker ...")
-// loses its colon.
-const range = (pairs) => new RegExp(`[${pairs.map(([a, b]) => String.fromCharCode(a) + (b > a ? `-${String.fromCharCode(b)}` : '')).join('')}]`, 'g');
-const INVISIBLE = range([[0x200B, 0x200F], [0x202A, 0x202E], [0x2066, 0x2069], [0xFEFF, 0xFEFF], [0xAD, 0xAD], [0x2060, 0x2064], [0x180E, 0x180E]]); // zero-width, soft hyphen, word joiner and bidi controls
-const QUOTES = range([[0x201C, 0x201C], [0x201D, 0x201D], [0x2018, 0x2018], [0x2019, 0x2019], [0x22, 0x22]]); // curly and straight double
-const clean = (s, max) => cut(String(s).replace(INVISIBLE, '').replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029\s]+/g, ' ')
-  .replace(QUOTES, "'").replace(/\bbelay\s*:/gi, 'belay -').trim(), max);
+// Reviewer words are data. Control, bidi and zero-width characters go, whitespace runs become one space, every character that can pass for
+// a quote becomes a single quote so the quoting stays unambiguous (a wake puts data between straight double quotes, and a worker must not be
+// able to close them early and speak as belay), and a look-alike of belay's own wake line ("belay: worker ...") loses its colon.
+// The quote set: the straight double quote, every Unicode quotation mark (categories Pi and Pf: curly, guillemets, single and double angle),
+// the low-9 and reversed forms, primes and double primes, the ditto mark, Hebrew geresh and gershayim, the CJK corner brackets and
+// double-prime quotes (U+300C-300F, U+301D-301F, their vertical forms and the halfwidth pair), and the dingbat quotes. The full-width and small
+// forms (U+FF01-FF5E, U+FE50-FE6F: the full-width quote, apostrophe, parentheses and colon) are first folded to their ASCII equivalents, so
+// they are caught by the same rules, and only those blocks are folded: a whole-text NFKC would also rewrite what a reviewer meant (a
+// superscript 2, a fraction, a ligature) and can grow bytes, while the fold shrinks them (3 bytes to 1). Accent marks (grave, acute) are
+// not delimiters belay uses, and a straight single quote is the replacement itself.
+// Invisible: every format character (category Cf: zero-width, soft hyphen, word joiner, bidi controls and the Unicode tag characters U+E0000-E007F,
+// which can spell a hidden sentence no person sees), the variation selectors (which can carry bytes) and the invisible fillers.
+const INVISIBLE = /[\p{Cf}\ufe00-\ufe0f\u{E0100}-\u{E01EF}\u034f\u115f\u1160\u17b4\u17b5\u3164\uffa0]/gu;
+const QUOTE_SET = '\\p{Pi}\\p{Pf}"\\u00a8\\u201a\\u201e\\u02ba\\u02dd\\u02ee\\u02f5\\u02f6\\u05f3\\u05f4\\u2032-\\u2037\\u2057\\u2e42\\u275b-\\u2760\\u3003\\u300c-\\u300f\\u301d-\\u301f\\ufe41-\\ufe44\\uff62\\uff63\\u{1F676}-\\u{1F678}';
+const QUOTES = new RegExp(`[${QUOTE_SET}]`, 'gu');
+// A combining mark with nothing to sit on (it starts the text, or follows a space or a quote) draws a mark of its own, such as a double mark over the
+// space; it is dropped there. A mark on a letter is the letter's own and stays.
+const BARE_MARK = new RegExp(`(^| |[${QUOTE_SET}])\\p{M}+`, 'gu');
+const WIDE = /[\uff01-\uff5e\ufe50-\ufe6f]/g; // full-width and small forms: folded to ASCII before the quote and colon rules
+const COLON = /\bbelay\s*[:\u02d0\u02f8\u0589\u05c3\u1365\u205a\u2236\ua4fd\ua789\ufe13]/gi; // ASCII colon and the colon look-alikes the wide fold leaves
+// Cyrillic and Greek letters that look like the Latin b, e, l, a, y. Each maps to one UTF-16 unit, so a folded COPY lines up with the text.
+const HOMO = { '\u0430': 'a', '\u0410': 'a', '\u03b1': 'a', '\u0435': 'e', '\u0415': 'e', '\u0454': 'e', '\u03b5': 'e', '\u0395': 'e', '\u0412': 'b', '\u0392': 'b', '\u03b2': 'b',
+  '\u04cf': 'l', '\u04c0': 'l', '\u0406': 'l', '\u03b9': 'l', '\u0399': 'l', '\u0443': 'y', '\u0423': 'y', '\u03b3': 'y' };
+const HOMO_RE = new RegExp(`[${Object.keys(HOMO).join('')}]`, 'g');
+// A colon after a homoglyph spelling of "belay" is defused too: the folded copy decides where, the text keeps its own letters and loses only the colon.
+function defuseHomoglyphs(t) {
+  if (t.search(HOMO_RE) < 0) return t;
+  const folded = t.replace(HOMO_RE, (c) => HOMO[c]);
+  let out = '', last = 0, m;
+  COLON.lastIndex = 0;
+  while ((m = COLON.exec(folded))) { out += `${t.slice(last, m.index)}${t.slice(m.index, m.index + 5)} -`; last = m.index + m[0].length; }
+  return out + t.slice(last);
+}
+const clean = (s, max) => cut(defuseHomoglyphs(String(s).replace(INVISIBLE, '').replace(WIDE, (c) => c.normalize('NFKC')).replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029\s]+/g, ' ')
+  .replace(BARE_MARK, '$1').replace(QUOTES, "'").replace(COLON, 'belay -')).trim(), max);
 const scalar = (v) => (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') && String(v).trim() !== '';
 
 function titleOf(f) {
