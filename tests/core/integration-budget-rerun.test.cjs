@@ -106,6 +106,22 @@ test('the plan re-checks an unfinished head once by itself, wakes nobody first, 
   assert.deepStrictEqual(PW.derive(snap([i1, i3], [claim('i1', 'integration:i3')])).map((e) => e.exception), [], 'the re-run passed: the head is checked');
 });
 
+// The wake's words per state: a first cut that the plan has not yet re-run is no wake at all (the plan's own re-run will likely finish: nothing to tell);
+// a merge cut by the orchestrator says the head is unchecked and what runs it; the plan's own re-run cut again also says what to change.
+test('the merge E13 text per state: no wake while the plan re-runs; the orchestrator\'s merge says the head is unchecked; a re-run cut again says to split the check', () => {
+  const i1 = row('i1', 30, [un]);
+  assert.deepStrictEqual(PW.derive(snap([i1])).map((e) => e.exception), [], 'the plan\'s own re-run comes first: no alarm, no wake');
+  const orch = row('i1', 30, [un], { acted_by: null });
+  const t1 = PW.wakeOf(PW.derive(snap([orch]))[0]).text;
+  assert.match(t1, /[Hh]ead unchecked.*integrate again/);
+  assert.doesNotMatch(t1, /split|[Hh]alts nothing|narrow/, 'a first cut is not a check that does not fit');
+  const i2 = row('i2', 60, [un], { began_seq: 60, trigger: { table: 'integration', id: 'i1', seq: 30 } });
+  const t2 = PW.wakeOf(PW.derive(snap([i1, i2], [claim('i1', 'integration:i2')]))[0]).text;
+  assert.match(t2, /[Hh]ead unchecked.*integrate again.*split/, t2);
+  assert.doesNotMatch(t2, /[Hh]alts nothing|narrow/);
+  assert.ok(Buffer.byteLength(t2) + 15 <= 221, `${Buffer.byteLength(t2)} bytes`);
+});
+
 test('a real failure found by the re-check (no commit merged, head equal to base) still makes the branch red', () => {
   const i1 = row('i1', 30, [un]);
   const i2 = row('i2', 60, [bad], { began_seq: 60, head_sha: 'b', base_sha: 'b' });

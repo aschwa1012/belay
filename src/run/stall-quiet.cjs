@@ -75,8 +75,9 @@ function blockedBy(c) {
 
 // The done work whose plan merges it on hold and that is not merged, with nothing at work on it. `c`: carriage(snap). A plan merges only reviewed work (its
 // integrate step waits on the review), so a work with no review plan and no review row is not one the plan will merge.
+const plansToMerge = (t, byId) => { const p = PW.policyOf(t, byId) || {}; return p.integrate === 'on_hold' && (!!p.review || !!(t.review && t.review.review_id)); }; // one rule: the E13 wake says the plan's merge runs a task's checks only for work it will merge
 function unmergedOf(snap, c = carriage(snap, { executable: true })) {
-  const plans = (t) => { const p = PW.policyOf(t, c.byId) || {}; return p.integrate === 'on_hold' && (!!p.review || !!(t.review && t.review.review_id)); };
+  const plans = (t) => plansToMerge(t, c.byId);
   const blocked = blockedBy(c);
   return mine(c.tasks, c.runId).filter((t) => t.state === 'done' && !blocked(t, true) && !t.repairs && !reviewRow(t) && plans(t)
     && !PW.mergedOk(t) && !c.named.has(t.id) && !c.atWork.has(t.id)).map((t) => t.id).sort();
@@ -149,4 +150,4 @@ const fingerprint = (snap) => {
 };
 const maxSeq = (snap) => Math.max(0, ...mine(snap.tasks, snap.runId).map((t) => Number(t.seq) || 0), ...(snap.steps || []).map((s) => Number(s.seq) || 0), ...(snap.integrations || []).map((i) => Number(i.seq) || 0));
 
-module.exports = { stallOf, haltedOf, liftWords, unmergedOf, fingerprint, maxSeq, thresholdMs, usable, STALL_WAKE_MS };
+module.exports = { stallOf, haltedOf, liftWords, unmergedOf, plansToMerge, fingerprint, maxSeq, thresholdMs, usable, STALL_WAKE_MS };

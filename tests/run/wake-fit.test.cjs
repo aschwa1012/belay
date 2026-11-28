@@ -59,7 +59,14 @@ test('every other exception, with long ids and long details', () => {
   fits(ex('E6', W, 'none', { task: T, concurrent: [{ name: LONG.slice(0, 50), n: 3 }] }, tr), { ids: [W] });
   fits(ex('E7', W, 'none', { review: T, n: 3, titles: [LONG.slice(0, 80), 'another finding'] }, tr), { ids: [W] });
   fits(ex('E9', W, 'fix', { step: 'fix', error: LONG }, tr), { ids: [W] });
-  fits(ex('E13', W, 'none', { task: T, commands: [LONG.slice(0, 80), 'npm test'] }, tr), { ids: [W], remedy: ['narrow them'] });
+  fits(ex('E13', W, 'none', { task: T, commands: [LONG.slice(0, 80), 'npm test'] }, tr), { ids: [W], remedy: ['Not a halt'] });
+  // The merge form says the head is unchecked and what to do at every id length, and never says "halts nothing" (later work waits behind an unchecked head).
+  for (const again of [false, true]) for (const n of [8, 36, 64]) for (const m of [8, 40, 64]) {
+    const id = 'a'.repeat(n), tid = 'i'.repeat(m);
+    const t = fits(ex('E13', id, 'merge', { merge: true, again, task: id, commands: [LONG.slice(0, 80), 'npm test', 'npm run lint'] }, { table: 'integration', id: tid, seq: 99999 }), { ids: [id], remedy: ['nchecked', 'integrate again'] });
+    assert.ok(!/narrow|[Hh]alts nothing|Not a halt/.test(t), t);
+    if (again) assert.match(t, /split/, `a check cut twice is told to be split: ${t}`);
+  }
 });
 
 test('multi-byte characters at the cut never leave a broken character', () => {
@@ -129,7 +136,7 @@ const VARIANTS = [
   ['E6 concurrent', (i) => ex('E6', i.task, 'none', { task: i.dt, concurrent: [{ name: PLAIN.slice(0, 50), n: 3 }] }, trig(i.trig)), ['failed beside other evaluations']],
   ['E7', (i) => ex('E7', i.task, 'none', { review: i.rev, n: 3, titles: [WIDE.slice(0, 80), PLAIN.slice(0, 40)] }, trig(i.trig)), ['holds with 3 should-fix']],
   ['E9', (i) => ex('E9', i.task, 'fix', { step: 'fix', error: `${PLAIN} ${i.dt}` }, trig(i.trig)), ['Step fix not taken']],
-  ['E13', (i) => ex('E13', i.task, 'none', { task: i.dt, commands: [PLAIN.slice(0, 80), 'npm test', 'npm run lint'] }, trig(i.trig)), ['narrow them']],
+  ['E13', (i) => ex('E13', i.task, 'none', { task: i.dt, commands: [PLAIN.slice(0, 80), 'npm test', 'npm run lint'] }, trig(i.trig)), ['Not a halt']], // the statement stays at every id length
   ['E8 stop', (i) => ex('E8', i.task, 'build', { step: 'build', error: `builder ${i.wk} stopped by orchestrator; task_assign the task` }, trig(i.trig)), ['task_assign the task']],
   ['E8 sharer', (i) => ex('E8', i.task, 'integrate', { step: 'integrate', error: `E_SHARER: a task the work shares a tree with is not held; sharer ${i.shar}` }, trig(i.trig)), ['not held']],
   ['E8 fix_checks', (i) => ex('E8', i.task, 'fix_checks', { step: 'fix_checks', error: `${PLAIN} ${i.dt}` }, trig(i.trig)), ['fix_checks:']],

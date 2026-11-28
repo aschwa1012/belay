@@ -93,10 +93,10 @@ test('the plan makes no fix task for a check that did not finish, wakes the orch
   const ev = PW.derive(snap);
   assert.deepStrictEqual(ev.map((e) => e.exception), ['E13']);
   const text = PW.wakeOf(ev[0]).text;
-  assert.match(text, /Merge checks did not finish/);
-  assert.match(text, /not failed/);
+  assert.match(text, /(Merge checks did not finish|Unfinished merge checks)/);
   assert.match(text, /node(.exe)? -e slow/);
-  assert.doesNotMatch(text, /Halted/);
+  assert.doesNotMatch(text, /Halted|narrow|[Hh]alts nothing/, 'work after an unchecked head waits: the wake does not say nothing is held');
+  assert.match(text, /[Hh]ead unchecked.*integrate again/);
   assert.strictEqual(DW.doneOf(snap), null, 'the head is not checked: the run is not done');
 });
 
