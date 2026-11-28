@@ -9,7 +9,9 @@
 // (default 200), FAKE_RECORD_FILE (default: stub-record.json beside the debug file), FAKE_VERSION (2.1.293),
 // FAKE_NO_FIRST=1 (no first message anywhere: no session file either), FAKE_NO_ASSISTANT=1 (a first message, no reply), FAKE_LATE_LEAK=1,
 // FAKE_NO_ORIGIN=1 (the user entry carries no origin or promptSource), FAKE_NO_DEBUG_PROMPT=1 (no cc_prompt_index line),
-// FAKE_NO_DEBUG_FILE=1 (never writes the debug file), FAKE_EMPTY_DEBUG=1 (writes it empty).
+// FAKE_NO_DEBUG_FILE=1 (never writes the debug file), FAKE_EMPTY_DEBUG=1 (writes it empty),
+// FAKE_LOCAL_COMMAND_FIRST=1 (only a local /model command was run: a session file of local-command rows, no request, so no cc_version line),
+// FAKE_MODEL_COMMAND=1 (a /model before the first message), FAKE_ASSISTANT_MODEL=<id> (the model the assistant row reports).
 // It never touches ~/.claude: with no CLAUDE_CONFIG_DIR it writes no session file at all.
 
 const fs = require('node:fs');
@@ -56,6 +58,8 @@ const doTamper = () => {
 };
 if (tamper === 'early' || tamper === 'engine') setTimeout(doTamper, 300);
 
+// No request to the model is made: nothing was typed (FAKE_NO_FIRST), or only a local command was (FAKE_LOCAL_COMMAND_FIRST).
+const noRequest = process.env.FAKE_NO_FIRST === '1' || process.env.FAKE_LOCAL_COMMAND_FIRST === '1';
 if (debugFile && process.env.FAKE_NO_DEBUG_FILE !== '1') {
   const leak = process.env.FAKE_LEAK === '1';
   const lines = [
@@ -78,11 +82,13 @@ if (debugFile && process.env.FAKE_NO_DEBUG_FILE !== '1') {
     `${iso()} [DEBUG] Total plugin agents loaded: ${leak ? 1 : 0}`,
     `${iso()} [DEBUG] $.fs.ancestors (cc-plugin-agents-md): project memory is off`,
     ...(leak ? [`${iso()} [DEBUG] Loaded instruction file C:\\Home\\stub\\CLAUDE.md (123 bytes)`] : []),
-    `${iso()} [DEBUG] attribution header x-anthropic-billing-header: cc_version=${version}.d9e; cc_entrypoint=cli; cch=00000;`,
+    // The attribution header is the header of an API request: Claude Code 2.1.321 writes none until a prompt is sent, so a session
+    // with no first message (or only a local command) has no version line (the cc_version line the gate waits for).
+    ...(noRequest ? [] : [`${iso()} [DEBUG] attribution header x-anthropic-billing-header: cc_version=${version}.d9e; cc_entrypoint=cli; cch=00000;`]),
     `${iso()} [DEBUG] MCP server "belay": Successfully connected (transport: stdio) in 969ms`,
     ...(leak ? [`${iso()} [DEBUG] MCP server "intruder": Successfully connected (transport: stdio) in 12ms`] : []),
     `${iso()} [DEBUG] [MCP] Server "belay" connected with subscribe=false`,
-    ...(process.env.FAKE_NO_FIRST === '1' || process.env.FAKE_NO_DEBUG_PROMPT === '1' ? [] : [`${iso()} [DEBUG] attribution header x-anthropic-billing-header: cc_version=${version}.21b; cc_entrypoint=cli; cc_turn_origin=human; cc_prompt_index=1;`]),
+    ...(noRequest || process.env.FAKE_NO_DEBUG_PROMPT === '1' ? [] : [`${iso()} [DEBUG] attribution header x-anthropic-billing-header: cc_version=${version}.21b; cc_entrypoint=cli; cc_turn_origin=human; cc_prompt_index=1;`]),
     '',
   ];
   fs.mkdirSync(path.dirname(debugFile), { recursive: true });
@@ -96,6 +102,18 @@ function writeSession() {
   fs.mkdirSync(dir, { recursive: true });
   const common = { sessionId, cwd: process.cwd(), version };
   const common0 = { cwd: process.cwd() };
+  const noPrompt = process.env.FAKE_LOCAL_COMMAND_FIRST === '1';
+  // The rows Claude Code 2.1.321 writes for a local `/model` (no request to the model), cut from a real session file: a meta
+  // caveat, the command, its stdout. FAKE_LOCAL_COMMAND_FIRST=1 writes them and no prompt; FAKE_MODEL_COMMAND=1 writes them
+  // before the first message (the user chose a model); FAKE_ASSISTANT_MODEL names the model the assistant row reports.
+  const localRows = noPrompt || process.env.FAKE_MODEL_COMMAND === '1' ? (() => {
+    const row = (parentUuid, uuid, message, extra = {}) => ({ parentUuid, isSidechain: false, type: 'user', message: { role: 'user', content: message }, uuid, timestamp: iso(), userType: 'external', entrypoint: 'cli', ...common, ...extra });
+    return [
+      row(null, '00000000-0000-4000-8000-0000000000a1', '<local-command-caveat>The command below was run directly in Claude Code, not sent to you as a request, and its output goes straight to the user. It\'s recorded here as context for later messages.</local-command-caveat>', { isMeta: true }),
+      row('00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000a2', '<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args></command-args>'),
+      row('00000000-0000-4000-8000-0000000000a2', '00000000-0000-4000-8000-0000000000a3', '<local-command-stdout>Set model to `Opus 5.5` and saved as your default for new sessions</local-command-stdout>'),
+    ];
+  })() : [];
   const lines = [
     { type: 'mode', mode: 'normal', sessionId },
     { type: 'permission-mode', permissionMode, sessionId },
@@ -105,8 +123,9 @@ function writeSession() {
     { type: 'attachment', attachment: { type: 'model', identity: { modelId: model } }, sessionId, ...common0 },
     { type: 'attachment', attachment: { type: 'environment' }, sessionId, ...common0 },
     ...(process.env.FAKE_LEAK === '1' ? [{ type: 'attachment', attachment: { type: 'instructions', files: [{ type: 'Project', path: 'CLAUDE.md' }] }, sessionId, ...common0 }] : []),
-    ...(process.env.FAKE_NO_FIRST === '1' ? [] : [{ parentUuid: null, isSidechain: false, type: 'user', message: { role: 'user', content: 'hello' }, uuid: '00000000-0000-4000-8000-000000000001', timestamp: iso(), permissionMode, ...(process.env.FAKE_NO_ORIGIN === '1' ? {} : { origin: { kind: 'human' } }), ...common }]),
-    ...(process.env.FAKE_NO_FIRST === '1' || process.env.FAKE_NO_ASSISTANT === '1' ? [] : [{ parentUuid: '00000000-0000-4000-8000-000000000001', isSidechain: false, type: 'assistant', message: { role: 'assistant', model, content: [{ type: 'text', text: 'ok' }] }, uuid: '00000000-0000-4000-8000-000000000002', timestamp: iso(), ...(effort ? { effort } : {}), ...common }]),
+    ...localRows,
+    ...(noPrompt ? [] : [{ parentUuid: null, isSidechain: false, type: 'user', message: { role: 'user', content: 'hello' }, uuid: '00000000-0000-4000-8000-000000000001', timestamp: iso(), permissionMode, ...(process.env.FAKE_NO_ORIGIN === '1' ? {} : { origin: { kind: 'human' } }), ...common }]),
+    ...(noPrompt || process.env.FAKE_NO_ASSISTANT === '1' ? [] : [{ parentUuid: '00000000-0000-4000-8000-000000000001', isSidechain: false, type: 'assistant', message: { role: 'assistant', model: process.env.FAKE_ASSISTANT_MODEL || model, content: [{ type: 'text', text: 'ok' }] }, uuid: '00000000-0000-4000-8000-000000000002', timestamp: iso(), ...(effort ? { effort } : {}), ...common }]),
   ];
   fs.writeFileSync(path.join(dir, `${sessionId}.jsonl`), `${lines.map((l) => JSON.stringify(l)).join('\n')}\n`);
 }

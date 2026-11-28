@@ -102,7 +102,7 @@ test('debug: an empty or unrecognised log fails every check', () => {
 test('the real C1 session excerpt passes and yields the facts', () => {
   const r = S.checkSessionFile(SESSION, REQ);
   assert.strictEqual(r.ok, true, JSON.stringify(r.checks.filter((c) => !c.ok)));
-  assert.deepStrictEqual(r.facts, { permission_mode: 'auto', model: 'claude-sonnet-5-5', version: '2.1.293', effort: 'medium' });
+  assert.deepStrictEqual(r.facts, { permission_mode: 'auto', model: 'claude-sonnet-5-5', version: '2.1.293', effort: 'medium', prompted: true });
 });
 
 const SESSION_MUTATIONS = [
@@ -411,16 +411,20 @@ test('gate: a missing stage-1 entry (permission-mode) still fails at settleMs ev
 });
 
 const USER_LINE = rd('session-e1.jsonl').split('\n').filter((l) => l.includes('"type":"user"'))[0] + '\n';
-test('gate: reached = the session file exists (a mode-only file counts), the debug cue, or both (the earlier wins)', async () => {
+test('gate: reached = the session file holds a prompt (a mode-only file does not count), the debug cue, or both (the earlier wins)', async () => {
   const modeOnly = rd('session-e1.jsonl').split('\n').slice(0, 3).join('\n') + '\n'; // mode + permission-mode, no user entry
-  // session file alone, with mode entries only: reached the poll it exists, no user entry needed
+  // session file alone: mode entries only is not a prompt; the first user entry is, at the poll that sees it
   let env = fakeEnv({ D: DEBUG_NO_PROMPT });
   let g = mk(env);
+  let fm = false; g.firstMessage.then((v) => { fm = v; });
   env.advance(5000);
   assert.strictEqual(g.current().session.ok, null);
   env.files[SPATH] = modeOnly;
+  env.advance(5000); await tick();
+  assert.strictEqual(fm, false, 'a mode-only session file is not reached');
+  env.files[SPATH] = modeOnly + USER_LINE;
   env.advance(250);
-  assert.strictEqual(await g.firstMessage, 5250, 'a mode-only session file is reached');
+  assert.strictEqual(await g.firstMessage, 10250, 'the first user entry is');
   assert.notStrictEqual(g.current().debug.ok, false, 'the cue is not a failure');
   g.stop();
   // debug cue alone (no session file yet): the clock still starts, nothing fails before the deadlines
@@ -450,7 +454,7 @@ test('gate: reached = the session file exists (a mode-only file counts), the deb
   env = fakeEnv({ D: DEBUG_NO_PROMPT });
   g = mk(env);
   env.advance(1000);
-  env.files[SPATH] = modeOnly;
+  env.files[SPATH] = modeOnly + USER_LINE;
   env.advance(250);
   env.files.D = DEBUG_P;
   env.advance(2000);
@@ -547,7 +551,7 @@ test('gate: stop() resolves pending halves with reason stopped and every fact le
   assert.strictEqual(d.ok, null); assert.strictEqual(d.reason, 'stopped'); assert.strictEqual(d.facts.version, '2.1.293');
   assert.strictEqual(s.ok, null); assert.strictEqual(s.reason, 'stopped'); assert.strictEqual(s.facts.permission_mode, 'auto');
   assert.strictEqual(s.facts.session_file, SPATH);
-  assert.strictEqual(await g.firstMessage, 0, 'the mode-only session file existed at the first poll: reached');
+  assert.strictEqual(await g.firstMessage, null, 'a mode-only session file holds no prompt: not reached');
   assert.strictEqual(env.timerCount(), 0);
   g.stop(); // idempotent
 });

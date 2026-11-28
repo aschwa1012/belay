@@ -127,6 +127,8 @@ function actualFacts(results) {
     version: both('version', 'claude_code_version'),
     effort: both('effort'),
     model: both('model'),
+    model_changed_by_user: pick(sf, 'model_changed_by_user') === true, // the local /model command moved the session before the row that shows it
+    model_changed_at: pick(sf, 'model_changed_at'),
   };
 }
 
@@ -435,7 +437,10 @@ async function runInteractiveOrchestrator({ core, runId, dataDir, spec, onAttach
   const clean = !state.pluginUnreadable && !state.spawnError && !state.attachFailure && !state.gateFailure && !state.stopBy && state.exitCode === 0 && (gateOk || notReached);
   const block = {
     pid: child.pid == null ? null : child.pid, session_id: sessionId, model, turns: null, externally_triggered_turns: null,
-    exit_code: state.exitCode, exit_signal: state.exitSignal, usage: null, argv_hash: argvHash, ready_ms: null, later_inits: null,
+    // A model the user chose with /model is written to the run row beside the requested one (the receipt keeps `model` as requested
+    // and `interactive.actual.model` as it ran); `belay status` and `belay agents` then show the switch as a fact (ADR 0037 amendment 9).
+    exit_code: state.exitCode, exit_signal: state.exitSignal, argv_hash: argvHash, ready_ms: null, later_inits: null,
+    usage: actual.model_changed_by_user && actual.model ? { orch_model: actual.model, orch_model_fallback: { at: actual.model_changed_at, from: model, to: actual.model, trigger: 'user', scope: 'orchestrator', category: null } } : null,
     killed_after_close: false, stdin_error: null, surface: null, instructions: I.instructionsFields(instructions),
     permission_mode_requested: permissionMode, permission_mode_effective: actual.permission_mode,
     permission_mode_degraded: actual.permission_mode ? actual.permission_mode !== permissionMode : null,

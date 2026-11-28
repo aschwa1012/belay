@@ -181,11 +181,36 @@ function parseLines(text) {
   return { entries, error: null };
 }
 
+// What a session file row is. Claude Code writes the file for a local slash command too (`/model`, `/resume`: the real
+// 2.1.321 rows are a meta `<local-command-caveat>`, a `<command-name>` row and a `<local-command-stdout>` row, or a
+// `system` `local_command` row), and no request to the model is made for it. A prompt to the model is an assistant row, or a user
+// row that is not meta and whose text is not one of those wrappers. A user row of a shape nobody has seen counts as a prompt
+// (the checks then run: a gate never skips on what it cannot read).
+const RE_WRAPPED = /^\s*<(?:command-name|command-message|command-args|local-command-|bash-input|bash-stdout|bash-stderr)/;
+const RE_INTERRUPT = /^\s*\[Request interrupted/;
+const RE_MODEL_CMD = /^\s*<command-name>\/?model<\/command-name>/;
+const RE_MODEL_SET = /^\s*<local-command-stdout>\s*Set model to\b/; // the real stdout of a /model that changed the model: "Set model to `Opus 5.5` and saved as your default ..."
+const rowText = (e) => {
+  const c = e.message && e.message.content !== undefined ? e.message.content : e.content;
+  if (typeof c === 'string') return c;
+  if (Array.isArray(c)) return c.map((b) => (b && typeof b.text === 'string' ? b.text : '')).join('\n');
+  return '';
+};
+function isPromptRow(e) {
+  if (e.type === 'assistant') return true;
+  if (e.type !== 'user' || e.isMeta === true) return false;
+  const c = e.message && e.message.content;
+  if (typeof c === 'string') return c.trim() !== '' && !RE_WRAPPED.test(c);
+  if (Array.isArray(c)) return c.some((b) => b && (b.type === 'image' || (b.type === 'text' && typeof b.text === 'string' && !RE_WRAPPED.test(b.text) && !RE_INTERRUPT.test(b.text))));
+  return true;
+}
+
 function checkSessionFile(text, requested = {}) {
   const floor = requested.versionFloor || MIN_CLAUDE_CODE_VERSION;
   const { entries, error } = parseLines(text);
   const checks = [];
-  const facts = { permission_mode: null, model: null, version: null, effort: null };
+  // `prompted`: the session was reached, a request went to the model (or the file cannot be read, which fails closed).
+  const facts = { permission_mode: null, model: null, version: null, effort: null, prompted: !!error || entries.some(isPromptRow) };
   if (error) checks.push(fail('parse', error));
 
   const modes = entries.filter((e) => e.type === 'permission-mode');
@@ -200,13 +225,38 @@ function checkSessionFile(text, requested = {}) {
   const att = entries.filter((e) => e.attachment).map((e) => e.attachment);
   // The model is the assistant entries' `message.model` (E1, I1: claude-sonnet-5-5). A typed-first-message
   // session carries no `model` or `environment` attachment (E1, I1, I2), so none is required.
-  const assistantModels = [...new Set(entries.filter((e) => e.type === 'assistant' && e.message && e.message.model)
-    .map((e) => e.message.model).filter((m) => !m.startsWith('<')))];
-  if (!assistantModels.length) checks.push(absent('model', '{"type":"assistant","message":{"model":...}}'));
+  // A model the user chose with the local /model command before a row is that row's fact, not a failed launch: the rows
+  // are read in order, and one that differs is excused only when a /model that set the model comes before it.
+  // The user's own choice is a command row (`<command-name>/model`) and its stdout row (`Set model to ...`, parentUuid = the command row's
+  // uuid), both starting with their tag and neither a prompt: text a user typed or pasted can carry the tags and excuses nothing. A set
+  // excuses the model of the assistant rows that follow it only while they are on the model it produced (the first reply after it),
+  // so a later switch the user did not make (a refusal fallback, /fast) is not reported as chosen.
+  const rows = [];
+  let cmdUuid = null; let setAt = null; let pendingSet = false; let userModel = null;
+  for (const e of entries) {
+    if (e.type === 'user' || (e.type === 'system' && e.subtype === 'local_command')) {
+      if (isPromptRow(e)) continue;
+      const t = rowText(e);
+      if (RE_MODEL_CMD.test(t)) cmdUuid = e.uuid || null;
+      else if (RE_MODEL_SET.test(t) && cmdUuid !== null && e.parentUuid === cmdUuid) {
+        pendingSet = true; cmdUuid = null;
+        const ts = Date.parse(e.timestamp); setAt = Number.isFinite(ts) ? ts : null;
+      }
+    } else if (e.type === 'assistant' && e.message && e.message.model && !e.message.model.startsWith('<')) {
+      if (pendingSet) { userModel = e.message.model; pendingSet = false; }
+      rows.push({ model: e.message.model, byUser: userModel !== null && e.message.model === userModel });
+    }
+  }
+  if (!rows.length) checks.push(absent('model', '{"type":"assistant","message":{"model":...}}'));
   else {
-    facts.model = assistantModels[0];
-    const wrong = assistantModels.filter((m) => m !== requested.model);
-    checks.push(wrong.length ? fail('model', `got ${wrong.join(', ')}, requested ${requested.model}`) : pass('model', facts.model));
+    facts.model = rows[rows.length - 1].model; // the model it is on now
+    const wrong = [...new Set(rows.filter((r) => r.model !== requested.model && !r.byUser).map((r) => r.model))];
+    const chosen = [...new Set(rows.filter((r) => r.model !== requested.model && r.byUser).map((r) => r.model))];
+    // Reported as a switch only when it ended on a model other than the requested one (a /model back to it is no switch).
+    const switched = chosen.length > 0 && facts.model !== requested.model && rows[rows.length - 1].byUser; // a launch that ends on a model the user did not choose records no user switch
+    if (switched) { facts.model_changed_by_user = true; facts.model_changed_at = setAt; }
+    checks.push(wrong.length ? fail('model', `got ${wrong.join(', ')}, requested ${requested.model}`)
+      : pass('model', switched ? `${facts.model}, chosen by the user with /model (requested ${requested.model})` : facts.model));
   }
 
   const versioned = entries.find((e) => typeof e.version === 'string');
@@ -262,14 +312,16 @@ function findSessionFile({ projectsDir, cwd, sessionId, exists, readdir, search 
 }
 
 // Two halves and one fact: whether the session was REACHED (ADR 0037 amendment 4).
-//  - reached: the session file exists for the session id (any content, even mode entries only), or the
+//  - reached: the session file for the session id holds a prompt to the model (an assistant row, or a user row
+//    that is not a local command; a file of mode rows, snapshots and local commands is not reached), or the
 //    debug log shows cc_prompt_index=1. The file is looked for on its own 2 s throttle from the spawn, the
 //    direct path on every poll, so no cue is needed to find it.
 //  - before it is reached only a decisive leak line, or a stale debug log (first timestamp before
 //    spawnedAt), fails, and at once. Nothing else can: not a missing version line, not a missing file.
 //  - once reached, the debug half is decided over the WHOLE file at reach + surfaceMs, and the session
 //    file's metadata (permission mode, version, file found) at reach + settleMs; a missing one fails.
-//  - the model and effort checks never kill a live session: they are decided at finalize only.
+//  - the model and effort checks never kill a live session: they are decided at finalize only. A model the user chose
+//    with /model is a fact (facts.model_changed_by_user), not a failure.
 // Reads only (invariant 6). stop() resolves what is pending with { ok: null, reason: 'stopped', ...known }.
 // finalize() is for a claude that has exited: not reached, both halves are { ok: null, reason: 'not reached' }
 // (only a leak or a stale log can still fail them); reached, every check is decided over the final files
@@ -349,8 +401,8 @@ function createInteractiveGate({
       if (pastDeadline(settleMs)) finish(ses, { ok: false, failed: 'session_file_missing', detail: `no session file for ${sessionId}`, checks: [], facts: ses.last.facts });
       return;
     }
-    noteReached(); // the file exists, with any content
     const r = checkSessionFile(text, requested);
+    if (r.facts.prompted) noteReached(); // a prompt to the model, not just a file: a local command (/model, /resume) writes the file and makes no request
     r.facts = { ...r.facts, session_file: sessionPath };
     ses.last = pendingResult(r);
     const hard = r.checks.filter((c) => !ASSISTANT_CHECKS.includes(c.name));
@@ -397,6 +449,9 @@ function createInteractiveGate({
     finalizing = true;
     if (!dbg.done) runDebug(); // the last read: picks up the cues and any decisive result
     if (!ses.done) runSession();
+    // The spawned session file is there with local commands only, but the debug log shows a request went out: the conversation
+    // was resumed (a /resume after a local command) and its prompts are the ones asked about. Decide as when a prompt was seen.
+    if (firstAt === null && sessionPath) { const dt = read(debugFile); if (dt && RE_VERSION.test(dt)) noteReached(); }
     if (firstAt === null) {
       // Never reached: nothing but a leak or a stale log can fail. The halves keep what they learned.
       finish(dbg, undecided(dbg, 'not reached'));
