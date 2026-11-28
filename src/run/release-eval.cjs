@@ -102,6 +102,17 @@ const awaitsEvaluation = (t, runId, workerId, nowMs, w = null) => {
 const refused = (w, ctx) => !!(w.op || w.parkRequested || w.stopRequested || (ctx.shutdownFlags && (ctx.shutdownFlags.closing || ctx.shutdownFlags.closed)));
 const usable = (ctx) => !!(ctx.core && ctx.core.task && typeof ctx.core.task.evaluate === 'function' && typeof ctx.core.task.list === 'function');
 
+// The hand-backs of a turn that ended while a stop, a park or an operation held the worker: one failure record each (once per hand-back). startRelease
+// writes the same refusal a moment later but keeps its own rule for an operation (a restart or resume gives E_NOT_STARTED there). A park, a restart and a resume relaunch the worker, whose first turn end evaluates every hand-back of it that
+// has no result (notePending), so theirs is a cancel (E_CANCELLED: no wake); a stop is not rescued, so it is E_NOT_STARTED, which wakes and names task_evaluate.
+async function recordRefused(w, ctx, tasks, ids) {
+  const rescued = !!(w.parkRequested || (w.op && ['pause', 'resume', 'restart'].includes(w.op.name)));
+  const told = w.refusedRecorded || (w.refusedRecorded = new Set());
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  await Promise.all(ids.filter((id) => { const key = `${id}:${byId.get(id).handoff.at}`; if (told.has(key)) return false; told.add(key); return true; }).map((id) => recordFailure(ctx, w, id, rescued ? 'E_CANCELLED' : 'E_NOT_STARTED',
+    rescued ? 'a park, restart or resume held the worker when its turn ended; its next turn end evaluates it' : 'a stop of the worker was requested before its turn ended', w.turns)));
+}
+
 // Called in onTurnEnd before the turn is answered: the tasks this worker released with a hand-back that no evaluation has read,
 // so the turn's answer can say `evaluating` (one read; no command runs here). Kept on the record for startRelease.
 async function notePending(w, ctx) {
@@ -112,9 +123,10 @@ async function notePending(w, ctx) {
     w.lastError = { where: 'release-eval.list', code: e && e.code, message: e && e.message };
     return null;
   }
-  // Announced only when it will run: not while an operation, a park or a stop holds the worker (startRelease refuses then too).
-  if (refused(w, ctx)) return null;
   const ids = tasks.filter((t) => unevaluated(t, ctx.runId, w.id)).map((t) => t.id);
+  // Announced only when it will run: not while an operation, a park or a stop holds the worker (startRelease refuses then too). A hand-back that
+  // will not be evaluated is said so, never dropped: the failure is recorded before the turn's row is written, so the turn end's wake carries it.
+  if (refused(w, ctx)) { await recordRefused(w, ctx, tasks, ids); return null; }
   w.releaseIds = ids.length ? { turn: w.turns, ids } : null;
   return w.releaseIds;
 }
