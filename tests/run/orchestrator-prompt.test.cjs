@@ -74,7 +74,7 @@ test('memory rules: the text stays within 1,200 bytes and carries each rule the 
   assert.ok(Buffer.byteLength(text) <= 1200, `rules are ${Buffer.byteLength(text)} bytes`);
   assert.ok(text.startsWith('\n'), 'the text opens on a new line, so the placeholder needs no space before it');
   assert.match(text, /view: "index"/, 'index first');
-  assert.match(text, /memory_timeline/, 'a timeline');
+  assert.doesNotMatch(text, /memory_timeline/, 'the orchestrator is no longer offered a timeline');
   assert.match(text, /memory_retrieve[^\n]*`ids`[^\n]*only/, 'full rows only for what matters');
   assert.match(text, /memory_ids/, 'cite ids');
   assert.match(text, /`absence_established` is true only when both modes ran and no row reached the relevance floor[^\n]*`false` is normal on a populated scope[^\n]*`low_relevance`[^\n]*modes_failed/, 'false is not read as not searched; a low_relevance row is likely unrelated (ADR 0057)');
@@ -84,8 +84,7 @@ test('memory rules: the text stays within 1,200 bytes and carries each rule the 
   const named = [...text.matchAll(/mcp__belay__([a-z_]+)/g)].map((m) => m[1]);
   const T = require(path.join(ROOT, 'src/mcp/tools.cjs'));
   const orch = new Set(T.toolsFor('orchestrator').map((t) => t.name));
-  // memory_timeline and memory_verify arrive with the tool surface (ADR 0040 section 4).
-  for (const n of ['memory_timeline', 'memory_verify']) orch.add(n);
+  orch.add('memory_verify'); // listed to a run without the notes lever
   for (const n of named) assert.ok(orch.has(n), `mcp__belay__${n} is not an orchestrator tool`);
   assert.ok(!/\r/.test(text), 'LF only');
 });

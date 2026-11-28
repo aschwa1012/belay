@@ -153,7 +153,7 @@ test('the drift check fails loudly on a missing field, a field on a tool without
     return c;
   });
   assert.throws(() => check('x', read('orchestrator.md'), noVerdict), /task_create\.acceptance\.verdict/);
-  assert.throws(() => check('x', 'call `mcp__belay__memory_list` with `text`', BASE), /memory_list\.text/);
+  assert.throws(() => check('x', 'call `mcp__belay__memory_search` with `text`', BASE), /memory_search\.text/);
   assert.throws(() => check('x', 'call `mcp__belay__no_such_tool`', BASE), /no_such_tool \(tool not in the listing\)/);
   assert.throws(() => check('x', 'then `task_assign` with `bogus_field`.', BASE), /task_assign\.bogus_field/);
 });
@@ -168,11 +168,11 @@ test('tripwire: invented fields appended to a prompt are caught, in both prompts
 test('A5 the largest orchestrator listing (every lever on) is pinned and inside the 20,480 byte budget', () => {
   const bytes = tools.listingBytes('orchestrator', { notes: true, knowledge: true, queries: true });
   assert.ok(bytes <= tools.BUDGET.orchestrator, `everything-on orchestrator listing is ${bytes} bytes, over ${tools.BUDGET.orchestrator} by ${bytes - tools.BUDGET.orchestrator}`);
-  assert.strictEqual(bytes, 19710, 'the everything-on orchestrator listing size is pinned; change this with the ADR amendment that changes it (last: ADR 0010 amendment 27, PROPOSED, the plan build share)');
+  assert.strictEqual(bytes, 18768, 'the everything-on orchestrator listing size is pinned; change this with the ADR amendment that changes it (last: ADR 0010 amendment 28, PROPOSED, the four retired memory tools: 19,710 before; amendment 27, PROPOSED, the plan build share)');
 });
 
 test('the everything-on listing with the permission channel is pinned and inside the budget (ADR 0010 amendment 16)', () => {
   const bytes = tools.listingBytes('orchestrator', { notes: true, knowledge: true, queries: true, permissions: true });
   assert.ok(bytes <= tools.BUDGET.orchestrator, `permissions-on orchestrator listing is ${bytes} bytes, over ${tools.BUDGET.orchestrator} by ${bytes - tools.BUDGET.orchestrator}`);
-  assert.strictEqual(bytes, 20475, 'pinned; change this with the ADR amendment that changes it (last: ADR 0010 amendment 27, PROPOSED, the plan build share)');
+  assert.strictEqual(bytes, 19533, 'pinned; change this with the ADR amendment that changes it (last: ADR 0010 amendment 28, PROPOSED, the four retired memory tools: 20,475 before; amendment 27, PROPOSED, the plan build share)');
 });

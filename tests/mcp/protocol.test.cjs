@@ -386,7 +386,7 @@ test('a worker-role process closes its core on stdin end and exits 0', async () 
   const data = sandboxDir('shutdown2');
   const a = launch({ role: 'worker', data, workerId: 'wk-1' });
   await a.initialize();
-  await a.call('memory_stats', {});
+  await a.call('task_list', {});
   const code = await a.close();
   assert.strictEqual(code, 0, `exit code ${code}, stderr: ${a.stderr}`);
   a.kill();
@@ -401,14 +401,15 @@ test('without BELAY_FAKE_CORE the adapter reaches the real core, not the fixture
   const fake = launch({ role: 'orchestrator', data: sandboxDir('which-fake') });
   t.after(async () => { await fake.close(); fake.kill(); });
   await fake.initialize();
-  const fakeStats = (await fake.call('memory_stats', {})).structuredContent;
-  assert.strictEqual(fakeStats.owner.pipe, 'fake', 'the fixture names itself');
+  const fakeStats = (await fake.call('status', {})).structuredContent;
+  assert.notStrictEqual(fakeStats.error, 'E_ROLE', 'the fixture answers status');
+  assert.strictEqual(fakeStats.verdict, 'alive', 'the fixture own status answer');
+  assert.ok(!Object.prototype.hasOwnProperty.call(fakeStats, 'notes_unembedded'), 'without the real core fields');
 
   const real = launch({ role: 'orchestrator', data: sandboxDir('which-real'), fake: false });
   t.after(async () => { await real.close(); real.kill(); });
   await real.initialize();
-  const realStats = (await real.call('memory_stats', {})).structuredContent;
-  assert.notStrictEqual(realStats.owner.pipe, 'fake', 'without the variable the real core is loaded');
-  assert.ok(Object.prototype.hasOwnProperty.call(realStats, 'sqlite_version'),
-    'the real core answers with its own stats shape');
+  const realStats = (await real.call('status', {})).structuredContent;
+  assert.ok(Object.prototype.hasOwnProperty.call(realStats, 'notes_unembedded'),
+    'the real core answers with its own status shape');
 });

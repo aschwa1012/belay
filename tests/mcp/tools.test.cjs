@@ -44,16 +44,26 @@ test('A8 the memory tools return the rows their proof columns name', async (t) =
     has(s, ['results', 'scanned', 'model', 'dim'], 'memory_search');
     has(s.results[0], ['id', 'score', 'worker_id', 'tags', 'provenance'], 'memory_search result');
 
+    // memory_list, memory_delete and memory_stats are no longer the orchestrator's: a call is refused by name (the worker keeps list and delete, below).
+    for (const name of ['memory_list', 'memory_delete', 'memory_stats', 'memory_timeline']) {
+      const r = await a.call(name, name === 'memory_delete' ? { id: 'mem-1' } : name === 'memory_timeline' ? { anchor_id: 'mem-1' } : {});
+      assert.strictEqual(r.isError, true, name);
+      assert.strictEqual(r.structuredContent.error, 'E_ROLE', name);
+      assert.match(r.structuredContent.message, new RegExp(`^${name} is no longer offered to the orchestrator`), name);
+      // the remedy named is one that works: delete has none for the orchestrator, and the others name the tool or status that gives what they gave
+      const remedy = { memory_delete: /nothing the orchestrator has deletes a memory row/, memory_stats: /status carries/, memory_list: /memory_search with order newest/, memory_timeline: /memory_search with order newest/ }[name];
+      assert.match(r.structuredContent.message, remedy, name);
+    }
+    const del = await a.call('memory_delete', { id: 'mem-1' });
+    assert.doesNotMatch(del.structuredContent.message, /memory_search/, 'a search does not delete');
+  });
+  await withRole('worker', t, async (a) => {
     has(assertOk(await a.call('memory_list', { limit: 5 }), 'memory_list'), ['rows'], 'memory_list');
 
     const d = assertOk(await a.call('memory_delete', { id: 'mem-1' }), 'memory_delete');
     has(d, ['id', 'deleted'], 'memory_delete');
     assert.strictEqual(typeof d.deleted, 'boolean');
     assert.strictEqual(assertOk(await a.call('memory_delete', { id: 'missing' }), 'memory_delete').deleted, false);
-
-    const st = assertOk(await a.call('memory_stats', {}), 'memory_stats');
-    has(st, ['owner'], 'memory_stats');
-    has(st.owner, ['pid', 'pipe', 'alive', 'established_by'], 'memory_stats owner');
   });
 });
 
@@ -246,7 +256,7 @@ test('arguments are checked at the boundary, before anything is called', async (
       ['worker_spawn', { substrate: 'perl', worktree: data, prompt: 'x' }, /substrate must be one of claude-code, codex/],
       ['task_assign', { task_id: 't' }, /needs worker_id/],
       ['memory_search', { query: 'x', k: 2.5 }, /k must be integer/],
-      ['memory_list', { limit: 'ten' }, /limit must be integer/],
+      ['memory_search', { query: 'x', limit: 'ten', offset: 'a' }, /offset must be integer/],
       ['task_create', { spec: 'x', files_owned: 'src/a.js' }, /files_owned must be array/],
     ];
     for (const [name, args, re] of cases) {
@@ -269,7 +279,7 @@ test('no tool returns a bare status word', async (t) => {
   await withRole('orchestrator', t, async (a, data) => {
     const calls = [
       ['memory_store', { text: 'x' }], ['memory_retrieve', { id: 'm' }], ['memory_search', { query: 'x' }],
-      ['memory_list', {}], ['memory_delete', { id: 'm' }], ['memory_stats', {}], ['status', {}],
+      ['status', {}],
       ['task_list', {}], ['briefing', { task_id: 't' }],
       ['worker_spawn', { substrate: 'codex', worktree: data, prompt: 'x' }],
       ['worker_message', { worker_id: 'w', text: 'x' }], ['worker_stop', { worker_id: 'w', mode: 'kill' }],

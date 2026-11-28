@@ -32,7 +32,7 @@ const REVIEWED = {
   'tests/mcp/lease-keepalive-real.test.cjs': 'plants a worker row for this process; the keepalive loop launches nothing',
   'tests/mcp/permit.test.cjs': 'permit rows; no worker is spawned',
   'tests/mcp/policy-tools.test.cjs': 'plan validation and a plan with no build step on a run with no project',
-  'tests/mcp/protocol.test.cjs': 'its one real-core launch asks memory_stats; the file\'s other launches name a fake or a malformed BELAY_FAKE_PATHS',
+  'tests/mcp/protocol.test.cjs': 'its one real-core launch asks status; the file\'s other launches name a fake or a malformed BELAY_FAKE_PATHS',
   'tests/mcp/real-core.test.cjs': 'tasks and rows; no plan, no spawn tool',
   'tests/mcp/run-wait-confirm.test.cjs': 'a fix step answered by an idle worker row of this process; no spawn',
   'tests/mcp/task-evaluate.test.cjs': 'evaluation of tasks; no spawn',

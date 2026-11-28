@@ -199,6 +199,9 @@ const PERMIT_TOOL = {
 // ADR 0043 decision 1: the knowledge agent reads memory it did not write, the corpus among it, so its adapter (a
 // worker adapter whose argv worker id carries the reserved prefix, which only the harness can give) lists and allows
 // the memory read tools and nothing else: no store, no delete, no lease or checkpoint.
+// Four memory tools the orchestrator is no longer offered: status carries what memory_stats gave and memory_search has order newest.
+// Workers and the knowledge agent keep their own lists; the core methods stay for the CLI.
+const ORCHESTRATOR_RETIRED = ['memory_timeline', 'memory_list', 'memory_delete', 'memory_stats'];
 const KNOWLEDGE_READ_TOOLS = ['memory_retrieve', 'memory_search', 'memory_timeline', 'memory_list', 'memory_stats'];
 const isKnowledgeAgent = (role, workerId) => role === 'worker' && typeof workerId === 'string' && workerId.startsWith('knowledge-');
 const isReviewJob = (role, workerId) => role === 'worker' && typeof workerId === 'string' && isJobId(workerId); // belay's read-only jobs (the note review job, the run-close scrubber and archive reviewer): it reads files and lists no belay tool
@@ -215,7 +218,7 @@ const withoutQueries = (list) => list.map((t) => {
 
 function toolsFor(role, { knowledge = false, workerId = null, notes = false, queries = false, permissions = false } = {}) {
   if (role === 'orchestrator') {
-    const both = BOTH.map((t) => (t.name === 'task_list' ? ORCH_TASK_LIST : t));
+    const both = BOTH.filter((t) => !ORCHESTRATOR_RETIRED.includes(t.name)).map((t) => (t.name === 'task_list' ? ORCH_TASK_LIST : t));
     // permission_list and permission_decide: only for a run that turns the permission channel on (run lever permission_prompt).
     const own = permissions ? ORCHESTRATOR : ORCHESTRATOR.filter((t) => !PERMISSION_TOOLS.includes(t.name));
     const all = knowledge ? both.concat(own, [KNOWLEDGE_TOOL]) : both.concat(own);
@@ -241,6 +244,7 @@ const roleOf = (name) => (routeOf(name) ? routeOf(name).role : undefined);
 const allows = (role, name, workerId = null, { notes = false } = {}) => {
   if (isReviewJob(role, workerId)) return false;
   if (notes && role === 'orchestrator' && name === 'memory_verify') return false;
+  if (role === 'orchestrator' && ORCHESTRATOR_RETIRED.includes(name)) return false;
   if (isKnowledgeAgent(role, workerId)) return KNOWLEDGE_READ_TOOLS.includes(name);
   const r = roleOf(name);
   return r === 'both' || r === role;
@@ -342,4 +346,4 @@ function validateArgs(name, args, { notes = false, role = 'worker' } = {}) {
   return a;
 }
 
-module.exports = { toolsFor, roleOf, routeOf, allows, schemaOf, validateArgs, ROUTES, ROLES, BUDGET, listingBytes, PERMIT_TOOL, permitBytes, HARNESS_ONLY, KNOWLEDGE_TOOL, KNOWLEDGE_READ_TOOLS, RESERVED_WORKER_PREFIX };
+module.exports = { toolsFor, roleOf, routeOf, allows, schemaOf, validateArgs, ROUTES, ROLES, BUDGET, listingBytes, PERMIT_TOOL, permitBytes, HARNESS_ONLY, KNOWLEDGE_TOOL, KNOWLEDGE_READ_TOOLS, ORCHESTRATOR_RETIRED, RESERVED_WORKER_PREFIX };

@@ -41,9 +41,11 @@ test('routes: each memory tool reaches its core method with the arguments the mo
   assert.deepStrictEqual(many.__args, { ids: ['m1', 'm2'] });
   assert.strictEqual(row(await o.call('memory_retrieve', { id: 'm1' })).id, 'm1', 'a single id still answers as before');
 
-  const tl = row(await o.call('memory_timeline', { anchor_id: 'm1', before: 2, after: 3, scope: 'task' }));
-  assert.strictEqual(tl.method, 'memory.timeline');
-  assert.deepStrictEqual(tl.__args, { anchor_id: 'm1', before: 2, after: 3, scope: 'task' });
+  // memory_timeline is the worker's now (the next test routes it); the orchestrator is told it is no longer offered.
+  const tl = await o.call('memory_timeline', { anchor_id: 'm1' });
+  assert.strictEqual(tl.isError, true);
+  assert.strictEqual(tl.structuredContent.error, 'E_ROLE');
+  assert.match(tl.structuredContent.message, /^memory_timeline is no longer offered to the orchestrator/);
 
   const v = row(await o.call('memory_verify', { id: 'm1', status: 'verified', receipt: 'commit:abc1234' }));
   assert.strictEqual(v.method, 'memory.setStatus');
@@ -56,7 +58,8 @@ test('routes: each memory tool reaches its core method with the arguments the mo
 
 test('routes: a worker reaches memory_timeline and the new search arguments, as itself', async (t) => {
   const w = await adapter('worker', t, 'wk-mem');
-  const tl = row(await w.call('memory_timeline', { anchor_id: 'm1' }));
+  const tl = row(await w.call('memory_timeline', { anchor_id: 'm1', before: 2, after: 3, scope: 'task' }));
+  assert.deepStrictEqual(tl.__args, { anchor_id: 'm1', before: 2, after: 3, scope: 'task' });
   assert.strictEqual(tl.method, 'memory.timeline');
   assert.strictEqual(tl.__caller.worker_id, 'wk-mem');
   const s = row(await w.call('memory_search', { query: 'pid', mode: 'keyword' }));

@@ -55,11 +55,13 @@ test('over the wire: retrieve, search, timeline and list frame a note, and leave
     const sc = async (tool, args) => { const r = await a.call(tool, args); assert.strictEqual(r.isError, false, JSON.stringify(r.structuredContent)); return r; };
     const noteCalls = [['memory_retrieve', { id: 'note-1' }], ['memory_retrieve', { ids: ['fact-1', 'note-2'] }], ['memory_search', { query: 'a note' }], ['memory_list', { namespace: 'notes' }], ['memory_timeline', { anchor_id: 'note-1' }]];
     const factCalls = [['memory_retrieve', { id: 'fact-1' }], ['memory_retrieve', { ids: ['fact-1'] }], ['memory_search', { query: 'a fact' }], ['memory_list', { namespace: 'facts' }]];
-    for (const [tool, args] of noteCalls) {
+    // The orchestrator no longer lists memory_list or memory_timeline (they answer E_ROLE there); the worker still does.
+    const offered = ([tool]) => role === 'worker' || !['memory_list', 'memory_timeline'].includes(tool);
+    for (const [tool, args] of noteCalls.filter(offered)) {
       const r = await sc(tool, args);
       assert.strictEqual(r.structuredContent.data_notice, FRAME.result, `${role} ${tool} ${JSON.stringify(args)}`);
       assert.strictEqual(JSON.parse(r.content[0].text).data_notice, FRAME.result, 'the text content carries it too');
     }
-    for (const [tool, args] of factCalls) assert.ok(!('data_notice' in (await sc(tool, args)).structuredContent), `${role} ${tool} ${JSON.stringify(args)}`);
+    for (const [tool, args] of factCalls.filter(offered)) assert.ok(!('data_notice' in (await sc(tool, args)).structuredContent), `${role} ${tool} ${JSON.stringify(args)}`);
   }
 });

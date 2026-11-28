@@ -122,7 +122,8 @@ test('A8 against the real core: task_create, task_list and briefing', async (t) 
 
 test('A8 against the real core: the memory reads that need no embedder', async (t) => {
   const data = sandboxDir('real-mem');
-  const a = real({ role: 'orchestrator', data });
+  // memory_list, memory_delete and memory_stats are no longer the orchestrator's; a worker adapter still reaches list and delete.
+  const a = real({ role: 'worker', data, workerId: 'wk-mem' });
   t.after(async () => { await a.close(); a.kill(); });
   await a.initialize();
 
@@ -130,15 +131,13 @@ test('A8 against the real core: the memory reads that need no embedder', async (
   const miss = (await a.call('memory_retrieve', { id: 'no-such-id' })).structuredContent;
   assert.strictEqual(miss.found, false, 'a miss is a row saying so, not an error');
   assert.strictEqual(miss.id, 'no-such-id');
-  const del = (await a.call('memory_delete', { id: 'no-such-id' })).structuredContent;
-  assert.strictEqual(del.deleted, false);
 
-  const stats = (await a.call('memory_stats', {})).structuredContent;
-  assert.ok(stats.owner, 'stats carry owner liveness');
-  for (const k of ['pid', 'pipe', 'alive', 'established_by']) {
-    assert.ok(Object.prototype.hasOwnProperty.call(stats.owner, k), `stats.owner names ${k}`);
-  }
-  assert.ok(stats.owner.established_by.length > 0, 'the owner rung says what established it');
+  const orch = real({ role: 'orchestrator', data });
+  t.after(async () => { await orch.close(); orch.kill(); });
+  await orch.initialize();
+  const gone = await orch.call('memory_stats', {});
+  assert.strictEqual(gone.isError, true);
+  assert.match(gone.structuredContent.message, /^memory_stats is no longer offered to the orchestrator/);
 });
 
 test('a worker-role adapter carries its argv identity into the real core and never elects', async (t) => {
@@ -295,8 +294,8 @@ test('the owner the orchestrator elected is released on stdin end, without a sig
   // A write elects this process as owner for the life of the session.
   assert.strictEqual((await a.call('task_create', { spec: 'elect me' })).isError, false);
   assert.ok(fs.existsSync(`${data}/owner.lock`), 'a write should have elected an owner');
-  const stats = (await a.call('memory_stats', {})).structuredContent;
-  assert.strictEqual(stats.owner.pid, a.pid, 'the adapter itself is the owner');
+  const owner = (await a.call('status', {})).structuredContent.rungs.find((r) => r.rung === 'owner-alive').detail;
+  assert.strictEqual(owner.pid, a.pid, 'the adapter itself is the owner');
 
   const code = await a.close();
   assert.strictEqual(code, 0, `exit code ${code}, stderr: ${a.stderr}`);
@@ -361,6 +360,7 @@ test('A8 with the embedder on: memory_store and memory_search take plain text', 
   assert.strictEqual(compact.scanned, undefined, 'the compact view leaves the scan facts to debug');
   console.log(`real memory_search compact: relevance ${compact.results[0].relevance}, floor ${compact.relevance.floor}`);
 
-  const del = (await a.call('memory_delete', { id: row.id })).structuredContent;
-  assert.strictEqual(del.deleted, true, 'memory_delete reports the row it deleted');
+  const del = await a.call('memory_delete', { id: row.id });
+  assert.strictEqual(del.isError, true, 'the orchestrator is no longer offered memory_delete');
+  assert.match(del.structuredContent.message, /^memory_delete is no longer offered to the orchestrator/);
 });

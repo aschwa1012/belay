@@ -15,7 +15,7 @@ const fs = require('node:fs');
 const { StringDecoder } = require('node:string_decoder');
 const path = require('node:path');
 
-const { toolsFor, routeOf, allows, roleOf, validateArgs, PERMIT_TOOL } = require('./tools.cjs');
+const { ORCHESTRATOR_RETIRED, toolsFor, routeOf, allows, roleOf, validateArgs, PERMIT_TOOL } = require('./tools.cjs');
 const { createPermit } = require('./permit.cjs');
 const { createLogWriter } = require('./log-writer.cjs');
 // build step 6c: the worker adapter's own pipe, always the real implementation (never swapped by
@@ -276,6 +276,10 @@ async function callTool(name, args) {
   if (opts.role === 'orchestrator' && (name === 'memory_verify' || name === 'memory_store')) { await knowledgeListed(); notesOn = knowledgeListed.notes(); }
   if (opts.role === 'orchestrator' && notesOn && name === 'memory_verify') {
     throw fail('E_ROLE', 'memory_verify is not available in a notes run: dispute a note with memory_report (it holds the note for the archive review)', { tool: name, role: opts.role });
+  }
+  if (opts.role === 'orchestrator' && ORCHESTRATOR_RETIRED.includes(name)) {
+    const instead = name === 'memory_delete' ? 'nothing the orchestrator has deletes a memory row; in a notes run dispute a note with memory_report' : name === 'memory_stats' ? 'status carries the store\'s state' : 'memory_search with order newest lists entries';
+    throw fail('E_ROLE', `${name} is no longer offered to the orchestrator: ${instead}`, { tool: name, role: opts.role });
   }
   if (!allows(opts.role, name, opts.workerId, { notes: notesOn })) {
     throw fail('E_ROLE', `${name} is not available in ${opts.role} role; it belongs to ${roleOf(name)}`, { tool: name, role: opts.role });
