@@ -26,9 +26,19 @@ const STUB = path.join(__dirname, 'no-real-session.cjs').split(path.sep).join('/
 const SCRATCH_NAME = /^belay-(suite|test)-tmp-[^/\\]+$/;
 const OPT_IN_FILE = 'tests/run/integration.test.cjs';
 
+// The real path of the deepest part of `p` that exists, with the rest appended: a path not made yet still reads in the long form its
+// existing parent has (an 8.3 short temp dir, a folder named like RUNNER~1, expands only through realpath, and only for what exists).
 function norm(p) {
-  let r;
-  try { r = fs.realpathSync.native(path.resolve(String(p))); } catch { r = path.resolve(String(p)); }
+  let head = path.resolve(String(p));
+  const rest = [];
+  let r = null;
+  for (;;) {
+    try { r = path.join(fs.realpathSync.native(head), ...rest); break; } catch { /* not there yet: try its parent */ }
+    const up = path.dirname(head);
+    if (up === head) { r = path.resolve(String(p)); break; }
+    rest.unshift(path.basename(head));
+    head = up;
+  }
   return r.split(path.sep).join('/').replace(/\/+$/, '').toLowerCase();
 }
 

@@ -170,7 +170,7 @@ test('a bare git in a home finds no repository, although the data dir lies insid
   require('../helpers/git-env.cjs');
   const cp = require('node:child_process');
   const { buildEnv } = require('../../src/run/env.cjs');
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-launch-home-git-'));
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-launch-home-git-'))); // git reports the long form of an 8.3 temp dir (a folder named like RUNNER~1 on a hosted runner)
   try {
     const repo = fwd(path.join(root, 'project'));
     const git = (cwd, env, ...a) => cp.spawnSync('git', a, { cwd, env, encoding: 'utf8', windowsHide: true });

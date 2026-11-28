@@ -162,6 +162,37 @@ test('a binary under the machine\'s temp dir is replaced; one inside a scratch d
   assert.strictEqual(G.isTestFake(''), false);
 });
 
+test('a path in its 8.3 short form counts as the same path as its long form, inside or outside the scratch dir', (t) => {
+  if (process.platform !== 'win32') { t.skip('8.3 short names exist only on Windows'); return; }
+  const G = require('../helpers/no-real-session-guard.cjs');
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-nosession-short-')));
+  try {
+    const shortOf = (p) => {
+      const r = spawnSync('cmd.exe', ['/d', '/s', '/c', `"for %I in ("${p}") do @echo %~sI"`], { encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: true });
+      return String(r.stdout || '').trim();
+    };
+    const inside = path.join(base, 'a-scratch-directory-with-a-long-name');
+    const outside = path.join(base, 'another-directory-with-a-long-name');
+    fs.mkdirSync(inside); fs.mkdirSync(outside);
+    const insideShort = shortOf(inside);
+    const outsideShort = shortOf(outside);
+    if (!insideShort || insideShort.toLowerCase() === inside.toLowerCase() || !outsideShort || outsideShort.toLowerCase() === outside.toLowerCase()) {
+      t.skip('this volume has 8.3 short names disabled: the short and long forms are the same text');
+      return;
+    }
+    // a fake not made yet, named in short form under a scratch root named in long form, and the other way round
+    assert.strictEqual(G.isTestFake(path.join(insideShort, 'not-made-yet', 'fake.cjs'), { scratch: inside }), true, 'short fake, long scratch root');
+    assert.strictEqual(G.isTestFake(path.join(inside, 'not-made-yet', 'fake.cjs'), { scratch: insideShort }), true, 'long fake, short scratch root');
+    assert.strictEqual(G.isTestFake(path.join(insideShort, 'fake.cjs'), { scratch: insideShort }), true, 'both short');
+    // a path outside the scratch dir stays refused in either form, and so does one that climbs out of it
+    assert.strictEqual(G.isTestFake(path.join(outsideShort, 'claude.exe'), { scratch: inside }), false, 'short path outside the scratch dir');
+    assert.strictEqual(G.isTestFake(path.join(outsideShort, 'not-made-yet', 'claude.exe'), { scratch: insideShort }), false, 'short path outside, not made yet');
+    assert.strictEqual(G.isTestFake(path.join(insideShort, '..', path.basename(outside), 'claude.exe'), { scratch: inside }), false, '.. out of the scratch dir');
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test('BELAY_REAL=1 unguards only the opt-in test\'s own process; anywhere else it is ignored; npm test refuses to start with it set', () => {
   const G = require('../helpers/no-real-session-guard.cjs');
   assert.strictEqual(G.realAllowed({ BELAY_REAL: '1' }, path.join(ROOT, 'tests', 'run', 'integration.test.cjs')), true);
