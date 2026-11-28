@@ -1,5 +1,342 @@
 # Changelog
 
+## 0.5.0
+
+Plans that carry a run to the end. The plan carries fix rounds,
+re-reviews, follow-ups and merges without the orchestrator's hand, and
+builders and reviewers can take several tasks. A run with a plan that
+stops moving while it owes work wakes the orchestrator. A run removes
+the worktrees it no longer needs when it ends. A first run is belay
+init, then belay run --interactive, with nothing copied.
+
+Upgrade warning (from 0.4.0)
+- a Claude Code builder starts in a folder of its own under the data
+  folder (.belay\workers\<id>\home), not in its task's worktree. The
+  folder that holds the run's worktrees is added to its session, and it
+  works in its task's tree by path. Codex workers, reviewers and workers
+  with no tree of their own start where they did
+- a Claude Code worker is refused a task whose tree another worker holds
+  a work lease in, or works in; the refusal names the holder and what to
+  do
+- a plan runs up to 10 builds at once, up from 4. Set
+  "max_parallel_builds": 4 to keep 0.4.0's limit
+- at the end of a run belay removes the task trees it can prove are
+  finished and the run's integration tree. Branches are never removed:
+  merge from belay/integrate/<run>, not from the folder. Set
+  "keep_task_worktrees": true to keep every tree
+- at the start of every run belay removes, by the same rules, the
+  finished trees earlier runs left behind (a crash, Ctrl-C, a fast close,
+  and every 0.4.0 run's integration tree), within 30 s plus up to 5 s;
+  Ctrl-C there stops the run starting
+- belay's default fix hard cap (5) no longer refuses a fix; past it the
+  fix is made and the notice says so. Only a fix_hard_cap set in the run
+  spec refuses
+- a merge is refused while another done task on the same branch (work
+  made with tree_of) has work that is not held: its review refuted it or
+  has not answered, its fix has no review, or its plan asks for a review
+  that was never made
+- a commit a task added that carries a Co-Authored-By trailer or a
+  "Generated with Claude Code" footer fails the task's check, with the
+  command that rewrites it. Set "allow_commit_attribution": true to allow
+  them
+- tasks belay creates have readable ids (<work>-fix-1,
+  <work>-conflict-1, <work>-followup-1, <work>-review); scripts that
+  expect uuids for them need a change
+- a held review's should-fix findings go to the work's own builder, in
+  the work's own tree, once the work has merged
+- the orchestrator's task_list is lean by default and lists this run's
+  tasks; status lists this run's workers. view: "debug" returns whole
+  rows
+- the orchestrator is no longer offered memory_timeline, memory_list,
+  memory_delete or memory_stats; use memory_search with a query (it can
+  sort newest first), or status
+- removing a merge check that the spec, the config file or the operator
+  set needs a reason and is recorded; "merge_checks_locked": true refuses
+  the orchestrator's changes
+- stopping an idle Codex worker ends it; a message to it is refused until
+  it is restarted
+- a worker's permission mode must be one of auto, default, acceptEdits,
+  plan or dontAsk; bypassPermissions is refused
+- the store keeps schema version 3; the first 0.5.0 run adds columns and
+  indexes in place. Back up .belay\ first: going back to 0.4.0 has not
+  been tested
+- both orchestrator prompt templates changed and carry
+  <!-- belay-prompt 0.5.0 -->. A run with no spec, or with brief_file,
+  picks them up. A copied prompt still runs, with a warning that it is
+  stale; write it again with belay prompt --interactive (or --headless)
+  --out <file> --force
+
+Added
+- a share label on a build step: tasks with the same label are built one
+  after another by one builder the plan spawns, each in its own tree
+  with its own review and merge (Claude Code builders only)
+- a share label on a review step: tasks with the same label share one
+  reviewer the plan spawns; each keeps its own review and verdict
+- a build or review step that names an existing worker waits while it is
+  busy or paused, with no time limit, and belay brings it back if it died
+  or belay stopped it
+- a plan's review step can list up to four reviewers, each making its own
+  review; the work merges only when every review of its current head
+  holds
+- one review over several tasks, with a verdict per task
+- a review the orchestrator creates can name its reviewer as a plan step
+  does; belay hands it out once every task it judges is done
+- reviewers are told to try to refute the work, and to check that each
+  new test fails without its change; a review the plan makes lists the
+  other work in the run
+- a plan can spawn its reviewer on Codex (not a shared one)
+- task_create with preview: true answers what the batch would do (start
+  order, side-by-side tasks, the workers its plans would spawn, named
+  workers' context size, any refusal) and writes nothing
+- a task_create answer that creates planned work says how many builders
+  and reviewers the plans will spawn, and the run's live and parked
+  workers; status shows each worker's context size
+- merge_checks: commands every merge of the run must pass on the merged
+  head, set in the spec, as run.merge_checks in belay.config.json, or by
+  the orchestrator; every change is recorded
+- max_conflict_rounds (default 3): conflict fixes the plan makes have
+  their own bound, apart from max_fix_rounds
+- fix_from_review takes worker_id
+- prices in belay.config.json: your own token rates per model; belay
+  settings shows the table
+- a refuted review's fix goes back to the builder, is re-reviewed by the
+  reviewer that refuted it, and merges on a hold
+- a fix of work that had already merged is merged in turn, and its
+  merged head checked again
+- a merge runs, on the merged head, the checks of every task whose
+  commits it carries, into the run's branch and into a branch of yours; a
+  command dropped because a run merge check covered it is run as well
+- builds, reviews and fix rounds start while another task's merge runs;
+  merges still run one at a time
+- at max_fix_rounds the plan stops making fixes and wakes the
+  orchestrator; a fix_from_review then adds a round the plan carries
+- belay reports a task's commits whose subject is over 72 characters or
+  that have no body, as a fact, never a failure
+- wakes when a run stops moving: in a planned run that is not done and
+  where nothing moves, the orchestrator is woken after two minutes with
+  what waits, and reminded at 4, 8 and 16 minutes and then every 30
+  minutes while nothing changes (see Known limits for what this misses)
+- the orchestrator is told when belay cannot read its store
+- a Claude Code worker whose stream goes quiet while it owes a reply,
+  with no tool call open, is marked silent; one the plan gave the task is
+  restarted once on its session (silent_after_ms, default 300000 ms,
+  180000 to 3600000 ms, that is 3 to 60 minutes)
+- belay tasks says why a task waits, a step queued behind a busy worker
+  included; after 30 minutes belay notices names the worker and what it
+  holds
+- the wake plugin's status line says when the wake channel is down
+- a plan's merge whose head fails the check of an earlier task that has
+  no plan or no fix step raises an exception wake naming that task, the
+  merge, the head and the way out
+- status with done_full: true answers a closing report: the merged head
+  and the command that lands it, a line per work, open should-fix
+  findings with the reviews that raised them, what did not merge and why,
+  and the cost
+- after its head line, the done wake carries counts that are never cut
+- belay notices shows the merges a run made
+- the /orch panel and band show what belay and each agent are doing, and
+  say why the activity line is absent when it is; the panel finds its
+  run again after /resume
+- belay run prints a line when the run-end tree clean-up starts, with the
+  number of trees, and lists the trees it removed and kept
+- an interactive orchestrator's spend is shown as an estimate from its
+  transcript; it never counts toward budget_usd
+- belay prompt; belay init --spec and --gitignore; belay --version;
+  before the first run, belay doctor says not set up, not ready or ready
+
+Changed
+- a worker's turn that belay did not start (a queued message, a
+  background task finishing, a message from another session) counts as
+  a turn: the stall check, the idle close, the lease keep-alive and
+  worker_wait read such a worker as busy
+- a review step queued behind a busy named or shared reviewer is a wait
+  on that reviewer, not work nobody is assigned; the idle close reads
+  task states again before it names open tasks
+- a follow-up the plan's follow_up step has written and is assigning is
+  no longer reported as a stall; before a hand-back's stall wake is sent
+  the tasks it names are read again, one now assigned or no longer open
+  is dropped, and a wake with none left is not sent
+- a reviewer sitting in a tree while it reviews other work no longer
+  occupies that tree, so a builder's follow-up there is not refused; a
+  reviewer mid-review of that tree still occupies it
+- a reviewer is told to work outside the reviewed tree by absolute path,
+  git -C and cd <tree> && <command> in one call
+- the refusal for a reviewer whose tree comparison could not be read
+  names the cause
+- a task whose run merge checks did not finish is not halted, and the
+  wake says the plan's merge runs them; a merge whose checks did not
+  finish says the head is unchecked and to run integrate again; a check
+  cut again is told that one longer than the 540 s budget must be split
+- a merge refused because the plan's own merge holds the branch says
+  those tasks are the plan's and nothing is needed from the caller for
+  them
+- the plan does not retire a worker whose hand-back is not evaluated yet
+- a hand-back left unevaluated by a stop before its turn ended is
+  recorded, and the turn-end wake says it could not be evaluated and
+  names the call that evaluates it
+- outside file paths, every look-alike of a quotation mark in text a
+  worker supplied is made a plain quote in a wake, and format characters
+  are removed
+- every wake path we know of passes the text a worker, a hook or git
+  supplied through the same cleaner, and sets it between quotes
+- the interactive launch check starts at the first prompt to the model:
+  a slash command before it no longer counts as the first message, and
+  quitting before one exits 0
+- a /model typed before the orchestrator's first reply is recorded and
+  shown in the exit text, not failed; the check reads nothing after the
+  first reply
+- a task_create batch can leave a tree to the build step when the task's
+  plan spawns its builder and the tree is cut from HEAD; the fixed limit
+  of four trees per call is gone, and a call out of time for any other
+  tree fails with E_TIMEOUT and writes nothing
+- tasks with overlapping files_owned and no dependency between them build
+  side by side, each in its own tree
+- before a tree is removed, the second safety check re-reads the
+  directory listings the first walk found instead of walking the tree
+  again
+- task and integration folder names are short, and git runs with long
+  paths
+- a Codex command may run 20 minutes before the stall check stops
+  counting it as movement
+- a restart is refused while the old process may still be running
+- a worker is launched only in auto, default, acceptEdits, plan or
+  dontAsk, at spawn, restart and resume; a session that reports another
+  mode than it asked for (beyond auto falling back to default) is stopped
+  at start-up; a headless orchestrator is held to the mode it asked for
+- the store owner's loopback port closes a connection at its first line
+  that is not JSON, and an operator claim there must carry the owner's
+  secret (owner.lock/tcp.secret in the data folder)
+- the orchestrator cannot resume, stop or cancel the task of a worker
+  the operator paused
+- a Codex reviewer is launched with Codex's project-instruction limit set
+  to 0, so it should not load the reviewed tree's AGENTS.md (not checked
+  against a real Codex)
+- a worker is refused the review of work it wrote: this now covers every
+  fix of the work, every other task on the work's branch except a
+  follow-up (which has its own review; a cancelled follow-up: see below),
+  and a reviewer whose writes are, or cannot be ruled out to be, in a
+  judged head
+- a worker that held a cancelled follow-up is refused the review of other
+  work on that branch, since the commits it left there ride the next
+  merge; the rule goes by who held the task, not by who committed, and the
+  refusal says to give the review to a different worker. The writer of a
+  follow-up can still review the work it follows
+- a Codex worker that exits cleanly right after finishing a turn is
+  recorded idle, not dead and then idle, when its exit is handled before
+  its last output (two timing gaps remain: see Known limits)
+- worker_stop, worker_message and worker_last_reply refuse unknown
+  arguments
+- belay's merge commits are titled "belay: merge task <id> (<branch>)"
+
+Removed
+- the refusal at belay's default fix hard cap
+- the fixed limit of four trees in one task_create call
+- memory_timeline, memory_list, memory_delete and memory_stats from the
+  orchestrator's tools
+
+Fixed
+- a slash command such as /model typed before the first message made the
+  launch check end a healthy interactive session about 15 s later
+- a /model switch made an interactive run whose work had merged exit as
+  failed
+- an evaluation that started before a hand-back could be counted for the
+  work handed back; it is refused and run again
+- a merging row left by a dead process held the plan's merge, and was
+  named as the merge holding the branch
+
+Measured
+- four unattended runs on builds of this release. Three had ten items of
+  work each. Run A: 20 minutes, 31 tasks, 17 merges, one wake (the done
+  wake), about $10.5. Run B: 65 minutes, 39 tasks, 15 merges, one false
+  wake (a follow-up being assigned was reported as a stall, fixed in this
+  release), about $25. A pilot: 14 minutes, one wake, about $3.5. Run C
+  had twelve items, on a build two fixes before this release (before the
+  change that refuses a cancelled follow-up's holder a review, and the
+  change that keeps a Codex worker's rows consistent at its exit): 59
+  minutes, 52 tasks, 20 merges, six refuted reviews each answered by a
+  fix whose re-review held, seven follow-ups, about $27. Its three wakes
+  were all real events (two worker escalations and the done wake), with
+  no false wake and no stall wake. All 52 hand-backs were evaluated, and
+  each of the 20 merged heads passed its checks again. It cancelled no
+  follow-up, so the cancelled-follow-up rule above was not exercised.
+  Four runs are a pilot, not a benchmark
+- the test suite on the release head, run on 2026-11-29: 8,395 tests, of
+  which 8,393 passed, none failed and 2 were skipped; the timing budgets
+  26 of 26; the panel plugin's own tests 374 of 374. The public CI on
+  GitHub's hosted Windows runner is a separate check and is not covered
+  by these figures. Its first run found two problems the local suite
+  had not (a test that assumed Claude Code was installed, and the
+  order of a Codex worker's exit and its last output under load); both
+  were fixed before this release. Tests no longer depend on whether the
+  temp folder's path is written short or long, the CI time limit was
+  raised, and two timing-dependent tests were made deterministic
+- not measured: whether belay gives better results than native Claude
+  Code agents
+
+Known limits
+- a headless run can close inside a long orchestrator turn that has
+  written no text or tool call for longer than mcp_tool_timeout_ms
+  (default 2 minutes)
+- a host sleep is not detected: silence, lease and merge clocks run on
+  wall time
+- a worker waiting on its own background command between turns reads as
+  idle
+- a worker's writes (Edit, Write and shell commands) are not fenced to
+  its tree
+- merges run one at a time, and all the check commands of one merge share
+  one 540 s budget
+- a merge made by hand is accepted for unreviewed or refuted work and
+  records no review state; belay worktree merge skips the run's merge
+  checks
+- holes remain in the rule that a worker is refused the review of its own
+  work
+- a plan's re-review refused for self-review can leave the plan halted: the
+  wake can lose the word "integrate", and after a different worker's
+  review holds, the plan sends no further wake until the orchestrator
+  merges with integrate
+- a run with the plan off gets no stall wake and no closing report
+- a refused review waits: a refused plan step wakes the orchestrator
+  once, and the work stays halted until it acts
+- a worker stopped with belay worker stop is not reported to the
+  orchestrator
+- starting a run again with the same run id overwrites the first
+  launch's run.json, and the new orchestrator is not told about the
+  existing tasks
+- Codex: a project-root Codex worker can write .belay, two writers in one
+  tree are possible, cost shows $0, model and effort are not recorded,
+  token counts across resumes are not verified, no guards and no pause
+- a large run's task_list can pass Claude Code's limit for one tool answer
+- some wake messages quote git output without marking it, a file path
+  keeps look-alike quotes, and a long id can cut a wake's pointer to the
+  detail; tool answers to the orchestrator are not cleaned
+- a passing merge of halted work into another branch of the run lifts
+  the halt while the run's own head stays red; a headless run that ends
+  with a red head exits 0 with no console line
+- a merge with evaluate: false and one passing check of its own lifts a
+  red-head halt and the done wake says "checks passed", while the earlier
+  task's check still fails on that head; a fix is planned for the first
+  release after 0.5.0
+- Codex, timing-dependent: a message sent in the instant after a Codex
+  worker's process exits can start the next process before the exit is
+  settled, and a worker_wait can answer "dead, exit 0" when a clean exit
+  arrives before the end of its turn, though the row then becomes idle
+- a hand-back made inside a running turn is evaluated only when the turn
+  ends; one still unevaluated when the run closes, at its time bound
+  included, is not named at the close
+- policy: null on a follow-up the plan made answers success, but the plan
+  may still hand its review out; a cancelled follow-up still counts
+  toward max_follow_ups
+- a fix the plan makes for a merge conflict or a failing merge check
+  merges with no review of its own: the work's holding review covers it
+- the closing report's orchestrator cost can be lower than the recorded
+  one
+- in one rare case the first stall wake comes at 4 minutes, not 2, and a
+  second stall on unchanged tasks can go unreported until about 46
+  minutes
+- task checks and merge checks run without a shell: npm and npx start
+  only when npm is installed beside the Node that runs belay
+- Windows only
+
 ## 0.4.0
 
 Plan-first runs: the orchestrator sets a plan for each task, and belay

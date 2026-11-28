@@ -386,7 +386,7 @@ const RUNNERS = { build, review, fix, re_review: reReview, integrate, rerun_merg
 
 async function run(c, env) {
   const f = RUNNERS[c.step] || require('./policy-rounds-run.cjs').RUNNERS[c.step];
-  if (!f) return { outcome: 'skipped', error: `step ${c.step} is not one 0.4.0 takes` };
+  if (!f) return { outcome: 'skipped', error: `step ${c.step} is not one this version takes` };
   try { return await f(c, env); } catch (e) { return exception(errText(e)); }
 }
 

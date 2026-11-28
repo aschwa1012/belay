@@ -3,8 +3,8 @@
 // the task row. This file checks it, resolves a task's own plan over the user's defaults field by field, and shows it as a short tag. It
 // acts on nothing: the run's executor reads the stored plan (ADR 0072).
 //
-// V1_ACCEPTS is the seam for the values 0.4.0 takes (ADR 0071 question 2 is open). Anything else, a field or a value, is refused with E_ARGS
-// "not accepted in 0.4.0", so a wider plan needs this table to change and nothing else to be unlearned.
+// V1_ACCEPTS is the seam for the values this version takes (ADR 0071 question 2 is open). Anything else, a field or a value, is refused with E_ARGS
+// "not accepted in this version", so a wider plan needs this table to change and nothing else to be unlearned.
 
 const { err } = require('./errors.cjs');
 const { isPathId, pathIdMessage } = require('./path-id.cjs');
@@ -25,7 +25,7 @@ const V1_ACCEPTS = Object.freeze({
   follow_up: Object.freeze(['plan']), // a held review's should-fix findings become a follow-up task the plan builds, reviews and merges (ADR 0064), not a wake
 });
 
-const notAccepted = (path, value, accepted) => err('E_ARGS', `${path}${value === undefined ? '' : `: ${value}`} is not accepted in 0.4.0${accepted ? ` (accepted: ${accepted})` : ''}`, { field: path });
+const notAccepted = (path, value, accepted) => err('E_ARGS', `${path}${value === undefined ? '' : `: ${value}`} is not accepted in this version${accepted ? ` (accepted: ${accepted})` : ''}`, { field: path });
 
 function checkReview(v, where) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw err('E_ARGS', `${where} must be an object: { worker: <id> } or { spawn: { agent_type, worker_id? } }`, { field: where });

@@ -42,10 +42,10 @@ test('the config run block over the shipped plan, the spec over both field by fi
 });
 
 test('a plan v1 does not accept is a usage error naming where it was written', () => {
-  assert.match(parseLevers({ policy: { follow_up: 'wake' } }).error, /spec policy\.follow_up: "wake" is not accepted in 0\.4\.0/);
-  assert.match(parseLevers({ policy: { review: { pool: ['a'] } } }).error, /not accepted in 0\.4\.0/);
+  assert.match(parseLevers({ policy: { follow_up: 'wake' } }).error, /spec policy\.follow_up: "wake" is not accepted in this version/);
+  assert.match(parseLevers({ policy: { review: { pool: ['a'] } } }).error, /not accepted in this version/);
   assert.match(parseLevers({ policy: 'builder' }).error, /spec policy must be an object/);
-  assert.match(parseLevers({}, cfg({ policy: { fix: 'x' } })).error, /run\.policy in \/p\/belay\.config\.json\.fix: "x" is not accepted in 0\.4\.0/);
+  assert.match(parseLevers({}, cfg({ policy: { fix: 'x' } })).error, /run\.policy in \/p\/belay\.config\.json\.fix: "x" is not accepted in this version/);
 });
 
 test('an empty plan states nothing: the shipped plan stands', () => {
@@ -59,6 +59,6 @@ test('parseSpec carries the plan to the run, and refuses a bad one before anythi
     const write = (extra) => { const p = path.join(dir, 'spec.json'); fs.writeFileSync(p, JSON.stringify({ worktree: dir, brief_file: 'brief.md', ...extra })); return p; };
     assert.deepStrictEqual(parseSpec(write({ policy: { review: { worker: 'rv' } } }), dir).levers.policy_default, { ...SHIPPED, review: { worker: 'rv' } });
     assert.strictEqual(parseSpec(write({ policy: null }), dir).levers.policy_default, undefined);
-    assert.match(parseSpec(write({ policy: { cut: {} } }), dir).error, /not accepted in 0\.4\.0/);
+    assert.match(parseSpec(write({ policy: { cut: {} } }), dir).error, /not accepted in this version/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

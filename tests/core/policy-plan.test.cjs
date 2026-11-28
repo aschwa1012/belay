@@ -18,8 +18,8 @@ test('the four v1 targets are accepted and normalised', () => {
   assert.deepStrictEqual(PP.check({}), {}, 'an empty plan says nothing and is valid');
 });
 
-test('every value outside the allowlist is refused with E_ARGS "not accepted in 0.4.0"', () => {
-  const notYet = /not accepted in 0\.4\.0/;
+test('every value outside the allowlist is refused with E_ARGS "not accepted in this version"', () => {
+  const notYet = /not accepted in this version/;
   refused({ cut: { when: 'deps_merged', worker: 'w' } }, notYet); // a field of the record that v1 does not take
   refused({ follow_up: 'wake' }, notYet);
   refused({ whatever: 1 }, notYet);
@@ -106,7 +106,7 @@ test('a review spawn may name the codex substrate, in every shape a review takes
   assert.strictEqual(PP.tag({ review: cx }), 'r:spawn(reviewer,codex)');
   assert.strictEqual(PP.tag({ review: [{ spawn: { agent_type: 'reviewer' } }, cx] }), 'r:spawn(reviewer)+spawn(reviewer,codex)');
   refused({ review: { spawn: { agent_type: 'reviewer', substrate: 'gemini' } } }, /substrate must be one of/);
-  refused({ review: { spawn: { agent_type: 'reviewer', substrate: 'codex', model: 'x' } } }, /not accepted in 0.4.0/);
+  refused({ review: { spawn: { agent_type: 'reviewer', substrate: 'codex', model: 'x' } } }, /not accepted in this version/);
 });
 
 test('a codex reviewer cannot carry a share label: a shared reviewer is handed each review own tree', () => {
