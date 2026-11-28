@@ -19,6 +19,11 @@ const FAKE = fwd(path.join(__dirname, 'fakes', 'fake-claude.cjs'));
 const FAKE_CODEX = fwd(path.join(__dirname, 'fakes', 'fake-codex.cjs'));
 const USER_SETTINGS = fwd(path.join(__dirname, 'fixtures', 'user-settings.json'));
 
+async function until(fn, ms = 20000) {
+  const t0 = Date.now();
+  for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('timed out waiting'); await new Promise((r) => setTimeout(r, 20)); }
+}
+
 function setup(t, runId, env = {}) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-msgstop-'));
   fs.mkdirSync(path.join(d, 'wt'));
@@ -92,8 +97,8 @@ test('a restart that arrives while a Codex message holds its launch is refused, 
   const w = m._worker('w1');
   await m.wait({ worker_ids: ['w1'], timeout_ms: 20000 });
   assert.ok(await m._waitExit('w1', 20000), 'the turn\'s process has exited (its idle row is written before the exit)');
+  await until(() => w.state === 'idle'); // the exit may be decided after the process's exit event (its turn end can still be in the pipe)
   await w.queue;
-  assert.equal(w.state, 'idle');
   const hold = core.task.ensureHold;
   let calls = 0; let restart = null;
   core.task.ensureHold = async (a) => {
