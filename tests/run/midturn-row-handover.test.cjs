@@ -144,6 +144,20 @@ test('a turn the substrate starts by itself holds the idle close, and the close 
   assert.equal(after.closed.length, 1, 'with nothing running the close goes ahead');
 });
 
+test('worker_wait during the queued turn waits for it: it does not answer "already" with the turn before', async (t) => {
+  const { m, core, w, open } = await handOver(t);
+  const r = await m.wait({ worker_ids: ['rv'], timeout_ms: 400 });
+  assert.equal(r.timed_out, true, `answered ${JSON.stringify(r)} while turn 2 runs`);
+  assert.deepEqual(r.busy.map((b) => b.worker_id), ['rv']);
+  const turn = m.wait({ worker_ids: ['rv'], timeout_ms: 10000 });
+  open(); // turn 2 ends
+  const done = await turn;
+  assert.equal(done.event, 'turn_end');
+  assert.equal(done.turn, 2, 'it is turn 2 that ended');
+  assert.equal(MT.isMid(w), false);
+  assert.equal(core.currentWorker('rv').turns >= 1, true);
+});
+
 test('the row is written at once when the stream opens a turn belay did not write into, with the refresh knob unset', async (t) => {
   // FAKE_BG_TASK: the turn backgrounds a task that completes 1.5 s later and starts a turn of its own (an init, held FAKE_BG_TURN_DELAY_MS before its result).
   // No BELAY_ROW_REFRESH_MS: the refresh is its default minute, so only the at-once write (worker.cjs refreshRow, rowMid) can put mid_turn 1 on the row.

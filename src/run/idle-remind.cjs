@@ -6,6 +6,7 @@
 // worker_wait's answer carries the ids. A wake does not: a coder kept idle for its review's fix round is not a worker to stop.
 
 const { isJobId } = require('./job-prefixes.cjs');
+const MT = require('./midturn.cjs'); // one definition of mid-turn: belay's own flag or a turn the stream opened
 
 const IDLE_REMIND_MS = 120000;
 const thresholdMs = () => {
@@ -23,7 +24,7 @@ async function holders(core) {
 
 // worker_wait: this run manager's own records. The tasks are read only when some record is idle long enough.
 async function idleRecords(core, records, now = Date.now(), ms = thresholdMs()) {
-  const idle = [...records].filter((w) => w.child && !w.settled && w.turnEnded && !w.stopRequested && !w.parkRequested && !w.op && !isJobId(String(w.id))
+  const idle = [...records].filter((w) => w.child && !w.settled && !MT.isMid(w) && !w.stopRequested && !w.parkRequested && !w.op && !isJobId(String(w.id))
     && now - (w.lastTurnEndAt || w.lastEventAt || now) >= ms);
   if (!idle.length || !core || !core.task) return [];
   const held = await holders(core);

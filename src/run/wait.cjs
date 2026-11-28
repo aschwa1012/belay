@@ -7,6 +7,7 @@
 // they belonged to — a paused worker is always settled, so the first check below already answers it.
 
 const W = require('./worker.cjs');
+const MT = require('./midturn.cjs'); // one definition of mid-turn: belay's own flag or a turn the stream opened
 const P = require('./process.cjs');
 const { fail } = require('./errors.cjs');
 const { boundOf } = require('./run-wait.cjs');
@@ -96,7 +97,7 @@ function createWait({ workers, get, core = null, policyWait = () => null }) {
     const failedOf = (w, e) => ({ worker_id: w.id, event: 'restart_failed', established_by: `the relaunch failed: ${(e && e.message) || e}`, error_code: (e && e.code) || null, exit_code: w.exitCode, exit_signal: w.exitSignal, turn: w.turns });
     // Every answer about a hand-back whose evaluation a stop, park or other operation cancelled says so (the last evaluation of this turn).
     const cancelOf = (w) => (w.lastEvaluation && w.lastEvaluation.cancelled && w.lastEvaluation.turn === w.turns ? { evaluation: 'cancelled' } : {});
-    const finishedOf = (w) => (w.staleSince ? { ...staleOf(w), already: true } : w.settled ? { ...settledOf(w), ...cancelOf(w), already: true } : w.turnEnded ? { ...turnOf(w, null), ...cancelOf(w), already: true } : null);
+    const finishedOf = (w) => (w.staleSince ? { ...staleOf(w), already: true } : w.settled ? { ...settledOf(w), ...cancelOf(w), already: true } : !MT.isMid(w) ? { ...turnOf(w, null), ...cancelOf(w), already: true } : null);
     // Gap 9 (ADR 0058's evaluation at release): a turn that already ended with its hand-back still being evaluated is not answered at
     // once with `evaluating` again; the wait holds, within its own bound, until that evaluation ends, and answers with its result.
     const evaluating = [];
@@ -104,8 +105,8 @@ function createWait({ workers, get, core = null, policyWait = () => null }) {
       if (w.restartInFlight) continue;
       if (w.staleSince) return done({ ...staleOf(w), already: true });
       if (w.settled) { if (w.exitCode == null && w.exitSignal == null) await withCode(w); return done({ ...settledOf(w), ...cancelOf(w), already: true }); }
-      if (w.turnEnded && EV.evaluatingOf(w)) { evaluating.push(w); continue; }
-      if (w.turnEnded) return done({ ...turnOf(w, null), ...cancelOf(w), already: true });
+      if (!MT.isMid(w) && EV.evaluatingOf(w)) { evaluating.push(w); continue; }
+      if (!MT.isMid(w)) return done({ ...turnOf(w, null), ...cancelOf(w), already: true });
     }
     // The hold ended. A stop that cancelled the evaluation has not settled yet: answer as the stop will (its settled state), never as
     // a finished turn. Any other cancel is named in the answer, so a caller can tell a cancelled evaluation from one that found nothing.
@@ -153,7 +154,7 @@ function createWait({ workers, get, core = null, policyWait = () => null }) {
         // answers the turn with evaluation 'cancelled', not as a bare settled state.
         watch(w, left()).then((x) => (x.event !== 'turn_end' && x.event !== 'turn_failed' && stopping() && cancelled() ? finish() : x)),
         EV.evaluationEnded(w).then(async () => {
-          if (w.turns !== r.turn || !w.turnEnded) return watch(w, left());
+          if (w.turns !== r.turn || MT.isMid(w)) return watch(w, left());
           if (cancelled() && stopping() && !w.settled) { if (!(await W.waitExit(w, left()))) return never; }
           return finish();
         }),
@@ -177,7 +178,7 @@ function createWait({ workers, get, core = null, policyWait = () => null }) {
     return {
       worker_id: null, event: null, timed_out: true, waited_ms: now() - t0, watched: ids,
       ...(stillEvaluating.length ? { still_evaluating: stillEvaluating } : {}),
-      busy: ws.filter((w) => !w.settled && !w.turnEnded).map((w) => ({
+      busy: ws.filter((w) => !w.settled && MT.isMid(w)).map((w) => ({
         worker_id: w.id, state: w.state, pid_alive: w.pid ? P.pidAlive(w.pid) : false,
         last_event_age_ms: w.lastEventAt ? now() - w.lastEventAt : null, turns: w.turns,
       })),

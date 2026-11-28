@@ -15,6 +15,7 @@
 // under MCP_TOOL_TIMEOUT. Nothing in belay raises it.
 
 const P = require('./process.cjs');
+const MT = require('./midturn.cjs'); // one definition of mid-turn: belay's own flag or a turn the stream opened
 const D = require('./run-digest.cjs');
 const PW = require('./policy-wakes.cjs');
 const CS = require('./call-signal.cjs');
@@ -108,7 +109,7 @@ function createRunWait({ core, runId, dataDir, armed = () => true, settled = nul
     return unclaimed(workers);
   }
 
-  const busyOf = (workers) => workers.filter((w) => !w.settled && !w.turnEnded).map((w) => ({
+  const busyOf = (workers) => workers.filter((w) => !w.settled && MT.isMid(w)).map((w) => ({
     worker_id: w.id, state: w.state, pid_alive: w.pid ? P.pidAlive(w.pid) : false,
     last_event_age_ms: w.lastEventAt ? clock.now() - w.lastEventAt : null, turns: w.turns,
   }));

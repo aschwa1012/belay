@@ -5,6 +5,7 @@
 // `stop`, so it is the same graceful stop, by exact pid, as worker_stop, and its receipt is returned to the caller.
 
 const { fail } = require('./errors.cjs');
+const MT = require('./midturn.cjs'); // one definition of mid-turn: belay's own flag or a turn the stream opened
 
 // `manager` is the run manager; `ctx.stopIdleOnDone` the lever. `taskRow` is the row that just became done.
 // The decision, made before the stop and again at the moment of the stop, inside its operation slot (manager.stop's `guard`): a message or an
@@ -24,7 +25,7 @@ function markAssign(w) {
   return () => { if (ended) return; ended = true; w.assigning -= 1; w.assignSeq += 1; };
 }
 const codexIdle = (w) => w.substrate === 'codex' && w.settled && w.state === 'idle'; // a Codex worker between turns has no process by design: it is settled and idle, and the stop closes it (do-stop.cjs)
-const notIdle = (w) => !w.turnEnded || (w.settled && !codexIdle(w)) || w.stopRequested || w.parkRequested || w.relaunching != null || (w.assigning || 0) > 0;
+const notIdle = (w) => MT.isMid(w) || (w.settled && !codexIdle(w)) || w.stopRequested || w.parkRequested || w.relaunching != null || (w.assigning || 0) > 0;
 async function idleReason(ctx, w, workerId, launches, commit = false) {
   if (notIdle(w)) return 'the worker is not idle';
   if (w.launches !== launches) return 'the worker was relaunched';
@@ -33,7 +34,7 @@ async function idleReason(ctx, w, workerId, launches, commit = false) {
   try { tasks = ((await ctx.core.task.list({ states: ['assigned'] })) || {}).tasks || []; } catch (e) { return `its leases could not be read: ${e && e.message}`; }
   const other = tasks.find((t) => t.lease && t.lease.holder === workerId && t.lease.holder_role === 'worker' && !t.lease.expired);
   if (other) return `it holds the lease on task ${other.id}`;
-  if (!w.turnEnded || (w.settled && !codexIdle(w)) || w.stopRequested || w.parkRequested || w.relaunching != null) return 'the worker is not idle';
+  if (MT.isMid(w) || (w.settled && !codexIdle(w)) || w.stopRequested || w.parkRequested || w.relaunching != null) return 'the worker is not idle';
   if ((w.assigning || 0) > 0 || (w.assignSeq || 0) !== seq) return 'the worker was given new work';
   if (w.launches !== launches) return 'the worker was relaunched';
   if (commit) w.stopCommitted = true;
