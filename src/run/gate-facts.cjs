@@ -10,6 +10,7 @@ const RF = require('./policy-rounds.cjs');
 const BG = require('./build-gate.cjs');
 const { due, planOf, MAX_PARALLEL_BUILDS } = require('./policy-exec.cjs');
 const MR = require('./made-review.cjs');
+const RW = require('./review-wait.cjs');
 const EX = require('./explain.cjs');
 
 const isReview = (t) => !!(t && t.acceptance && t.acceptance.verdict === true);
@@ -57,6 +58,7 @@ function blockedBy(snap, { runAlive = null } = {}) {
     if (c) return { for: forWhat, ...c };
     if (halted.has(x.id)) return { for: forWhat, code: 'halted', text: EX.reason(haltsOf(x)) };
     if (held) return { for: forWhat, code: 'run_held', text: held };
+    if (d.waits && d.waits.role === 'reviewer') return { for: forWhat, code: 'waiting_reviewer', worker: d.waits.worker, task: d.waits.task, text: require('./review-wait.cjs').words(d.waits) }; // queued behind its reviewer (review-wait.cjs)
     if (d.waits) return { for: forWhat, code: 'waiting_builder', ...(d.waits.worker ? { worker: d.waits.worker } : {}), task: d.waits.task, text: require('./builder-wait.cjs').words(d.waits) }; // queued behind its builder: no slot spent (builder-wait.cjs)
     if (d.capped) { // the executor gives the run's slots to the due builds in order (policy-exec.cjs due): the tasks ahead of this one take what is left of them this pass
       const ahead = dueNow.filter((e) => (e.step === 'build' || e.step === 'relaunch') && !e.capped && !e.waits).length;
@@ -78,7 +80,9 @@ function blockedBy(snap, { runAlive = null } = {}) {
     } else if (x.state === 'done' && p && !x.repairs && x.results && x.results.evaluated_at != null && !BG.isRelease(x) && (p.plan.review || p.plan.integrate) && !x.review && !(x.integration && x.integration.state !== 'not_merged')) {
       out.set(x.id, { for: 'merge', code: 'outside_plan', text: 'evaluated outside the plan (before any hand-back, or while a worker holds it): review and merge it yourself' });
     } else if (x.state === 'done' && p && p.plan.integrate === 'on_hold' && !x.repairs) {
+      const rw = !x.review ? dueNow.find((e) => e.task_id === x.id && e.step === 'review' && RW.is(e)) : null; // its review waits on a reviewer busy with another task (review-wait.cjs)
       const b = BG.mergeBlock(x, { ...ctx, rf, mf: RF.mergeFixOf(rf, x.id), merging, red, RF });
+      if (rw && b && b.code === 'awaiting_review' && !halted.has(x.id)) { out.set(x.id, { for: 'merge', code: 'waiting_reviewer', worker: rw.waits.worker, task: rw.waits.task, text: `its review is ${RW.words(rw.waits)}` }); continue; }
       if (b && b.code === 'review_not_holding' && halted.has(x.id)) out.set(x.id, { for: 'merge', code: 'halted', text: EX.reason(haltsOf(x)) }); // refuted and halted: no fix is coming, so what lifts the halt is said, not "its builder fixes it first"
       else if (b && b.code !== 'merged') out.set(x.id, { for: 'merge', ...b, ...(b.code === 'review_not_holding' ? BG.refutedBlock(x, { tasks: all, byId, runId, dueNow, claimed, steps: snap.steps, halted, plan: p.plan }) : null) });
       else if (!b) out.set(x.id, pass(x, ['integrate'], 'merge'));

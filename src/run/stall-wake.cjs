@@ -105,14 +105,22 @@ function createStallWatcher({ core, runId, planned = () => false, now = Date.now
   // At the idle close, with nothing else holding it: -> the wake to write instead of closing, or null to close. `snap` as for poll; without a
   // usable one, and with a plan in the store, the run's tasks are read. A run with no plan is not checked. A failed read says nothing and the
   // close goes ahead, as the pre-close notice does.
-  async function atClose(snap, workers = null) {
+  async function atClose(snap0, workers = null) {
+    let snap = snap0;
     let tasks = snap && !snap.failed && Array.isArray(snap.tasks) ? snap.tasks : null;
+    if (tasks && core && core.task && typeof core.task.list === 'function') { // a task that ended since the snapshot was read is not named: the wake is built from the rows as they are now
+      try {
+        const end = new Map((((await core.task.list({})) || {}).tasks || []).filter((t) => t.state === 'done' || t.state === 'cancelled').map((t) => [t.id, t]));
+        if (tasks.some((t) => end.has(t.id) && t.state !== end.get(t.id).state)) { tasks = tasks.map((t) => (end.has(t.id) && t.state !== end.get(t.id).state ? { ...t, state: end.get(t.id).state, seq: Math.max(Number(t.seq) || 0, Number(end.get(t.id).seq) || 0) } : t)); snap = { ...snap, tasks }; }
+      } catch { /* the snapshot stands; a failed read says nothing */ }
+    }
     if (!tasks) {
       if (!planned()) return null;
       try { tasks = ((await core.task.list({})) || {}).tasks || []; } catch { rec.closed_open = null; rec.close_read_failed = true; return null; }
     }
     if (!planned() && !isPlanned(tasks, runId)) return null;
-    const open = openOf(tasks, runId);
+    const queued = SQ.usable(snap) ? require('./review-wait.cjs').queuedIds(require('./policy-carried.cjs').carriage(snap).firstDue, tasks, workers, snap.steps) : new Set(); // behind a busy reviewer: a wait on it, named by the held step
+    const open = openOf(tasks, runId).filter((t) => !queued.has(t.id));
     const ids = open.map((t) => t.id).sort();
     const un = SQ.usable(snap) ? SQ.unmergedOf(snap) : []; // done work its plan merges, not merged, nothing at work on it: only from a whole snapshot, which carries the steps and integrations
     // What the time wake would name beyond those: halted work, a step due or held, a cause unknown, a handed-back task nobody carries (stale results included),

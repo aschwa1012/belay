@@ -64,6 +64,7 @@ function carriage(snap, { executable = false } = {}) {
   }
   for (const s of snap.steps || []) if (s.run_id === runId && s.outcome === 'started' && s.task_id) carried.add(s.task_id);
   for (const id of carried) named.add(id);
+  for (const id of require('./review-wait.cjs').queuedIds(firstDue, tasks, null, snap.steps)) named.add(id); // a review queued behind a busy reviewer is a wait on it, not a task nobody is assigned (review-wait.cjs)
   const stepRoots = new Set(); // a step in flight owns every row of its work's tree, such as the review it has just written and not yet assigned
   for (const s of snap.steps || []) if (s.run_id === runId && s.outcome === 'started' && byId.get(s.task_id)) stepRoots.add(PW.rootOf(byId.get(s.task_id), byId).id);
   const atWork = new Set(carried);

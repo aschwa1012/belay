@@ -215,7 +215,7 @@ function due(snap) {
     const m = RF.rerunMergeAction(i, rf, (t) => planOf(t, byId));
     if (m && !m.wait) out.push({ step: 'rerun_merge', task_id: m.root.id, trigger: { table: 'integration', id: i.id, seq: Number(i.seq) || 0 }, policy_rev: m.rev, task_ids: m.task_ids });
   }
-  return out.sort((a, b) => a.trigger.seq - b.trigger.seq || (a.step < b.step ? -1 : a.step > b.step ? 1 : 0));
+  return require('./review-wait.cjs').mark(out, busyW, byId).sort((a, b) => a.trigger.seq - b.trigger.seq || (a.step < b.step ? -1 : a.step > b.step ? 1 : 0)); // a review for a reviewer busy with another task waits on it (review-wait.cjs)
 }
 
 // `core`: the harness view of the adapter's core (policy.claim and policy.finish are the harness channel's). `assignFor(stepCore)`: the
