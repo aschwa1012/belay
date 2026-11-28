@@ -158,6 +158,7 @@ async function snapshot(worktree, opts = {}) {
   const s = await git(dl, ['status', '--porcelain', '-z', '--untracked-files=all', '--ignore-submodules=all'], worktree, { tail: LIST_TAIL, prepared });
   if (!s.executable || s.exit_code !== 0 || s.truncated) {
     out.error = `${out.error ? `${out.error}; ` : ''}git status ${s.truncated ? 'listed more than belay reads' : `exited ${s.exit_code}: ${String(s.stderr || s.spawn_error || '').trim().slice(0, 160)}`}`;
+    if (dl && dl.now() >= dl.at) out.deadline_hit = true;
     return out;
   }
   const sigs = [], named = [];
@@ -181,6 +182,7 @@ async function snapshot(worktree, opts = {}) {
     out.flagged = await flaggedOf(worktree, prepared, dl);
     out.stash = await stashOf(worktree, prepared, dl);
   }
+  if (dl && dl.now() >= dl.at) out.deadline_hit = true;
   return out;
 }
 
@@ -192,10 +194,18 @@ async function snapshot(worktree, opts = {}) {
 // a failed index read) or more than PATHS_MAX paths were left: nothing is ruled out, and authorship is `unread`.
 function classify(grant, now) {
   const out = { left: [], restored: [], unknown: false, kept: false }; // `kept`: both snapshots kept content, so this comparison decides authorship whatever the status signature says
-  if (!grant || !now || !grant.blobs || !now.blobs || !grant.index || !now.index) return { ...out, unknown: true };
+  const hit = !!(grant && now && (grant.deadline_hit || now.deadline_hit)); // the snapshot's deadline ran out: a read that failed is put down to it
+  const why = (c) => { out.unknown = true; if (!out.cause) out.cause = c; }; // the first cause is the one the refusal names (the hand-back's `unread_cause`)
+  if (!grant || !now || !grant.blobs || !now.blobs || !grant.index || !now.index) {
+    const none = !grant || !now || grant.blobs === undefined || now.blobs === undefined; // undefined: an older lease kept none; null: more than ENTRIES_MAX paths
+    why(hit ? { kind: 'deadline' } : { kind: none ? 'no_content' : 'too_many' });
+    return out;
+  }
   out.kept = true;
-  if (!Array.isArray(now.flagged) || now.flagged.length) out.unknown = true; // a path git was told not to look at (or a flag list that could not be read): status says nothing about it
-  if (typeof grant.stash !== 'string' || typeof now.stash !== 'string' || grant.stash !== now.stash) out.unknown = true; // the stash moved, or could not be read at either snapshot (an older grant has no stash field)
+  if (!Array.isArray(now.flagged)) why(hit ? { kind: 'deadline' } : { kind: 'flags_unread' }); // a flag list that could not be read
+  else if (now.flagged.length) why({ kind: 'flagged', path: now.flagged[0] }); // a path git was told not to look at: status says nothing about it
+  if (typeof grant.stash !== 'string' || typeof now.stash !== 'string') why(hit ? { kind: 'deadline' } : { kind: 'stash', unreadable: true }); // could not be read at either snapshot (an older grant has no stash field)
+  else if (grant.stash !== now.stash) why({ kind: 'stash' }); // the stash moved
   const keys = [...new Set([...Object.keys(grant.blobs), ...Object.keys(now.blobs)])].sort();
   for (const k of keys) {
     const g = grant.blobs[k], n = now.blobs[k]; // undefined: not listed, so the committed state, in the working tree and in the index
@@ -203,16 +213,16 @@ function classify(grant, now) {
     const read = (x) => x !== null && x !== undefined;
     if (n === undefined) { // absent from the hand-back's status listing, which is not proof of anything: read what is there now (`now.clean`) and compare it with HEAD
       const c = now.clean && now.clean[k];
-      if (!c || !read(c.blob) || !read(c.index) || !read(c.head)) { out.unknown = true; out.left.push({ path: k, blob: c ? c.blob : null, index: c ? c.index : null }); continue; }
+      if (!c || !read(c.blob) || !read(c.index) || !read(c.head)) { why(hit ? { kind: 'deadline' } : { kind: 'unreadable', path: k }); out.left.push({ path: k, blob: c ? c.blob : null, index: c ? c.index : null }); continue; }
       if (c.index === c.head && c.blob === (c.head === 'absent' ? 'deleted' : c.head.split(' ')[1])) out.restored.push(k); // working file and index are HEAD's entry
       else out.left.push({ path: k, blob: c.blob, index: c.index });
       continue;
     }
-    if (!read(n) || !read(ni) || (g !== undefined && !read(g)) || (gi !== undefined && !read(gi))) out.unknown = true; // a path that could not be read at either snapshot proves nothing
+    if (!read(n) || !read(ni) || (g !== undefined && !read(g)) || (gi !== undefined && !read(gi))) why(hit ? { kind: 'deadline' } : { kind: 'unreadable', path: k }); // a path that could not be read at either snapshot proves nothing
     else if (g === n && gi === ni) continue; // identical working content and index entry (mode, blob, every stage): noise. Nothing else is
     out.left.push({ path: k, blob: n, index: ni });
   }
-  if (out.left.length > PATHS_MAX) { out.unknown = true; out.left_total = out.left.length; out.left = out.left.slice(0, PATHS_MAX); }
+  if (out.left.length > PATHS_MAX) { why({ kind: 'many_left' }); out.left_total = out.left.length; out.left = out.left.slice(0, PATHS_MAX); }
   return out;
 }
 
@@ -220,15 +230,15 @@ function classify(grant, now) {
 // branch), 'left' (it left content that differs from the committed state; whether a later commit took it is settled by review-left.cjs, and until it is the
 // reviewer is an author), 'unread' (the snapshot, the baseline or the left content could not be read, so a write is not ruled out).
 function authorship(out, grant, now) {
-  if (grant.baseline_late) return { author: 'unread' };
-  if (out.changed === null) return { author: 'unread' };
+  if (grant.baseline_late) return { author: 'unread', unread_cause: { kind: 'baseline_late' } };
+  if (out.changed === null) return { author: 'unread', unread_cause: grant.deadline_hit || now.deadline_hit ? { kind: 'deadline' } : { kind: 'snapshot', detail: out.error || null } };
   if (out.head_moved) return { author: 'head' };
   const f = now.left;
   // `none` is a positive proof and nothing else yields it: HEAD did not move, both snapshots kept the content of every listed path (working file and index
   // entry), every one was read, and each is identical at grant and hand-back (or clean now). The status signature (code, working size, modification time)
   // never decides: it does not see an index-only rewrite of a dirty path (`git apply --cached`) or a rewrite with the time put back. A path not kept
   // (more than ENTRIES_MAX, an older lease) or not read at either snapshot is `unread`, an author.
-  if (!f || !f.kept || f.unknown) return { author: 'unread', left_unknown: true };
+  if (!f || !f.kept || f.unknown) return { author: 'unread', left_unknown: true, unread_cause: (f && f.cause) || { kind: 'no_content' } };
   const kept = f.restored.slice(0, PATHS_MAX);
   const restored = f.restored.length ? { restored_count: f.restored.length, restored_paths: kept } : {};
   return f.left.length ? { author: 'left', left: f.left, left_count: f.left.length, ...restored } : { author: 'none', ...restored };
@@ -280,7 +290,14 @@ function allTrees(primary, grant, now) {
   }));
   const changed = each.some((t) => t.changed === true) ? true : each.every((t) => t.changed === false) ? false : null;
   const moved = each.filter((t) => t.changed === true).map((t) => `task ${t.task_id || '?'} (${t.worktree})`);
-  return { ...primary, changed, trees: each, ...(moved.length && !primary.changed ? { note: [primary.note, `the reviewed tree changed in ${moved.join(', ')}`].filter(Boolean).join('; ') } : {}) };
+  // `author` and what names it are the strongest over the trees (review-cover.cjs RANK), not the primary's: a second tree that says `left` makes the review `left`.
+  const cover = require('./review-cover.cjs');
+  const rank = (t) => { const s = cover.stateOf(t); return s ? cover.RANK[s.kind] : Infinity; };
+  const top = each.reduce((a, t) => (rank(t) < rank(a) ? t : a), each[0]);
+  const strong = top !== each[0] && rank(top) !== Infinity ? Object.fromEntries(['author', 'left', 'left_count', 'left_settled', 'unread_cause', 'restored_count', 'restored_paths'].filter((k) => top[k] !== undefined).map((k) => [k, top[k]])) : null;
+  if (strong && strong.author === undefined) strong.author = 'unread'; // a tree with no hand-back snapshot has no author of its own: it reads as unread
+  const base = strong ? Object.fromEntries(Object.entries(primary).filter(([k]) => !(k in strong) && !['left', 'left_count', 'left_settled', 'unread_cause', 'restored_count', 'restored_paths'].includes(k))) : primary;
+  return { ...base, ...(strong || {}), changed, trees: each, ...(moved.length && !primary.changed ? { note: [primary.note, `the reviewed tree changed in ${moved.join(', ')}`].filter(Boolean).join('; ') } : {}) };
 }
 
 // release: what the hand-back gains for a review lease, `{ tree?, scratch? }`: the comparison with the grant snapshot, and the
@@ -426,8 +443,9 @@ async function handBackSnapshot(tree, opts = {}) {
   const deadline = deadlineOf(opts.now);
   const now = await module.exports.snapshot(tree.worktree, { blobs: true, deadline });
   await proveClean(tree, now, deadline);
+  if (deadline.now() >= deadline.at) now.deadline_hit = true;
   now.left = classify(tree, now);
-  if (Array.isArray(tree.others) && tree.others.length) now.others = await Promise.all(tree.others.map(async (o) => { const n = await module.exports.snapshot(o.worktree, { blobs: true, deadline }); await proveClean(o, n, deadline); return { task_id: o.task_id, ...n, left: classify(o, n) }; })); // each other tree, in the worktree its grant snapshot was
+  if (Array.isArray(tree.others) && tree.others.length) now.others = await Promise.all(tree.others.map(async (o) => { const n = await module.exports.snapshot(o.worktree, { blobs: true, deadline }); await proveClean(o, n, deadline); if (deadline.now() >= deadline.at) n.deadline_hit = true; return { task_id: o.task_id, ...n, left: classify(o, n) }; })); // each other tree, in the worktree its grant snapshot was
   return now;
 }
 

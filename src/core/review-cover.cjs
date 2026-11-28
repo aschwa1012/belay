@@ -69,7 +69,7 @@ function stateOf(t) {
     if (c) return { kind: 'took', path: String(c.path), commit: String(c.commit) };
     return { kind: 'left', path: Array.isArray(t.left) && t.left[0] ? String(t.left[0].path) : null };
   }
-  return { kind: 'unread', bare: t.changed === null };
+  return { kind: 'unread', bare: t.changed === null, ...(t.unread_cause ? { cause: t.unread_cause } : {}) };
 }
 const RANK = { head: 0, took: 1, left: 2, changed: 3, unread: 4 };
 
@@ -136,7 +136,7 @@ function treeAuthored(tasks, workerId, ids, unit = unitOf(tasks, ids), history =
   for (const m of new Set([...ids, ...unit.keys()])) {
     const k = byId.has(m) ? keyOf(byId.get(m)) : null;
     const w = writes.find((x) => x.reviewed.has(m) || (k && x.keys.has(k)));
-    if (w) return { task_id: w.review_id, id: w.lease_id, reviewed_task_id: unit.get(m) || m, tree: w.why.kind, ...(w.why.path ? { path: w.why.path } : {}), ...(w.why.commit ? { commit: w.why.commit } : {}) };
+    if (w) return { task_id: w.review_id, id: w.lease_id, reviewed_task_id: unit.get(m) || m, tree: w.why.kind, ...(w.why.cause ? { cause: w.why.cause } : {}), ...(w.why.path ? { path: w.why.path } : {}), ...(w.why.commit ? { commit: w.why.commit } : {}) };
   }
   return null;
 }
@@ -144,12 +144,30 @@ function treeAuthored(tasks, workerId, ids, unit = unitOf(tasks, ids), history =
 // The refusal text for a `heldOnUnit` hit that is a tree write; `by` is the worker. It says the true reason (committed, left a path a commit took, left a path
 // no commit is known to have taken, could not be read).
 const clip = (p) => (String(p).length > 80 ? `${String(p).slice(0, 77)}...` : String(p));
+// The cause of an unreadable hand-back (`tree.unread_cause`, written by review-tree.cjs classify and authorship), in words: '; the cause: ...' or ''.
+function causeText(c) {
+  if (!c || typeof c !== 'object') return '';
+  const p = c.path ? clip(c.path) : null;
+  const words = {
+    stash: c.unreadable ? 'the stash could not be read' : 'the stash moved while it held the review',
+    flagged: `the tracked path ${p || 'a path'} is flagged assume-unchanged or skip-worktree`,
+    flags_unread: 'the flags on tracked paths could not be read',
+    too_many: 'more than 100 paths changed, more than belay keeps',
+    many_left: 'more than 20 paths differ from the committed state',
+    deadline: 'the snapshot deadline ran out before everything was read',
+    unreadable: `the file ${p || 'a file'} could not be read`,
+    no_content: 'an older lease kept no content of the tree',
+    baseline_late: 'the grant snapshot was taken after the worker had already acted',
+    snapshot: `the tree could not be snapshotted${c.detail ? ` (${String(c.detail).slice(0, 120)})` : ''}`,
+  }[c.kind];
+  return words ? `; the cause: ${words}` : '';
+}
 function treeWhy(own, by) {
   const head = `worker ${by}`, at = `the tree of ${own.reviewed_task_id} during review ${own.task_id}`, end = 'so it is an author of the work on that branch';
   if (own.tree === 'head') return `${head} committed on the branch of ${own.reviewed_task_id} during review ${own.task_id} (HEAD moved while it judged), ${end}`;
   if (own.tree === 'took') return `${head} left ${clip(own.path)} in ${at}, and commit ${String(own.commit).slice(0, 12)} took it, ${end}`;
   if (own.tree === 'left') return `${head} left ${own.path ? clip(own.path) : 'a path'} in ${at}, and no commit is known to have taken it, but it can sit in the tree, the index or a later commit, ${end}`;
-  return `${head} wrote in ${at} (its hand-back recorded the tree ${own.tree === 'unread' ? 'as unreadable, so a write cannot be ruled out' : 'changed'}), ${end}`;
+  return `${head} wrote in ${at} (its hand-back recorded the tree ${own.tree === 'unread' ? `as unreadable, so a write cannot be ruled out${causeText(own.cause)}` : 'changed'}), ${end}`;
 }
 
-module.exports = { unitOf, heldOnUnit, treeAuthored, treeWhy, keyOf, stateOfTree, isReview };
+module.exports = { unitOf, heldOnUnit, treeAuthored, treeWhy, keyOf, stateOfTree, stateOf, RANK, isReview };
