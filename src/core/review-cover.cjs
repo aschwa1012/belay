@@ -9,7 +9,9 @@
 // (a conflict fix made with tree_of). A follow-up worked in the work's tree is NOT part of X's unit: it has its own review and its own
 // merge (targetsOf), so the writer of a follow-up may review X. The converse is the other way round: the follow-up's merge carries every
 // commit on the branch (targetsOf), so a review of a follow-up vouches for every other non-review task on its repository and branch, the
-// work's own chain, a sharer, a hand fix and a cancelled task included. Whoever wrote any of it is refused the follow-up's review.
+// work's own chain, a sharer, a hand fix and a cancelled task included. Whoever wrote any of it is refused the follow-up's review. A follow-up that was cancelled leaves its
+// commits on the branch, and the next merge there (a fix's, a sharer's, a later follow-up's) carries them: the unit of every review on the branch but the work's own counts the
+// cancelled follow-up and its fixes, so their writer is refused it.
 // A review task never counts as written work, so the reviewer that refuted X may re-review it.
 
 const MAX_HOPS = 100;
@@ -28,6 +30,9 @@ function unitOf(tasks, ids) {
   for (const id of ids) {
     const members = new Set([id]);
     const fu = byId.has(id) ? followUpOf(byId.get(id)) : null;
+    // A merge carries every commit on its branch: the commits a CANCELLED follow-up (or a fix of it) left there ride the next merge of ANY task on the branch (a fix, a sharer, a later
+    // follow-up), so they are that task's unit as any cancelled sharer's are. Only the work the follow-up follows is left out of it: its merge was made before the follow-up existed.
+    const cancelledFollowUp = (t) => { const f = followUpOf(t); const r = f !== null ? byId.get(f) : null; return !!r && r.state === 'cancelled' && !(r.follows_up && r.follows_up.root === id); };
     for (let grew = true; grew;) {
       grew = false;
       const roots = new Set([...members].map((m) => (byId.has(m) ? rootOf(byId.get(m)) : m)));
@@ -37,7 +42,7 @@ function unitOf(tasks, ids) {
         const inChain = roots.has(rootOf(t));
         // A follow-up's merge carries every commit on its branch, so for a follow-up EVERY other task on the branch counts, cancelled ones and
         // the work's own chain included; for any other work only a task that is not itself a follow-up does.
-        const sharesTree = keys.has(keyOf(t)) && (fu ? true : followUpOf(t) === null);
+        const sharesTree = keys.has(keyOf(t)) && (fu ? true : followUpOf(t) === null || cancelledFollowUp(t));
         if (inChain || sharesTree) { members.add(t.id); grew = true; }
       }
     }
