@@ -29,6 +29,6 @@ for (const [reason, error] of [['secret', 'not committed: .env, cfg/a.pem look l
     assert.deepStrictEqual(due({ ...lost, tasks: [W], steps: [], failures: eCommit }), [], 'nothing is due');
     const ex = PW.derive({ ...lost, tasks: [W], steps: [], failures: eCommit }).filter((x) => x.exception === 'E5');
     assert.strictEqual(ex.length, 1);
-    assert.strictEqual(ex[0].detail.error, `E_COMMIT: ${error}`);
+    assert.strictEqual(ex[0].detail.error, `E_COMMIT: "${error.trim()}"`); // cleaned and quoted as data: the words as they were, without the space round them
   });
 }

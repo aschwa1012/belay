@@ -148,7 +148,7 @@ test('no verdict, or an invalid per-task form: asked again once, then the wake n
   assert.deepStrictEqual((await e.tick()).steps, [], 'once');
   const ex = PW.derive({ runId: RUN, tasks: s.tasks, integrations: [], steps: s.rows, rounds: { caps: {} }, failures: [] }).filter((x) => x.exception === 'E5');
   assert.strictEqual(ex.length, 1);
-  assert.match(PW.textOf(ex[0]), /could not judge: 1\/2 no verdict \(task_list\): B/);
+  assert.match(PW.textOf(ex[0]), /could not judge: 1\/2 no verdict \(task_list\): "B"/);
 });
 
 test('a review made WITHOUT a review step is not driven: task_list says so at once, and belay notices says so once it has waited', async () => {

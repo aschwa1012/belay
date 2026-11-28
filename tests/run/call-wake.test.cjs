@@ -73,7 +73,7 @@ test('the wake text is facts: an evaluation result, an integration with a confli
   const text = (id) => wakes.find((x) => x.worker_id === `call:${id}`).text;
   assert.match(text('a'), /task_evaluate of t1 ended: not done; failing: command npm test exit 1/);
   assert.match(text('b'), /integrate of t1, t2 ended: conflict; conflict on task t2 \(2 files\)/);
-  assert.match(text('c'), /failed: E_BUSY, waited too long for a slot; nothing was written/);
+  assert.match(text('c'), /failed: E_BUSY, "waited too long for a slot"; nothing was written/);
   assert.match(text('d'), /ended with no new result; the task is done/);
   assert.deepStrictEqual(w.holds(), [], 'every call ended, so nothing holds the close');
   for (const x of wakes) assert.ok(Buffer.byteLength(x.text) <= 221, x.text);

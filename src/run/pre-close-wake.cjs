@@ -15,10 +15,15 @@ function clip(s, max = NAME_BYTES) {
   return `...${tail}`;
 }
 
+const words = (s) => require('./review-wake.cjs').clean(s == null ? '' : s, Infinity); // a branch or a detail a worker chose is data: the shared cleaner, then clip
+const pathWords = (s) => require('./review-wake.cjs').cleanPath(s, Infinity); // a path is data that must stay usable: only controls, line breaks and look-alikes of belay's voice go
+const dq = (t) => `"${t}"`; // supplied text sits between the wake's own double quotes: position marks it as data (the cleaners leave no double quote inside)
+// "HEAD is <ref>": the ref is what a worker chose, so it is the part between quotes; any other detail is quoted whole.
+const detailText = (d) => { const m = /^(HEAD is )([\s\S]*)$/.exec(String(d == null ? '' : d)); return m ? `${m[1]}${dq(clip(words(m[2]), 118 - Buffer.byteLength(m[1])))}` : dq(clip(words(d), 118)); };
 const describe = (k) => {
   const paths = k.paths || [];
-  const why = k.reason === 'dirty' ? `uncommitted: ${paths.slice(0, PATHS).map((p) => clip(p)).join(', ')}${paths.length > PATHS ? ', and more' : ''}` : clip(k.detail, 120);
-  return `${clip(k.path, 120)} (task ${k.task_ids.join(', ')}; ${why})`;
+  const why = k.reason === 'dirty' ? `uncommitted: ${paths.slice(0, PATHS).map((p) => dq(clip(pathWords(p), NAME_BYTES - 2))).join(', ')}${paths.length > PATHS ? ', and more' : ''}` : detailText(k.detail);
+  return `${dq(clip(pathWords(k.path), 118))} (task ${k.task_ids.join(', ')}; ${why})`;
 };
 
 // The wake text for a dry-run answer, or null when no tree would be kept for either reason. Paths and names are chosen by a

@@ -31,8 +31,8 @@ function reviewText(row, r) {
 
 function integrationText(i) {
   const failing = (Array.isArray(i.checks) ? i.checks : []).filter((c) => c && c.passed === false).map(cmdOf);
-  if (i.state === 'conflict') { const files = i.conflict && Array.isArray(i.conflict.files) ? i.conflict.files.slice(0, 2).join(', ') : ''; return `conflict${files ? `: ${files}` : ''}`; }
-  if (i.state === 'failed' || i.state === 'abandoned') return `${i.state}${i.error && i.error.message ? `: ${i.error.message}` : ''}`;
+  if (i.state === 'conflict') { const files = i.conflict && Array.isArray(i.conflict.files) ? i.conflict.files.slice(0, 2).map((f) => RW.qPath(f, Infinity)).join(', ') : ''; return `conflict${files ? `: ${files}` : ''}`; }
+  if (i.state === 'failed' || i.state === 'abandoned') return `${i.state}${i.error && i.error.message ? `: ${RW.q(i.error.message, Infinity)}` : ''}`;
   if (i.state === 'merging') return 'merge still running';
   if (i.state === 'evaluated' && i.passed === false) return `merged, checks failed${failing.length ? `: ${failing.join('; ')}` : ''}`;
   if (i.state === 'evaluated' && i.passed === true) return 'merged, checks passed';

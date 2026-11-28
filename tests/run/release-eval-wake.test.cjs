@@ -114,7 +114,7 @@ test('a stand-down reaches the orchestrator once, on the worker\'s turn_end, and
   const seen = new Map();
   const [ev] = await RE.enrichWakes(core, 'r', [{ worker_id: 'w1', event: 'turn_end', turn: 2 }], seen);
   assert.deepStrictEqual(ev.evaluated, [{ task_id: 't9', stood_down: 'cannot build here' }]);
-  assert.match(wakeText(ev), /task t9: the worker stood down with no result \(cannot build here\); nothing was evaluated\./);
+  assert.match(wakeText(ev), /task t9: the worker stood down with no result \("cannot build here"\); nothing was evaluated\./);
   const [again] = await RE.enrichWakes(core, 'r', [{ worker_id: 'w1', event: 'turn_end', turn: 3 }], seen);
   assert.ok(!again.evaluated, 'said once');
 });

@@ -149,6 +149,6 @@ test('the E5 wake keeps a count and a pointer when the ids are long, and whole i
     assert.ok(Buffer.byteLength(t) <= 221, `${Buffer.byteLength(t)} bytes`);
     assert.match(t, /could not judge: \d\/7 [a-z ]+ \(task_list\)/, `the count and where the list is read survive the cut: ${t}`);
   }
-  assert.match(text(row(['A', 'B', 'C'], { missing: ['B', 'C'], unknown: [], bad: [] })), /2\/3 no verdict \(task_list\): B, C\./, 'short ids are named whole');
+  assert.match(text(row(['A', 'B', 'C'], { missing: ['B', 'C'], unknown: [], bad: [] })), /2\/3 no verdict \(task_list\): "B, C"\./, 'short ids are named whole');
   assert.match(MR.leftOut(row([uuid(1), uuid(2), uuid(3)], { missing: [uuid(2), uuid(3)], unknown: [], bad: [] })), new RegExp(`: ${uuid(2)} and 1 more$`), 'past the room the first id is whole and the rest is counted');
 });

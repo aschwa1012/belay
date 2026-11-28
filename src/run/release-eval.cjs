@@ -38,8 +38,8 @@ function formOf(row) {
 // The form's ids as the line says them: whole ids, at most `k` of each group then "+N" for the rest; `k` 0 counts instead ("no verdict for 3 tasks"). Never a partial id.
 function whyOf(f, k = Infinity) {
   if (!f) return '';
-  const ids = (a, one, many) => { const x = Array.isArray(a) ? a : []; if (!x.length) return ''; if (k === 0) return `${x.length} ${x.length === 1 ? one : many}`; return x.slice(0, k).join(', ') + (x.length > k ? ` +${x.length - k}` : ''); };
-  return [f.missing && f.missing.length ? `no verdict for ${ids(f.missing, 'task', 'tasks')}` : '', f.unknown && f.unknown.length ? `not under review: ${ids(f.unknown, 'id', 'ids')}` : '', f.bad && f.bad.length ? `bad verdict for ${ids(f.bad, 'task', 'tasks')}` : ''].filter(Boolean).join('; ');
+  const ids = (a, one, many, data = false) => { const x = Array.isArray(a) ? a : []; if (!x.length) return ''; if (k === 0) return `${x.length} ${x.length === 1 ? one : many}`; return x.slice(0, k).map((i) => (data ? reviewWake.q(i, Infinity) : reviewWake.clean(i, Infinity))).join(', ') + (x.length > k ? ` +${x.length - k}` : ''); };
+  return [f.missing && f.missing.length ? `no verdict for ${ids(f.missing, 'task', 'tasks')}` : '', f.unknown && f.unknown.length ? `not under review: ${ids(f.unknown, 'id', 'ids', true)}` : '', f.bad && f.bad.length ? `bad verdict for ${ids(f.bad, 'task', 'tasks')}` : ''].filter(Boolean).join('; ');
 }
 const formWhy = (row) => whyOf(formOf(row));
 
@@ -257,7 +257,7 @@ function conflictTail(e, spare) {
   const files = e.state === 'done' && e.forecast && Array.isArray(e.forecast.files) ? e.forecast.files : [];
   const n = files.length;
   for (let k = Math.min(3, n); k >= 0 && n; k -= 1) {
-    const t = k ? `; forecast: conflicts with the integration branch in ${files.slice(0, k).join(', ')}${n > k ? ` +${n - k}` : ''}` : `; forecast: ${n} file${n === 1 ? '' : 's'} would conflict with the integration branch`;
+    const t = k ? `; forecast: conflicts with the integration branch in ${files.slice(0, k).map((f) => reviewWake.qPath(f, Infinity)).join(', ')}${n > k ? ` +${n - k}` : ''}` : `; forecast: ${n} file${n === 1 ? '' : 's'} would conflict with the integration branch`;
     if (Buffer.byteLength(t, 'utf8') <= spare) return t;
   }
   return '';
@@ -273,7 +273,7 @@ function clause(evs, room) {
   evs.forEach((e, i) => { const t = conflictTail(e, spare); parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); });
   evs.forEach((e, i) => { const t = e.state === 'done' ? conventionTail(e, spare) : ''; parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); });
   evs.forEach((e, i) => { if (e.why && e.state !== 'done') { const n = Math.max(1, ...['missing', 'unknown', 'bad'].map((g) => (e.form && Array.isArray(e.form[g]) ? e.form[g].length : 0))); let t = ''; for (let k = n; k >= 0; k -= 1) { const c = ` (${k === n ? e.why : whyOf(e.form, k)})`; if (Buffer.byteLength(c, 'utf8') <= spare) { t = c; break; } } parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); } }); // the ids a per-task form left out, as far as the line has room
-  function one(e) { return (e.stood_down ? `task ${e.task_id}: the worker stood down with no result (${e.stood_down}); nothing was evaluated`
+  function one(e) { return (e.stood_down ? `task ${e.task_id}: the worker stood down with no result (${reviewWake.q(e.stood_down, Infinity)}); nothing was evaluated`
     : e.error === 'E_BUSY' ? `task ${e.task_id} not evaluated at release: another evaluation of it is running`
     : e.error ? `task ${e.task_id} could not be evaluated at release (${e.error}); call task_evaluate to run it`
     : `task ${e.task_id} evaluated at release: ${e.state === 'done' ? `${e.flaky ? 'passed on a retry (flaky), done' : 'passed, done'}${e.uncommitted ? '; uncommitted changes: commit before integrate' : ''}` : `not done${e.fix_rounds ? `; fix rounds ${e.fix_rounds.used} of max ${e.fix_rounds.max}${e.fix_rounds.hard == null ? '' : `, hard cap ${e.fix_rounds.hard}`}` : ''}; failing: ${e.failing.join(', ') || 'no executable check'}`}`); }
@@ -284,7 +284,7 @@ function clause(evs, room) {
     const flags = reviewWake.flagsOf(evs);
     return `${cut(` ${parts.join('; ')}`, room - 1 - Buffer.byteLength(flags, 'utf8'))}${flags}.`;
   }
-  return cut(` ${parts.join('; ')}.`, room);
+  return reviewWake.qcut(` ${parts.join('; ')}.`, room, cut);
 }
 
 // The turn_end wake with its clause, the whole cut to WAKE_TEXT_MAX: the clause gives way, never the head or the pointer.

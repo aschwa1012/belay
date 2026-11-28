@@ -50,6 +50,32 @@ function defuseHomoglyphs(t) {
 }
 const clean = (s, max) => cut(defuseHomoglyphs(String(s).replace(INVISIBLE, '').replace(WIDE, (c) => c.normalize('NFKC')).replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029\s]+/g, ' ')
   .replace(BARE_MARK, '$1').replace(QUOTES, "'").replace(COLON, 'belay -')).trim(), max);
+// The first non-blank line of a multi-line text (git's stderr, a hook's output), cleaned: for a slot that is one line of a wake.
+const LINE_BREAK = new RegExp(`\\r\\n|[\\n\\r${String.fromCharCode(0x2028, 0x2029)}]`);
+const cleanLine = (s, max) => clean(String(s == null ? '' : s).split(LINE_BREAK).find((l) => l.trim()) || '', max);
+// A file path is data too, but it must stay a path that can be used: full-width forms, brackets and apostrophes in a real file name are the name's own, so none is
+// rewritten. Only what could break a wake line or speak goes: control and format characters, line breaks (a run of whitespace becomes one space), the straight
+// double quote (the delimiter a wake puts round data; a name on a POSIX disk can hold one) and a "belay:" look-alike.
+const SPACEY = new RegExp(`[\\x00-\\x1f\\x7f-\\x9f${String.fromCharCode(0x2028, 0x2029)}\\s]+`, 'g');
+const cleanPath = (s, max) => cut(defuseHomoglyphs(String(s == null ? '' : s).replace(INVISIBLE, '').replace(SPACEY, ' ').replace(/"/g, "'").replace(COLON, 'belay -')).trim(), max);
+// Where a wake puts supplied text, position and quoting mark it as data, not its spelling: the cleaned text between straight double quotes, the one delimiter the
+// cleaners guarantee cannot appear inside. `max` is the data's whole room, the two quote bytes included, so they never come out of belay's own text.
+// qLine takes the first non-blank line and, when more lines were dropped, appends `more` (a pointer to where the rest is) after the closing quote.
+const quote = (t) => `"${t}"`;
+// A wake cut at its end keeps the data's closing quote: a cut that falls inside quoted data would leave belay's closing words reading as part of it.
+// `cutter` is the caller's own cut (policy-wakes cuts on word boundaries), so a wake with no quote in it is cut exactly as before.
+const qcut = (s, max, cutter = cut) => {
+  const t = cutter(s, max);
+  if (bytes(s) <= max || ((t.match(/"/g) || []).length % 2) === 0) return t;
+  return `${cutter(s, max - 1)}"`;
+};
+const q = (s, max) => quote(clean(s, max - 2));
+const qPath = (s, max) => quote(cleanPath(s, max - 2));
+function qLine(s, max, more = '') {
+  const lines = String(s == null ? '' : s).split(LINE_BREAK).filter((l) => l.trim());
+  const t = quote(clean(lines[0] || '', max - 2));
+  return lines.length > 1 && more ? `${t} ${more}` : t;
+}
 const scalar = (v) => (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') && String(v).trim() !== '';
 
 function titleOf(f) {
@@ -145,4 +171,4 @@ function render(parts, evs, max) {
   return text;
 }
 
-module.exports = { reviewOf, render, flagsOf, bytes, cut, titleOf, grade, clean, TITLE_MAX, SUMMARY_MIN };
+module.exports = { reviewOf, render, flagsOf, bytes, cut, titleOf, grade, clean, cleanLine, cleanPath, quote, qcut, q, qPath, qLine, TITLE_MAX, SUMMARY_MIN };

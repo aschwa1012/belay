@@ -39,7 +39,7 @@ function lineOf(r, short = false, now = Date.now()) {
   if (r.result) return `#${r.seq} ${scrub(r.step, 24)} ${scrub(fitIds(r.task_id || '-', 40), 40)}: ${scrub(fitIds(r.result, 54), 160)}${r.row_ref ? ` -> ${scrub(fitIds(r.row_ref, 54), 60)}` : ''}${r.worker_id && !String(r.result).includes(r.worker_id) ? ` by ${scrub(fitIds(r.worker_id, 40), 40)}` : ''}`;
   const to = r.row_ref ? ` -> ${scrub(fitIds(r.row_ref, 54), 60)}` : '';
   const by = r.worker_id ? ` by ${scrub(fitIds(r.worker_id, 40), 40)}` : '';
-  const why = r.error ? `: ${scrub(r.error, 60)}` : '';
+  const why = r.error ? `: ${require('./review-wake.cjs').q(r.error, 60)}` : ''; // a step's failure (git, a hook, a check) is data: cleaned and quoted, in the 60 bytes it had
   return `#${r.seq} ${scrub(r.step, 24)} ${scrub(fitIds(r.task_id || '-', 40), 40)} ${scrub(r.outcome, 12)}${to}${by}${why}`;
 }
 

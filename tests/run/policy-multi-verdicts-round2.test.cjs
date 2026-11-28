@@ -101,7 +101,7 @@ test('the evaluated clause names whole ids, then +N, then a count: never a cut i
   const form = { missing: ids.slice(0, 3), unknown: [ids[3]], bad: [] };
   const row = { id: 'R'.repeat(64), state: 'released', depends_on: ids, results: { passed: false, executable: false, checks: [{ kind: 'verdict', executable: false, passed: false, detail: { reason: 'r', form } }] } };
   const ev = RE.summaryOf(row, new Map());
-  assert.strictEqual(ev.why, `no verdict for ${ids.slice(0, 3).join(', ')}; not under review: ${ids[3]}`, 'the full text is unchanged');
+  assert.strictEqual(ev.why, `no verdict for ${ids.slice(0, 3).join(', ')}; not under review: "${ids[3]}"`, 'the full text is unchanged but for the quotes round the reviewer\'s own id');
   for (let room = 400; room >= 60; room -= 7) {
     const t = RE.clause([ev], room);
     assert.ok(Buffer.byteLength(t, 'utf8') <= room, `${room}: ${t}`);

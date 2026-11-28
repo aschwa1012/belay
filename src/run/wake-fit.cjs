@@ -18,7 +18,7 @@ function escalationText(e, cut) {
   const by = d.by || 'a worker';
   const heads = [`belay: escalation (${d.kind}) from ${by}, task ${d.task}${d.task !== e.task_id ? ` (work ${e.task_id})` : ''}`, `belay: escalation (${d.kind}) from ${by}, task ${d.task}`, `belay: escalation (${d.kind}) from a worker, task ${d.task}`]; // the exit words come before the worker's id and the work's id
   const exits = d.planned === false ? ['No plan: answer as you see fit.'] : require('./explain.cjs').escalationExits(d.task !== e.task_id); // the exit words come from explain.cjs (true in every state the task can reach), not from a list of their own
-  const reason = String(d.reason || 'no reason').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/"/g, "'");
+  const reason = require('./review-wake.cjs').clean(d.reason || 'no reason', Infinity) || 'no reason'; // the worker's words, as data: the shared cleaner (review-wake.cjs), so no quote look-alike closes the quote and no "belay:" speaks
   for (const floor of [QUOTE_FLOOR, MIN_QUOTE]) for (const head of [...new Set(heads)]) { // a shorter wording before the quote falls under the floor; then the least room that still says something
     for (const ex of floor === MIN_QUOTE ? [...exits].reverse() : exits) {
       const room = CAP - bytes(`${head}: "". ${ex}`);

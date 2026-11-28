@@ -23,7 +23,7 @@ const ok = (e) => e.ok === 1 || e.ok === true;
 async function resultText(core, tool, taskIds, ended, startedAt) {
   const of = `${tool} of ${ids(taskIds) || 'no task'}`;
   if (!ok(ended) && unknownOutcome(ended)) return `belay: ${of} ended with an error, ${ended.code || 'error'}; outcome unknown; read task_list with task_ids${taskIds.length ? ` ${JSON.stringify(taskIds.slice(0, 3))}` : ''}.`;
-  if (!ok(ended)) return `belay: ${of} failed: ${ended.code || 'error'}${parse(ended.message).error ? `, ${parse(ended.message).error}` : ''}; nothing was written for it.`;
+  if (!ok(ended)) return `belay: ${of} failed: ${ended.code || 'error'}${parse(ended.message).error ? `, ${require('./review-wake.cjs').qLine(parse(ended.message).error, 200)}` : ''}; nothing was written for it.`;
   try {
     if (tool === 'integrate') {
       const r = await core.integration.get({ id: ended.newest_row_id });

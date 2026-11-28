@@ -31,7 +31,7 @@ test('a refusal says nothing was written; an unknown outcome says so, holds, and
   const w = createCallWatcher({ core, runId: RUN, now: () => now });
   const wakes = await w.poll();
   const text = (list, id) => list.find((x) => x.worker_id === `call:${id}`).text;
-  assert.match(text(wakes, 'r'), /failed: E_BUSY, queued too long; nothing was written/);
+  assert.match(text(wakes, 'r'), /failed: E_BUSY, "queued too long"; nothing was written/);
   for (const k of ['u', 'v', 't']) {
     assert.match(text(wakes, k), /outcome unknown; read task_list with task_ids/);
     assert.ok(!/nothing was written/.test(text(wakes, k)), text(wakes, k));

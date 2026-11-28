@@ -58,7 +58,7 @@ test('C1: red until the cap is an E2 wake, and the rounds taken are the cap', as
       assert.strictEqual((await M.handBackLeased(e, task.id)).state, 'released', 'still red');
     }
     const w = M.expectOne(await e.poll(), { exception: 'E2', field: 'fix', task_id: task.id, trigger: await M.tref(e, task.id), key: `${task.id}@${await M.evaluatedAt(e, task.id)}` });
-    assert.match(w.text, /Fix cap 2\/2; tests red: AssertionError: expected 3/, w.text);
+    assert.match(w.text, /Fix cap 2\/2; tests red: "AssertionError: expected 3/, w.text);
     assert.ok((await M.halted(e)).has(task.id));
     assert.deepStrictEqual(await e.tick().then(names), [], 'nothing more is taken');
     assert.deepStrictEqual(stepNames(e), [['fix_eval', 'done'], ['fix_eval', 'done']]);
@@ -243,7 +243,7 @@ test('C3: a conflict at the conflict bound is an E2 wake naming the conflict, no
   try {
     const { b } = await conflicting(e, { project: false });
     const w = M.expectOne((await e.poll()).filter((x) => x.exception !== 'E7'), { exception: 'E2', field: 'fix', task_id: b.id, trigger: { table: 'integration', id: e.raw("SELECT id FROM integration WHERE state = 'conflict'")[0].id }, key: e.raw("SELECT id FROM integration WHERE state = 'conflict'")[0].id });
-    assert.match(w.text, /Conflict bound 0\/0; integrate conflict: a\.txt/, w.text);
+    assert.match(w.text, /Conflict bound 0\/0; integrate conflict: "a\.txt"/, w.text);
     assert.deepStrictEqual(await e.tick().then(names), []);
   } finally { await e.close(); }
 });
@@ -319,7 +319,7 @@ test('C1: a builder that can never commit burns the cap, and the E2 wake says no
     const wt = (await e.op.task.worktreeCreate({ task_id: t.id, repo })).worktree;
     assert.strictEqual((await M.handBack(e, 'build-nc', t, undefined, wt.path)).state, 'done');
     const w = M.expectOne(await e.poll(), { exception: 'E2', field: 'fix', task_id: t.id, trigger: await M.tref(e, t.id), key: `${t.id}@${await M.evaluatedAt(e, t.id)}` });
-    assert.match(w.text, /Fix cap 0\/0; no commit since base: nothing new on your branch/, w.text);
+    assert.match(w.text, /Fix cap 0\/0; no commit since base: "nothing new on your branch/, w.text);
     assert.deepStrictEqual(await e.tick().then(names), []);
   } finally { await e.close(); }
 });

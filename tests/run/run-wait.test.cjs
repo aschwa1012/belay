@@ -98,7 +98,7 @@ test('under a plan the wait returns at the first exception, with the exception w
   assert.strictEqual(r.exceptions[0].task_id, 'W');
   assert.ok(B(r.exceptions[0].text) <= 221, 'the wake text keeps its cap');
   assert.ok(r.digest.steps === 2 && /#\d+ review A done -> task:rA/.test(r.digest.text), r.digest.text);
-  assert.ok(/#\d+ fix W exception by coder: E_ARGS: boom/.test(r.digest.text), r.digest.text);
+  assert.ok(/#\d+ fix W exception by coder: "E_ARGS: boom"/.test(r.digest.text), r.digest.text);
   assert.ok(B(r.digest.text) <= 2048);
 });
 

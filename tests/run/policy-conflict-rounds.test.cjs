@@ -63,7 +63,7 @@ test('three conflict rounds go past max_fix_rounds 2: none is a fix round; the f
     // the third fix was merged again and conflicted again: the bound is reached
     assert.deepStrictEqual(names(await e.tick()).filter((s) => s[0] === 'fix_conflict'), [], 'no fourth conflict round');
     const w = M.expectOne((await e.poll()).filter((x) => x.exception === 'E2'), { exception: 'E2', field: 'fix', task_id: b.id, trigger: { table: 'integration', id: e.raw("SELECT id FROM integration WHERE state = 'conflict' ORDER BY seq DESC")[0].id }, key: e.raw("SELECT id FROM integration WHERE state = 'conflict' ORDER BY seq DESC")[0].id });
-    assert.match(w.text, /Conflict bound 3\/3; integrate conflict: a\.txt/, w.text);
+    assert.match(w.text, /Conflict bound 3\/3; integrate conflict: "a\.txt"/, w.text);
     assert.ok((await M.halted(e)).has(b.id), 'the task is halted');
     const rv = await reviewOf(e, b.id);
     assert.strictEqual(rv.conflict_rounds_left, 0);

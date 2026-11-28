@@ -62,8 +62,8 @@ test('a fix step says who the work was handed to, and an integrate step what the
   assert.strictEqual(await resultOf(core, row(5, 'integrate', 'W', 'integration:ok', { worker_id: null })), 'merged, checks passed');
   assert.strictEqual(await resultOf(core, row(6, 'integrate', 'W', 'integration:red', { worker_id: null })), 'merged, checks failed: npm test exit 1');
   assert.strictEqual(await resultOf(core, row(7, 'integrate', 'W', 'integration:none', { worker_id: null })), 'merged, no check result recorded');
-  assert.strictEqual(await resultOf(core, row(8, 'integrate', 'W', 'integration:cf', { worker_id: null })), 'conflict: a.js, b.js');
-  assert.strictEqual(await resultOf(core, row(9, 'integrate', 'W', 'integration:bad', { worker_id: null })), 'failed: E_GIT: boom');
+  assert.strictEqual(await resultOf(core, row(8, 'integrate', 'W', 'integration:cf', { worker_id: null })), 'conflict: "a.js", "b.js"');
+  assert.strictEqual(await resultOf(core, row(9, 'integrate', 'W', 'integration:bad', { worker_id: null })), 'failed: "E_GIT: boom"');
   assert.strictEqual(await resultOf(core, row(10, 'integrate', 'W', 'integration:gone', { worker_id: null })), null);
   assert.strictEqual(await resultOf(core, row(11, 'integrate', 'W', 'integration:ok', { outcome: 'exception', error: 'E_GIT: x' })), null, 'a step that did not finish keeps its outcome and error');
 });

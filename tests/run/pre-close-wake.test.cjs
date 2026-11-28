@@ -23,8 +23,8 @@ const OPEN = { task_ids: ['t3'], path: 'C:/r.worktrees/t3', branch: 'belay/t3', 
 
 test('the text names each tree to be kept with its paths or HEAD, and only dirty and off-branch ones', () => {
   const t = textOf({ kept: [DIRTY, OFF, OPEN] });
-  assert.match(t, /C:\/r\.worktrees\/t1 \(task t1; uncommitted: a\.txt, b\.txt\)/);
-  assert.match(t, /C:\/r\.worktrees\/t2 \(task t2; HEAD is detached\)/);
+  assert.match(t, /"C:\/r\.worktrees\/t1" \(task t1; uncommitted: "a\.txt", "b\.txt"\)/);
+  assert.match(t, /"C:\/r\.worktrees\/t2" \(task t2; HEAD is "detached"\)/);
   assert.doesNotMatch(t, /t3/);
   assert.ok(Buffer.byteLength(t) < 600, `short: ${Buffer.byteLength(t)} bytes`);
   assert.strictEqual(textOf({ kept: [OPEN] }), null);
