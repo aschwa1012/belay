@@ -51,13 +51,14 @@ test('every spawn path of the plan answers the id of the lease it wrote for that
     await core.run.attach({ adapter_pid: process.pid });
     m = createRunManager({ core: core.harness(), dataDir: dir, runId: 'test-run', paths: { claudeExe: fake('fake-claude.cjs'), codexExe: fake('fake-codex.cjs'), userSettings: path.join(__dirname, 'fixtures', 'user-settings.json') } });
     // The seam for the settled-idle case: the ready gate of a Codex worker passes on a tools/list line in its adapter log. The case's fake writes none; this hook
-    // writes it when the manager calls worker.write with the settled `idle` row of that worker, which the manager does after it has set `settled`, so ready can
-    // only be established on a worker that has already settled and the running row cannot be written. No timing is involved in the order.
+    // writes it when the manager calls worker.write with an `idle` row of that worker once the worker has settled (its exit handled), so ready can only be
+    // established on a settled worker and the running row cannot be written. The turn end's own `idle` row is not enough: it is written while the process
+    // can still be alive (a slow teardown), and a ready gate passed then writes `running` and takes the normal return. No timing is involved in the order.
     const harness = core.harness();
     const realWrite = harness.worker.write.bind(harness.worker);
     let atIdle = null;
     harness.worker.write = async (row) => {
-      if (atIdle && row.id === atIdle && row.state === 'idle') { const id = atIdle; atIdle = null; fs.appendFileSync(m._worker(id).adapterLogPath, `${JSON.stringify({ at: Date.now(), dir: 'out', method: 'tools/list', id: 1 })}\n`); }
+      if (atIdle && row.id === atIdle && row.state === 'idle' && m._worker(atIdle).settled) { const id = atIdle; atIdle = null; fs.appendFileSync(m._worker(id).adapterLogPath, `${JSON.stringify({ at: Date.now(), dir: 'out', method: 'tools/list', id: 1 })}\n`); }
       return realWrite(row);
     };
     const env = { spawn: spawnFor(m)(core.harness()) }; // the plan's wiring; stepCore here is the harness view, not the policyAs(seq) view the executor stamps (that needs an open claim), so only its task.assign is shared
