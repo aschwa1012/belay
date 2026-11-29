@@ -83,7 +83,9 @@ test('E5: a release evaluation that failed and is not a clean refutation; one wa
     assert.strictEqual(row.state, 'released');
     const trig = await M.tref(e, task.id);
     const w = M.expectOne(await e.poll(), { exception: 'E5', field: 'none', task_id: task.id, trigger: trig, key: `${task.id}@${await M.evaluatedAt(e, task.id)}` });
-    assert.match(w.text, /evaluation failed: command /);
+    // The failing check is named by its command, whose first word is node's own path. Where node lives in a long folder the wake's
+    // cap cuts the text at the word before it (wake-fit.cjs), so only the word `command` is certain.
+    assert.match(w.text, /evaluation failed: command\b/);
     assert.ok((await M.halted(e)).has(task.id));
     await M.assertOnce(e);
     assert.deepStrictEqual(M.stepsOf(e), []);
