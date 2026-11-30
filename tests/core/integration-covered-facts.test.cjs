@@ -105,8 +105,10 @@ slow('an evaluate:false repeat keeps a covered task\'s unfinished check: the hea
     // the budget covers the whole call, so on a slow machine X's and T's commands may not finish either: S's must be among those that did not
     const owed = IC.unfinishedOf(r.checks).map((c) => c.task_ids.join()).sort();
     assert.ok(owed.includes(e.s.id), 'S\'s command did not finish');
+    assert.deepStrictEqual(IC.unfinishedOf(r.checks).filter((c) => c.exit_code === 0 && !c.timed_out), [], 'no command that ran to its own exit 0 reads unfinished'); // one the budget cut can still record exit 0, with timed_out
     await e.op.run.attach({ adapter_pid: process.pid, merge_checks: [cmd(e.counter, 'RUN', 'ok')] }); // a run-level check that passes
     fs.writeFileSync(e.counter, '');
+    delete process.env.BELAY_TEST_MERGE_BUDGET_MS; // the repeat runs one passing run-level check: a slow step must not spend a short budget
     const again = await e.orch.integration.merge({ task_ids: r.task_ids, into: INTO, evaluate: false });
     assert.deepStrictEqual(ran(e.counter), ['RUN'], 'no task command ran');
     assert.deepStrictEqual(IC.unfinishedOf(again.checks).map((c) => c.task_ids.join()).sort(), owed, 'every unfinished check, S\'s among them, is carried onto the new row');
