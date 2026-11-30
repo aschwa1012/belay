@@ -1,5 +1,5 @@
 import type { Register } from 'claude-code'
-import { activeConfig, streamArgv, deliveredPath, errorsPath, parseLine, createDelivery, lineSplitter, decide, readDelivered, heldNotice, releasedNotice, downNotice, HELD_RETRY_MS, DOWN_AFTER_CONNECTS } from './core.mjs'
+import { activeConfig, streamArgv, deliveredPath, errorsPath, parseLine, createDelivery, lineSplitter, decide, readDelivered, heldNotice, retryNotice, retriedNotice, nextPause, createTimerPlan, releasedNotice, downNotice, HELD_RETRY_MS, DOWN_AFTER_CONNECTS } from './core.mjs'
 
 // ADR 0037 amendment 5 decision 3. Thin: it decides nothing. It starts `belay wake-stream` (a child the
 // engine kills on reload and at exit), and for each wake line submits the text and records the id in a file outside this copy, in
@@ -7,7 +7,7 @@ import { activeConfig, streamArgv, deliveredPath, errorsPath, parseLine, createD
 // belay-run.json naming the orchestrator role (a watching session) does nothing. A delivered file that cannot be read (anything but a
 // missing file) starts nothing and is read again later: it is never taken for "nothing delivered". A wake Claude Code refuses because
 // no session is bound in its process is held, said on this plugin's status line, and tried again every few seconds ahead of every
-// later wake; a toast says how many were held and for how long once they have gone out. A wake stream that keeps ending without a
+// later wake; a claimed wake whose submit failed for another reason is tried again on its own clock (1 s, doubling, at most 30 s) beside the line and said on the status line; a toast says how many were held and for how long once they have gone out. A wake stream that keeps ending without a
 // line is said on the same status line until one arrives. One delivery per module load: a
 // session.start that fires again in the same load starts nothing.
 export const registerWake = (on: Parameters<Register>[0]): void => {
@@ -42,7 +42,7 @@ export const registerWake = (on: Parameters<Register>[0]): void => {
       const delivered = delivery.delivered
       let chain: Promise<void> = Promise.resolve()
       let gotLine = false
-      let retrying = false
+      const timer = createTimerPlan()
       let retryMs = 1000
       // Held wakes are said on this plugin's status line, and cleared once they are sent, with a toast saying so.
       // A wake stream that keeps ending without one line (it cannot be started, or reaches no publisher) is said there too, ahead of
@@ -52,21 +52,28 @@ export const registerWake = (on: Parameters<Register>[0]): void => {
       const showHeld = (): void => {
         const out = delivery.takeReleased()
         if (out.n) { try { $.ui.toast(releasedNotice(out.n, out.longestMs)) } catch { /* no surface: the status line below still clears */ } }
+        const back = delivery.takeRetried()
+        if (back.n) { try { $.ui.toast(retriedNotice(back.n, back.longestMs)) } catch { /* no surface */ } }
         const n = delivery.held.size
-        const said = emptyConnects >= DOWN_AFTER_CONNECTS ? downNotice() : n ? heldNotice(n) : ''
+        const r = delivery.retry.size
+        const said = emptyConnects >= DOWN_AFTER_CONNECTS ? downNotice() : n ? heldNotice(n) : r ? retryNotice(r, delivery.retryError()) : ''
         if (said === shown) return
         shown = said
         try { $.ui.status(said || undefined) } catch { /* no surface to pin it on right now: the next change tries again */ shown = '?' }
       }
-      // A held wake, or a record whose write failed, is tried again with a growing pause (at most a few seconds while one is held).
+      // A held wake, or a record whose write failed, is tried again with a growing pause (at most a few seconds while one is held). A claimed
+      // wake whose submit failed is tried again on its own clock (1 s, doubling, at most 30 s), beside the line.
+      const waiting = (): boolean => delivery.pending.size > 0 || delivery.unrecorded.size > 0
       const scheduleRetry = (): void => {
-        if (retrying || !(delivery.pending.size || delivery.unrecorded.size)) return
-        retrying = true
-        $.clock.after(retryMs, () => {
-          retrying = false
+        const next = timer.plan(Date.now(), nextPause({ backoffMs: retryMs, held: delivery.held.size, waiting: waiting(), dueIn: delivery.retryDueIn() }))
+        if (!next) return
+        $.clock.after(next.ms, () => {
+          if (!timer.fire(next.gen)) return // a sooner timer replaced this one, or a retry is still on the chain
           chain = chain.then(() => delivery.retryPending()).then(() => undefined, () => undefined).then(() => {
+            timer.done()
             showHeld()
-            if (delivery.pending.size || delivery.unrecorded.size) { retryMs = Math.min(retryMs * 2, delivery.held.size ? HELD_RETRY_MS : 30000); scheduleRetry() } else retryMs = 1000
+            retryMs = waiting() ? Math.min(retryMs * 2, delivery.held.size ? HELD_RETRY_MS : 30000) : 1000
+            scheduleRetry()
           })
         })
       }
