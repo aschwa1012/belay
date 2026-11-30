@@ -44,18 +44,31 @@ function countProgress(child) {
   return { get count() { return n; }, reach: (k, deadlineMs = UP_DEADLINE) => (n >= k ? Promise.resolve(n) : new Promise((res, rej) => { const w = { n: k, res }; waiters.push(w); setTimeout(() => rej(new Error(`timed out waiting for ${k} progress messages (saw ${n})`)), deadlineMs).unref(); })) };
 }
 
-// readComplete(file, parse) -> { v } with the parsed content, or undefined while the file is missing, empty or only partly written. A file
-// another process creates exists before it is full, so "it exists" is not "it is ready": the content is the event.
-function readComplete(file, parse) {
-  try { const v = parse(require('node:fs').readFileSync(file, 'utf8')); return v === undefined ? undefined : { v }; } catch { return undefined; }
+// waitComplete(file, parse, what, { deadlineMs, label }) polls until `parse(text)` returns a value other than undefined (a throw means "not yet")
+// and resolves with it. A file another process creates exists before it is full, so "it exists" is not "it is ready": the content is the
+// event. At the deadline the error says which it was: the file never appeared, or it appeared and never became complete (with the last
+// read's error and the length of the last content, never the content).
+function waitComplete(file, parse, what, { deadlineMs, label }) {
+  const fs = require('node:fs');
+  let last = null;
+  return waitFor(() => {
+    let text;
+    try { text = fs.readFileSync(file, 'utf8'); } catch (e) { last = { appeared: e.code !== 'ENOENT', error: e.code || e.message, length: null }; return undefined; }
+    try { const v = parse(text); if (v !== undefined) return { v }; last = { appeared: true, error: 'the content was not accepted', length: text.length }; } catch (e) { last = { appeared: true, error: String(e && e.message).slice(0, 80), length: text.length }; }
+    return undefined;
+  }, { deadlineMs, label: `${what} in ${label}` }).then((r) => r.v, (e) => {
+    const base = require('node:path').basename(file);
+    if (!/^timed out/.test(String(e && e.message)) || !last) throw e;
+    throw new Error(`${e.message}: ${last.appeared && last.length !== null ? `${base} appeared but never became complete (last read: ${last.error}; ${last.length} characters)` : `${base} never appeared (${last.error})`}`);
+  });
 }
 
 // waitJson(file, { deadlineMs, label }) resolves with the parsed JSON once the file holds a complete document, and names the file at the deadline.
-const waitJson = (file, { deadlineMs = UP_DEADLINE, label = file } = {}) => waitFor(() => readComplete(file, JSON.parse), { deadlineMs, label: `a complete JSON document in ${label}` }).then((r) => r.v);
+const waitJson = (file, { deadlineMs = UP_DEADLINE, label = file } = {}) => waitComplete(file, JSON.parse, 'a complete JSON document', { deadlineMs, label });
 
 // waitText(file, { accept, deadlineMs, label }) resolves with the trimmed text once it satisfies `accept` (a RegExp; default: any non-empty text),
 // for a pid or another plain value a fixture writes.
-const waitText = (file, { accept = /\S/, deadlineMs = UP_DEADLINE, label = file } = {}) => waitFor(() => readComplete(file, (s) => (accept.test(s.trim()) ? s.trim() : undefined)), { deadlineMs, label: `complete text in ${label}` }).then((r) => r.v);
+const waitText = (file, { accept = /\S/, deadlineMs = UP_DEADLINE, label = file } = {}) => waitComplete(file, (s) => (accept.test(s.trim()) ? s.trim() : undefined), 'complete text', { deadlineMs, label });
 
 // Resolves with the first JSON line a child prints on `stream` that has `key` (a fixture's one-line report), or rejects at the deadline.
 function waitLine(stream, key, { deadlineMs = UP_DEADLINE } = {}) {

@@ -11,7 +11,6 @@
 //                                                  process escapes an ancestry check
 
 const net = require('node:net');
-const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 const { writeAtomic } = require('./write-atomic.cjs');
 

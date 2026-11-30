@@ -8,11 +8,7 @@ const fs = require('node:fs');
 function writeAtomic(file, data) {
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, data);
-  try { fs.renameSync(tmp, file); } catch {
-    // Windows refuses to replace a file a reader has open at that instant; the content is complete in `tmp`, so fall back to a copy
-    // (copyFileSync is one call over a complete file) and drop the temporary name.
-    try { fs.copyFileSync(tmp, file); } finally { try { fs.unlinkSync(tmp); } catch { /* gone */ } }
-  }
+  fs.renameSync(tmp, file); // replaces an existing file in one step, also on Windows; a failure throws rather than falling back to a copy
 }
 
 module.exports = { writeAtomic };
