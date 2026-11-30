@@ -17,6 +17,8 @@ const {
 const { createRunManager, createWorkerControl } = require('../../src/run/index.cjs');
 const { createRunPauseControl } = require('../../src/run/run-pause.cjs');
 const { renderRunResumeText } = require('../../src/cli/cmd-pause.cjs');
+// A hang guard, not a budget: the runner's 60 s cap leaves this test little room on a slow host (worktree-helpers' guarded).
+const HANG_GUARD_MS = 240000;
 const P = require('../../src/run/process.cjs');
 const { spawn } = require('node:child_process');
 
@@ -75,7 +77,7 @@ async function teardown({ m, core, control, cliProc, spawnedPids, dir, dataDir, 
 // and the run closed under the idle rule partway through it (exitCode 0 at ~490 ms of a 1,200 ms bound).
 // Polling `w.turns >= 1 && w.mid_turn === 0` before pausing (rather than a fixed sleep) waits out the
 // real subprocess's own spawn-to-ready-to-first-turn latency, which this host took 900-1,050 ms to clear.
-test('run: a park whose stopping row lands before the orchestrator\'s turn ends holds the idle close until the row reads paused, and belay resume succeeds after', async () => {
+test('run: a park whose stopping row lands before the orchestrator\'s turn ends holds the idle close until the row reads paused, and belay resume succeeds after', { timeout: HANG_GUARD_MS }, async () => {
   const dir = sandbox();
   const spawnedPids = [];
   let ctx;

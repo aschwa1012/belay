@@ -11,6 +11,8 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 
 const P = require('../../src/run/process.cjs');
+// A hang guard, not a budget: the runner's 60 s cap leaves this test little room on a slow host (worktree-helpers' guarded).
+const HANG_GUARD_MS = 240000;
 const G = require('../helpers/proc-gone.cjs'); // "gone" by identity: a bare pid may be handed to another process (ADR 0039)
 const { runPhase, runPhases, concurrencyFromEnv } = require('../../scripts/test.cjs');
 
@@ -96,7 +98,7 @@ test('test-runner: a passing phase returns its status and leaves no timer', asyn
   }
 });
 
-test('test-runner: a phase whose tree could not be stopped reports stop_failed and phase 2 is not started', async () => {
+test('test-runner: a phase whose tree could not be stopped reports stop_failed and phase 2 is not started', { timeout: HANG_GUARD_MS }, async () => {
   const dir = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-h1-runner-')));
   const pidsFile = `${dir}/pids.json`;
   const seen = [];

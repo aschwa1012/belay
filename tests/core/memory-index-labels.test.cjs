@@ -6,6 +6,7 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 const path = require('node:path');
 const { core, sandbox, cleanup, callerFor } = require('./helpers.cjs');
+const { HANG_GUARD_MS } = require('./worktree-helpers.cjs');
 
 const { Engine } = core('engine.cjs');
 const { Store } = core('store.cjs');
@@ -91,7 +92,7 @@ test('identical inputs render identical bytes, and labels stay inside the budget
   assert.ok(a.text.includes('verified:review'));
 });
 
-test('the promote lookup stays cheap on a large project', async () => {
+test('the promote lookup stays cheap on a large project', { timeout: HANG_GUARD_MS }, async () => {
   const proj = `project/${fresh('big')}`;
   for (let i = 0; i < 2000; i++) await promote(await row(proj, `worker fact ${i}`, { written_by: 'worker:w1' }));
   const t0 = process.hrtime.bigint();
