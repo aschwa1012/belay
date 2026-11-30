@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { fixture } = require('./review-scene.cjs');
 const { classify } = require('../../src/core/review-tree.cjs');
+const { decide } = require('../../src/core/review-left.cjs');
 
 const F = fixture();
 const { git, put, commitAll, verdictOf } = F;
@@ -29,7 +30,14 @@ test('text staged over a builder leftover, the working file put back: left, and 
   assert.strictEqual(git(s.wt, 'show', 'HEAD:a.txt'), REV.trim(), 'the reviewer\'s text is in the judged head');
   const err = await F.mayReview(s, f);
   assert.ok(err, 'refused');
-  assert.match(err.message, /left a\.txt in the tree of .*, and commit [0-9a-f]{12} took it/);
+  assert.strictEqual(err.code, 'E_SELF_REVIEW');
+  // The naming of the commit has one wall-clock deadline in the product: on a slow host it can run out, and the refusal then says no commit is known. Either
+  // wording refuses; a commit that is named must be the one that carried the index. The naming itself is checked below without a deadline.
+  const head = git(s.wt, 'rev-parse', 'HEAD');
+  const m = /left a\.txt in the tree of .*, and (?:commit ([0-9a-f]{12}) took it|no commit is known to have taken it)/.exec(err.message);
+  assert.ok(m, `the refusal names the left path: ${err.message}`);
+  if (m[1]) assert.strictEqual(m[1], head.slice(0, 12), 'the commit named is the one that carried the index');
+  assert.deepStrictEqual(await decide((await F.orch.task.get({ task_id: s.r1.id })).handoff.tree), [{ path: 'a.txt', commit: head }], 'without a deadline the commit that carried the index is named');
 });
 
 test('text staged in the index on a clean tree, the working file put back: left, not none, and a path the reviewer left unsettled is an author', async () => {

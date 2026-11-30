@@ -145,7 +145,7 @@ test('a queued hold (a report past its run\'s breaker) is counted and listed apa
     assert.match(text, /2 held, 1 queued, 1 awaiting the operator/);
     assert.match(text.split('\n').find((l) => l.startsWith(n)), new RegExp(`^${n}  queued  wrong/reported`));
     const P = require('../../src/cli/panel-common.cjs');
-    assert.match(P.heldText(j), /^2 held: 2 reported wrong; 1 queued past the breaker; 1 awaits you/);
+    assert.match(P.heldText(j), /^2 notes held for review \(2 reported wrong; 1 queued past the breaker; 1 awaits you\)/);
     assert.match(P.heldText({ ...j, by_ground: {} }), /^2 held, 1 queued for review/);
   } catch (e) { bodyError = e === undefined ? new Error('undefined was thrown') : e; throw bodyError; } finally { await teardown(bodyError, [() => cleanup(dir)]); }
 });

@@ -7,6 +7,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { fixture } = require('./review-scene.cjs');
+const { decide } = require('../../src/core/review-left.cjs');
 
 const F = fixture();
 const { git, put, commitAll } = F;
@@ -27,7 +28,13 @@ test('staged text, a related release that commits nothing, then an ordinary comm
   const err = await F.mayReview(s, f2);
   assert.ok(err);
   assert.match(err.message, NAMED);
-  assert.match(err.message, /commit [0-9a-f]{12} took it/, 'the commit that carried the index is named');
+  // The naming of the commit has one wall-clock deadline in the product: on a slow host it can run out, and the refusal then says no commit is known. Either
+  // wording refuses; a commit that is named must be the one that carried the index. The naming itself is checked below without a deadline.
+  const head = git(s.wt, 'rev-parse', 'HEAD');
+  const m = /and (?:commit ([0-9a-f]{12}) took it|no commit is known to have taken it)/.exec(err.message);
+  assert.ok(m, `the refusal says what took the path: ${err.message}`);
+  if (m[1]) assert.strictEqual(m[1], head.slice(0, 12), 'the commit named is the one that carried the index');
+  assert.deepStrictEqual(await decide((await F.orch.task.get({ task_id: s.r1.id })).handoff.tree), [{ path: 'a.txt', commit: head }], 'without a deadline the commit that carried the index is named');
 });
 
 test('a file the reviewer left, renamed by the builder and committed under another name: refused', async () => {

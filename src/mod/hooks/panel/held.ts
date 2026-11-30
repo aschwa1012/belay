@@ -101,7 +101,8 @@ export function heldLine(h: BelayHeld, now?: number): string {
     const parts = new Map<string, number>()
     for (const [k, n] of Object.entries(h.byGround)) parts.set(GROUND_LABEL[k] ?? k, (parts.get(GROUND_LABEL[k] ?? k) ?? 0) + n)
     const a = h.awaiting ?? 0
-    return `${h.count - (h.queued ?? 0)} held: ${[...parts].map(([k, n]) => `${n} ${k}`).join(', ')}${queuedPart(h)}${a > 0 ? `; ${a} await${a === 1 ? 's' : ''} you` : ''}${w}`
+    const held = h.count - (h.queued ?? 0)
+    return `${held} note${held === 1 ? '' : 's'} held for review (${[...parts].map(([k, n]) => `${n} ${k}`).join(', ')}${queuedPart(h)}${a > 0 ? `; ${a} await${a === 1 ? 's' : ''} you` : ''})${w}`
   }
   const names = Object.keys(h.byProject).sort()
   const warned = h.count - h.unsupported

@@ -23,7 +23,7 @@ for (const kill of [{ ok: true }, { ok: false, error: 'refused (test)' }]) {
     fs.writeFileSync(flag, '');
     const real = PROC.killTree;
     let child = null, up = null;
-    PROC.killTree = async (c) => { await up; c.kill(); return kill; }; // by handle; waits until the holder exists
+    PROC.killTree = async (c) => { await up; c.kill(); return kill.ok ? { ...kill, killed: [c.pid] } : kill; }; // by handle; waits until the holder exists; a real report names the root it signalled
     t.after(() => { PROC.killTree = real; fs.rmSync(flag, { force: true }); fs.rmSync(dir, { recursive: true, force: true }); });
     const r = await runCommand([process.execPath, FIXTURE, flag, 'hold'], undefined, 100, {
       onChild: (c) => { child = c; up = new Promise((res) => c.stdout.on('data', (d) => { if (String(d).includes('up')) res(); })); },

@@ -46,9 +46,44 @@ function concurrencyFromEnv(env = process.env, log = console.log) {
   return null;
 }
 
+// BELAY_TEST_SHARD=i/N (1 <= i <= N) runs only the i-th of N slices of phase 1's files; absent, phase 1 runs every file in one process.
+// The slice is decided here, not by node, so one function (`shardFiles`) is both what CI runs and what the coverage test proves:
+// the sorted file list is dealt out round-robin, file k going to shard (k mod N) + 1. A malformed value refuses to start
+// (a silently ignored value would run every file in every shard, or none).
+function parseShard(raw) {
+  const m = /^([1-9][0-9]*)\/([1-9][0-9]*)$/.exec(String(raw).trim());
+  if (!m || Number(m[1]) > Number(m[2])) throw new Error(`BELAY_TEST_SHARD=${JSON.stringify(raw)} is not i/N with 1 <= i <= N (for example 2/4)`);
+  return { index: Number(m[1]), count: Number(m[2]) };
+}
+function shardFromEnv(env = process.env) {
+  const raw = env.BELAY_TEST_SHARD;
+  return raw === undefined || raw === '' ? null : parseShard(raw);
+}
+// BELAY_TEST_PHASES: `1` (the shardable files only), `2` (the budgets alone) or `both` (the default).
+function phasesFromEnv(env = process.env) {
+  const raw = env.BELAY_TEST_PHASES;
+  if (raw === undefined || raw === '' || raw === 'both') return 'both';
+  if (raw === '1' || raw === '2') return raw;
+  throw new Error(`BELAY_TEST_PHASES=${JSON.stringify(raw)} is not 1, 2 or both`);
+}
+// Every file the globs name, forward slashes, sorted, each once.
+function listFiles(globs, cwd = path.join(__dirname, '..')) {
+  const all = new Set();
+  for (const g of globs) for (const f of fs.globSync(g, { cwd })) all.add(f.split(path.sep).join('/'));
+  return [...all].sort();
+}
+function shardFiles(files, { index, count }) {
+  return files.filter((_, k) => k % count === index - 1);
+}
+
 const CLOSE_WAIT_MS = 15000;
 // Loaded into every test-file process: removes the directories its test made with mkdtemp on exit.
 const TMP_HELPER = path.join(__dirname, '..', 'tests', 'helpers', 'tmp.cjs').split(path.sep).join('/');
+// Loaded after it, only when BELAY_TEST_SPAWN_TRACE names a directory: records every child process's start and end there.
+const TRACE_HELPER = path.join(__dirname, '..', 'tests', 'helpers', 'spawn-trace.cjs').split(path.sep).join('/');
+function traceRequire(env = process.env) {
+  return env.BELAY_TEST_SPAWN_TRACE ? ['--require', TRACE_HELPER] : [];
+}
 // Top-level entries a run leaves on purpose: a run's receipt dir parent, and the read-copy parent (which
 // must be empty of copies), and `claude`, the real Claude Code binary's own scratch dir, which the one real-worker
 // test (tests/run/integration.test.cjs) makes it write and which is not belay's. `belay-snapshot` is the process
@@ -99,7 +134,7 @@ function runPhase(globs, { timeoutMs, label = 'phase', killTreeImpl = killTree, 
     let settled = false;
     let timer = null;
     let timedOut = false;
-    const child = spawnImpl(process.execPath, ['--test', '--test-timeout=60000', ...(concurrency ? [`--test-concurrency=${concurrency}`] : []), '--require', TMP_HELPER, ...globs], { stdio: 'inherit', windowsHide: true, ...(env ? { env } : {}) });
+    const child = spawnImpl(process.execPath, ['--test', '--test-timeout=60000', ...(concurrency ? [`--test-concurrency=${concurrency}`] : []), '--require', TMP_HELPER, ...traceRequire(), ...globs], { stdio: 'inherit', windowsHide: true, ...(env ? { env } : {}) });
     const closed = new Promise((r) => child.once('close', () => r(true)));
     const finish = (r) => { if (settled) return; settled = true; if (timer) clearTimeout(timer); resolve(r); };
     child.once('error', () => finish({ status: 1, timed_out: false, ms: Date.now() - t0, killed: null }));
@@ -131,28 +166,38 @@ function runPhase(globs, { timeoutMs, label = 'phase', killTreeImpl = killTree, 
 
 // Both phases in order. Phase 2 starts only after phase 1 has exited, and never when phase 1's tree could
 // not be stopped. Returns { p1, p2 (null when skipped), code }.
-async function runPhases({ globs1 = PHASE1_GLOBS, glob2 = PHASE2_GLOB, timeout1 = bound('BELAY_TEST_PHASE1_TIMEOUT_MS', PHASE1_TIMEOUT_MS), timeout2 = bound('BELAY_TEST_PHASE2_TIMEOUT_MS', PHASE2_TIMEOUT_MS), killTreeImpl, guard = true, concurrency = concurrencyFromEnv(), spawnImpl } = {}) {
+async function runPhases({ globs1 = PHASE1_GLOBS, glob2 = PHASE2_GLOB, timeout1 = bound('BELAY_TEST_PHASE1_TIMEOUT_MS', PHASE1_TIMEOUT_MS), timeout2 = bound('BELAY_TEST_PHASE2_TIMEOUT_MS', PHASE2_TIMEOUT_MS), killTreeImpl, guard = true, concurrency = concurrencyFromEnv(), spawnImpl, shard = shardFromEnv(), phases = phasesFromEnv() } = {}) {
   // Review 3, finding F: phase 1 runs with an EMPTY model cache unless the caller has named one, because
   // the run path stores every turn's text and would otherwise load the 243 MB model in every owner. The
   // files that need the model opt back in (tests/core/helpers.cjs optInModel) by seeing the marker.
+  if (process.env.BELAY_TEST_SPAWN_TRACE) console.log(`spawn trace: on, one file per test process in ${process.env.BELAY_TEST_SPAWN_TRACE}`);
   if (guard) require('../tests/helpers/temp-root.cjs').enforceSafeTemp(process.env); // never put the suite's scratch in an indexed folder
   const scratch = guard ? fs.mkdtempSync(path.join(os.tmpdir(), 'belay-suite-tmp-')) : null;
   const tmpEnv = scratch ? { TEMP: scratch, TMP: scratch, TMPDIR: scratch } : {};
   const named = !!process.env.BELAY_MODEL_CACHE;
   const emptyCache = named ? null : fs.mkdtempSync(path.join(os.tmpdir(), 'belay-phase1-no-models-')).split('\\').join('/');
   const env1 = named ? (scratch ? { ...process.env, ...tmpEnv } : undefined) : { ...process.env, ...tmpEnv, BELAY_MODEL_CACHE: emptyCache, BELAY_PHASE_EMPTY_CACHE: '1' };
-  let p1;
-  try { p1 = await runPhase(globs1, { timeoutMs: timeout1, label: 'phase 1', killTreeImpl, env: env1, concurrency, spawnImpl }); }
-  finally { if (emptyCache) { try { fs.rmSync(emptyCache, { recursive: true, force: true }); } catch { /* best effort */ } } }
-  const leak1 = scratch ? leaked(scratch) : [];
+  let p1 = null;
+  let leak1 = [];
+  const files1 = shard ? shardFiles(listFiles(globs1), shard) : null;
+  if (files1) console.log(`shard ${shard.index}/${shard.count}: ${files1.length} test files`);
+  if (phases !== '2' && files1 && files1.length === 0) { // more shards than files: node given no files would discover every one
+    p1 = { status: 0, timed_out: false, ms: 0, killed: null };
+    if (emptyCache) { try { fs.rmSync(emptyCache, { recursive: true, force: true }); } catch { /* best effort */ } }
+  } else if (phases !== '2') {
+    try { p1 = await runPhase(files1 || globs1, { timeoutMs: timeout1, label: 'phase 1', killTreeImpl, env: env1, concurrency, spawnImpl }); }
+    finally { if (emptyCache) { try { fs.rmSync(emptyCache, { recursive: true, force: true }); } catch { /* best effort */ } } }
+    leak1 = scratch ? leaked(scratch) : [];
+  } else if (emptyCache) { try { fs.rmSync(emptyCache, { recursive: true, force: true }); } catch { /* best effort */ } }
   let p2 = null;
-  if (p1.stop_failed) {
+  const wantP2 = phases !== '1';
+  if (p1 && p1.stop_failed) {
     console.log(`phase 1: exit ${p1.status} (stop failed)`);
     console.log('phase 2: not started (phase 1 could not be stopped)');
   } else {
-    p2 = await runPhase([glob2], { timeoutMs: timeout2, label: 'phase 2', killTreeImpl, concurrency: BUDGET_CONCURRENCY, spawnImpl, env: scratch ? { ...process.env, ...tmpEnv } : undefined });
-    console.log(`phase 1: exit ${p1.status}`);
-    console.log(`phase 2: exit ${p2.status}`);
+    if (wantP2) p2 = await runPhase([glob2], { timeoutMs: timeout2, label: 'phase 2', killTreeImpl, concurrency: BUDGET_CONCURRENCY, spawnImpl, env: scratch ? { ...process.env, ...tmpEnv } : undefined });
+    console.log(p1 ? `phase 1: exit ${p1.status}` : 'phase 1: not run (BELAY_TEST_PHASES=2)');
+    console.log(p2 ? `phase 2: exit ${p2.status}` : 'phase 2: not run (BELAY_TEST_PHASES=1)');
   }
   // The guard and the scratch removal run on every path, the stop-failed one included.
   let leaks = [];
@@ -165,12 +210,16 @@ async function runPhases({ globs1 = PHASE1_GLOBS, glob2 = PHASE2_GLOB, timeout1 
     scratchLeft = fs.existsSync(scratch);
     if (scratchLeft) console.log(`tmp guard: could not remove the suite's temp dir ${scratch}`);
   }
-  const bad = !p2 || p1.status !== 0 || p2.status !== 0 || leaks.length > 0 || scratchLeft;
+  // A phase that was asked for must have run and passed; one that was not asked for is not a failure.
+  const bad = (phases !== '2' && (!p1 || p1.status !== 0)) || (wantP2 && (!p2 || p2.status !== 0)) || leaks.length > 0 || scratchLeft;
   return { p1, p2, leaks, scratchLeft, code: bad ? 1 : 0 };
 }
 
-async function main() { process.exit((await runPhases()).code); }
+async function main() {
+  try { shardFromEnv(); phasesFromEnv(); } catch (e) { console.error(e.message); process.exit(2); }
+  process.exit((await runPhases()).code);
+}
 
-module.exports = { concurrencyFromEnv, runPhase, runPhases, leaked, snapshotResidue, PHASE1_GLOBS, PHASE2_GLOB };
+module.exports = { traceRequire, concurrencyFromEnv, parseShard, shardFromEnv, phasesFromEnv, listFiles, shardFiles, runPhase, runPhases, leaked, snapshotResidue, PHASE1_GLOBS, PHASE2_GLOB };
 
 if (require.main === module) main();

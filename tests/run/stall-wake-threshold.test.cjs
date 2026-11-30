@@ -50,9 +50,20 @@ test('1: after the threshold the orchestrator is woken once, with what waits on 
   assert.strictEqual(out.length, 1, JSON.stringify(out));
   assert.strictEqual(out[0].event, 'stalled');
   assert.deepStrictEqual(out[0].task_ids, ['B', 'X']);
-  assert.match(out[0].text, /^belay: stalled 120s, no worker mid-turn, no step due; 2 done, not merged, no step or fix round at work \(waits on you\): B, X\.$/);
+  // X is merged and red, B is not merged: both are "not landed", and the words say so (they used to call both "not merged")
+  assert.match(out[0].text, /^belay: stalled 120s, no worker mid-turn, no step due; 2 done, not landed \(not merged, or merged with checks failed or unfinished\), no step or fix round at work \(waits on you\): B, X\.$/);
   assert.ok(Buffer.byteLength(out[0].text) <= PW.WAKE_TEXT_MAX);
   assert.strictEqual(out[0].seq, 100, 'the wake id follows the run rows');
+});
+
+test('1b: what is listed as not landed: merged work with red or unfinished checks and unmerged work, never work merged with green checks', () => {
+  const landed = (over) => ({ state: 'merged', id: 'i1', ...over });
+  const withX = (xi, bi) => { const s = stalledRows(); return { ...s, tasks: s.tasks.map((t) => (t.id === 'X' ? { ...t, integration: xi } : t.id === 'B' ? { ...t, integration: bi } : t)) }; };
+  const unmerged = (snap) => SQ.unmergedOf(snap);
+  assert.deepStrictEqual(unmerged(withX(landed({ passed: false }), { state: 'not_merged', into: null })), ['B', 'X'], 'merged red is listed with the unmerged');
+  assert.deepStrictEqual(unmerged(withX(landed({ passed: true, checks_unfinished: ['npm test'] }), landed({ id: 'i2', passed: true }))), ['X'], 'merged with checks unfinished is listed');
+  assert.deepStrictEqual(unmerged(withX(landed({ passed: true }), landed({ id: 'i2', passed: true }))), [], 'merged and green: nothing is listed');
+  assert.deepStrictEqual(unmerged(withX(landed({ passed: true }), { state: 'not_merged', into: null })), ['B'], 'unmerged is listed');
 });
 
 test('2: before the threshold no wake; unchanged after the wake no second; moved and stalled again one more', () => {
@@ -168,8 +179,48 @@ test('the idle close names done-unmerged work as it names open tasks, once per s
   const first = await w.atClose(snap);
   assert.ok(first && first.event === 'stalled' && first.task_ids.join() === 'B,X', JSON.stringify(first));
   assert.ok(Buffer.byteLength(first.text) <= PW.WAKE_TEXT_MAX);
+  assert.match(first.text, /2 done, not landed, no step or fix round at work: B, X\./, first.text); // X is merged and red: not "not merged". The close's tail keeps the label short: its room is the closing sentence's
+  assert.doesNotMatch(first.text, /not merged, no step/);
   assert.strictEqual(await w.atClose(snap), null, 'told once: the close goes ahead');
   assert.deepStrictEqual(w.record().closed_open, ['B', 'X']);
+});
+
+// The close wake at its worst case: uuid ids. Whatever the cap forces out, the closing sentence is never what goes: the open list gives up ids first, then the not-landed tail, then
+// the tail names none and counts. The table: bytes of the close wake for each id mix, all within the cap and with the sentence whole.
+const U = (n) => `${n}`.repeat(8).padEnd(8, '0') + '-aaaa-bbbb-cccc-' + `${n}`.repeat(12);
+const CLOSING = 'The run closes when you next end a turn with no worker mid-turn, and';
+const uuidRows = (keep, openIds = []) => {
+  const map = { X: U(1), RX: U(2), B: U(3), RB: U(4) };
+  const s = JSON.parse(JSON.stringify(stalledRows()).replace(/"(X|RX|B|RB)"/g, (_, k) => `"${map[k]}"`));
+  const drop = keep.includes(U(3)) ? new Set() : new Set([U(3), U(4)]); // B and its review
+  const tasks = s.tasks.filter((t) => !drop.has(t.id));
+  return { ...s, tasks: tasks.concat(openIds.map((id) => T(id, { seq: 90 }))), integrations: s.integrations.map((i) => ({ ...i, task_ids: i.task_ids.map((x) => map[x] || x) })) };
+};
+test('the close wake with uuid ids keeps its closing sentence whole at every mix of open and not-landed ids', async () => {
+  const table = [], timeTable = [];
+  for (const [label, keep, open] of [['1 not landed', [U(1)], []], ['2 not landed', [U(1), U(3)], []], ['2 not landed, 1 open', [U(1), U(3)], [U(6)]], ['1 not landed, 2 open', [U(1)], [U(6), U(7)]], ['2 not landed, 3 open', [U(1), U(3)], [U(6), U(7), U(8)]]]) {
+    const w = createStallWatcher({ core: {}, runId: RUN, planned: () => true });
+    const got = await w.atClose(uuidRows(keep, open));
+    assert.ok(got && got.event === 'stalled', `${label}: ${JSON.stringify(got)}`);
+    const bytes = Buffer.byteLength(got.text);
+    table.push(`${label}: ${bytes}`);
+    assert.ok(bytes <= PW.WAKE_TEXT_MAX, `${label}: ${bytes} bytes: ${got.text}`);
+    assert.ok(got.text.includes(CLOSING), `${label}: the closing sentence was cut: ${got.text}`);
+    assert.ok(/(they stay open|it stays unlanded)\.$/.test(got.text), `${label}: ${got.text}`);
+    assert.match(got.text, /done, not landed/, label);
+    for (const m of got.text.match(/[0-9]{8}-aaaa-bbbb-cccc-[0-9]{12}/g) || []) assert.ok(/^(\d)\1{7}-aaaa-bbbb-cccc-\1{12}$/.test(m), `${label}: an id was cut: ${m}`);
+    // The time wake over the same rows: it shrinks by its own tiers and stays inside the cap, with the kind named.
+    const c = clock(), tw = watcher(c), seen = new Map(), snap = uuidRows(keep, open);
+    tw.poll(seen, snap, idle()); c.tick(THRESHOLD);
+    const out = tw.poll(seen, snap, idle());
+    assert.strictEqual(out.length, 1, label);
+    assert.ok(Buffer.byteLength(out[0].text) <= PW.WAKE_TEXT_MAX, `${label}: ${out[0].text}`);
+    if (!open.length) assert.match(out[0].text, /done, not landed/, label); // with open uuid ids beside them the time wake drops whole kinds by its own rule (the close names every kind), as it did before the words changed
+    for (const m of out[0].text.match(/[0-9]{8}-aaaa-bbbb-cccc-[0-9]{0,12}/g) || []) assert.ok(/^(\d)\1{7}-aaaa-bbbb-cccc-\1{12}$/.test(m), `${label}: an id was cut in the time wake: ${m}`);
+    timeTable.push(`${label}: ${Buffer.byteLength(out[0].text)}`);
+  }
+  console.log(`close wake bytes (cap ${PW.WAKE_TEXT_MAX}): ${table.join('; ')}`);
+  console.log(`time wake bytes: ${timeTable.join('; ')}`);
 });
 
 test('an E_NOT_NOW wait on an operator pause says so, not belay', () => {

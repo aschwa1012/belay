@@ -17,11 +17,20 @@ concurrency:
 permissions:
   contents: read
 
+# The suite is split so a push gets its answer in about 15 minutes (ceiling 20; add a shard rather than raise a limit).
+#   tests    phase 1 of scripts/test.cjs, one slice of the files per matrix entry (the slices are dealt out by scripts/test.cjs)
+#   budgets  phase 2 of scripts/test.cjs (the timing budgets), alone on its own runner: a budget is measured with nothing else running
+#   npm test (Windows)  passes only when every job above passed; it keeps the check's name for anything that requires it
 jobs:
-  test:
-    name: npm test (Windows)
+  tests:
+    name: tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: windows-latest
-    timeout-minutes: 95
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The one place the shard count is written: BELAY_TEST_SHARD takes its total from the length of this list.
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v5
 
@@ -36,7 +45,53 @@ jobs:
       - name: Test
         run: npm test
         env:
-          # A hosted runner is slower than a developer machine: the suite takes about an hour there, so its own limit is 80 minutes.
+          BELAY_TEST_PHASES: '1'
+          BELAY_TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          # The runner's own bound fires, and stops the tree, before the job's 20 minutes do (set-up takes under a minute).
+          BELAY_TEST_PHASE1_TIMEOUT_MS: '1080000'
           # The concurrency is pinned to what a 4-core hosted runner uses by default, so a change of runner size does not change the load.
-          BELAY_TEST_PHASE1_TIMEOUT_MS: '4800000'
           BELAY_TEST_CONCURRENCY: '3'
+          # Every child process's start and end, one file per test process: uploaded below when a test fails.
+          BELAY_TEST_SPAWN_TRACE: ${{ runner.temp }}/spawn-trace
+
+      - name: Upload the child process trace
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v5
+        with:
+          name: spawn-trace-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/spawn-trace
+          retention-days: 7
+          if-no-files-found: ignore
+
+  budgets:
+    name: timing budgets
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24.x'
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Budgets
+        run: npm test
+        env:
+          BELAY_TEST_PHASES: '2'
+          BELAY_TEST_PHASE2_TIMEOUT_MS: '900000'
+
+  all:
+    name: npm test (Windows)
+    if: ${{ always() }}
+    needs: [tests, budgets]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every test job passed
+        run: |
+          echo "tests: ${{ needs.tests.result }}, budgets: ${{ needs.budgets.result }}"
+          test "${{ needs.tests.result }}" = "success" && test "${{ needs.budgets.result }}" = "success"

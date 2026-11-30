@@ -98,7 +98,7 @@ function unembeddedText(u) {
 // of the count that hides nothing (a report past its run's breaker), named apart: "3 held, 1 queued".
 const heldCount = (h) => { const q = Number(h.queued) || 0; return q > 0 ? `${h.total - q} held, ${q} queued` : `${h.total} held`; };
 const GROUND_LABEL = { reported: 'reported wrong', report_confirmed: 'reported wrong', code_contradicts: 'wrong', refuted_review: 'wrong', same_claim: 'duplicate', replaced_by_newer: 'superseded', unsupported: 'unsupported', none: 'other' };
-// "3 held: 2 reported wrong, 1 duplicate; 1 queued past the breaker; 1 awaits you" when the count is broken down by ground; null when it is not.
+// "3 notes held for review (2 reported wrong, 1 duplicate; 1 queued past the breaker; 1 awaits you)" when the count is broken down by ground; null when it is not.
 function heldBreakdown(h) {
   const g = h.by_ground && typeof h.by_ground === 'object' ? h.by_ground : null;
   if (!g || !Object.keys(g).length) return null;
@@ -106,7 +106,8 @@ function heldBreakdown(h) {
   for (const [k, n] of Object.entries(g)) parts.set(GROUND_LABEL[k] || clean(k, 30), (parts.get(GROUND_LABEL[k] || clean(k, 30)) || 0) + Number(n));
   const a = Number(h.awaiting_operator) || 0;
   const q = Number(h.queued) || 0;
-  return `${h.total - q} held: ${[...parts].map(([k, n]) => `${n} ${k}`).join(', ')}${q > 0 ? `; ${q} queued past the breaker` : ''}${a > 0 ? `; ${a} await${a === 1 ? 's' : ''} you` : ''}`;
+  const held = h.total - q; // "held for review" is true of every kind and under every held_visibility: which of them also hide a note from workers is not claimed here
+  return `${held} note${held === 1 ? '' : 's'} held for review (${[...parts].map(([k, n]) => `${n} ${k}`).join(', ')}${q > 0 ? `; ${q} queued past the breaker` : ''}${a > 0 ? `; ${a} await${a === 1 ? 's' : ''} you` : ''})`;
 }
 
 // Held rows the read filter cannot read: withheld closed, and, for one that names no note, every note of its project with it.
