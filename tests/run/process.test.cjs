@@ -103,28 +103,43 @@ test('childPids finds a real grandchild and killTree removes the subtree', { tim
   if (process.platform !== 'win32') return t.skip('subtree measurement is a Windows question here');
   // The parent reports the grandchild's pid once it has spawned it. A parent with no grandchild at all still has a console-host child on
   // Windows, so asking only for "some child" would pass without one: the grandchild's own pid must be among the answer.
-  const src = 'const{spawn}=require("child_process");const k=spawn(process.execPath,["-e","setTimeout(()=>{},60000)"],{stdio:"ignore"});console.log(JSON.stringify({grandchild:k.pid}));setTimeout(()=>{},60000)';
+  // Both fixtures live 300 s, far longer than any stall the test can sit through before killTree, so a slow machine cannot end them first
+  // and read as a product failure; the finally below ends whatever is still running if the test fails early.
+  const src = 'const{spawn}=require("child_process");const k=spawn(process.execPath,["-e","setTimeout(()=>{},300000)"],{stdio:"ignore"});console.log(JSON.stringify({grandchild:k.pid}));setTimeout(()=>{},300000)';
   const parent = spawn(process.execPath, ['-e', src], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
-  const { grandchild } = await waitLine(parent.stdout, 'grandchild');
-  const kids = await P.childPids(parent.pid);
-  assert.ok(kids.includes(grandchild), 'the grandchild ' + grandchild + ' must be visible: ' + JSON.stringify(kids));
-  const born = new Map();
-  for (const k of kids) { const c = await P.createdOf(k); if (c) born.set(k, c.created); }
-  const r = await P.killTree(parent); // ADR 0039: the live handle is the identity
-  assert.equal(r.method, 'snapshot-tree');
-  assert.deepEqual(r.identity, { via: 'handle' });
-  assert.ok(r.terminated >= 2, JSON.stringify(r));
-  await P.waitPidGone(parent.pid, { timeoutMs: 8000 });
-  // TerminateProcess lands before the exit is observable, and a freed pid can be issued again within the
-  // wait, so a descendant is gone when its pid no longer answers or answers with another creation time.
-  for (const k of kids) {
-    const deadline = Date.now() + 8000;
-    let gone = false;
-    while (!gone && Date.now() < deadline) {
-      if (!P.pidAlive(k)) gone = true;
-      else if (born.has(k)) { const c = await P.createdOf(k); gone = !c || c.created !== born.get(k); }
-      if (!gone) await sleep(50);
+  const born = new Map(); // every child seen, by pid and creation time: the identity cleanup ends them by
+  try {
+    const { grandchild } = await waitLine(parent.stdout, 'grandchild');
+    const first = await P.createdOf(grandchild);
+    if (first) born.set(grandchild, first.created);
+    const kids = await P.childPids(parent.pid);
+    assert.ok(kids.includes(grandchild), 'the grandchild ' + grandchild + ' must be visible: ' + JSON.stringify(kids));
+    for (const k of kids) { const c = await P.createdOf(k); if (c) born.set(k, c.created); }
+    const r = await P.killTree(parent); // ADR 0039: the live handle is the identity
+    assert.equal(r.method, 'snapshot-tree');
+    assert.deepEqual(r.identity, { via: 'handle' });
+    assert.ok(r.terminated >= 2, JSON.stringify(r));
+    await P.waitPidGone(parent.pid, { timeoutMs: 8000 });
+    // TerminateProcess lands before the exit is observable, and a freed pid can be issued again within the
+    // wait, so a descendant is gone when its pid no longer answers or answers with another creation time.
+    for (const k of kids) {
+      const deadline = Date.now() + 8000;
+      let gone = false;
+      while (!gone && Date.now() < deadline) {
+        if (!P.pidAlive(k)) gone = true;
+        else if (born.has(k)) { const c = await P.createdOf(k); gone = !c || c.created !== born.get(k); }
+        if (!gone) await sleep(50);
+      }
+      assert.ok(gone, 'descendant ' + k + ' must be gone');
     }
-    assert.ok(gone, 'descendant ' + k + ' must be gone');
+  } finally {
+    if (P.pidAlive(parent.pid)) await P.killTree(parent).catch(() => {});
+    // If the tree kill did nothing the parent is still running: end it directly through its live child handle.
+    if (parent.exitCode === null && parent.signalCode === null) { try { P.killPid(parent, 'SIGKILL'); } catch { /* already gone */ } }
+    for (const [pid, created] of born) {
+      if (!P.pidAlive(pid)) continue;
+      const c = await P.createdOf(pid); // only the process recorded, never a later holder of a reused pid
+      if (c && c.created === created) await P.killPid({ pid, created }, 'SIGKILL').catch(() => {});
+    }
   }
 });

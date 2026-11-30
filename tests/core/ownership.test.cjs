@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
 const { core, sandbox, cleanup, callerFor, deadPid, listDataDir, runFixture, startOwnerProcess, stopOwnerProcesses, trackOwnerChild, sleep, FIXTURES } = require('./helpers.cjs');
+const { CLOCK_SLACK_MS } = require('../helpers/wait.cjs'); // a timer and a Date.now() span can disagree by a millisecond or two
 
 const { openCore, pipeName, pidAlive } = core('index.cjs');
 const { Client } = core('client.cjs');
@@ -344,7 +345,7 @@ test('a read gives the owner 300 ms, and a search the owner must embed gives it 
     const found = await reader.memory.search({ namespace: 'ns', query: 'the owner has to embed this' });
     const searchMs = Date.now() - t1;
     assert.strictEqual(found.results[0].id, 'answered-by-the-owner', 'the answer came from the owner, not a copy');
-    assert.ok(searchMs >= DELAY, `the search waited for the owner, ${searchMs} ms`);
+    assert.ok(searchMs >= DELAY - CLOCK_SLACK_MS, `the search waited for the owner, ${searchMs} ms`);
     // A search that gave up at the read's 300 ms would not have been answered at all; this only rules out a hang.
     assert.ok(searchMs < 30000, `and answered long before the 100,000 ms vector bound, ${searchMs} ms`);
     await reader.close();

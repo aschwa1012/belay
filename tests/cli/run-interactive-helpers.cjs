@@ -48,7 +48,9 @@ function fakeGate({
     seen.push(opts);
     const timers = [];
     const stoppers = [];
+    const settleNow = [];
     const later = (v, ms, whenStopped, after) => new Promise((r) => {
+      if (ms !== null && !(whenStopped && whenStopped.waitFor)) settleNow.push(() => { r(v); if (after) after(); }); // finalize: a timed half settles as it would have
       if (ms === null) stoppers.push(() => r(whenStopped));
       else if (whenStopped && whenStopped.waitFor) { // fire `ms` after the condition holds, so a slow machine's late child still exists to be judged
         const poll = setInterval(() => { if (whenStopped.waitFor()) { clearInterval(poll); timers.push(setTimeout(() => { r(v); if (after) after(); }, ms)); } }, 25);
@@ -56,9 +58,14 @@ function fakeGate({
       } else timers.push(setTimeout(() => { r(v); if (after) after(); }, ms));
     });
     const unsettled = () => ({ ok: null, facts: { ...learned } });
+    const dP = later(debug, debugMs, debugWhen ? Object.assign(unsettled(), { waitFor: debugWhen }) : unsettled(), afterDebug);
+    const sP = later(session, sessionMs, unsettled());
     return {
-      debug: later(debug, debugMs, debugWhen ? Object.assign(unsettled(), { waitFor: debugWhen }) : unsettled(), afterDebug),
-      session: later(session, sessionMs, unsettled()),
+      debug: dP,
+      session: sP,
+      // The real gate's finalize: claude has exited and its files are final, so a half with a delay settles now with its value
+      // (the gate made after a slow attach must not read as unsettled), and a half with none settles as stop() settles it.
+      finalize() { timers.forEach(clearTimeout); settleNow.splice(0).forEach((f) => f()); stoppers.splice(0).forEach((f) => f()); return Promise.all([dP, sP]).then(([d, s]) => ({ debug: d, session: s })); },
       // With no firstMs given, the first message is the fake session's first event, not a timer of this gate: once start() has told the gate
       // where the fake claude writes its record, it is seen as soon as that record exists, and a claude that exits before the timer would have
       // fired still reached it (a timer cleared by stop() made a fast exit read as "operator quit before the first message").
