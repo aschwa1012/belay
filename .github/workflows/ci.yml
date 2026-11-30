@@ -51,6 +51,17 @@ jobs:
           BELAY_TEST_PHASE1_TIMEOUT_MS: '1080000'
           # The concurrency is pinned to what a 4-core hosted runner uses by default, so a change of runner size does not change the load.
           BELAY_TEST_CONCURRENCY: '3'
+          # Every child process's start and end, one file per test process: uploaded below when a test fails.
+          BELAY_TEST_SPAWN_TRACE: ${{ runner.temp }}/spawn-trace
+
+      - name: Upload the child process trace
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v5
+        with:
+          name: spawn-trace-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/spawn-trace
+          retention-days: 7
+          if-no-files-found: ignore
 
   budgets:
     name: timing budgets

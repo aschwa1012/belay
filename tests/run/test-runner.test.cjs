@@ -270,7 +270,7 @@ test('test-runner: BELAY_TEST_SHARD and BELAY_TEST_PHASES accept their forms and
 test('test-runner: a shard run hands node its own explicit files; the phase selector runs one phase or both', async () => {
   const all = listFiles(PHASE1_GLOBS);
   const run = async (o) => { const argvs = []; const r = await runPhases({ globs1: PHASE1_GLOBS, glob2: 'b', guard: false, concurrency: null, spawnImpl: fakeSpawn(argvs), ...o }); return { argvs, r }; };
-  const tail = (argv) => argv.slice(argv.indexOf('--require') + 2);
+  const tail = (argv) => argv.slice(argv.lastIndexOf('--require') + 2); // after the last preload, whether or not spawn tracing adds one
   const a = await run({ shard: { index: 2, count: 4 }, phases: '1' });
   assert.strictEqual(a.argvs.length, 1, 'phases 1 runs no budgets');
   assert.deepStrictEqual(tail(a.argvs[0]), shardFiles(all, { index: 2, count: 4 }));
@@ -288,4 +288,28 @@ test('test-runner: a shard run hands node its own explicit files; the phase sele
   const d = await run({ shard: { index: 399999, count: 400000 }, phases: '1' }); // more shards than files: an empty slice must not make node discover every file
   assert.strictEqual(d.argvs.length, 0, 'an empty slice starts no node process');
   assert.strictEqual(d.r.code, 0);
+});
+
+test('test-runner: BELAY_TEST_SPAWN_TRACE adds the trace preload after the temp helper; unset adds nothing', async () => {
+  const { traceRequire } = require('../../scripts/test.cjs');
+  assert.deepStrictEqual(traceRequire({}), []);
+  assert.deepStrictEqual(traceRequire({ BELAY_TEST_SPAWN_TRACE: '' }), []);
+  const on = traceRequire({ BELAY_TEST_SPAWN_TRACE: 'x' });
+  assert.strictEqual(on[0], '--require');
+  assert.match(on[1], /tests\/helpers\/spawn-trace\.cjs$/);
+  const saved = process.env.BELAY_TEST_SPAWN_TRACE;
+  const run = async () => { const argvs = []; await runPhases({ shard: null, phases: '1', globs1: ['a'], glob2: 'b', guard: false, concurrency: null, spawnImpl: fakeSpawn(argvs) }); return argvs[0]; };
+  try {
+    delete process.env.BELAY_TEST_SPAWN_TRACE;
+    const off = await run();
+    assert.strictEqual(off.filter((a) => a === '--require').length, 1, 'tracing off: only the temp helper');
+    process.env.BELAY_TEST_SPAWN_TRACE = 'x';
+    const argv = await run();
+    const at = argv.indexOf('--require');
+    assert.match(argv[at + 1], /tmp\.cjs$/);
+    assert.deepStrictEqual(argv.slice(at + 2, at + 4), on, 'the trace preload follows the temp helper');
+    assert.strictEqual(argv[argv.length - 1], 'a');
+  } finally {
+    if (saved === undefined) delete process.env.BELAY_TEST_SPAWN_TRACE; else process.env.BELAY_TEST_SPAWN_TRACE = saved;
+  }
 });

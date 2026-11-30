@@ -1,6 +1,6 @@
 'use strict';
 require('../helpers/tmp.cjs');
-// A claimed wake (a worker death under a plan) has two delivery paths: the mod submits the wake line, or, when the mod's delivered-wakes
+// A claimed wake (a worker death under a plan) has two delivery paths: the mod submits the wake line (and, when its submit fails, again on its own clock), or, when the mod's delivered-wakes
 // file has not named it within the publisher's delivery bound, the claim is released and worker_wait returns it. Delivery across the two
 // is at least once, with ids (ADR 0074 amendment 1): a wake whose mod record write fails past the bound is submitted by the mod and
 // returned by worker_wait as well, and one whose mod is absent past it is returned by worker_wait and later submitted by the mod, both
@@ -114,18 +114,24 @@ test('a claimed wake whose submit fails is not named in the delivered file, so i
   try {
     const death = await claimedLine(s.pipe);
     let submits = 0;
+    let ok = false;
     const delivery = deliveryOf(createDelivery, s, {
       write: async (f, c) => { fs.writeFileSync(f, c); },
-      submit: async () => { submits += 1; throw new Error('the turn was aborted'); },
+      submit: async () => { submits += 1; if (!ok) throw new Error('the turn was aborted'); },
     });
-    assert.strictEqual(await delivery.deliver(death.id, death.text), 'submit-failed');
+    assert.strictEqual(await delivery.deliver(death.id, death.text), 'retrying');
     assert.ok(!fs.existsSync(s.deliveredFile) || !fs.readFileSync(s.deliveredFile, 'utf8').includes(death.id), 'a wake that reached no session is not recorded as delivered');
     s.clock.skew = BOUND + 1000;
     assert.ok(await until(() => !D.isClaimed({ dataDir: s.dataDir, runId, uid: s.uid })), 'the publisher released the claim the file never named');
     const r = await s.wait();
     assert.strictEqual(r.event, 'exception', 'worker_wait returns the death the wake channel failed to deliver');
     assert.strictEqual(REF.exec(death.text)[1], r.exceptions[0].ref, 'with the ref the wake carried');
-    assert.strictEqual(submits, 1, 'the mod does not submit it again in this load');
+    assert.strictEqual(submits, 1, 'the mod submits again only when its retry runs');
+    s.clock.skew = BOUND + 3000; // the retry is due on the mod's own clock; the file now takes the submit
+    ok = true;
+    assert.strictEqual(await delivery.retryPending(), 0, 'the retry succeeds and settles');
+    assert.strictEqual(submits, 2, 'the mod submitted it again on retry, once it succeeds');
+    assert.ok(fs.readFileSync(s.deliveredFile, 'utf8').includes(death.id), 'and recorded it');
   } finally { await s.pub.stop(); fs.rmSync(s.base, { recursive: true, force: true }); }
 });
 
