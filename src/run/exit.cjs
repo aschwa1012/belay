@@ -116,7 +116,13 @@ function settle(w, code, signal, establishedBy, ctx) {
   if (child && state === 'dead' && w.substrate === 'codex' && code === 0 && !w.turnEnded && !w.pendingTurnEnd) {
     let wrote = false;
     w.exitUndecided = true;
-    const decide = () => { if (wrote) return; wrote = true; clearTimeout(t2); clearTimeout(t3); if (w.settledChild !== child) return; w.exitUndecided = false; const st = terminalState(w); w.settledState = st; lifeWrite(w, ctx, st, 'worker.write/exit'); };
+    const decide = () => {
+      if (wrote) return; wrote = true; clearTimeout(t2); clearTimeout(t3);
+      try {
+        if (w.settledChild !== child) return;
+        w.exitUndecided = false; const st = terminalState(w); w.settledState = st; lifeWrite(w, ctx, st, 'worker.write/exit');
+      } finally { for (const r of (w.undecidedWaiters || []).splice(0)) r(); } // awaitSettled waits for this (worker-waits.cjs); it runs by the close or the two bounds above
+    };
     let t3 = null;
     const t2 = setTimeout(() => { t3 = setTimeout(decide, EXIT_CLOSE_BOUND_MS); if (t3.unref) t3.unref(); }, EXIT_CLOSE_BOUND_MS); if (t2.unref) t2.unref();
     child.once('close', decide);
