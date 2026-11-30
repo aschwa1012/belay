@@ -138,6 +138,17 @@ async function createdOf(pid, { snapshot = null, kind = 'own-probe', gate: g = g
   return e && e.created != null ? { created: e.created, image: e.image } : null;
 }
 
+// What one snapshot (or `snapshot()`, a test seam returning a Map) says about a pid: { read, listed, created, image }. `read` is a fact
+// about the snapshot: it came back as a Map that lists this very process, which is alive to ask. A failed, timed-out, empty or
+// partial snapshot is `read: false` and says nothing about `pid`; only a read snapshot that lacks `pid` means the process is gone.
+// One snapshot, no retry. `createdOf` folds the two cases together, so a caller that must tell them apart asks this.
+async function lookup(pid, { snapshot = null, kind = 'own-probe', gate: g = gate } = {}) {
+  const snap = snapshot ? await snapshot() : (await g.request({ kind })).snap;
+  if (!(snap instanceof Map) || !snap.has(process.pid)) return { read: false, listed: false, created: null, image: null };
+  const e = snap.get(pid);
+  return { read: true, listed: !!e, created: e && e.created != null ? e.created : null, image: e ? e.image : null };
+}
+
 // A probe for this process's own creation time: the read starts now, and `await probe()` never waits on it
 // (null if it is not done yet), so an attach is never delayed by a snapshot. A read that failed is requested again
 // the next time the probe is asked while it is null, never awaited, with at most one read in flight (ADR 0048
@@ -233,5 +244,5 @@ function childrenOf(rootPid, rootCreated, snap, image = null) {
 const ownImage = () => path.basename(process.execPath);
 
 module.exports = {
-  childrenOf, ownImage, IS_WINDOWS, SNAPSHOT_TIMEOUT_MS, SNAPSHOT_TIMEOUT_IGNORED, readSnapshotTimeout, gate, snapshotShared, stallMs, psArgs, processSnapshot, processSnapshotSync, snapshotRetry, createdOf, ownCreatedProbe, handleLive, checkIdentity, descendantsOf, imageIn,
+  childrenOf, ownImage, IS_WINDOWS, SNAPSHOT_TIMEOUT_MS, SNAPSHOT_TIMEOUT_IGNORED, readSnapshotTimeout, gate, snapshotShared, stallMs, psArgs, processSnapshot, processSnapshotSync, snapshotRetry, createdOf, lookup, ownCreatedProbe, handleLive, checkIdentity, descendantsOf, imageIn,
 };
