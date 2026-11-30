@@ -7,7 +7,10 @@ const { execFile } = require('node:child_process');
 
 const [, , started, portFile, out] = process.argv;
 fs.writeFileSync(started, String(process.pid));
-const deadline = Date.now() + 25000;
+// The wait for the port file is not the step under test: the test writes it only after it has hard-killed the harness, waited for the check
+// to end and started a new owner, which together can take longer than any short bound. It outlasts the test's own 120 s limit, so a test
+// that failed or timed out still leaves no process behind for long.
+const deadline = Date.now() + 130000;
 const poll = setInterval(() => {
   if (Date.now() > deadline) { clearInterval(poll); process.exit(1); }
   let port;
