@@ -118,7 +118,7 @@ test('test-runner: a phase whose tree could not be stopped reports stop_failed a
 
     const dir2 = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-h1-runner-')));
     try {
-      const all = await withNestedEnv({ H1_PIDS_FILE: `${dir2}/pids.json` }, () => runPhases({ globs1: [HANG], glob2: PASS, timeout1: 1500, timeout2: 60000, killTreeImpl: stub, spawnImpl: quiet }));
+      const all = await withNestedEnv({ H1_PIDS_FILE: `${dir2}/pids.json` }, () => runPhases({ shard: null, phases: 'both', globs1: [HANG], glob2: PASS, timeout1: 1500, timeout2: 60000, killTreeImpl: stub, spawnImpl: quiet }));
       stopFixturePids(`${dir2}/pids.json`);
       assert.strictEqual(all.p1.stop_failed, true);
       assert.strictEqual(all.p2, null, 'phase 2 must not start when phase 1 could not be stopped');
@@ -172,7 +172,7 @@ const flagOf = (argv) => argv.filter((a) => a.startsWith('--test-concurrency'));
 
 test('test-runner: a valid concurrency is passed to phase 1; phase 2 always gets 1', async () => {
   const argvs = [];
-  await runPhases({ globs1: ['a'], glob2: 'b', guard: false, concurrency: 3, spawnImpl: fakeSpawn(argvs) });
+  await runPhases({ shard: null, phases: 'both', globs1: ['a'], glob2: 'b', guard: false, concurrency: 3, spawnImpl: fakeSpawn(argvs) });
   assert.strictEqual(argvs.length, 2);
   assert.deepStrictEqual(flagOf(argvs[0]), ['--test-concurrency=3']);
   assert.deepStrictEqual(flagOf(argvs[1]), ['--test-concurrency=1'], 'the budget files run one at a time (invariant 9)');
@@ -185,7 +185,7 @@ test('test-runner: the phase-2 runner bound passed to runPhase is 900000 ms by d
   const realSet = global.setTimeout;
   global.setTimeout = (fn, ms, ...rest) => { delays.push(ms); return realSet(fn, ms, ...rest); };
   try {
-    await runPhases({ globs1: ['a'], glob2: 'b', guard: false, timeout1: 111111, spawnImpl: fakeSpawn([]) });
+    await runPhases({ shard: null, phases: 'both', globs1: ['a'], glob2: 'b', guard: false, timeout1: 111111, spawnImpl: fakeSpawn([]) });
   } finally {
     global.setTimeout = realSet;
     if (saved !== undefined) process.env.BELAY_TEST_PHASE2_TIMEOUT_MS = saved;
@@ -196,7 +196,7 @@ test('test-runner: the phase-2 runner bound passed to runPhase is 900000 ms by d
 
 test('test-runner: no concurrency means no flag on phase 1, and phase 2 still gets 1', async () => {
   const argvs = [];
-  await runPhases({ globs1: ['a'], glob2: 'b', guard: false, concurrency: null, spawnImpl: fakeSpawn(argvs) });
+  await runPhases({ shard: null, phases: 'both', globs1: ['a'], glob2: 'b', guard: false, concurrency: null, spawnImpl: fakeSpawn(argvs) });
   assert.strictEqual(argvs.length, 2);
   assert.deepStrictEqual(flagOf(argvs[0]), []);
   assert.deepStrictEqual(flagOf(argvs[1]), ['--test-concurrency=1']);
@@ -212,4 +212,68 @@ test('test-runner: BELAY_TEST_CONCURRENCY is read as a positive integer; anythin
     assert.strictEqual(r.lines.length, 1, bad);
     assert.match(r.lines[0], /BELAY_TEST_CONCURRENCY.*ignored/, bad);
   }
+});
+
+// Sharding: the CI shards must together run every phase-1 file exactly once. No test runs here; the lists are computed.
+const { listFiles, shardFiles, parseShard, shardFromEnv, phasesFromEnv, PHASE1_GLOBS } = require('../../scripts/test.cjs');
+
+test('test-runner: shards of every size together cover each phase-1 file exactly once', () => {
+  const all = listFiles(PHASE1_GLOBS);
+  assert.ok(all.length > 500 && all.includes('tests/run/test-runner.test.cjs'), `the glob listing sees the suite (${all.length} files)`);
+  assert.deepStrictEqual(all, [...new Set(all)].sort(), 'the listing is sorted and has no duplicates');
+  for (const count of [1, 2, 3, 4, 5, 7, 16]) {
+    const slices = Array.from({ length: count }, (_, i) => shardFiles(all, { index: i + 1, count }));
+    const seen = slices.flat();
+    assert.strictEqual(seen.length, all.length, `${count} shards: ${seen.length} file runs for ${all.length} files`);
+    assert.deepStrictEqual([...seen].sort(), all, `${count} shards: some file ran twice or not at all`);
+    const sizes = slices.map((s) => s.length);
+    assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1, `${count} shards are uneven: ${sizes}`);
+  }
+});
+
+test('test-runner: the shard count in ci.yml is the matrix list, and the runner is given exactly that many shards', () => {
+  const file = path.resolve(__dirname, '..', '..', '.github', 'workflows', 'ci.yml');
+  if (!fs.existsSync(file)) return; // a tree without the workflow (an export) has nothing to check
+  const yml = fs.readFileSync(file, 'utf8');
+  const m = /shard:\s*\[([0-9,\s]+)\]/.exec(yml);
+  assert.ok(m, 'ci.yml has a shard matrix list');
+  const ids = m[1].split(',').map((s) => Number(s.trim()));
+  assert.deepStrictEqual(ids, ids.map((_, i) => i + 1), 'the matrix lists shards 1..N once each');
+  assert.match(yml, /BELAY_TEST_SHARD:\s*\$\{\{\s*matrix\.shard\s*\}\}\/\$\{\{\s*strategy\.job-total\s*\}\}/, 'the total is the matrix size, written nowhere else');
+  const all = listFiles(PHASE1_GLOBS);
+  const argvLen = Math.max(...ids.map((i) => shardFiles(all, { index: i, count: ids.length }).join(' ').length));
+  assert.ok(argvLen < 24000, `the longest shard's file list is ${argvLen} characters; a Windows command line holds 32,767`);
+});
+
+test('test-runner: BELAY_TEST_SHARD and BELAY_TEST_PHASES accept their forms and refuse the rest', () => {
+  assert.deepStrictEqual(parseShard('2/4'), { index: 2, count: 4 });
+  assert.strictEqual(shardFromEnv({}), null);
+  assert.strictEqual(shardFromEnv({ BELAY_TEST_SHARD: '' }), null);
+  for (const bad of ['0/4', '5/4', '1/0', 'a/b', '2', '1/2/3', '-1/4']) assert.throws(() => parseShard(bad), /BELAY_TEST_SHARD/, bad);
+  assert.strictEqual(phasesFromEnv({}), 'both');
+  assert.strictEqual(phasesFromEnv({ BELAY_TEST_PHASES: '2' }), '2');
+  assert.throws(() => phasesFromEnv({ BELAY_TEST_PHASES: '3' }), /BELAY_TEST_PHASES/);
+});
+
+test('test-runner: a shard run hands node its own explicit files; the phase selector runs one phase or both', async () => {
+  const all = listFiles(PHASE1_GLOBS);
+  const run = async (o) => { const argvs = []; const r = await runPhases({ globs1: PHASE1_GLOBS, glob2: 'b', guard: false, concurrency: null, spawnImpl: fakeSpawn(argvs), ...o }); return { argvs, r }; };
+  const tail = (argv) => argv.slice(argv.indexOf('--require') + 2);
+  const a = await run({ shard: { index: 2, count: 4 }, phases: '1' });
+  assert.strictEqual(a.argvs.length, 1, 'phases 1 runs no budgets');
+  assert.deepStrictEqual(tail(a.argvs[0]), shardFiles(all, { index: 2, count: 4 }));
+  assert.strictEqual(a.r.p2, null);
+  assert.strictEqual(a.r.code, 0, 'a phase not asked for is not a failure');
+  const b = await run({ shard: null, phases: '2' });
+  assert.strictEqual(b.argvs.length, 1);
+  assert.deepStrictEqual(tail(b.argvs[0]), ['b']);
+  assert.deepStrictEqual(flagOf(b.argvs[0]), ['--test-concurrency=1']);
+  assert.strictEqual(b.r.p1, null);
+  assert.strictEqual(b.r.code, 0);
+  const c = await run({ shard: null, phases: 'both' });
+  assert.strictEqual(c.argvs.length, 2, 'both phases, as before sharding existed');
+  assert.deepStrictEqual(tail(c.argvs[0]), PHASE1_GLOBS, 'no shard: node is handed the globs unchanged');
+  const d = await run({ shard: { index: 399999, count: 400000 }, phases: '1' }); // more shards than files: an empty slice must not make node discover every file
+  assert.strictEqual(d.argvs.length, 0, 'an empty slice starts no node process');
+  assert.strictEqual(d.r.code, 0);
 });
