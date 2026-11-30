@@ -1,0 +1,97 @@
+name: Stall run
+
+# A nightly run of phase 1 of the suite with random, seeded stalls injected (tests/helpers/stall-inject.cjs): one in a hundred
+# child process starts and file operations is delayed by 0.2 to 1.5 seconds, the way a loaded hosted runner sometimes delays one.
+# A test that assumes such a step is instant then fails on purpose, off the pull-request path.
+#
+# This workflow is never a required check and ci.yml does not refer to it. Finding timing-dependent tests is its output, not a
+# failure: a run whose only problem is failing tests ends green, with each failing file as a warning and in the job summary with
+# the seed, the stalls recorded for it and the command that repeats it. The job fails only when the run itself broke (a bad
+# spec, a phase that hit its time bound, a report that names no failing file). The stall log and the child process trace are
+# uploaded as artifacts. The printed command replays the same stalls only when the test's calls come in the same order. To run
+# the whole shard again:
+#   $env:BELAY_TEST_STALL_SEED = '<seed>'; $env:BELAY_TEST_SHARD = '<i>/6'; npm run test:stall
+# (a local run exits non-zero when a test fails).
+#
+# Defaults (p = 0.01, 200-1500 ms): the heaviest test file makes about 4,800 wrapped calls in 53 s; at 1 % that is about 48 stalls,
+# about 40 s, so the file takes about twice as long. A light file makes about 200 calls and gains a second or two.
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: 'Seed (an integer; empty uses the run id)'
+        required: false
+        default: ''
+      probability:
+        description: 'Probability that one call is delayed (0 to 1)'
+        required: false
+        default: '0.01'
+      max_ms:
+        description: 'Longest delay in milliseconds (the shortest is 200)'
+        required: false
+        default: '1500'
+
+concurrency:
+  group: stall-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  stall:
+    name: stall (shard ${{ matrix.shard }}/${{ strategy.job-total }})
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # The one place the shard count is written: BELAY_TEST_SHARD takes its total from the length of this list.
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24.x'
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Test with stalls
+        run: npm run test:stall
+        env:
+          # The same seed for every shard of one run.
+          BELAY_TEST_STALL_SEED: ${{ inputs.seed || github.run_id }}
+          BELAY_TEST_STALL_P: ${{ inputs.probability || '0.01' }}
+          BELAY_TEST_STALL_MS: 200-${{ inputs.max_ms || '1500' }}
+          # Failing tests are the run's output, not a failure of the job (see the comment at the top).
+          BELAY_TEST_STALL_REPORT_ONLY: '1'
+          BELAY_TEST_STALL_LOG: ${{ runner.temp }}/stall-log
+          BELAY_TEST_SPAWN_TRACE: ${{ runner.temp }}/spawn-trace
+          BELAY_TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          # The runner's own bound fires, and stops the tree, before the job's 60 minutes do.
+          BELAY_TEST_PHASE1_TIMEOUT_MS: '3300000'
+          BELAY_TEST_CONCURRENCY: '3'
+
+      - name: Upload the stall log
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: stall-log-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/stall-log
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Upload the child process trace
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: spawn-trace-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/spawn-trace
+          retention-days: 7
+          if-no-files-found: ignore

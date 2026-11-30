@@ -84,7 +84,9 @@ const TMP_HELPER = path.join(__dirname, '..', 'tests', 'helpers', 'tmp.cjs').spl
 // Loaded after it, only when BELAY_TEST_SPAWN_TRACE names a directory: records every child process's start and end there.
 const TRACE_HELPER = path.join(__dirname, '..', 'tests', 'helpers', 'spawn-trace.cjs').split(path.sep).join('/');
 function traceRequire(env = process.env) {
-  return env.BELAY_TEST_SPAWN_TRACE ? ['--require', TRACE_HELPER] : [];
+  // BELAY_TEST_PRELOADS (comma-separated paths) are loaded before the trace, so the trace sees the delays they add.
+  const extra = String(env.BELAY_TEST_PRELOADS || '').split(',').filter(Boolean).flatMap((p) => ['--require', p]);
+  return [...extra, ...(env.BELAY_TEST_SPAWN_TRACE ? ['--require', TRACE_HELPER] : [])];
 }
 // Top-level entries a run leaves on purpose: a run's receipt dir parent, and the read-copy parent (which
 // must be empty of copies), and `claude`, the real Claude Code binary's own scratch dir, which the one real-worker
