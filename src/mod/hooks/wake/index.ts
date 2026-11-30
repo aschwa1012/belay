@@ -65,10 +65,10 @@ export const registerWake = (on: Parameters<Register>[0]): void => {
       // wake whose submit failed is tried again on its own clock (1 s, doubling, at most 30 s), beside the line.
       const waiting = (): boolean => delivery.pending.size > 0 || delivery.unrecorded.size > 0
       const scheduleRetry = (): void => {
-        const next = timer.plan(Date.now(), nextPause({ backoffMs: retryMs, held: delivery.held.size, waiting: waiting(), dueIn: delivery.retryDueIn() }))
-        if (!next) return
-        $.clock.after(next.ms, () => {
-          if (!timer.fire(next.gen)) return // a sooner timer replaced this one, or a retry is still on the chain
+        const due = timer.plan(Date.now(), nextPause({ backoffMs: retryMs, held: delivery.held.size, waiting: waiting(), dueIn: delivery.retryDueIn() }))
+        if (!due) return
+        $.clock.after(due.ms, () => {
+          if (!timer.fire(due.gen)) return // a sooner timer replaced this one, or a retry is still on the chain
           chain = chain.then(() => delivery.retryPending()).then(() => undefined, () => undefined).then(() => {
             timer.done()
             showHeld()
