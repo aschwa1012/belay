@@ -69,7 +69,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
   // build step 6i-2 design item 3 (R4): flipped by shutdown() once every worker has been asked to stop
   // (lifecycle.cjs), so a write still queued behind it (the exit-code fill-in a late channel queues,
   // exit.cjs) elects no store owner in this process — write-row.cjs checks it first, before core.
-  const shutdownFlags = { closed: false, ownerGone: false, paired: new Set() };
+  const shutdownFlags = { begun: false, closed: false, ownerGone: false, paired: new Set() }; // begun: set at shutdown's entry, from then no process is started (shutdown-gate.cjs)
 
   // 6i-2 fix round (item 3, should-fix): `shutdownFlags` carried on ctx itself, so worker.cjs's onTurnEnd
   // (through turn-record.cjs) can gate its own checkpoint/memory write on it exactly as writeRow does.
@@ -128,7 +128,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
       workerId: w.id, runId, dataDir: root, mcpPath, logPath: w.adapterLogPath, notes: w.notesOn,
     });
   }
-  const launch = (w, o) => require('./bind-launch.cjs').launchBound({ core, runId, root, mcpPath, writeRow }, w, () => launchNow(w, o)); // ADR 0045: one launch of a worker at a time, its bind opened first
+  const launch = (w, o) => require('./bind-launch.cjs').launchBound({ core, runId, root, mcpPath, writeRow, shutdownFlags }, w, () => launchNow(w, o)); // ADR 0045: one launch of a worker at a time, its bind opened first
   async function launchNow(w, { resume = null, prompt = null, path = 'spawn' } = {}) { // `path` ('spawn', 'message', 'restart') shapes the advice of an oversized-line refusal
     try { NM.checkLaunch(w); } catch (e) { await NM.refuseLaunch(ctx, w, e, () => PI.pidLive(w)); } // sync and first (Codex's check-then-spawn stays one tick); only a refusal awaits
     const spec = LS.buildChecked(w, exeFor, { resume, prompt }, (sp) => AL.checkCommandLine(sp.exe, sp.args, { workerId: w.id, path })); // before any state change: an oversized line is refused, not thrown by spawn; a Codex prompt that does not fit goes on stdin
@@ -187,6 +187,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
       permission_prompt: permissionArg, permit_wait_ms = 600000, effort: effortArg = null, tools = null, agent_type = null, max_budget_usd = null, memory_queries = null, native_memory = null, assignCore = null, // assignCore: a policy step's stamped core view for the task assignment (policy-steps-run.cjs spawnFor), never a tool argument
     } = opts || {};
     const permission_prompt = permissionArg !== undefined ? permissionArg : (ctx.permissionPrompt === true && substrate === 'claude-code'); // the run lever is the default; an explicit spawn argument wins
+    require('./shutdown-gate.cjs').refuse(shutdownFlags, 'spawn', { worker_id }); // a refusal has no effect: nothing below has run
     checkWorkerId(worker_id); // before anything else: the id is a path component
     await require('./paused-gate.cjs').refuseSpawnIfPaused(ctx.core, ctx.runId); // a paused run starts no new work, whatever paused it
     // ADR 0054 decision 4: the agent type's tool list, narrowed by allowed_tools, is the surface (`--tools`); an explicit harness
@@ -401,6 +402,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
   // relaunch carries on (the slot is released when it ends, and a failed one writes its own dead row), so the caller waits with
   // worker_wait as after a spawn. The CLI passes no budget and is unchanged.
   async function restart({ worker_id, first_turn_timeout_ms = 180000, mcp_budget_ms = null }) {
+    require('./shutdown-gate.cjs').refuse(shutdownFlags, 'restart', { worker_id }); // before the slot: a refusal has no effect
     await require('./paused-gate.cjs').refuseSpawnIfPaused(ctx.core, ctx.runId); // a paused run starts no new work; a parked worker's resume is not a restart
     const bud = createBudget(mcp_budget_ms);
     const { budgeted, left, within } = bud;
@@ -444,7 +446,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
   let policyWait = null; // ADR 0074: the run wait the policy executor's wiring hands over (src/mcp/policy-wire.cjs); null in a run with no plan
   const wait = createWait({ workers, get, core, policyWait: () => policyWait }); // core: the leases behind idle_without_task (ADR 0058, the idle-workers amendment)
   // build step 6e-4 (ADR 0023 amendment 2): pause parks the worker; resume relaunches it through doRestart.
-  const PZ = createPause({ core, forWorker, doStop, doRestart, runOp: LC.runOp, adapterPid: ctx.adapterPid, writeRow });
+  const PZ = createPause({ core, forWorker, doStop, doRestart, runOp: LC.runOp, adapterPid: ctx.adapterPid, writeRow, shutdownFlags });
   const message = createMessage({ core, ctx, forWorker, refuseIfPaused: PZ.refuseIfPaused, sendStdin, launch, guarded, writeRow });
 
   const list = () => LIST.listWorkers(workers, core);
@@ -454,7 +456,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
   // been asked to stop and its queue drained (lifecycle.cjs's own ordering), never before.
   const shutdown = () => LC.shutdown(workers, {
     stop, core, clearPoll: () => { if (poll) { clearInterval(poll); poll = null; } },
-    markClosed: () => { shutdownFlags.closed = true; }, markClosing: () => { shutdownFlags.closing = true; },
+    markBegun: () => { shutdownFlags.begun = true; }, markClosed: () => { shutdownFlags.closed = true; }, markClosing: () => { shutdownFlags.closing = true; },
     markOwnerGone: () => { shutdownFlags.ownerGone = true; return shutdownFlags.paired; },
     beforeStop: (ms) => NR.drainVerdicts(ctx, ms),
     onDrained: () => MP.runEnd(ctx),
