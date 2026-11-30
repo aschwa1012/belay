@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # The measurement branch runs on its own pushes, at its own base, whatever the pull request's state.
+    branches: [main, ci/measure-runner-stall]
     # Changes under docs/ ship nothing and no test reads them.
     paths-ignore:
       - 'docs/**'
@@ -11,8 +12,9 @@ on:
       - 'docs/**'
   workflow_dispatch:
 
+# A push run gets a group of its own (its run id), so no other run cancels or queues behind it, and it cancels none.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 permissions:
