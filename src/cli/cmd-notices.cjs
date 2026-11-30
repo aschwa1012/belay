@@ -9,7 +9,7 @@
 //   worker_dead         a worker row in `dead`, with death_established_by
 //   worker_stopped      a worker row in `stopped`
 //   worker_stalled      a worker mid-turn whose last event is older than the stall threshold, with its pid check
-//   merge               a merge the run made, from its integration rows (src/cli/notices-merges.cjs): one per task landed (branch, judged commit, merged head, whether the re-check of the head passed), and a conflict, failure, abandoned or running merge with its reason
+//   merge               a merge the run made, from its integration rows (src/cli/notices-merges.cjs): one per landing, a work merged with its fix being one (`merged_with` names the fix) (branch, judged commit, merged head, whether the re-check of the head passed), and a conflict, failure, abandoned or running merge with its reason
 //   review_verdict      a verdict check on a review task's results (ADR 0025)
 //   fix_past_default_cap  a work task whose fixes went past belay's default hard cap (5) in a run with no cap set: one per task, a fact, nothing refused
 //   step_queued         a worker that plan steps have waited behind for longer than 30 minutes (ADR 0074 amendment 21): the worker, what it is busy with, how many steps wait; derived

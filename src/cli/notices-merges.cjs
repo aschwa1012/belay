@@ -40,12 +40,21 @@ function mergeEvents(integrations, runId, opts = {}) {
     const base = { kind: 'merge', ts, run_id: runId, into: r.into_branch ?? null, integration_id: r.id, source: `integration ${r.id}` };
     const rc = recheck(r);
     if (opts.checksChanged) { const ran = (Array.isArray(r.checks) ? r.checks : []).filter((c) => c && c.run_level === true).length; rc.merge_checks_ran = ran; } // the run's merge checks that ran on this head; said only in a run whose list was changed
-    for (const m of Array.isArray(r.merged) ? r.merged : []) {
-      if (!m || m.carried_from) continue; // an earlier integration's landing, shown at its own row
+    const own = (Array.isArray(r.merged) ? r.merged : []).filter((m) => m && !m.carried_from); // a carried entry is an earlier integration's landing, shown at its own row
+    // A work merged with its fix lands one commit and the row lists it twice: once for the work (judged as the fix's) and once for the fix, whose commit
+    // "was already on the branch". That is one landing, so the second entry is folded into the first and named there (`merged_with`).
+    // With several fix rounds the row lists the work and each fix, all judged by the newest fix: the lead is the entry that is not `already`, and every
+    // `already` entry at its commit that is the judging fix, or is judged by it, folds into it.
+    const joins = (lead, b) => b !== lead && !lead.already && b.already && b.sha === lead.sha && lead.task_id !== b.task_id && lead.judged_by != null && (b.judged_by === lead.judged_by || b.task_id === lead.judged_by);
+    const foldedInto = (m) => (m.already ? own.find((a) => joins(a, m)) : null);
+    for (const m of own) {
+      if (foldedInto(m)) continue;
+      const folded = own.filter((b) => joins(m, b));
+      const forcedIds = r.forced && Array.isArray(r.forced.task_ids) ? r.forced.task_ids : [];
       out.push({
         ...base, state: 'merged', task_id: m.task_id, branch: m.branch ?? null, judged_commit: m.sha ?? null, judged_by: m.judged_by ?? null,
-        merged_head: r.head_sha ?? null, ...rc, already: !!m.already, empty: !!m.empty,
-        forced: !!(r.forced && Array.isArray(r.forced.task_ids) && r.forced.task_ids.includes(m.task_id)),
+        merged_head: r.head_sha ?? null, ...rc, already: !!m.already, empty: !!m.empty || folded.some((b) => b.empty), ...(folded.length ? { merged_with: folded.map((b) => b.task_id) } : {}),
+        forced: [m, ...folded].some((x) => forcedIds.includes(x.task_id)), // forcing the fix alone forces the one landing they share
       });
     }
     const p = r.prepared;

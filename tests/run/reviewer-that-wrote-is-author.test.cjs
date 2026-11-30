@@ -14,6 +14,7 @@ const M = require('./policy-matrix-env.cjs');
 const HC = require('../../src/run/handback-commit.cjs');
 const { deadPid } = require('../core/helpers.cjs');
 const RT = require('../../src/core/review-tree.cjs');
+const { decide } = require('../../src/core/review-left.cjs');
 
 const test = guarded(nodeTest);
 const BRANCH = `belay/integrate/${M.RUN}`;
@@ -63,7 +64,7 @@ const PLAN = { review: { worker: 'R' }, fix: 'builder', re_review: 'refuter', in
 test('path 1: R edits an owned file while refuting; belay commits it for a Codex builder; R is refused the fix\'s re-review and it does not merge', async () => {
   const e = await M.env({ label: 'rw-p1' });
   try {
-    const { repo, t, wt, first } = await scene(e, { plan: PLAN, act: (wt) => fs.appendFileSync(path.join(wt, 'a.txt'), 'R WAS HERE\n') });
+    const { repo, t, wt, rx, first } = await scene(e, { plan: PLAN, act: (wt) => fs.appendFileSync(path.join(wt, 'a.txt'), 'R WAS HERE\n') });
     assert.strictEqual(verdictOf(first).detail.tree_changed, true, 'the flag is raised');
     assert.strictEqual(verdictOf(first).executable, true, 'its own refutation is still judged: it judges what the builder handed in');
     assert.strictEqual(verdictOf(first).detail.verdict, 'refuted');
@@ -76,7 +77,13 @@ test('path 1: R edits an owned file while refuting; belay commits it for a Codex
     await e.h.task.recordCommit({ task_id: fixId, worker_id: 'B', lease_id: M.leaseOf(e, fixId).id, commit: made }); // the commit belay made takes what R left: the fact is settled here
     assert.strictEqual((await evalIn(e, fixId, wt)).state, 'done');
     await e.tick(); // the re_review step: to the refuter
-    await assertRefused(e, 're_review', fixId, /worker R left a.txt in the tree of .*, and commit [0-9a-f]{12} took it/);
+    // The naming of the commit has one wall-clock deadline in the product (SETTLE_BUDGET_MS): on a slow host it can run out, and the refusal then says no
+    // commit is known. Either wording refuses; a commit that is named must be the builder's. The naming itself is checked below without a deadline.
+    const commit = git(wt, 'rev-parse', 'HEAD');
+    await assertRefused(e, 're_review', fixId, /worker R left a.txt in the tree of .*, and (?:commit [0-9a-f]{12} took it|no commit is known to have taken it)/);
+    const named = /and commit ([0-9a-f]{12}) took it/.exec(stepErr(e, 're_review'));
+    if (named) assert.strictEqual(named[1], commit.slice(0, 12), 'the commit named is the one belay made');
+    assert.deepStrictEqual(await decide((await M.rowOf(e, rx.id)).handoff.tree), [{ path: 'a.txt', commit }], 'without a deadline the commit that took a.txt is named');
     assert.ok(!(await M.rowOf(e, t.id)).integration || (await M.rowOf(e, t.id)).integration.state !== 'merged', 'X did not merge');
     assert.ok(!git(repo, 'branch', '--list', BRANCH).includes('belay/integrate') || !git(repo, 'show', `${BRANCH}:a.txt`).includes('R WAS HERE'), 'R\'s line is not on the integration branch');
   } finally { await e.close(); }
