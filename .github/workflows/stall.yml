@@ -53,14 +53,14 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6]
     steps:
       - name: Stop the Windows Storage Service
-        # It takes a quarter of the runner for most of a minute about ten minutes after boot; measured, not guessed.
+        # It takes a quarter of the runner for most of a minute about ten minutes after it starts; measured, not guessed.
         shell: pwsh
         continue-on-error: true
         timeout-minutes: 2
         run: |
           try { Set-Service -Name StorSvc -StartupType Disabled -ErrorAction Stop } catch { Write-Host "StorSvc: could not disable: $($_.Exception.Message)" }
           try { Stop-Service -Name StorSvc -Force -ErrorAction Stop } catch { Write-Host "StorSvc: could not stop: $($_.Exception.Message)" }
-          Get-Service -Name StorSvc | Format-List Name, Status, StartType
+          Get-Service -Name StorSvc -ErrorAction Continue | Format-List Name, Status, StartType
 
       - uses: actions/checkout@v5
 
