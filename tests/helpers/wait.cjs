@@ -46,20 +46,23 @@ function countProgress(child) {
 
 // waitComplete(file, parse, what, { deadlineMs, label }) polls until `parse(text)` returns a value other than undefined (a throw means "not yet")
 // and resolves with it. A file another process creates exists before it is full, so "it exists" is not "it is ready": the content is the
-// event. At the deadline the error says which it was: the file never appeared, or it appeared and never became complete (with the last
-// read's error and the length of the last content, never the content).
+// event. At the deadline the error says which it was: the file never appeared, it could not be read (with the code), or it appeared and
+// never became complete (with the last parse error and the length of the last content). The content itself is not quoted, but a parser's
+// own message can carry a few characters of it (JSON.parse quotes about ten).
 function waitComplete(file, parse, what, { deadlineMs, label }) {
   const fs = require('node:fs');
   let last = null;
   return waitFor(() => {
     let text;
-    try { text = fs.readFileSync(file, 'utf8'); } catch (e) { last = { appeared: e.code !== 'ENOENT', error: e.code || e.message, length: null }; return undefined; }
-    try { const v = parse(text); if (v !== undefined) return { v }; last = { appeared: true, error: 'the content was not accepted', length: text.length }; } catch (e) { last = { appeared: true, error: String(e && e.message).slice(0, 80), length: text.length }; }
+    try { text = fs.readFileSync(file, 'utf8'); } catch (e) { last = { unreadable: e.code !== 'ENOENT', error: e.code || e.message, length: null }; return undefined; }
+    try { const v = parse(text); if (v !== undefined) return { v }; last = { error: 'the content was not accepted', length: text.length }; } catch (e) { last = { error: String(e && e.message).slice(0, 80), length: text.length }; }
     return undefined;
   }, { deadlineMs, label: `${what} in ${label}` }).then((r) => r.v, (e) => {
     const base = require('node:path').basename(file);
     if (!/^timed out/.test(String(e && e.message)) || !last) throw e;
-    throw new Error(`${e.message}: ${last.appeared && last.length !== null ? `${base} appeared but never became complete (last read: ${last.error}; ${last.length} characters)` : `${base} never appeared (${last.error})`}`);
+    const why = last.length !== null ? `${base} appeared but never became complete (last read: ${last.error}; ${last.length} characters)`
+      : last.unreadable ? `${base} could not be read (${last.error})` : `${base} never appeared (${last.error})`;
+    throw new Error(`${e.message}: ${why}`);
   });
 }
 
