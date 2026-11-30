@@ -53,7 +53,7 @@ test('uuid ids: the remedy is kept and the other kinds stay counts when no id fi
     fits(text);
     assert.match(text, /lifted by/, text);
     if (open.length) assert.match(text, new RegExp(open.length + ' open or handed back'), text);
-    if (unmerged.length) assert.match(text, new RegExp(unmerged.length + ' done, not merged'), text);
+    if (unmerged.length) assert.match(text, new RegExp(unmerged.length + ' done, not landed'), text);
     for (const id of open.concat(unmerged)) assert.ok(!text.includes(id), `no uuid fits beside the remedy: ${text}`);
     fits(ST.compose({ st, halts: halted(U(99)), lead: 'belay: stalled 120s', tail: ' The run closes when you next end a turn.', everyKind: true }));
   }

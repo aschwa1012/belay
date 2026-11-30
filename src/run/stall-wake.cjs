@@ -36,6 +36,19 @@ function fit(build, ids) {
   return require('./review-wake.cjs').cut(text, PW.WAKE_TEXT_MAX);
 }
 
+// The close's text: `build(list, j)` names `j` of the not-landed ids in its tail. The open-task list gives up ids first, then the tail's, then the tail names none and only counts,
+// so the closing sentence (the run closes when you next end a turn) is never what the cap cuts while some tier holds it whole.
+function fitClose(build, ids, tailIds) {
+  const cap = PW.WAKE_TEXT_MAX;
+  for (let j = tailIds; j >= 0; j--) {
+    let k = Math.min(IDS, ids.length), text = build(names(ids, k), j);
+    while (k > 1 && Buffer.byteLength(text) > cap) text = build(names(ids, --k), j);
+    if (Buffer.byteLength(text) <= cap) return text;
+  }
+  const bare = build(null, 0); // last tier: counts only, no ids and no note: the wake's task_ids and task_list still name them
+  return require('./review-wake.cjs').cut(bare, cap);
+}
+
 const maxSeq = (tasks, runId) => mine(tasks, runId).reduce((m, t) => Math.max(m, Number(t.seq) || 0), 0);
 const stateOf = (tasks, runId) => mine(tasks, runId).map((t) => `${t.id}:${t.seq}`).sort().join(',');
 const isPlanned = (tasks, runId) => { const byId = new Map(tasks.map((t) => [t.id, t])); return mine(tasks, runId).some((t) => PW.policyOf(t, byId)); };
@@ -163,9 +176,9 @@ function createStallWatcher({ core, runId, planned = () => false, now = Date.now
       const readyIds = ids.filter((id) => ready(byId.get(id), byId)), waiting = ids.length - readyIds.length;
       const shown = waiting ? readyIds.concat(ids.filter((id) => !readyIds.includes(id))) : ids; // the ready ones first: those are the ones to start
       const note = waiting ? ` (${readyIds.length ? `${readyIds.length} ready: ${names(readyIds, 4)}; ` : ''}${waiting} waiting on dependencies)` : '';
-      const tail = un.length ? ` ${un.length} done, not merged, no step or fix round at work: ${names(un, 3)}.` : '';
+      const tailOf = (j) => (un.length ? ` ${un.length} done, not landed, no step or fix round at work${j ? `: ${names(un, j)}` : ''}.` : '');
       const all = ids.concat(un);
-      return wake(all, fit((l) => `belay: stalled: ${ids.length ? `${plural(ids.length)}, nobody assigned${note}: ${l}.` : ''}${tail} The run closes when you next end a turn with no worker mid-turn, and ${ids.length ? 'they stay open' : 'it stays unmerged'}.`, shown.length ? shown : un), 'close', tasks);
+      return wake(all, fitClose((l, j) => `belay: stalled: ${ids.length ? (l === null ? `${plural(ids.length)}, nobody assigned.` : `${plural(ids.length)}, nobody assigned${note}: ${l}.`) : ''}${tailOf(j)} The run closes when you next end a turn with no worker mid-turn, and ${ids.length ? 'they stay open' : 'it stays unlanded'}.`, shown.length ? shown : un, Math.min(3, un.length)), 'close', tasks);
     }
     rec.closed_open = ids.concat(un, extra); // told, and the orchestrator ended its turn with nothing changed: the close goes ahead, and the receipt says so
     return null;
