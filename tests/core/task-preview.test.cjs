@@ -30,19 +30,21 @@ test('a preview that finishes while a real call holds the id it also derived doe
   let pDone;
   const P = orch.task.create({ preview: true, ...review({ worktree: true }) }).then((x) => { pDone = x; return x; });
   let during = null, real = null;
-  BATCH.seam.afterTree = async (i) => { // the real call B holds v-review and has made its first tree
+  // B's first item is a sibling with its own tree, so the seam after that tree runs while B holds v-review and before belay/v-review exists:
+  // P finishes there whatever the speed of git, and cannot see B's branch (seen on a slow runner: P was checked after it and answered E_EXISTS).
+  BATCH.seam.afterTree = async (i) => { // the real call B holds v-review and has made its first tree (v-sib's)
     if (i !== 0 || during !== null) return;
     await P;
     const c = await orch.task.create({ preview: true, ...review() });
     during = c.tasks ? c.tasks[0].id : JSON.stringify(c);
     try { real = await orch.task.create(review()); } catch (e) { real = { error: e.code, message: e.message }; }
   };
-  let b; try { b = await orch.task.create({ tasks: [review({ worktree: true })] }); } catch (e) { b = { error: e.code, message: e.message }; }
+  let b; try { b = await orch.task.create({ tasks: [{ id: 'v-sib', spec: 'sibling of v', acceptance: { files_within_owned: true }, worktree: true }, review({ worktree: true })] }); } catch (e) { b = { error: e.code, message: e.message }; }
   BATCH.seam.afterTree = null;
   assert.strictEqual(pDone.tasks[0].id, 'v-review', 'the preview named the id the real call then took');
   assert.strictEqual(during, 'v-review-2', 'B still holds v-review, so a later call is told v-review-2');
   assert.strictEqual(real.id, 'v-review-2', `a real create made while B holds v-review takes the next one: ${JSON.stringify(real)}`);
-  assert.ok(b.tasks && b.tasks[0].id === 'v-review', `B was not refused because of the preview: ${JSON.stringify(b)}`);
+  assert.ok(b.tasks && b.tasks[1].id === 'v-review', `B was not refused because of the preview: ${JSON.stringify(b)}`);
 });
 
 test('a preview with no id given writes nothing, not even a sequence value, and generated ids are null', async () => {
