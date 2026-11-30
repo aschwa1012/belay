@@ -5,13 +5,14 @@
 // out. The owner runs in its own process and is ended by its exact child handle while a git hook holds the merge; that is the
 // crash under test. Throwaway repositories under the sandbox only.
 
-const { test, after } = require('node:test');
+const { test: nodeTest, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { core, sandbox, cleanup, callerFor, startOwnerProcess, stopOwnerProcesses } = require('./helpers.cjs');
-const { makeRepo, git, write, commit, rejectsCode, stageRuns } = require('./worktree-helpers.cjs');
+const { makeRepo, git, write, commit, rejectsCode, stageRuns, guarded } = require('./worktree-helpers.cjs');
+const test = guarded(nodeTest); // a longer hang guard than the runner's 60 s; see guarded
 
 const { openCore } = core('index.cjs');
 const opened = [];
@@ -73,6 +74,7 @@ async function crashMidMerge(into) {
   const gitDir = git(left.worktree, 'rev-parse', '--absolute-git-dir');
   const end = Date.now() + 30000;
   while (fs.existsSync(path.join(gitDir, 'index.lock')) && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+  if (fs.existsSync(path.join(gitDir, 'index.lock'))) throw new Error(`index.lock in ${gitDir} was still there after the 30 s wait: the killed merge's git did not finish`);
   // The killed owner never reached the `finally` that removes its trace2 file (runTraced names it for the owner's pid), and git is
   // done with it now: remove what that crash left in the temp dir.
   for (const n of fs.readdirSync(os.tmpdir())) if (n.startsWith(`belay-trace-${ownerPid}-`)) fs.rmSync(path.join(os.tmpdir(), n), { force: true });

@@ -8,7 +8,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const { core, sandbox, cleanup, callerFor } = require('./helpers.cjs');
-const { makeRepo } = require('./worktree-helpers.cjs');
+const { makeRepo, HANG_GUARD_MS } = require('./worktree-helpers.cjs'); // a longer hang guard than the runner's 60 s, for the tests over real git
 const CM = require('../../src/core/commit-messages.cjs');
 
 const { openCore } = core('index.cjs');
@@ -46,7 +46,7 @@ test('the lines that count: any case, a trailer or the generated-with line, and 
   assert.deepStrictEqual(CM.linesIn('test: handle the co-authored-by header in the parser\n\nGenerated code is checked by hand.'), [], 'a mention is not a trailer');
 });
 
-test('a hand-back whose commit carries the trailer fails, naming the commit and the way out; a rewritten message passes', async () => {
+test('a hand-back whose commit carries the trailer fails, naming the commit and the way out; a rewritten message passes', { timeout: HANG_GUARD_MS }, async () => {
   const { orch, repo } = await run();
   const w = await work(orch, repo, 'ca1', `add the file\n\n${TRAILER}`);
   const bad = await orch.task.evaluate({ task_id: 'ca1' });
@@ -68,7 +68,7 @@ test('a hand-back whose commit carries the trailer fails, naming the commit and 
   assert.deepStrictEqual([good.results.commit_messages.checked, good.results.commit_messages.base_sha === w.base_sha], [1, true], 'the pass is a fact on the results');
 });
 
-test('only the task\'s own commits are read: one before its base is not its', async () => {
+test('only the task\'s own commits are read: one before its base is not its', { timeout: HANG_GUARD_MS }, async () => {
   const { orch, repo } = await run();
   git(repo, 'commit', '--allow-empty', '-q', '-m', `older\n\n${TRAILER}`);
   await work(orch, repo, 'ca2', 'clean work');
@@ -76,7 +76,7 @@ test('only the task\'s own commits are read: one before its base is not its', as
   assert.strictEqual(e.state, 'done', JSON.stringify(e.results.checks));
 });
 
-test('a run that allows such lines is not checked', async () => {
+test('a run that allows such lines is not checked', { timeout: HANG_GUARD_MS }, async () => {
   const { orch, repo } = await run({ allow_commit_attribution: true });
   await work(orch, repo, 'ca3', `with a trailer\n\n${TRAILER}`);
   const e = await orch.task.evaluate({ task_id: 'ca3' });
@@ -85,7 +85,7 @@ test('a run that allows such lines is not checked', async () => {
   assert.strictEqual((await orch.run.get({})).run.allow_commit_attribution, 1);
 });
 
-test('the lever must be a boolean, and is off unless the spec says true', async () => {
+test('the lever must be a boolean, and is off unless the spec says true', { timeout: HANG_GUARD_MS }, async () => {
   const { orch } = await run();
   assert.ok(!(await orch.run.get({})).run.allow_commit_attribution);
   await assert.rejects(orch.run.attach({ adapter_pid: process.pid, allow_commit_attribution: 'yes' }), (e) => e.code === 'E_ARGS');
@@ -114,7 +114,7 @@ test('belay\'s own hand-back commit for a Codex worker is the summary\'s first l
   assert.strictEqual(subjectOf({}, 'cx1'), 'codex worker cx1: hand-back');
 });
 
-test('commits merged in from an integration branch are not the task\'s: a clean task passes, its own trailer still fails', async () => {
+test('commits merged in from an integration branch are not the task\'s: a clean task passes, its own trailer still fails', { timeout: HANG_GUARD_MS }, async () => {
   const { orch, repo } = await run();
   const w = await work(orch, repo, 'ca4', 'clean work');
   // Another task's commit with a trailer is on the run's integration branch, merged by belay (a forced merge here: its own evaluation was red), so the
@@ -136,7 +136,7 @@ test('commits merged in from an integration branch are not the task\'s: a clean 
   assert.ok(c && c.detail.commits.length === 1 && c.detail.commits[0].subject === 'own work', 'only its own commit');
 });
 
-test('a task with only a handoff criterion is judged too: a trailer opens it, and a pass cannot make a criteria-less task done', async () => {
+test('a task with only a handoff criterion is judged too: a trailer opens it, and a pass cannot make a criteria-less task done', { timeout: HANG_GUARD_MS }, async () => {
   const { orch, repo } = await run();
   const mk = async (id, message, acceptance) => {
     const t = await orch.task.create({ id, spec: id, ...(acceptance ? { acceptance } : {}) });
@@ -156,7 +156,7 @@ test('a task with only a handoff criterion is judged too: a trailer opens it, an
   assert.deepStrictEqual(e2.results.checks, []);
 });
 
-test('a tree with no recorded base is not judged', async () => {
+test('a tree with no recorded base is not judged', { timeout: HANG_GUARD_MS }, async () => {
   const { orch, repo } = await run();
   git(repo, 'commit', '--allow-empty', '-q', '-m', `already on the branch\n\n${TRAILER}`);
   await orch.task.create({ id: 'ca8', spec: 'main checkout', acceptance: OK });
@@ -217,7 +217,7 @@ test('a message that is only the trailer stops the rebase there, and the printed
   } finally { cleanup(dir); }
 });
 
-test('only this run\'s integration branch hides commits: a branch a worker makes under belay/integrate/ does not', async () => {
+test('only this run\'s integration branch hides commits: a branch a worker makes under belay/integrate/ does not', { timeout: HANG_GUARD_MS }, async () => {
   const { orch, repo } = await run();
   const w = await work(orch, repo, 'ca9', `own work\n\n${TRAILER}`);
   assert.strictEqual(git(w.path, 'branch', 'belay/integrate/anything', 'HEAD').status, 0);
@@ -231,7 +231,7 @@ test('only this run\'s integration branch hides commits: a branch a worker makes
   assert.strictEqual(moved.results.integration_anomaly, undefined, 'a run with no integration row has nothing belay left to compare it with (no git call is spent)');
 });
 
-test('a log past the output limit is not a silent pass: a check that could not judge, which does not pass and does not make the task done', async () => {
+test('a log past the output limit is not a silent pass: a check that could not judge, which does not pass and does not make the task done', { timeout: HANG_GUARD_MS }, async () => {
   const { orch, repo } = await run();
   await work(orch, repo, 'ca10', `a long message\n\n${'filler line of text\n'.repeat(40)}`);
   const was = [process.env.BELAY_TEST_SEAMS, process.env.BELAY_COMMIT_LOG_TAIL];

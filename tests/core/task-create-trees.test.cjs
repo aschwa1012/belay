@@ -3,12 +3,13 @@
 // row is written in one transaction, and a refusal at any point removes every tree the call made. Real git in throwaway
 // repositories under the test's sandbox, a real owner, and a seam that stalls the call between the trees and the write.
 
-const { test, before, after } = require('node:test');
+const { test: nodeTest, before, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { core, sandbox, cleanup, callerFor } = require('./helpers.cjs');
-const { makeRepo, git, write, commit, rejectsCode } = require('./worktree-helpers.cjs');
+const { makeRepo, git, write, commit, rejectsCode, guarded } = require('./worktree-helpers.cjs');
+const test = guarded(nodeTest); // a longer hang guard than the runner's 60 s; see guarded
 
 const { openCore } = core('index.cjs');
 const BATCH = core('methods-task-batch.cjs');

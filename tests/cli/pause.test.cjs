@@ -23,6 +23,8 @@ const FAKE_WITH_CHILD = `${ROOT}/tests/run/fakes/fake-claude-with-child.cjs`;
 const FAKE_CODEX = `${ROOT}/tests/run/fakes/fake-codex.cjs`;
 const USER_SETTINGS = `${ROOT}/tests/run/fixtures/user-settings.json`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// A hang guard, not a budget: the runner's 60 s cap leaves this test little room on a slow host (worktree-helpers' guarded).
+const HANG_GUARD_MS = 240000;
 
 // A pid no process holds and none will be handed; an exited child's pid is reused within seconds (tests/helpers/dead-pid.cjs).
 const { deadPid } = require('../helpers/dead-pid.cjs');
@@ -83,7 +85,7 @@ async function teardown({ core, m, control, dir }) {
 
 // ================================================================ (c1) pause over the adapter's pipe
 
-test('pause: over the adapter pipe a mid-turn worker is parked, the receipt is the manager\'s own with the ladder, and exit is 0', async () => {
+test('pause: over the adapter pipe a mid-turn worker is parked, the receipt is the manager\'s own with the ladder, and exit is 0', { timeout: HANG_GUARD_MS }, async () => {
   const dir = sandbox();
   const dataDir = `${dir}/.belay`;
   let core = null, m = null, control = null;

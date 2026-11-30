@@ -3,11 +3,12 @@ require('../helpers/git-env.cjs'); // isolated git config for every fixture
 // merge-user-names.test.cjs — a merge into a user's branch, the second half: branch names that git treats as one (case), a staging
 // name that is only a prefix, what an approval binds (the checks), what the operator reads in `belay pending`, and the prepared refs.
 
-const { test, after } = require('node:test');
+const { test: nodeTest, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const { core, sandbox, cleanup, callerFor } = require('./helpers.cjs');
-const { makeRepo, git, write, commit, rejectsCode, stageRuns } = require('./worktree-helpers.cjs');
+const { makeRepo, git, write, commit, rejectsCode, stageRuns, guarded } = require('./worktree-helpers.cjs');
+const test = guarded(nodeTest); // a longer hang guard than the runner's 60 s; see guarded
 
 const { openCore } = core('index.cjs');
 const dir = sandbox();

@@ -3,12 +3,13 @@ require('../helpers/git-env.cjs'); // isolated git config for every fixture
 // merge-user.test.cjs — a merge into a branch the user owns: who may ask, how approval is given and used, where the merge is built,
 // and when the branch moves. Throwaway repositories and stores under the sandbox only; the user's checkout is the repository's own.
 
-const { test, after } = require('node:test');
+const { test: nodeTest, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { core, sandbox, cleanup, callerFor } = require('./helpers.cjs');
-const { makeRepo, git, write, commit, rejectsCode } = require('./worktree-helpers.cjs');
+const { makeRepo, git, write, commit, rejectsCode, guarded } = require('./worktree-helpers.cjs');
+const test = guarded(nodeTest); // a longer hang guard than the runner's 60 s; see guarded
 
 const { openCore } = core('index.cjs');
 const MUG = core('merge-user-gate.cjs');

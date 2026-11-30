@@ -10,6 +10,8 @@ const P = require('../../src/run/process.cjs');
 const G = require('../helpers/proc-gone.cjs'); // "gone" by the child's own handle: a bare pid may be handed to another process (ADR 0039)
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// A hang guard, not a budget: the runner's 60 s cap leaves this test little room on a slow host (worktree-helpers' guarded).
+const HANG_GUARD_MS = 240000;
 
 test('pidAlive is true for this process and false for a pid that cannot exist', () => {
   assert.equal(P.pidAlive(process.pid), true);
@@ -96,7 +98,7 @@ test('childPids answers the descendants of a pid from a query that returns, and 
   assert.equal(seen.opts.timeout, require('../../src/core/proc-identity.cjs').SNAPSHOT_TIMEOUT_MS);
 });
 
-test('childPids finds a real grandchild and killTree removes the subtree', async (t) => {
+test('childPids finds a real grandchild and killTree removes the subtree', { timeout: HANG_GUARD_MS }, async (t) => {
   if (process.platform !== 'win32') return t.skip('subtree measurement is a Windows question here');
   const src = 'const{spawn}=require("child_process");spawn(process.execPath,["-e","setTimeout(()=>{},60000)"],{stdio:"ignore"});setTimeout(()=>{},60000)';
   const parent = spawn(process.execPath, ['-e', src], { stdio: 'ignore', windowsHide: true });

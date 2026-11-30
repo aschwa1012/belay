@@ -2,11 +2,13 @@
 // review-tree-index.test.cjs -- the index is part of what a reviewer may have written. `git commit` commits the index, so text a reviewer staged is in the next
 // commit whatever its working file holds; a hand-back that compared working files only read "back to the committed state" and let the reviewer judge a head
 // holding its own text. A path is noise only when the working file AND the index entry are the same at the grant and at the hand-back.
-const { test, before, after } = require('node:test');
+const { test: nodeTest, before, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { fixture } = require('./review-scene.cjs');
+const { guarded } = require('./worktree-helpers.cjs');
+const test = guarded(nodeTest); // a longer hang guard than the runner's 60 s; see guarded
 const { classify } = require('../../src/core/review-tree.cjs');
 const { decide } = require('../../src/core/review-left.cjs');
 

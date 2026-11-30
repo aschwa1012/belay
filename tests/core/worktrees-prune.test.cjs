@@ -3,12 +3,13 @@
 // the live-worker guard by real path, and task.worktreePrune (the sweep's removal for runs that lapsed: ended, or every recorded
 // process proven gone). Throwaway repositories under the sandbox; the engine runs in this process, so a failing call is a seam.
 
-const { test, before, after } = require('node:test');
+const { test: nodeTest, before, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { core, sandbox, cleanup, callerFor, deadPid } = require('./helpers.cjs');
-const { makeRepo, git, write, rejectsCode } = require('./worktree-helpers.cjs');
+const { makeRepo, git, write, rejectsCode, guarded } = require('./worktree-helpers.cjs');
+const test = guarded(nodeTest); // a longer hang guard than the runner's 60 s; see guarded
 
 const { Engine } = core('engine.cjs');
 const { Store } = core('store.cjs');

@@ -488,7 +488,7 @@ test('finalize: an exit after a first message but before any assistant reply fai
   assert.strictEqual(res.json.orchestrator.interactive.gate.session.failed, 'no_assistant_reply_before_exit');
 }));
 
-test('finalize: a quit before the first message is exit 0 with the existing wording, both halves not reached', { skip: skipReal }, async (t) => withRun(t, async (dir) => {
+test('finalize: a quit before the first message is exit 0 with the existing wording, both halves not reached', { skip: skipReal, timeout: 240000 }, async (t) => withRun(t, async (dir) => {
   const res = await realRun(dir, { FAKE_NO_FIRST: '1' });
   assert.strictEqual(res.code, 0, res.text);
   assert.strictEqual(res.json.ended_by, 'operator quit before the first message');
