@@ -10,10 +10,11 @@ const os = require('node:os');
 const path = require('node:path');
 const { startWakePublisher, wakePipeName } = require('../../src/run/wake-pipe.cjs');
 const { cleanup } = require('../core/helpers.cjs');
+const { waitFor } = require('../helpers/wait.cjs');
 
 const RUN = 'r1';
 const fwd = (p) => String(p).split(path.sep).join('/');
-const until = async (f, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return true; await new Promise((r) => setTimeout(r, 10)); } return false; };
+const until = (f, label = 'the condition') => waitFor(f, { label });
 const BORN = Date.now();
 const PLAN = { build: null, review: { worker: 'rv' }, fix: 'builder', re_review: 'refuter', integrate: 'on_hold' };
 const task = { id: 't1', seq: 1, run_id: RUN, state: 'open', policy: PLAN, depends_on: [], repairs: null, lease: null, review: null, integration: null, handoff: null, results: null, written_at: BORN };
@@ -42,7 +43,7 @@ function harness(label, readBound = null, asClass = false) {
   const now = () => Date.now() + clock.skew;
   const pub = startWakePublisher({ core, runId: RUN, dataDir, pipeName: wakePipeName(dataDir, RUN, label), pollMs: 5, now, deliveredFile: `${fwd(base)}/delivered.jsonl`, ...(readBound ? { readBound } : {}) });
   const outages = () => pub.receipt().filter((r) => r.event === 'read_outage');
-  const afterPolls = (k) => { const n = pub.stats().polls; return until(() => pub.stats().polls >= n + k); };
+  const afterPolls = (k) => { const n = pub.stats().polls; return until(() => pub.stats().polls >= n + k, `${k} more polls`); };
   return { pub, down, clock, outages, afterPolls, end: async () => { await pub.stop(); cleanup(base); } };
 }
 
@@ -54,7 +55,7 @@ test('reads failing past the threshold give exactly one wake, though every core 
     assert.ok(await h.afterPolls(3));
     assert.strictEqual(h.outages().length, 0, 'inside the threshold nothing');
     h.clock.skew = 130000;
-    assert.ok(await until(() => h.outages().length >= 1), 'the wake');
+    await until(() => h.outages().length >= 1, 'the wake');
     assert.ok(await h.afterPolls(8));
     assert.strictEqual(h.outages().length, 1, 'once');
     const rec = h.outages()[0];
@@ -73,7 +74,7 @@ test('the wake text names the failing call and its code and carries no message o
     h.down.all = true;
     assert.ok(await h.afterPolls(2));
     h.clock.skew = 130000;
-    assert.ok(await until(() => lines.some((l) => l.includes('cannot read its store'))), lines.join('|'));
+    await until(() => lines.some((l) => l.includes('cannot read its store')), 'the wake line on the pipe');
     const w = JSON.parse(lines.find((l) => l.includes('cannot read its store')));
     assert.match(w.text, /cannot read its store for 13\ds/);
     assert.ok(w.text.includes('worker.list E_PIPE'), w.text);
@@ -103,12 +104,12 @@ test('recovery, then a second outage: a second wake with a new id; nothing says 
     await h.pub.listening;
     h.down.all = true; assert.ok(await h.afterPolls(2));
     h.clock.skew = 130000;
-    assert.ok(await until(() => h.outages().length === 1));
+    await until(() => h.outages().length === 1, 'the first outage wake');
     h.down.all = false; assert.ok(await h.afterPolls(4));
     assert.strictEqual(h.outages().length, 1, 'recovery adds no wake');
     h.down.all = true; assert.ok(await h.afterPolls(2));
     h.clock.skew = 300000;
-    assert.ok(await until(() => h.outages().length === 2), 'the second outage');
+    await until(() => h.outages().length === 2, 'the second outage');
     const [a, b] = h.outages().map((r) => r.worker_id);
     assert.notStrictEqual(a, b);
   } finally { await h.end(); }
@@ -121,7 +122,7 @@ test('a read that never answers is an outage too, bounded', async () => {
     h.down.hang = true;
     assert.ok(await h.afterPolls(3), 'the polls go on though a read hangs');
     h.clock.skew = 130000;
-    assert.ok(await until(() => h.outages().length >= 1));
+    await until(() => h.outages().length >= 1, 'the wake for a read that never answers');
   } finally { await h.end(); }
 });
 
@@ -133,11 +134,11 @@ test('one failing read among working ones is an outage, and the reminders follow
     h.down.only = 'run.get';
     assert.ok(await h.afterPolls(3));
     h.clock.skew = 130000;
-    assert.ok(await until(() => h.outages().length >= 1), JSON.stringify(h.pub.stats()));
+    await until(() => h.outages().length >= 1, 'the wake for one failing read');
     assert.ok(await h.afterPolls(6));
     assert.strictEqual(h.outages().length, 1, 'not again every poll');
     h.clock.skew = 250000; // 4 minutes into the outage: the next mark
-    assert.ok(await until(() => h.outages().length === 2));
+    await until(() => h.outages().length === 2, 'the reminder wake');
     assert.match(h.outages()[1].worker_id, /:r1$/);
   } finally { await h.end(); }
 });
@@ -149,7 +150,7 @@ test('the real core is a class instance: its failing reads are seen and wake all
     h.down.all = true;
     assert.ok(await h.afterPolls(3));
     h.clock.skew = 130000;
-    assert.ok(await until(() => h.outages().length >= 1), 'a class-instance core is observed');
+    await until(() => h.outages().length >= 1, 'a class-instance core to be observed');
     assert.ok(await h.afterPolls(6));
     assert.strictEqual(h.outages().length, 1);
   } finally { await h.end(); }

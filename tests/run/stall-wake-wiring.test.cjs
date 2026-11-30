@@ -13,13 +13,13 @@ const { startWakePublisher, wakePipeName } = require('../../src/run/wake-pipe.cj
 const { runOrchestrator } = require('../../src/run/orchestrator.cjs');
 const { createFakeCore } = require('./fake-core.cjs');
 const { cleanup } = require('../core/helpers.cjs');
+const { waitFor } = require('../helpers/wait.cjs');
 
 const RUN = 'r1';
 const fwd = (p) => String(p).split(path.sep).join('/');
 const BORN = Date.now(); // the rows were written when the test began: the quiet span of a reminder counts from it
 const task = (o) => ({ seq: 1, run_id: RUN, state: 'open', policy: null, depends_on: [], repairs: null, lease: null, review: null, integration: null, handoff: null, results: null, written_at: BORN, ...o });
 const PLAN = { build: null, review: { worker: 'rv' }, fix: 'builder', re_review: 'refuter', integrate: 'on_hold' };
-const until = async (f, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return true; await new Promise((r) => setTimeout(r, 20)); } return false; };
 
 test('interactive: the publisher gives the stall check its worker rows and its clock: a planned task nobody holds wakes once after the threshold', async () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'stall-wire-'));
@@ -36,12 +36,12 @@ test('interactive: the publisher gives the stall check its worker rows and its c
   try {
     await pub.listening;
     const stalled = () => pub.receipt().filter((r) => r.event === 'stalled' && /^stall-time:/.test(r.worker_id));
-    assert.ok(await until(() => pub.stats().polls >= 12), 'it polled');
+    await waitFor(() => pub.stats().polls >= 12, { label: 'twelve polls' });
     assert.strictEqual(stalled().length, 0, 'before the threshold nothing');
     clock.skew = 130000;
-    assert.ok(await until(() => stalled().length >= 1), `the stall wake after the threshold: ${JSON.stringify(pub.receipt())}`);
+    await waitFor(() => stalled().length >= 1, { label: 'the stall wake after the threshold' });
     const n = pub.stats().polls;
-    assert.ok(await until(() => pub.stats().polls >= n + 6));
+    await waitFor(() => pub.stats().polls >= n + 6, { label: 'six more polls' });
     assert.strictEqual(stalled().length, 1, 'once');
   } finally { await pub.stop(); cleanup(base); }
 });
