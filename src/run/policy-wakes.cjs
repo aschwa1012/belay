@@ -157,7 +157,7 @@ function derive(snap) {
       if (!own) return null;
       upTo = (v) => Number(v.seq) <= Number(own.seq);
     } else upTo = (v) => Number(v.written_at) <= fact.at;
-    let rev = Number(vs[0].policy_rev);
+    let rev = revOf.get(id)[0].policy_rev == null ? 0 : Number(vs[0].policy_rev); // a follow-up's first version has no revision (its plan is inherited): baseline 0, so its first amend (revision 1) lifts
     for (const v of vs) if (upTo(v)) rev = Number(v.policy_rev);
     return rev;
   };
