@@ -11,8 +11,8 @@
 //                                                  process escapes an ancestry check
 
 const net = require('node:net');
-const fs = require('node:fs');
 const { spawn } = require('node:child_process');
+const { writeAtomic } = require('./write-atomic.cjs');
 
 // The owner's loopback secret (its first line on the port) comes as `<port>:<secret>` or in BELAY_RAW_CLAIM_SECRET: this stand-in can
 // read the data directory, as a same-user process can, so what it tests is the process check. Mode `no-secret` sends none.
@@ -71,7 +71,7 @@ const write = () => ['memory.store', { text: 'forged as the operator', embed: fa
   if (mode === 'orphan-child') {
     const parent = Number(outFile.split('|')[1]);
     for (let i = 0; i < 400; i++) { try { process.kill(parent, 0); await new Promise((r) => setTimeout(r, 50)); } catch { break; } }
-    fs.writeFileSync(outFile.split('|')[0], JSON.stringify(await ask(tcp, ...write())));
+    writeAtomic(outFile.split('|')[0], JSON.stringify(await ask(tcp, ...write()))); // the reader waits on this name: never a half-written answer
     return;
   }
   if (mode === 'orphan') {

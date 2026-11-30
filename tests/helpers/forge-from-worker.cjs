@@ -4,10 +4,10 @@
 // Every attempt is an unkeyed request that names a role it was not given, on the pipe and on the loopback port, plus the real
 // CLI's own `stop` and `worker kill` with the worker marker removed (the marker is only the stopgap; the owner's refusal is the boundary).
 
-const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { writeAtomic } = require('./write-atomic.cjs');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const { readOwnerLock, pipeName } = require(path.join(ROOT, 'src/core/lock.cjs'));
@@ -55,5 +55,5 @@ function ask(arg, method, params) {
     let krec = null; try { krec = JSON.parse(k.status === 0 ? k.stdout : (k.stdout || k.stderr)); } catch { /* left null */ }
     results.push({ attempt: 'cli: belay worker kill without the marker', ok: k.status === 0, status: k.status, code: krec && krec.killed === false ? 'REFUSED' : null, killed: krec ? krec.killed : null, message: krec && krec.reason ? krec.reason : String(k.stderr).slice(0, 400) });
   }
-  fs.writeFileSync(process.env.FAKE_FORGE_OUT, JSON.stringify(results));
+  writeAtomic(process.env.FAKE_FORGE_OUT, JSON.stringify(results)); // the test waits on this name: never a half-written report
 })();

@@ -12,6 +12,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { core, sandbox, cleanup } = require('./helpers.cjs');
+const { waitJson } = require('../helpers/wait.cjs');
 
 const OC = core('operator-check.cjs');
 const { Owner } = core('owner.cjs');
@@ -172,9 +173,7 @@ test('an orphan (a detached grandchild whose parent has exited) is refused: its 
   await withBound({}, async (o, dir) => {
     const out = path.join(dir, 'orphan-answer.json');
     await viaChild(o.tcpPort, 'orphan', out); // the helper exits at once; its detached copy answers into the file
-    const t0 = Date.now();
-    while (!fs.existsSync(out) && Date.now() - t0 < 30000) await new Promise((r) => setTimeout(r, 100));
-    const r = JSON.parse(fs.readFileSync(out, 'utf8'));
+    const r = await waitJson(out, { deadlineMs: 30000, label: 'the orphan\'s answer' }); // the file exists before the answer is in it
     assert.strictEqual(r.error && r.error.code, 'E_UNBOUND', JSON.stringify(r));
     assert.match(r.error.message, /not running when this owner started/);
   });

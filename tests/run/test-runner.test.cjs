@@ -10,10 +10,13 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 
+// CI sets this for the run (the recorded retry, scripts/test-retry.cjs); the runner checks below decide for themselves, in tests/run/test-runner-retry.test.cjs.
+delete process.env.BELAY_TEST_RETRY_FAILED;
+
 const P = require('../../src/run/process.cjs');
 // A hang guard, not a budget: the runner's 60 s cap leaves this test little room on a slow host (worktree-helpers' guarded).
 const HANG_GUARD_MS = 240000;
-const { UP_DEADLINE, waitFor } = require('../helpers/wait.cjs');
+const { UP_DEADLINE, waitFor, waitJson } = require('../helpers/wait.cjs');
 const G = require('../helpers/proc-gone.cjs'); // "gone" by identity: a bare pid may be handed to another process (ADR 0039)
 const { runPhase, runPhases, concurrencyFromEnv } = require('../../scripts/test.cjs');
 
@@ -84,8 +87,9 @@ test('test-runner: a hung phase is stopped by exact pid, its tree included, with
     // timeoutMs is 2000. A phase that was not stopped runs until the fixture ends itself at 30 s, so 20,000 separates the two; the
     // old 10,000 left a loaded runner (7.2 s for this whole test) under 3 s of room.
     assert.ok(took < 20000, `runPhase took ${took} ms, over the 20,000 ms bound`);
-    assert.ok(fs.existsSync(pidsFile), 'the fixture never wrote its pids: it was stopped before it started, so the tree claim is unchecked');
-    pids = JSON.parse(fs.readFileSync(pidsFile, 'utf8'));
+    // The phase is over and the fixture stopped, so nothing will write the file again: a complete document is there or it never was.
+    pids = await waitJson(pidsFile, { deadlineMs: 2000 }).catch(() => null);
+    assert.ok(pids, 'the fixture never wrote its pids: it was stopped before it started, so the tree claim is unchecked');
     assert.ok(await waitDead(pids.child, pids.child_created, 5000), `fixture child pid ${pids.child} is still alive`);
     assert.ok(await waitDead(pids.grandchild, pids.grandchild_created, 5000), `fixture grandchild pid ${pids.grandchild} is still alive: the tree was not stopped`);
   } finally {
@@ -132,7 +136,7 @@ test('test-runner: a phase whose tree could not be stopped reports stop_failed a
     assert.strictEqual(seen[0].exitCode, null);
     // The stub stopped nothing, so both fixtures are alive: take their identities before ending them.
     // the fixture restates the file in place once its snapshot lands, so a read can catch it half written: wait for one that parses
-    const live = await waitFor(() => { try { return JSON.parse(fs.readFileSync(pidsFile, 'utf8')); } catch { return null; } }, { label: 'the fixture to write its pids' }).catch(() => null);
+    const live = await waitJson(pidsFile, { label: 'the fixture to write its pids' }).catch(() => null);
     assert.ok(live, 'the fixture never wrote its pids');
     const [childId, grandchildId] = await G.identifyAll([live.child, live.grandchild]);
     const stopped = stopFixturePids(pidsFile); // end the fixture (and so the dispatcher) by its place in this test's own process tree

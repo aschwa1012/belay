@@ -9,6 +9,7 @@ const { core, sandbox, cleanup, callerFor, deadPid } = require('../core/helpers.
 const SH = require('./stop-helpers.cjs');
 const { makeRepo, git, write, commit, guarded } = require('../core/worktree-helpers.cjs');
 const { sweepDead, lines } = require('../../src/cli/run-dead-trees.cjs');
+const { waitFor } = require('../helpers/wait.cjs');
 const test = guarded(nodeTest);
 
 const { openCore } = core('index.cjs');
@@ -165,9 +166,9 @@ test('finding the runs is inside the bound too', async () => {
 
 test('Ctrl-C during the start removal stops it, reports it, and passes the signal on', async () => {
   const r = await mkRun('dead-sigint'); await treeTask(r); await r.end();
-  const cancelled = [], printed = []; let reraised = 0, printedAtRaise = null;
-  const p = start({ print: (t) => printed.push(t), deps: { prune: () => new Promise(() => {}), cancel: async (a) => { cancelled.push(a.run_id); return {}; }, reraise: () => { reraised += 1; printedAtRaise = printed.length; } } });
-  await new Promise((res) => setTimeout(res, 300));
+  const cancelled = [], printed = []; let reraised = 0, printedAtRaise = null, pruneEntered = false;
+  const p = start({ print: (t) => printed.push(t), deps: { prune: () => { pruneEntered = true; return new Promise(() => {}); }, cancel: async (a) => { cancelled.push(a.run_id); return {}; }, reraise: () => { reraised += 1; printedAtRaise = printed.length; } } });
+  await waitFor(() => pruneEntered, { label: 'the removal to reach the hanging prune' }); // the signal is sent while a removal is in flight, however long the start took
   process.emit('SIGINT');
   const b = await p;
   assert.strictEqual(b.skipped, 'interrupted');

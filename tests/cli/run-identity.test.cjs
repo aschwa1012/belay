@@ -14,8 +14,9 @@ const path = require('node:path');
 
 const { createRunManager } = require('../../src/run/index.cjs');
 const P = require('../../src/run/process.cjs');
+const { waitJson } = require('../helpers/wait.cjs');
 const {
-  sandbox, cleanup, waitUntil, waitForExit, makeSpec, runCli, receiptOf, connectOrchestratorCore, readStoreCopy, runStopSync, releaseCore,
+  sandbox, cleanup, waitForExit, makeSpec, runCli, receiptOf, connectOrchestratorCore, readStoreCopy, runStopSync, releaseCore,
 } = require('./stop-helpers.cjs');
 
 const ROOT = path.resolve(__dirname, '..', '..').split(path.sep).join('/');
@@ -38,9 +39,8 @@ test('run: a worker\'s child cannot claim the operator on the run\'s owner, and 
     try { worker = await m.spawn({ substrate: 'claude-code', worktree: wt, prompt: 'hello', worker_id: 'w1' }); }
     finally { for (const k of ['FAKE_SPAWN_SCRIPT', 'FAKE_FORGE_DATA_DIR', 'FAKE_FORGE_RUN_ID', 'FAKE_FORGE_WORKER_ID', 'FAKE_FORGE_OUT']) delete process.env[k]; }
 
-    const done = await waitUntil(() => (fs.existsSync(out) ? true : null), 120000, 200);
-    assert.ok(done, 'the worker\'s child never finished its attempts');
-    const results = JSON.parse(fs.readFileSync(out, 'utf8'));
+    // the file exists before the attempts' results are in it
+    const results = await waitJson(out, { deadlineMs: 120000, label: 'the worker\'s child to finish its attempts' });
     assert.strictEqual(results.length, 9, JSON.stringify(results));
     for (const r of results) {
       assert.strictEqual(r.ok, false, `forged and served: ${JSON.stringify(r)}`);

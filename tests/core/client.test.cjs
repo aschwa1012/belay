@@ -7,15 +7,18 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const net = require('node:net');
 const { core, sandbox, cleanup } = require('./helpers.cjs');
+const { waitFor } = require('../helpers/wait.cjs');
 
 const { Client } = core('client.cjs');
 
 // A client wired to a socket of its own making: the peer accepts and never answers, so a call stays
-// pending until the test destroys one end.
+// pending until the test destroys one end. server.received is what the peer has read so far, so a test waits for its request to have
+// reached the peer rather than for a time to pass.
 async function pendingClient() {
   const dir = sandbox();
   const c = new Client(dir, { elect: false, connectRetries: 1 });
-  const server = net.createServer(sock => { server.peer = sock; sock.on('data', () => {}); sock.on('error', () => {}); });
+  const server = net.createServer(sock => { server.peer = sock; sock.on('data', (d) => { server.received += d.toString('utf8'); }); sock.on('error', () => {}); });
+  server.received = '';
   const pipe = process.platform === 'win32' ? `\\\\.\\pipe\\belay-client-test-${process.pid}-${Date.now()}` : `${dir}/c.sock`;
   await new Promise(r => server.listen(pipe, r));
   c.pipe = pipe;
@@ -42,8 +45,7 @@ test('a pending write whose socket is destroyed rejects sent: true, may_have_com
   try {
     const w = c.call('run.end', {}, { timeoutMs: 5000 });
     const r = c.call('run.get', {}, { timeoutMs: 5000 });
-    await new Promise(res => setTimeout(res, 100));
-    assert.ok(server.peer, 'the peer accepted the connection');
+    await waitFor(() => server.peer && server.received.includes('run.end') && server.received.includes('run.get'), { label: 'both requests to reach the peer' });
     server.peer.destroy();
     await assert.rejects(w, e => {
       assert.strictEqual(e.code, 'E_OWNER_LOST');
@@ -67,7 +69,7 @@ test('close() with a pending write rejects sent: true, may_have_committed: true'
   const { c, server, done } = await pendingClient();
   try {
     const w = c.call('task.create', { spec: 'x' }, { timeoutMs: 5000 });
-    await new Promise(res => setTimeout(res, 100));
+    await waitFor(() => server.received.includes('task.create'), { label: 'the write to reach the peer' });
     await c.close();
     await assert.rejects(w, e => {
       assert.strictEqual(e.code, 'E_OWNER_LOST');

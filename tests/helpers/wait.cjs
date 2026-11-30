@@ -48,6 +48,35 @@ function countProgress(child) {
   return { get count() { return n; }, reach: (k, deadlineMs = UP_DEADLINE) => (n >= k ? Promise.resolve(n) : new Promise((res, rej) => { const w = { n: k, res }; waiters.push(w); setTimeout(() => rej(new Error(`timed out waiting for ${k} progress messages (saw ${n})`)), deadlineMs).unref(); })) };
 }
 
+// waitComplete(file, parse, what, { deadlineMs, label }) polls until `parse(text)` returns a value other than undefined (a throw means "not yet")
+// and resolves with it. A file another process creates exists before it is full, so "it exists" is not "it is ready": the content is the
+// event. At the deadline the error says which it was: the file never appeared, it could not be read (with the code), or it appeared and
+// never became complete (with the last parse error and the length of the last content). The content itself is not quoted, but a parser's
+// own message can carry a few characters of it (JSON.parse quotes about ten).
+function waitComplete(file, parse, what, { deadlineMs, label }) {
+  const fs = require('node:fs');
+  let last = null;
+  return waitFor(() => {
+    let text;
+    try { text = fs.readFileSync(file, 'utf8'); } catch (e) { last = { unreadable: e.code !== 'ENOENT', error: e.code || e.message, length: null }; return undefined; }
+    try { const v = parse(text); if (v !== undefined) return { v }; last = { error: 'the content was not accepted', length: text.length }; } catch (e) { last = { error: String(e && e.message).slice(0, 80), length: text.length }; }
+    return undefined;
+  }, { deadlineMs, label: `${what} in ${label}` }).then((r) => r.v, (e) => {
+    const base = require('node:path').basename(file);
+    if (!/^timed out/.test(String(e && e.message)) || !last) throw e;
+    const why = last.length !== null ? `${base} appeared but never became complete (last read: ${last.error}; ${last.length} characters)`
+      : last.unreadable ? `${base} could not be read (${last.error})` : `${base} never appeared (${last.error})`;
+    throw new Error(`${e.message}: ${why}`);
+  });
+}
+
+// waitJson(file, { deadlineMs, label }) resolves with the parsed JSON once the file holds a complete document, and names the file at the deadline.
+const waitJson = (file, { deadlineMs = UP_DEADLINE, label = file } = {}) => waitComplete(file, JSON.parse, 'a complete JSON document', { deadlineMs, label });
+
+// waitText(file, { accept, deadlineMs, label }) resolves with the trimmed text once it satisfies `accept` (a RegExp; default: any non-empty text),
+// for a pid or another plain value a fixture writes.
+const waitText = (file, { accept = /\S/, deadlineMs = UP_DEADLINE, label = file } = {}) => waitComplete(file, (s) => (accept.test(s.trim()) ? s.trim() : undefined), 'complete text', { deadlineMs, label });
+
 // Resolves with the first JSON line a child prints on `stream` that has `key` (a fixture's one-line report), or rejects at the deadline.
 function waitLine(stream, key, { deadlineMs = UP_DEADLINE } = {}) {
   return new Promise((resolve, reject) => {
@@ -67,4 +96,4 @@ async function waitGone(target, { deadlineMs = GONE_DEADLINE } = {}) {
   return G.waitGone(target, { deadlineMs, intervalMs: 20 });
 }
 
-module.exports = { waitLine, waitFor, waitEvent, waitGone, countProgress, upTo, tick, UP_DEADLINE, GRACE, GONE_DEADLINE, CLOCK_SLACK_MS };
+module.exports = { waitLine, waitJson, waitText, waitFor, waitEvent, waitGone, countProgress, upTo, tick, UP_DEADLINE, GRACE, GONE_DEADLINE, CLOCK_SLACK_MS };
