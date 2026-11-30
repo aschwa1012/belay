@@ -13,6 +13,7 @@
 
 const crypto = require('node:crypto');
 const reviewWake = require('./review-wake.cjs');
+const { gitWords, commitWho, commitReasonTail, commitFacts } = require('./commit-wake.cjs'); // the failed-commit wake words
 const MT = require('./midturn.cjs'); // whether a worker's turn is open (awaitsEvaluation)
 const { forecastTask } = require('../core/conflict-forecast.cjs');
 
@@ -136,13 +137,13 @@ async function notePending(w, ctx) {
 // path call_detached/call_ended use; enrichWakes reads it, drops the watched entry and tells the orchestrator. Best effort: a write
 // that fails is dropped, and the entry is then forgotten by age once its worker is not live.
 // The message carries the seq of the task's row current when the failure is written (best effort), so a plan amend after it is found by row order and not by clock.
-function recordFailure(ctx, w, taskId, code, message, turn) {
+function recordFailure(ctx, w, taskId, code, message, turn, extra = null) {
   const rec = ctx.core && ctx.core.memory && ctx.core.memory.recordEvent;
   if (typeof rec !== 'function') return Promise.resolve();
   return Promise.resolve().then(async () => {
     let seq = null;
     try { const t = ctx.core.task && typeof ctx.core.task.get === 'function' ? await ctx.core.task.get({ task_id: taskId }) : null; if (t && Number.isFinite(Number(t.seq))) seq = Number(t.seq); } catch { /* the time comparison stands in */ }
-    return rec({ kind: 'release_failed', ok: 0, code: String(code || 'E_INTERNAL'), worker_id: w.id, task_id: taskId, message: JSON.stringify({ turn, by: String(message || '').slice(0, 150), ...(seq == null ? {} : { seq }) }) });
+    return rec({ kind: 'release_failed', ok: 0, code: String(code || 'E_INTERNAL'), worker_id: w.id, task_id: taskId, message: JSON.stringify({ turn, by: String(message || '').slice(0, 150), ...(extra || {}), ...(seq == null ? {} : { seq }) }) });
   }).catch(() => {});
 }
 
@@ -158,8 +159,9 @@ async function run(w, ctx, ev) {
         const c = await require('./handback-commit.cjs').handBack(w, ctx, t.id, ev);
         if (c && c.made === false && c.error) { // nothing was committed that should have been: the work is not judged as if it were, and the task stays released
           if (ev.cancelled) { out.push({ task_id: t.id, cancelled: true, by: ev.cancelled }); recordFailure(ctx, w, t.id, 'E_CANCELLED', ev.cancelled, ev.turn); continue; } // a stop ended the commit: that is the cancel, not a refusal
-          recordFailure(ctx, w, t.id, 'E_COMMIT', c.error, ev.turn);
-          out.push({ task_id: t.id, error: 'E_COMMIT', message: String(c.error).slice(0, 200) });
+          const words = gitWords(c.error); // the recorded reason is git's first line, shortened and cleaned: the wake quotes it
+          recordFailure(ctx, w, t.id, 'E_COMMIT', words, ev.turn, c.reason ? { why: String(c.reason).slice(0, 20) } : null);
+          out.push({ task_id: t.id, error: 'E_COMMIT', message: String(c.error).slice(0, 200), reason: words, commit_why: c.reason || null, worker_id: w.id });
           continue;
         }
       }
@@ -266,15 +268,20 @@ function conflictTail(e, spare) {
 function clause(evs, room) {
   // An evaluation that waited for a slot (max_parallel_evaluations) says so: queued behind `ahead` others, `waited_ms` before it ran.
   const waited = (e) => (e.queued ? ` (queued behind ${e.queued.ahead}, waited ${Math.round(e.queued.waited_ms / 1000)} s)` : '');
-  const parts = evs.map((e) => `${one(e)}${waited(e)}`);
+  const partsOf = (full) => evs.map((e) => `${one(e, full)}${waited(e)}`);
+  let parts = partsOf(true); // the longer remedy wording, when the line has room for it
+  if (Buffer.byteLength(` ${parts.join('; ')}.`, 'utf8') > room - 2) parts = partsOf(false);
   // The forecast tails take what room the bare clauses leave (the review render below is given room - 2, so they leave that too).
   let spare = room - 2 - Buffer.byteLength(` ${parts.join('; ')}.`, 'utf8');
+  evs.forEach((e, i) => { const t = e.error === 'E_COMMIT' ? commitReasonTail(e, spare) : ''; parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); }); // git's words, after the remedy, in what room is left
   evs.forEach((e, i) => { const t = foreignTail(e, spare); parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); });
   evs.forEach((e, i) => { const t = conflictTail(e, spare); parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); });
   evs.forEach((e, i) => { const t = e.state === 'done' ? conventionTail(e, spare) : ''; parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); });
   evs.forEach((e, i) => { if (e.why && e.state !== 'done') { const n = Math.max(1, ...['missing', 'unknown', 'bad'].map((g) => (e.form && Array.isArray(e.form[g]) ? e.form[g].length : 0))); let t = ''; for (let k = n; k >= 0; k -= 1) { const c = ` (${k === n ? e.why : whyOf(e.form, k)})`; if (Buffer.byteLength(c, 'utf8') <= spare) { t = c; break; } } parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); } }); // the ids a per-task form left out, as far as the line has room
-  function one(e) { return (e.stood_down ? `task ${e.task_id}: the worker stood down with no result (${reviewWake.q(e.stood_down, Infinity)}); nothing was evaluated`
+  function one(e, full = false) { return (e.stood_down ? `task ${e.task_id}: the worker stood down with no result (${reviewWake.q(e.stood_down, Infinity)}); nothing was evaluated`
     : e.error === 'E_BUSY' ? `task ${e.task_id} not evaluated at release: another evaluation of it is running`
+    : e.error === 'E_COMMIT' && e.commit_why === 'tree' ? `task ${e.task_id} was not committed; the operator has to fix it` // the worker runs in another folder than the task's: the folder rule refuses a task_assign back to it, so no re-assign is promised
+    : e.error === 'E_COMMIT' ? `task ${e.task_id} was not committed; ${commitWho(e, full)} must fix it, then task_assign it back` // task_evaluate would judge the uncommitted work, which integrate then refuses; the worker is the one the line names
     : e.error ? `task ${e.task_id} could not be evaluated at release (${e.error}); call task_evaluate to run it`
     : `task ${e.task_id} evaluated at release: ${e.state === 'done' ? `${e.flaky ? 'passed on a retry (flaky), done' : 'passed, done'}${e.uncommitted ? '; uncommitted changes: commit before integrate' : ''}` : `not done${e.fix_rounds ? `; fix rounds ${e.fix_rounds.used} of max ${e.fix_rounds.max}${e.fix_rounds.hard == null ? '' : `, hard cap ${e.fix_rounds.hard}`}` : ''}; failing: ${e.failing.join(', ') || 'no executable check'}`}`); }
   if (evs.some((e) => e.review)) {
@@ -356,7 +363,7 @@ async function enrichWakes(core, runId, events, seen, { holdMs = 0, now = Date.n
   // A failure ends the attempt of its own turn: a hand-back gets a new attempt after every cancel or error, so a failure from an earlier turn
   // (stale, not yet read) is not this attempt's. `turn` is the turn_end turn the attempt belongs to.
   const failedOf = (t, turn) => t.handoff && fails.find((f) => f.task_id === t.id && !seen.failedIds.has(f.id) && Number(f.written_at) >= Number(t.handoff.at) && !(Number(f.turn) < Number(turn)));
-  const failure = (f) => { seen.failedIds.add(f.id); return f.code === 'E_CANCELLED' ? null : { task_id: f.task_id, error: f.code, seq: Number(f.seq) || 0 }; }; // a cancel is the lifecycle call's own doing: no wake
+  const failure = (f) => { seen.failedIds.add(f.id); return f.code === 'E_CANCELLED' ? null : { task_id: f.task_id, error: f.code, seq: Number(f.seq) || 0, ...(f.code === 'E_COMMIT' ? commitFacts(f) : {}) }; }; // a cancel is the lifecycle call's own doing: no wake
   const t0 = now();
   const liveWorkers = workers ? new Set(workers.filter((r) => r.run_id === runId && r.pid_alive === true && !["stopped", "dead", "paused"].includes(r.state)).map((r) => r.id)) : null;
   const out = [];
