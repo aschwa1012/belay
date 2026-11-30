@@ -217,11 +217,21 @@ test('test-runner: BELAY_TEST_CONCURRENCY is read as a positive integer; anythin
 // Sharding: the CI shards must together run every phase-1 file exactly once. No test runs here; the lists are computed.
 const { listFiles, shardFiles, parseShard, shardFromEnv, phasesFromEnv, PHASE1_GLOBS } = require('../../scripts/test.cjs');
 
+// The shard count CI uses: the length of the matrix list in ci.yml; null in a tree without the workflow (an export).
+function ciShardCount() {
+  const file = path.resolve(__dirname, '..', '..', '.github', 'workflows', 'ci.yml');
+  if (!fs.existsSync(file)) return null;
+  const m = /shard:\s*\[([0-9,\s]+)\]/.exec(fs.readFileSync(file, 'utf8'));
+  assert.ok(m, 'ci.yml has a shard matrix list');
+  return m[1].split(',').length;
+}
+
 test('test-runner: shards of every size together cover each phase-1 file exactly once', () => {
   const all = listFiles(PHASE1_GLOBS);
   assert.ok(all.length > 500 && all.includes('tests/run/test-runner.test.cjs'), `the glob listing sees the suite (${all.length} files)`);
   assert.deepStrictEqual(all, [...new Set(all)].sort(), 'the listing is sorted and has no duplicates');
-  for (const count of [1, 2, 3, 4, 5, 7, 16]) {
+  const ci = ciShardCount();
+  for (const count of [...new Set([1, 2, 3, 4, 5, 7, 16, ...(ci ? [ci] : [])])]) { // the fixed counts are extra cases; the CI count always runs
     const slices = Array.from({ length: count }, (_, i) => shardFiles(all, { index: i + 1, count }));
     const seen = slices.flat();
     assert.strictEqual(seen.length, all.length, `${count} shards: ${seen.length} file runs for ${all.length} files`);
