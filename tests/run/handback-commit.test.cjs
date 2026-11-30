@@ -277,6 +277,17 @@ test('every committed path is on the commit record', async () => {
 });
 
 const within = (p, ms) => { let h; return Promise.race([p, new Promise((_, rej) => { h = setTimeout(() => rej(new Error(`did not end in ${ms} ms`)), ms); })]).finally(() => clearTimeout(h)); };
+// Resolves once the git call in flight is the commit itself (the calls before it can be slow on a loaded machine), and at least `afterMs` into the commit.
+async function commitLive(job, afterMs) {
+  let at = 0;
+  for (const end = Date.now() + 20000; Date.now() < end; await new Promise((res) => setTimeout(res, 25))) {
+    const live = job.child && job.child.pid && job.cancelled === null && (job.child.spawnargs || []).includes('commit');
+    if (!live) { at = 0; continue; }
+    at = at || Date.now();
+    if (Date.now() - at >= afterMs) return;
+  }
+  throw new Error('the commit call was never live');
+}
 async function hung(r) {
   const hook = git(r.tree, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks/pre-commit');
   fs.mkdirSync(path.dirname(hook), { recursive: true });
@@ -292,7 +303,7 @@ test('a stop ends a hung commit hook by its child handle, and the commit is reco
     const job = HC.newJob();
     const p = HC.commitFor(r.w, await r.row(), job);
     const t0 = Date.now();
-    for (const end = Date.now() + 20000; !(job.child && job.child.pid && job.cancelled === null && Date.now() - t0 > 1500) && Date.now() < end;) await new Promise((res) => setTimeout(res, 25));
+    await commitLive(job, 1500);
     await job.cancel('stop');
     const got = await within(p, 20000);
     assert.strictEqual(got.made, false);
@@ -306,13 +317,32 @@ test('one bound covers the whole hand-back commit: a hung hook ends at the bound
   const r = await released('hc-bound');
   try {
     await hung(r);
-    const t0 = Date.now();
-    const got = await HC.commitFor(r.w, await r.row(), HC.newJob(3000));
+    // The 3 s bound is armed when the commit call starts: git calls before it (slow on a loaded machine) share the same deadline and must not spend it first.
+    const job = HC.newJob(3000), call = job.git; job.deadline = Date.now() + 120000;
+    let armed = 0;
+    job.git = (cwd, args) => { if (args[0] === 'commit') { armed = Date.now(); job.deadline = armed + 3000; } return call(cwd, args); };
+    const got = await HC.commitFor(r.w, await r.row(), job);
+    assert.ok(armed, 'the commit call ran');
     assert.strictEqual(got.made, false);
     assert.match(got.error, /^git commit failed: timed out/); assert.strictEqual(got.reason, 'bound');
-    assert.ok(Date.now() - t0 < 30000);
+    assert.ok(Date.now() - armed < 30000);
     assert.strictEqual(git(r.tree, 'rev-parse', 'HEAD'), r.base);
   } finally { await r.e.close(); }
+});
+
+test('the bound is one deadline for every git call of the hand-back: a job past its deadline refuses a call and spawns nothing', async () => {
+  const G = require('../../src/core/git.cjs');
+  const real = G.run; let spawned = 0;
+  G.run = function counted(...a) { spawned += 1; return real.apply(this, a); };
+  try {
+    const job = HC.newJob(3000);
+    job.deadline = Date.now() - 1;
+    const r = await job.git(process.cwd(), ['rev-parse', 'HEAD']);
+    assert.strictEqual(r.ok, false);
+    assert.match(r.stderr, /^the hand-back commit passed its 3 s bound/);
+    assert.strictEqual(HC.reasonOf(r, 'git'), 'bound');
+    assert.strictEqual(spawned, 0, 'no git process was started');
+  } finally { G.run = real; }
 });
 
 test('a lifecycle stop cancels the commit in flight through the release evaluation', () => {
@@ -472,7 +502,7 @@ test('a hand-back commit ended by a stop on a hung hook leaves no index.lock beh
     const job = HC.newJob();
     const p = HC.commitFor(r.w, await r.row(), job);
     const t0 = Date.now();
-    for (const end = Date.now() + 20000; !(job.child && Date.now() - t0 > 1500) && Date.now() < end;) await new Promise((res) => setTimeout(res, 25));
+    await commitLive(job, 1500);
     await job.cancel('stop');
     const got = await within(p, 20000);
     assert.strictEqual(got.reason, 'bound');
