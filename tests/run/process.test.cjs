@@ -68,6 +68,34 @@ test('gracefulStop reports a timeout instead of claiming success', async () => {
   await P.waitPidGone(child.pid, { timeoutMs: 5000 });
 });
 
+// childPids' query runs the stand-in command below through the real execFile, so the timeout option is honoured for real.
+const asQuery = (script, seen) => (file, args, opts, cb) => {
+  if (seen) seen.opts = opts;
+  const cp = require('node:child_process').execFile(process.execPath, ['-e', script], opts, cb);
+  if (seen) seen.cp = cp;
+  return cp;
+};
+
+test('childPids ends a query that never answers at its bound and kills it', async (t) => {
+  if (process.platform !== 'win32') return t.skip('the query is a Windows one');
+  const seen = {};
+  const t0 = Date.now();
+  const kids = await P.childPids(process.pid, { timeoutMs: 300, exec: asQuery('setTimeout(()=>{},60000)', seen) });
+  assert.deepEqual(kids, []);
+  assert.ok(Date.now() - t0 < 10000, 'it must end near its bound, took ' + (Date.now() - t0));
+  assert.equal(seen.opts.timeout, 300);
+  assert.ok(await G.childExited(seen.cp), 'the stalled query must have been killed by its handle');
+});
+
+test('childPids answers the descendants of a pid from a query that returns, and defaults to the snapshot cap', async (t) => {
+  if (process.platform !== 'win32') return t.skip('the query is a Windows one');
+  const rows = [{ ProcessId: 11, ParentProcessId: 5 }, { ProcessId: 12, ParentProcessId: 11 }, { ProcessId: 13, ParentProcessId: 99 }];
+  const seen = {};
+  const kids = await P.childPids(5, { exec: asQuery('console.log(' + JSON.stringify(JSON.stringify(rows)) + ')', seen) });
+  assert.deepEqual(kids.sort((a, b) => a - b), [11, 12]);
+  assert.equal(seen.opts.timeout, require('../../src/core/proc-identity.cjs').SNAPSHOT_TIMEOUT_MS);
+});
+
 test('childPids finds a real grandchild and killTree removes the subtree', async (t) => {
   if (process.platform !== 'win32') return t.skip('subtree measurement is a Windows question here');
   const src = 'const{spawn}=require("child_process");spawn(process.execPath,["-e","setTimeout(()=>{},60000)"],{stdio:"ignore"});setTimeout(()=>{},60000)';
