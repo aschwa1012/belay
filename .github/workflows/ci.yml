@@ -20,17 +20,18 @@ concurrency:
 permissions:
   contents: read
 
-# MEASUREMENT BRANCH, not meant to merge. About eight minutes into a shard, one svchost process on the hosted runner takes
-# about a third of the machine for 30-60 s while every test process and its children slow down or stop. This workflow runs
-# one slice of the suite (shard 5 of 6, with the real job's settings and bounds) six times and records enough to name
-# that process's services and what it is doing:
+# MEASUREMENT BRANCH, not meant to merge. About eight minutes into a shard, the Storage Service (StorSvc, in its own
+# svchost) takes about a quarter of the hosted runner for 35-55 s while every test process and its children slow down or
+# stop. This workflow stops and disables that service right after checkout, then runs one slice of the suite (shard 5 of 6,
+# with the real job's settings and bounds) six times and records whether the slow window is gone:
+#   <trace>/storsvc.txt              the service's state before and after it is stopped, and any refusal
 #   <trace>/*.jsonl                  every child process's start and end, one file per test process (tests/helpers/spawn-trace.cjs)
 #   <trace>/loop-delay/*.jsonl       each test process's event-loop delay, once a second (same helper, BELAY_TEST_LOOP_DELAY)
 #   <trace>/runner-counters.csv      the machine once a second: CPU, busiest processes with their ids, drives (scripts/runner-sampler.ps1)
 #   <trace>/hot-processes.jsonl      a busy process that is not a test's own: its services, I/O counts, threads, handles, command line
-#   <trace>/services-*, tasks-*      every process's services, every service, and the scheduled tasks with their last and next run
-#                                    times, at the start and the end of the job (scripts/runner-inventory.ps1); inventory.txt has
-#                                    the boot time and the scanner's state
+#   <trace>/services-*, tasks-*      every process's services, every service, and every scheduled task in any state with its last
+#                                    and next run times, at the start and the end of the job (scripts/runner-inventory.ps1);
+#                                    inventory.txt has the boot time and the scanner's and the storage service's state
 #   <trace>/job.txt                  the repetition, runner image, the sampler's id and parent, and the tests' times
 # The trace folder is uploaded from every job, pass or fail.
 jobs:
@@ -44,6 +45,29 @@ jobs:
         rep: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v5
+
+      # StorSvc (Storage Service) does about 45 s of heavy file-system control work about 10.5 min after it starts, and
+      # every test process stalls while it does. Disabled first so nothing starts it again, then stopped. A refusal is
+      # recorded and the job goes on. The end inventory records its state again.
+      - name: Stop the storage service
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          $trace = "$env:RUNNER_TEMP/spawn-trace"
+          New-Item -ItemType Directory -Force -Path $trace | Out-Null
+          $file = Join-Path $trace 'storsvc.txt'
+          function Say([string]$text) { Write-Host $text; Add-Content -LiteralPath $file -Value $text }
+          function State([string]$when) {
+            try { $s = Get-Service -Name StorSvc -ErrorAction Stop; Say "$when $((Get-Date).ToUniversalTime().ToString('o')): Name $($s.Name), Status $($s.Status), StartType $($s.StartType)" }
+            catch { Say "$when state FAILED: $($_.Exception.Message)" }
+          }
+          State 'before'
+          try { Set-Service -Name StorSvc -StartupType Disabled -ErrorAction Stop; Say 'Set-Service -StartupType Disabled: ok' }
+          catch { Say "Set-Service -StartupType Disabled FAILED: $($_.Exception.Message)" }
+          try { Stop-Service -Name StorSvc -Force -ErrorAction Stop; Say 'Stop-Service -Force: ok' }
+          catch { Say "Stop-Service -Force FAILED: $($_.Exception.Message)" }
+          State 'after'
 
       - uses: actions/setup-node@v5
         with:

@@ -2,8 +2,9 @@
 # so a busy process seen by scripts/runner-sampler.ps1 can be named afterwards:
 #   services-<label>-tasklist.csv  every process with the services it hosts (tasklist /svc)
 #   services-<label>.csv           every service: name, display name, state, start mode, process id
-#   tasks-<label>.csv              every scheduled task that is Ready or Running, with its last and next run times (UTC)
-#   inventory.txt                  boot time, the scanner's state, and how long each part took or why it failed
+#   tasks-<label>.csv              every scheduled task, in any state, with its last and next run times (UTC) and last result
+#   inventory.txt                  boot time, the scanner's and the storage service's state, the task count by state, and
+#                                  how long each part took or why it failed
 # Each part is bounded and its failure is only logged: the inventory never fails a step.
 param(
   [Parameter(Mandatory = $true)][string]$Dir,
@@ -36,7 +37,7 @@ Part 'services' {
     Export-Csv -NoTypeInformation -Encoding utf8 -LiteralPath (Join-Path $Dir "services-$Label.csv")
 }
 Part 'scheduled tasks' {
-  $rows = foreach ($task in @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.State -eq 'Ready' -or $_.State -eq 'Running' })) {
+  $rows = foreach ($task in @(Get-ScheduledTask -ErrorAction Stop)) {
     $info = $null
     try { $info = $task | Get-ScheduledTaskInfo -ErrorAction Stop } catch { }
     [pscustomobject]@{
@@ -47,7 +48,13 @@ Part 'scheduled tasks' {
     }
   }
   $rows | Export-Csv -NoTypeInformation -Encoding utf8 -LiteralPath (Join-Path $Dir "tasks-$Label.csv")
-  Note "$Label scheduled tasks Ready or Running: $(@($rows).Count)"
+  $states = @($rows | Group-Object State | ForEach-Object { "$($_.Name) $($_.Count)" }) -join ', '
+  Note "$Label scheduled tasks: $(@($rows).Count) ($states)"
+}
+Part 'storage service' {
+  $s = Get-Service -Name StorSvc -ErrorAction Stop
+  $w = Get-CimInstance Win32_Service -Filter "Name='StorSvc'" -OperationTimeoutSec 30 -ErrorAction SilentlyContinue
+  Note "$Label StorSvc: Status $($s.Status), StartType $($s.StartType), process id $($w.ProcessId)"
 }
 Part 'scanner' {
   $s = Get-MpComputerStatus -ErrorAction Stop
