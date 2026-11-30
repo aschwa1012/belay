@@ -8,6 +8,7 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawn } = require('node:child_process');
 const { core, sandbox, cleanup, callerFor } = require('./helpers.cjs');
 const RE = require('../../src/run/release-eval.cjs');
 
@@ -94,6 +95,13 @@ test('task.create refuses a retries_on_fail that is not an integer from 0 to 5, 
   assert.ok(await orch.task.create({ spec: 'ok', acceptance: { commands: [{ argv: ['x'], retries_on_fail: 0 }] } }));
 });
 
+// The floor plus three times what one run of `argv` takes now: a budget that cannot be spent by a slow node start alone.
+async function budgetOver(floorMs, argv) {
+  const t0 = Date.now();
+  await new Promise((r) => spawn(argv[0], argv.slice(1), { stdio: 'ignore', windowsHide: true }).once('close', r));
+  return floorMs + 3 * (Date.now() - t0);
+}
+
 test('the budget runs out mid-retry: a retry is cut to what is left, and none starts once it is spent', async () => {
   const { runAcceptance } = require('./helpers.cjs').core('evaluate.cjs');
   // Fails at once on its first attempt, then hangs: the retry is cut at the budget, and no third attempt follows.
@@ -103,13 +111,16 @@ test('the budget runs out mid-retry: a retry is cut to what is left, and none st
     "if (!fs.existsSync(mark)) { fs.writeFileSync(mark, ''); process.exit(1); }",
     'setInterval(() => {}, 1e6);',
   ].join('\n'));
-  const [c] = await runAcceptance({ commands: [{ argv: [process.execPath, twoStep, path.join(dir, 'two-step-mark')], timeout_ms: 60000, retries_on_fail: 3 }] }, dir, null, { budgetMs: 1500 });
+  // The budget starts at the call, so it must cover the first attempt's node start (the step before the one under test): measure what
+  // the first attempt costs on this machine now (it exits 1 and leaves a marker the real run does not see) and add that to the floor.
+  const budgetMs = await budgetOver(1500, [process.execPath, twoStep, path.join(dir, 'two-step-calibration')]);
+  const [c] = await runAcceptance({ commands: [{ argv: [process.execPath, twoStep, path.join(dir, 'two-step-mark')], timeout_ms: 60000, retries_on_fail: 3 }] }, dir, null, { budgetMs });
   assert.deepStrictEqual(c.detail.attempts.map((a) => a.timed_out), [false, true]);
   assert.strictEqual(c.detail.attempts[0].exit_code, 1);
   assert.ok(c.ms < 30000, `cut at the budget, not the command's own 60 s: ${c.ms}`);
   assert.deepStrictEqual([c.passed, c.flaky], [false, undefined]);
   // A command that spends the whole budget on its first attempt is not retried at all.
-  const [h] = await runAcceptance({ commands: [{ argv: [process.execPath, '-e', 'setInterval(() => {}, 1e6)'], timeout_ms: 60000, retries_on_fail: 3 }] }, dir, null, { budgetMs: 1500 });
+  const [h] = await runAcceptance({ commands: [{ argv: [process.execPath, '-e', 'setInterval(() => {}, 1e6)'], timeout_ms: 60000, retries_on_fail: 3 }] }, dir, null, { budgetMs });
   assert.deepStrictEqual([h.detail.timed_out, h.detail.attempts], [true, undefined]);
 });
 

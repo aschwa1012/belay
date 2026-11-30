@@ -64,14 +64,17 @@ test('a clean, absent or unavailable forecast adds nothing to the text', async (
 test('a slow forecast never holds a wake: the poll writes at once whatever the forecaster is doing, and the wake leaves without it', async () => {
   const never = () => new Promise(() => {});
   const h = session([released('t1'), done('t2', 'w2')], never);
-  let t0 = Date.now();
-  const out = await h.poll([turnEnd('w1'), turnEnd('w2')]);
-  assert.ok(Date.now() - t0 < 100, `the poll took ${Date.now() - t0} ms`);
+  // The forecaster never settles, so a poll that waited on it would never return. With this test's in-memory core a correct poll returns
+  // before a 0 ms timer fires, so racing it against one asserts that it waited on nothing, whether the hold is for a second or for ever.
+  // There is no duration in it, so a slow runner cannot fail it.
+  const HELD = Symbol('held');
+  const returned = (p) => { let t; return Promise.race([p, new Promise((r) => { t = setTimeout(r, 0, HELD); })]).finally(() => clearTimeout(t)); };
+  const out = await returned(h.poll([turnEnd('w1'), turnEnd('w2')]));
+  assert.notStrictEqual(out, HELD, 'the poll was held by the forecast');
   assert.deepStrictEqual(out.map((e) => e.worker_id).sort(), ['w1', 'w2'], 'an unrelated worker\'s turn_end is not held');
   h.s.tasks = [done('t1'), done('t2', 'w2')];
-  t0 = Date.now();
-  const next = await h.poll([]);
-  assert.ok(Date.now() - t0 < 100);
+  const next = await returned(h.poll([]));
+  assert.notStrictEqual(next, HELD, 'the second poll was held by the forecast');
   assert.strictEqual(next.length, 1);
   assert.strictEqual(next[0].text, BASE);
 });

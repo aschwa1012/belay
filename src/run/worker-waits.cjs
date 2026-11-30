@@ -27,6 +27,9 @@ async function awaitExitCode(w, ms) {
 async function awaitSettled(w, now = Date.now) {
   const t0 = now();
   if (!w.settled) await waitExit(w, holdBoundMs() + POLL_MS + 1000);
+  // A clean Codex exit seen before its turn end was parsed is settled but not yet decided (exit.cjs): wait for the decision, which
+  // the child's close or exit.cjs's own two bounds (at most about 4 s) always make, so the row the caller reads below is the decided one.
+  if (w.exitUndecided) await new Promise((r) => (w.undecidedWaiters || (w.undecidedWaiters = [])).push(r));
   w.settleWaitedMs = (w.settleWaitedMs || 0) + (now() - t0);
   await w.queue;
 }

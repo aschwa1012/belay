@@ -58,7 +58,11 @@ slow('a repeat integrate of a merge whose check did not finish re-runs only that
   const s0 = Date.now();
   const again = await orch.integration.merge({ task_ids: [a.id], into: 'belay/integrate/test-run', checks: [countOnce, hangOnce], evaluate: false });
   const wall = Date.now() - s0;
-  const rerun = again.checks.find((c) => !c.reused_from);
+  const rerun = again.checks.find((c) => JSON.stringify(c.argv) === JSON.stringify(hangOnce.argv));
+  assert.ok(rerun, 'the check that did not finish is in the repeat');
+  assert.strictEqual(rerun.reused_from, undefined, 'a check that did not finish is never reused as passed');
+  assert.deepStrictEqual([rerun.exit_code, rerun.passed, rerun.not_finished], [0, true, undefined], 'it ran again, and now finished');
+  assert.ok(!(again.reused_checks || []).some((c) => JSON.stringify(c.argv) === JSON.stringify(hangOnce.argv)), 'the reused list does not name it');
   assert.ok(ACCEPTANCE_BUDGET_MS - rerun.budget_capped_ms <= wall, `a fresh budget: only this call's own time was spent before the check began (${ACCEPTANCE_BUDGET_MS - rerun.budget_capped_ms} ms of ${wall} ms)`);
   assert.strictEqual(fs.readFileSync(counter, 'utf8'), 'x', 'the check that passed at that head was reused, not run again');
   assert.strictEqual(again.passed, true, 'checked once every command passed');
@@ -83,6 +87,10 @@ slow('a repeat call naming only the tasks (the run merge checks apply by themsel
     assert.notStrictEqual(again.existing, true, 'not answered by the standing row');
     assert.notStrictEqual(again.id, first.id, 'a new row');
     assert.strictEqual(again.passed, true);
+    const ran = again.checks.find((c) => JSON.stringify(c.argv) === JSON.stringify(hangOnce.argv));
+    assert.ok(ran, 'the check that did not finish is in the repeat');
+    assert.strictEqual(ran.reused_from, undefined, 'a check that did not finish is never reused as passed');
+    assert.strictEqual(ran.exit_code, 0, 'it ran again');
   } finally { await op.run.attach({ adapter_pid: process.pid, merge_checks: null }); }
 });
 

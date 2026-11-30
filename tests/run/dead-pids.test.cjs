@@ -91,10 +91,16 @@ test('no snapshot unless a row with a creation time reads alive past the grace w
 
 test('a snapshot that stalls, fails or cannot tell leaves the row reading alive, and does not hold the poll', async () => {
   const stalled = createDeadPids({ graceMs: 8000, adapterAlive: gone, prepare: () => new Promise(() => {}), checkTimeoutMs: 30 });
-  const t = Date.now();
-  assert.strictEqual(stalled.apply([orphan()])[0].pid_alive, true);
-  assert.ok(Date.now() - t < 25, 'apply returned at once');
-  await stalled.settled();
+  const rows = stalled.apply([orphan()]);
+  // Not held by the snapshot: apply handed back its rows synchronously while the snapshot (which never settles) is still out. No clock:
+  // the poll that waited on it would not have returned the rows here at all.
+  assert.ok(Array.isArray(rows), 'apply returned its rows, not a promise');
+  assert.strictEqual(rows[0].pid_alive, true);
+  let settled = false;
+  const pending = stalled.settled().then(() => { settled = true; });
+  await Promise.resolve();
+  assert.strictEqual(settled, false, 'the snapshot was still out when apply returned');
+  await pending;
   assert.strictEqual(stalled.apply([orphan()])[0].pid_alive, true);
   const failing = createDeadPids({ graceMs: 8000, adapterAlive: gone, prepare: async () => { throw new Error('snapshot'); } });
   failing.apply([orphan()]); await failing.settled();

@@ -378,10 +378,15 @@ test('wait: a parked worker answers event paused established by the exit and the
   const sb = sandbox();
   const core = createFakeCore();
   const m = mgr(sb, core);
-  process.env.FAKE_ANSWER_DELAY_MS = '2000';
+  // The turn is held by a gate nothing writes, so the pause's interrupt lands mid-turn however long the pause's
+  // own first steps (a row write, process snapshots) take; a fixed answer delay held it only while they fitted.
+  // The test starts the pause once the fake has begun the turn (its own log line), not after a guessed pause.
+  process.env.FAKE_ANSWER_GATE_FILE = path.join(sb.data, 'answer-gate').replace(/\\/g, '/');
+  const turnLog = path.join(sb.data, 'turns.jsonl').replace(/\\/g, '/');
+  process.env.FAKE_TURN_LOG_FILE = turnLog;
   try {
     await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'one', worker_id: 'w1' });
-    await sleep(300);
+    assert.ok(await pollUntil(() => { try { return fs.readFileSync(turnLog, 'utf8').includes('"kind":"turn"'); } catch { return false; } }, 30000), 'the fake never began its turn');
     const waitP = m.wait({ worker_ids: ['w1'], timeout_ms: 8000 });
     const paused = await m.pause({ worker_id: 'w1', by: 'operator:1' });
     assert.strictEqual(paused.paused, true);
@@ -394,7 +399,7 @@ test('wait: a parked worker answers event paused established by the exit and the
     assert.strictEqual(already.already, true);
     assert.strictEqual(already.event, 'paused');
     assert.match(already.established_by, /parked by operator:1/);
-  } finally { delete process.env.FAKE_ANSWER_DELAY_MS; await teardown({ m, sb }); }
+  } finally { delete process.env.FAKE_ANSWER_GATE_FILE; delete process.env.FAKE_TURN_LOG_FILE; await teardown({ m, sb }); }
 });
 
 // ---------------------------------------------------------------- (p12)
