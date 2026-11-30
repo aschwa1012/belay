@@ -18,9 +18,9 @@ const { ROOT, CLI, sandbox, cleanup } = require('./stop-helpers.cjs');
 
 const AT = Date.UTC(2026, 9, 30, 12, 0, 0);
 
-async function plant(dataDir, steps, usage) {
+async function plant(dataDir, steps, usage, { end = false, levers } = {}) {
   const orch = await openCore({ dataDir, caller: { role: 'orchestrator', run_id: 'run-p', pid: process.pid } });
-  try { await orch.run.attach({ adapter_pid: process.pid }); } finally { await orch.shutdownOwner(); await orch.close(); }
+  try { await orch.run.attach({ adapter_pid: process.pid, ...(levers ? { memory_levers: JSON.stringify({ project: 'acme', ...levers }) } : {}) }); if (end) await orch.run.end({ exit_reason: 'idle' }); } finally { await orch.shutdownOwner(); await orch.close(); }
   const s = new Store(path.join(dataDir, 'memory.db'), { stamp: true });
   try {
     const ins = s.p('INSERT INTO policy_step(run_id, task_id, step, trigger_table, trigger_id, trigger_seq, policy_rev, outcome, row_ref, error, worker_id, turn, at, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
@@ -56,7 +56,7 @@ test('receipts and status show each step with its outcome, effect and turn cost,
       'policy steps: 4 in all',
       '  step 1 fix t1 on task:t1:3 rev 1 at T: done -> task:t1-fix (turn 4 $0.75)',
       '  step 2 re_review t1 on task:t1:3 rev 1 at T: done -> task:t1-rr (turn 2 $1.5)',
-      '  step 3 integrate t2 on integration:i1:3 rev 1 at T: exception error: E_ARGS: a b (turn 7 cost not yet recorded)',
+      '  step 3 integrate t2 on integration:i1:3 rev 1 at T: exception error: E_ARGS: a b (turn 7 cost not recorded)', // a run whose row records no levers: the cause is not known, so none is claimed
       '  step 4 fix t3 on task:t3:3 rev 1 at T: started (no turn)',
     ]);
     const j = JSON.parse(cli(dataDir, 'receipts', 'run-p', '--json').stdout).policy_log;
@@ -67,6 +67,42 @@ test('receipts and status show each step with its outcome, effect and turn cost,
     assert.match(st.stdout, /^ {2}step 3 integrate t2 on integration:i1:3 /m);
     assert.strictEqual(JSON.parse(cli(dataDir, 'status', 'run-p', '--json').stdout).policy_log.steps.length, 4);
   } finally { cleanup(dir); }
+});
+
+// A turn with no usage row: usage rows are written only when the run keeps a cost ledger (memory.cost_ledger, off by default; a budget turns it on), so the words follow
+// the run row's recorded lever and name no cause that cannot be known. A turn with a row prints its cost in every case.
+const CASES = [
+  { name: 'no ledger, live', levers: { cost_ledger: false }, end: false, text: 'turn 7 no cost ledger in this run', ledger: 'off' },
+  { name: 'no ledger, ended', levers: { cost_ledger: false }, end: true, text: 'turn 7 no cost ledger in this run', ledger: 'off' },
+  { name: 'ledger kept, live', levers: { cost_ledger: true }, end: false, text: 'turn 7 cost not yet recorded', ledger: 'on' },
+  { name: 'ledger kept, ended', levers: { cost_ledger: true }, end: true, text: 'turn 7 cost not recorded; the run has ended', ledger: 'on' },
+  { name: 'levers not recorded, live', levers: null, end: false, text: 'turn 7 cost not recorded', ledger: 'unknown' },
+  { name: 'levers not recorded, ended', levers: null, end: true, text: 'turn 7 cost not recorded', ledger: 'unknown' },
+];
+for (const c of CASES) {
+  test(`step cost words, ${c.name}`, async () => {
+    const dir = sandbox();
+    try {
+      await plant(`${dir}/.d`, STEPS, USAGE, { end: c.end, levers: c.levers });
+      const r = cli(`${dir}/.d`, 'receipts', 'run-p');
+      assert.strictEqual(r.status, 0, r.stderr);
+      const text = r.stdout.replace(/\r?\n {4}/g, ''); // the receipt hard-wraps a long line
+      assert.match(text, new RegExp(`step 3 integrate t2 on integration:i1:3 rev 1 at \\d\\d:\\d\\d:\\d\\d: exception error: E_ARGS: a b \\(${c.text}\\)`), text);
+      assert.match(r.stdout, /step 1 fix t1 .*\(turn 4 \$0\.75\)/); // a turn with a row prints its cost
+      assert.match(r.stdout, /step 4 fix t3 .*\(no turn\)/);
+      assert.doesNotMatch(text, /before that turn reported/);
+      const j = JSON.parse(cli(`${dir}/.d`, 'status', 'run-p', '--json').stdout).policy_log.steps;
+      assert.ok(j.every((s) => s.cost_ledger === c.ledger && (s.run_ended === true) === c.end), JSON.stringify(j.map((s) => [s.cost_ledger, s.run_ended])));
+    } finally { cleanup(dir); }
+  });
+}
+
+test('ledgerOf: a budget forces the ledger on; a malformed or non-object lever record is unknown, never off', () => {
+  const { ledgerOf } = require('../../src/core/policy-log.cjs');
+  assert.strictEqual(ledgerOf({ budget_usd: 5, memory_levers: JSON.stringify({ cost_ledger: false }) }), 'on');
+  for (const lv of [null, undefined, 'not json', '[]', '"x"', '7']) assert.strictEqual(ledgerOf({ memory_levers: lv }), 'unknown', String(lv));
+  assert.strictEqual(ledgerOf({ memory_levers: '{}' }), 'off');
+  assert.strictEqual(ledgerOf(null), 'unknown');
 });
 
 test('status shows the newest five and the count; receipts the whole log up to its cap', async () => {
@@ -108,7 +144,7 @@ test('ids and errors holding a double s print as they are, and the text matches 
     await plant(dataDir, [{ seq: 1, task: 't-class', step: 'fix', outcome: 'exception', error: 'E_ARGS: passed, missing', turn: 1 }], []);
     const j = JSON.parse(cli(dataDir, 'receipts', 'run-p', '--json').stdout).policy_log.steps[0];
     assert.deepStrictEqual([j.task_id, j.error], ['t-class', 'E_ARGS: passed, missing']);
-    for (const a of ['receipts', 'status']) assert.match(cli(dataDir, a, 'run-p').stdout.replace(/\r?\n {4}/g, ' '), /step 1 fix t-class on task:t-class:3 rev 1 at \d\d:\d\d:\d\d: exception error: E_ARGS: passed, missing \(turn 1 cost not yet recorded\)/);
+    for (const a of ['receipts', 'status']) assert.match(cli(dataDir, a, 'run-p').stdout.replace(/\r?\n {4}/g, ' '), /step 1 fix t-class on task:t-class:3 rev 1 at \d\d:\d\d:\d\d: exception error: E_ARGS: passed, missing \(turn 1 cost not recorded\)/);
   } finally { cleanup(dir); }
 });
 
