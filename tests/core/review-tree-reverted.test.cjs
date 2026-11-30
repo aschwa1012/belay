@@ -12,6 +12,8 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { core, sandbox, cleanup, callerFor } = require('./helpers.cjs');
 const { treeAuthored, treeWhy } = require('../../src/core/review-cover.cjs');
+const { tookBy, decide } = require('../../src/core/review-left.cjs');
+const { safeGit, prepare } = require('../../src/core/git-safe.cjs');
 
 const { openCore } = core('index.cjs');
 
@@ -141,26 +143,43 @@ test('left, then committed by the builder\'s hand-back that belay makes: refused
   const f = await fixBy(s, 'took-belay', (wt) => { put(wt, 'b.txt', 'builder\n'); sha = commitAll(wt, 'belay commits the hand-back'); return sha; }, { belay: true });
   const err = await mayReview(s, f);
   assert.ok(err, 'refused');
-  assert.match(err.message, /left a\.txt in the tree of .*, and commit [0-9a-f]{12} took it/);
-  assert.ok(err.message.includes(sha.slice(0, 12)), 'names the commit');
+  assert.strictEqual(err.code, 'E_SELF_REVIEW');
+  // The release's own naming pass has one wall-clock deadline: on a slow host it can run out, and the refusal then says no commit is known. Either wording
+  // refuses; a commit that is named must be the builder's. The naming itself is checked below without a deadline.
+  const m = /left a\.txt in the tree of .*, and (?:commit ([0-9a-f]{12}) took it|no commit is known to have taken it)/.exec(err.message);
+  assert.ok(m, `the refusal names the left path: ${err.message}`);
+  if (m[1]) assert.strictEqual(m[1], sha.slice(0, 12), 'the commit named is the builder\'s');
   const row = await orch.task.get({ task_id: s.r1.id });
-  assert.strictEqual(row.handoff.tree.left_settled.took[0].commit, sha);
+  if (row.handoff.tree.left_settled) assert.strictEqual(row.handoff.tree.left_settled.took[0].commit, sha);
+  assert.deepStrictEqual(await decide(row.handoff.tree), [{ path: 'a.txt', commit: sha }], 'without a deadline the commit that took a.txt is named');
 });
 
 test('left, then taken by the builder\'s own commit on top of it: refused', async () => {
   const s = await scene('took-own', { act: (wt) => put(wt, 'a.txt', 'two\n') });
-  const f = await fixBy(s, 'took-own', (wt) => { put(wt, 'a.txt', 'two\nthree\n'); return commitAll(wt, 'builds on it'); });
+  let built;
+  const f = await fixBy(s, 'took-own', (wt) => { put(wt, 'a.txt', 'two\nthree\n'); return (built = commitAll(wt, 'builds on it')); });
   const err = await mayReview(s, f);
   assert.ok(err);
-  assert.match(err.message, /left a\.txt in the tree of .*, and commit [0-9a-f]{12} took it/);
+  assert.strictEqual(err.code, 'E_SELF_REVIEW');
+  const m = /left a\.txt in the tree of .*, and (?:commit ([0-9a-f]{12}) took it|no commit is known to have taken it)/.exec(err.message);
+  assert.ok(m, `the refusal names the left path: ${err.message}`);
+  if (m[1]) assert.strictEqual(m[1], built.slice(0, 12), 'the commit named is the builder\'s');
+  const row = await orch.task.get({ task_id: s.r1.id });
+  assert.deepStrictEqual(await decide(row.handoff.tree), [{ path: 'a.txt', commit: built }], 'without a deadline the builder\'s commit is named');
 });
 
 test('left, then overwritten by the builder before its commit: refused (only an exact restoration clears, whatever the rewrite)', async () => {
   const s = await scene('overwritten', { act: (wt) => put(wt, 'a.txt', 'two\n') });
-  const f = await fixBy(s, 'overwritten', (wt) => { put(wt, 'a.txt', 'the builder wrote this\n'); return commitAll(wt, 'fix'); });
+  let built;
+  const f = await fixBy(s, 'overwritten', (wt) => { put(wt, 'a.txt', 'the builder wrote this\n'); return (built = commitAll(wt, 'fix')); });
   const err = await mayReview(s, f);
   assert.ok(err);
-  assert.match(err.message, /left a\.txt in the tree of .*, and commit [0-9a-f]{12} took it/);
+  assert.strictEqual(err.code, 'E_SELF_REVIEW');
+  const m = /left a\.txt in the tree of .*, and (?:commit ([0-9a-f]{12}) took it|no commit is known to have taken it)/.exec(err.message);
+  assert.ok(m, `the refusal names the left path: ${err.message}`);
+  if (m[1]) assert.strictEqual(m[1], built.slice(0, 12), 'the commit named is the builder\'s');
+  const row = await orch.task.get({ task_id: s.r1.id });
+  assert.deepStrictEqual(await decide(row.handoff.tree), [{ path: 'a.txt', commit: built }], 'without a deadline the builder\'s commit is named');
 });
 
 // Identity of one path does not show the reviewer's text is gone (it can be in the index, in another path, or committed later), so a left hand-back stays an
@@ -266,14 +285,26 @@ for (const [name, base, reviewed, build] of SUBTLE) {
 }
 
 // The reviewers' three counter-examples: H, what the reviewer left (L), what the builder committed (V). None is the original byte for byte, so each is refused.
+// The refusal is asserted end to end. Which commit took the path is decided by identity (review-left.cjs tookBy), asserted here without a deadline: the
+// release's own pass has one wall-clock deadline (SETTLE_BUDGET_MS), and on a slow host it can run out before the commit is named, which the product
+// allows (review-left-deadline.test.cjs) and which leaves the reviewer an author. When the refusal does name a commit, it must be the builder's.
 for (const [name, h, l, v] of [['trailing space', 'abc\n', 'abc \n', 'abc  \n'], ['blank line, rewritten', 'foo\n', 'foo\n\n', 'bar\n'], ['blank line, no trailing newline', 'foo\n', 'foo\n\n', 'bar']]) {
   test(`committed as anything but the original is refused: ${name}`, async () => {
     const wt = repo(`exact-${name.replace(/\W+/g, '-')}`);
-    put(wt, 'a.txt', h); commitAll(wt, 'base text');
+    put(wt, 'a.txt', h); const base = commitAll(wt, 'base text');
     const s = await scene(`exact-${name.replace(/\W+/g, '-')}`, { wt, act: (w) => put(w, 'a.txt', l) });
-    const err = await mayReview(s, await fixBy(s, `exact-${name.replace(/\W+/g, '-')}`, (w) => { put(w, 'a.txt', v); return commitAll(w, 'builder rewrite'); }));
+    let built;
+    const err = await mayReview(s, await fixBy(s, `exact-${name.replace(/\W+/g, '-')}`, (w) => { put(w, 'a.txt', v); return (built = commitAll(w, 'builder rewrite')); }));
     assert.ok(err, 'refused');
-    assert.match(err.message, /left a\.txt in the tree of .*, and commit [0-9a-f]{12} took it/);
+    assert.strictEqual(err.code, 'E_SELF_REVIEW');
+    const m = /left a\.txt in the tree of .*, and (?:commit ([0-9a-f]{12}) took it|no commit is known to have taken it)/.exec(err.message);
+    assert.ok(m, `the refusal names the left path: ${err.message}`);
+    if (m[1]) assert.strictEqual(m[1], built.slice(0, 12), 'the commit named is the builder\'s');
+    assert.strictEqual((await orch.task.get({ task_id: s.r1.id })).handoff.tree.head_at_release, base, 'the hand-back judged the base text');
+    const prepared = await prepare(wt, 15000, process.env, { lineEndings: true });
+    assert.ok(!prepared.error, prepared.error);
+    const g = (args) => safeGit(args, wt, 15000, { prepared });
+    assert.strictEqual(await tookBy(g, base, built, 'a.txt'), built, 'by identity, the builder\'s commit took the path');
   });
 }
 
