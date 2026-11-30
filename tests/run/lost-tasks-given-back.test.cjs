@@ -19,6 +19,7 @@ const fwd = (p) => String(p).split(path.sep).join('/');
 const FAKE = fwd(path.join(__dirname, 'fakes', 'fake-claude.cjs'));
 const USER_SETTINGS = fwd(path.join(__dirname, 'fixtures', 'user-settings.json'));
 const RUN = 'lost-given-back-run';
+const HANG_GUARD_MS = 240000; // longer than the runner's 60 s: the tests that pause and resume have taken over a minute on a loaded machine
 const HANDBACK = { branch: 'b', head: 'h', tests: 'none', findings: [] };
 
 async function rig(t) {
@@ -37,8 +38,23 @@ async function rig(t) {
   const view = { ...h, task: new Proxy(h.task, { get: (o, k) => (k === 'get' || k === 'list' ? async (a) => { if (k === 'list') lists.push(a); if (failing.size && (k === 'list' || failing.has(a.task_id))) { const e = new Error('store busy'); e.code = 'E_BUSY'; throw e; } return o[k](a); } : o[k]) }) };
   const m = createRunManager({ core: view, dataDir: dir, runId: RUN, paths: { claudeExe: FAKE, codexExe: FAKE, userSettings: USER_SETTINGS } });
   const compose = createCompose({ callCore: async (dotted, a) => { const [ns, fn] = dotted.split('.'); return core[ns][fn](a); }, manager: () => m, dataDir: dir, runId: RUN });
+  // The runner does not cancel a test body that outlives its timeout: the after-hook runs while the body is still inside a pause, and the body
+  // would then resume a worker on a manager that is shutting down. Nothing is left to stop that child, and its open pipes keep this process alive
+  // until an outer bound kills it. So once teardown begins, the calls that start a process refuse, and any child still alive is ended by its handle.
+  let closed = false;
+  const started = new Set();
+  for (const k of ['spawn', 'resume', 'restart', 'message']) {
+    const f = m[k];
+    m[k] = (a) => {
+      if (closed) return Promise.reject(new Error(`${k} after the test's teardown began`));
+      if (k === 'spawn' && a && a.worker_id) started.add(a.worker_id);
+      return f(a);
+    };
+  }
   t.after(async () => {
+    closed = true;
     try { await m.shutdown(); } catch { /* */ }
+    for (const id of started) { try { await m._killSurvivor(id); } catch { /* */ } }
     for (const c of wcores) { try { await c.close(); } catch { /* */ } }
     try { await core.shutdownOwner(); } catch { /* */ }
     await core.close(); cleanup(dir);
@@ -58,7 +74,7 @@ async function until(fn, ms = 20000) {
   for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('timed out waiting'); await new Promise((r) => setTimeout(r, 25)); }
 }
 
-test('a task given to another worker and handed back by it before the old holder resumes: named, no continue, no lease id, record drops it', async (t) => {
+test('a task given to another worker and handed back by it before the old holder resumes: named, no continue, no lease id, record drops it', { timeout: HANG_GUARD_MS }, async (t) => {
   const r = await rig(t);
   const T = await r.task('do T', 'a.js');
   await r.spawn('w1', T.id); await r.spawn('w2', null, 'wait');
@@ -75,7 +91,7 @@ test('a task given to another worker and handed back by it before the old holder
   assert.equal(r.m._worker('w1').taskId, null);
 });
 
-test('a task the worker handed back itself is not named (it is not a loss), and a task regranted to it is held', async (t) => {
+test('a task the worker handed back itself is not named (it is not a loss), and a task regranted to it is held', { timeout: HANG_GUARD_MS }, async (t) => {
   const r = await rig(t);
   const T = await r.task('do T', 'a.js'); const U = await r.task('do U', 'b.js');
   await r.spawn('w1', T.id); await r.spawn('w2', null, 'wait');
@@ -87,7 +103,7 @@ test('a task the worker handed back itself is not named (it is not a loss), and 
   assert.match(text, /Please continue your task/);
 });
 
-test('a failed read of the worker\'s own task: the replace branch does not say "you hold no task", and the resume keeps the record', async (t) => {
+test('a failed read of the worker\'s own task: the replace branch does not say "you hold no task", and the resume keeps the record', { timeout: HANG_GUARD_MS }, async (t) => {
   const r = await rig(t);
   const T = await r.task('do T', 'a.js');
   await r.spawn('w1', T.id);
@@ -106,7 +122,7 @@ test('a failed read of the worker\'s own task: the replace branch does not say "
   assert.equal(w1.taskId, T.id);
 });
 
-test('a loss is stated once: the next relaunch does not name it, and a worker that holds another task is told to continue it', async (t) => {
+test('a loss is stated once: the next relaunch does not name it, and a worker that holds another task is told to continue it', { timeout: HANG_GUARD_MS }, async (t) => {
   const r = await rig(t);
   const T = await r.task('do T', 'a.js'); const U = await r.task('do U', 'b.js');
   await r.spawn('w1', T.id); await r.spawn('w2', null, 'wait');
@@ -124,7 +140,7 @@ test('a loss is stated once: the next relaunch does not name it, and a worker th
   assert.match(second, /Please continue your task/);
 });
 
-test('an operator re-grant then the worker\'s own hand-back is NOT a loss (the grant never passed through this adapter)', async (t) => {
+test('an operator re-grant then the worker\'s own hand-back is NOT a loss (the grant never passed through this adapter)', { timeout: HANG_GUARD_MS }, async (t) => {
   const r = await rig(t);
   const T = await r.task('do T', 'a.js');
   await r.spawn('w1', T.id);
@@ -138,7 +154,7 @@ test('an operator re-grant then the worker\'s own hand-back is NOT a loss (the g
   assert.doesNotMatch(text, /no longer yours|You hold no task/);
 });
 
-test('an adopted worker (a record with no history, a second adapter) is told of a loss by construction', async (t) => {
+test('an adopted worker (a record with no history, a second adapter) is told of a loss by construction', { timeout: HANG_GUARD_MS }, async (t) => {
   const r = await rig(t);
   const T = await r.task('do T', 'a.js'); const U = await r.task('do U', 'b.js');
   await r.spawn('w1', T.id); await r.spawn('w2', null, 'wait');
@@ -151,7 +167,7 @@ test('an adopted worker (a record with no history, a second adapter) is told of 
   assert.deepEqual(c.held, [U.id]);
 });
 
-test('a relaunch whose start fails keeps the loss: the next restart (resume branch) still names it', async (t) => {
+test('a relaunch whose start fails keeps the loss: the next restart (resume branch) still names it', { timeout: HANG_GUARD_MS }, async (t) => {
   const r = await rig(t);
   const T = await r.task('do T', 'a.js');
   await r.spawn('w1', T.id); await r.spawn('w2', null, 'wait');
@@ -167,7 +183,7 @@ test('a relaunch whose start fails keeps the loss: the next restart (resume bran
   assert.doesNotMatch(text, /Continue from where you left off/);
 });
 
-test('a relaunch whose start fails keeps the loss: the restart that falls back to the replace branch names it', async (t) => {
+test('a relaunch whose start fails keeps the loss: the restart that falls back to the replace branch names it', { timeout: HANG_GUARD_MS }, async (t) => {
   const r = await rig(t);
   const T = await r.task('do T', 'a.js');
   await r.spawn('w1', T.id); await r.spawn('w2', null, 'wait');
@@ -183,7 +199,7 @@ test('a relaunch whose start fails keeps the loss: the restart that falls back t
   assert.doesNotMatch(text, /then continue/);
 });
 
-test('the store read is what finds a loss: a task no hint names is still told, and the manager made the leased_to read', async (t) => {
+test('the store read is what finds a loss: a task no hint names is still told, and the manager made the leased_to read', { timeout: HANG_GUARD_MS }, async (t) => {
   const r = await rig(t);
   const T = await r.task('do T', 'a.js'); const U = await r.task('do U', 'b.js');
   await r.spawn('w1', T.id); await r.spawn('w2', null, 'wait');
@@ -199,7 +215,7 @@ test('the store read is what finds a loss: a task no hint names is still told, a
   assert.match(text, new RegExp(`You still hold ${U.id}`));
 });
 
-test('a worker that was told of a loss and holds nothing is not told to continue a task on a later plain resume', async (t) => {
+test('a worker that was told of a loss and holds nothing is not told to continue a task on a later plain resume', { timeout: HANG_GUARD_MS }, async (t) => {
   const r = await rig(t);
   const T = await r.task('do T', 'a.js');
   await r.spawn('w1', T.id); await r.spawn('w2', null, 'wait');

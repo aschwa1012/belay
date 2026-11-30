@@ -359,8 +359,10 @@ test('M8: a gate failure with claude exiting 0 (the kill suppressed) still makes
   const deps = { killPid: (target) => { killed.push(target.pid); fs.writeFileSync(exitFile, ''); return { signalled: false }; }, killTree: async (pid) => { killed.push(pid); return null; } };
   const r = start(dir, { gate, deps, env: { FAKE_EXIT_FILE: exitFile, FAKE_EXIT_CODE: '0' } });
   // If a regression stops the kill from being tried, nothing would write the exit file and the fake would wait forever; this timer
-  // ends it, so the assertion below is what fails, in seconds.
-  const fallback = setTimeout(() => { try { fs.writeFileSync(exitFile, ''); } catch { /* the folder is gone */ } }, 20000);
+  // ends it, so the assertion below is what fails, instead of a hang. It must not fire before a real kill can arrive: a hosted runner
+  // has stalled for far longer than 20 s, and a kill that lands after the timer would then fail the exit-code assertion for the wrong
+  // reason. 40 s is still under the runner's 60 s limit for one test.
+  const fallback = setTimeout(() => { try { fs.writeFileSync(exitFile, ''); } catch { /* the folder is gone */ } }, 40000);
   let res;
   try { res = await r.done; } finally { clearTimeout(fallback); }
   assert.ok(killed.length >= 1, 'the gate failure never tried to kill claude');
