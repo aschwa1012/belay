@@ -79,6 +79,11 @@ function shardFiles(files, { index, count }) {
 const CLOSE_WAIT_MS = 15000;
 // Loaded into every test-file process: removes the directories its test made with mkdtemp on exit.
 const TMP_HELPER = path.join(__dirname, '..', 'tests', 'helpers', 'tmp.cjs').split(path.sep).join('/');
+// Loaded after it, only when BELAY_TEST_SPAWN_TRACE names a directory: records every child process's start and end there.
+const TRACE_HELPER = path.join(__dirname, '..', 'tests', 'helpers', 'spawn-trace.cjs').split(path.sep).join('/');
+function traceRequire(env = process.env) {
+  return env.BELAY_TEST_SPAWN_TRACE ? ['--require', TRACE_HELPER] : [];
+}
 // Top-level entries a run leaves on purpose: a run's receipt dir parent, and the read-copy parent (which
 // must be empty of copies), and `claude`, the real Claude Code binary's own scratch dir, which the one real-worker
 // test (tests/run/integration.test.cjs) makes it write and which is not belay's. `belay-snapshot` is the process
@@ -129,7 +134,7 @@ function runPhase(globs, { timeoutMs, label = 'phase', killTreeImpl = killTree, 
     let settled = false;
     let timer = null;
     let timedOut = false;
-    const child = spawnImpl(process.execPath, ['--test', '--test-timeout=60000', ...(concurrency ? [`--test-concurrency=${concurrency}`] : []), '--require', TMP_HELPER, ...globs], { stdio: 'inherit', windowsHide: true, ...(env ? { env } : {}) });
+    const child = spawnImpl(process.execPath, ['--test', '--test-timeout=60000', ...(concurrency ? [`--test-concurrency=${concurrency}`] : []), '--require', TMP_HELPER, ...traceRequire(), ...globs], { stdio: 'inherit', windowsHide: true, ...(env ? { env } : {}) });
     const closed = new Promise((r) => child.once('close', () => r(true)));
     const finish = (r) => { if (settled) return; settled = true; if (timer) clearTimeout(timer); resolve(r); };
     child.once('error', () => finish({ status: 1, timed_out: false, ms: Date.now() - t0, killed: null }));
@@ -165,6 +170,7 @@ async function runPhases({ globs1 = PHASE1_GLOBS, glob2 = PHASE2_GLOB, timeout1 
   // Review 3, finding F: phase 1 runs with an EMPTY model cache unless the caller has named one, because
   // the run path stores every turn's text and would otherwise load the 243 MB model in every owner. The
   // files that need the model opt back in (tests/core/helpers.cjs optInModel) by seeing the marker.
+  if (process.env.BELAY_TEST_SPAWN_TRACE) console.log(`spawn trace: on, one file per test process in ${process.env.BELAY_TEST_SPAWN_TRACE}`);
   if (guard) require('../tests/helpers/temp-root.cjs').enforceSafeTemp(process.env); // never put the suite's scratch in an indexed folder
   const scratch = guard ? fs.mkdtempSync(path.join(os.tmpdir(), 'belay-suite-tmp-')) : null;
   const tmpEnv = scratch ? { TEMP: scratch, TMP: scratch, TMPDIR: scratch } : {};
@@ -214,6 +220,6 @@ async function main() {
   process.exit((await runPhases()).code);
 }
 
-module.exports = { concurrencyFromEnv, parseShard, shardFromEnv, phasesFromEnv, listFiles, shardFiles, runPhase, runPhases, leaked, snapshotResidue, PHASE1_GLOBS, PHASE2_GLOB };
+module.exports = { traceRequire, concurrencyFromEnv, parseShard, shardFromEnv, phasesFromEnv, listFiles, shardFiles, runPhase, runPhases, leaked, snapshotResidue, PHASE1_GLOBS, PHASE2_GLOB };
 
 if (require.main === module) main();
