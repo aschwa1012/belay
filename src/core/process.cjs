@@ -265,17 +265,19 @@ async function killMany(targets, opts = {}) {
 }
 
 // Descendant pids of a pid, from the OS, for measurement and for verifying a subtree is gone.
-// Windows: one WMIC-free query through PowerShell's CIM provider.
-function childPids(pid) {
+// Windows: one WMIC-free query through PowerShell's CIM provider, ended at the snapshot's own cap (a query that
+// stalls is killed by its handle and answers []). `opts.timeoutMs` and `opts.exec` are seams for a test.
+function childPids(pid, opts = {}) {
   assertPid(pid);
+  const { timeoutMs = ID.SNAPSHOT_TIMEOUT_MS, exec = execFile } = opts;
   return new Promise((resolve) => {
     if (!IS_WINDOWS) return resolve([]);
     const ps =
       'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId | ConvertTo-Json -Compress';
-    execFile(
+    exec(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', ps],
-      { windowsHide: true, maxBuffer: 16 * 1024 * 1024 },
+      { windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: timeoutMs },
       (e, stdout) => {
         if (e) return resolve([]);
         let rows;
