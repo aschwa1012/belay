@@ -39,11 +39,27 @@ function setup(t, env = {}) {
     for (const k of Object.keys(vars)) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
     try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* tmp */ }
   });
-  return { core, m, worktree: fwd(path.join(d, 'wt')), open: () => fs.writeFileSync(gate, 'go') };
+  // A turn is held until its own numbered file exists (<gate>.1, <gate>.2, ...): nothing is ever deleted, so no other process holding a
+  // file open can break the fake. Each call opens the next turn.
+  let opened = 0;
+  current = { m, ids: ['rv', 'bg'] };
+  return { core, m, worktree: fwd(path.join(d, 'wt')), open: () => { opened += 1; fs.writeFileSync(`${gate}.${opened}`, 'go'); } };
+}
+// What a timeout says about the workers the test started: settled or not, exit code and signal, the tail of stderr.
+let current = null;
+function workerState() {
+  if (!current) return '';
+  const out = [];
+  for (const id of current.ids) {
+    let w = null;
+    try { w = current.m._worker(id); } catch { /* not started */ }
+    if (w) out.push(`${id}: settled=${w.settled} exitCode=${w.exitCode} exitSignal=${w.exitSignal} turns=${w.turns} stderr tail=${JSON.stringify(String(w.stderr || '').slice(-400))}`);
+  }
+  return out.length ? ` (${out.join('; ')})` : '';
 }
 async function until(fn, what, ms = 20000) {
   const t0 = Date.now();
-  for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 20)); }
+  for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}${workerState()}`); await new Promise((r) => setTimeout(r, 20)); }
 }
 const asListed = (core, id) => ({ ...core.currentWorker(id), pid_alive: true }); // worker.list adds the pid check; the rest is the row as written
 
