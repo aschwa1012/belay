@@ -1,20 +1,25 @@
 name: Stall run
 
-# A nightly run of phase 1 of the suite with random, seeded stalls injected (tests/helpers/stall-inject.cjs): one in a hundred
-# child process starts and file operations is delayed by 0.2 to 1.5 seconds, the way a loaded hosted runner sometimes delays one.
-# A test that assumes such a step is instant then fails on purpose, off the pull-request path.
+# A nightly run of phase 1 of the suite with random, seeded stalls injected (tests/helpers/stall-inject.cjs): one in twenty
+# child process starts and file operations is delayed by 0.2 to 1.5 seconds, the way a loaded hosted runner sometimes delays one,
+# with at least 200 calls between two stalls in one process. A test that assumes such a step is instant then fails on purpose,
+# off the pull-request path.
 #
 # This workflow is never a required check and ci.yml does not refer to it. Finding timing-dependent tests is its output, not a
 # failure: a run whose only problem is failing tests ends green, with each failing file as a warning and in the job summary with
-# the seed, the stalls recorded for it and the command that repeats it. The job fails only when the run itself broke (a bad
-# spec, a phase that hit its time bound, a report that names no failing file). The stall log and the child process trace are
+# the seed, the stalls recorded for it (each with its time) and the command that repeats it. A failing file with no stall recorded
+# is reported apart, as not a stall finding. The job fails only when the run itself broke (a bad spec, a phase that hit its
+# time bound, a report that names no failing file). The stall log and the child process trace are
 # uploaded as artifacts. The printed command replays the same stalls only when the test's calls come in the same order. To run
 # the whole shard again:
 #   $env:BELAY_TEST_STALL_SEED = '<seed>'; $env:BELAY_TEST_SHARD = '<i>/6'; npm run test:stall
 # (a local run exits non-zero when a test fails).
 #
-# Defaults (p = 0.01, 200-1500 ms): the heaviest test file makes about 4,800 wrapped calls in 53 s; at 1 % that is about 48 stalls,
-# about 40 s, so the file takes about twice as long. A light file makes about 200 calls and gains a second or two.
+# Defaults (p = 0.05, 200-1500 ms, gap 200 calls): the heaviest test file makes about 35,000 wrapped calls. Without a gap, 1 %
+# gave it about 350 stalls (313 s) while about 640 light files got none. With the gap a process stalls at most once in 200
+# calls and on average once in about 220, so that file gets about 160 stalls (about 135 s), about 790 files get at least one
+# stall, and the whole run draws about 3,500 stalls (the first run: 6,666). The slowest shard adds about 4 minutes to its
+# normal 17 minutes, well inside the 55-minute bound set below.
 
 on:
   schedule:
@@ -28,11 +33,15 @@ on:
       probability:
         description: 'Probability that one call is delayed (0 to 1)'
         required: false
-        default: '0.01'
+        default: '0.05'
       max_ms:
         description: 'Longest delay in milliseconds (the shortest is 200)'
         required: false
         default: '1500'
+      gap:
+        description: 'Fewest wrapped calls between two stalls in one process (0 for none)'
+        required: false
+        default: '200'
 
 concurrency:
   group: stall-${{ github.ref }}
@@ -67,8 +76,10 @@ jobs:
         env:
           # The same seed for every shard of one run.
           BELAY_TEST_STALL_SEED: ${{ inputs.seed || github.run_id }}
-          BELAY_TEST_STALL_P: ${{ inputs.probability || '0.01' }}
+          BELAY_TEST_STALL_P: ${{ inputs.probability || '0.05' }}
           BELAY_TEST_STALL_MS: 200-${{ inputs.max_ms || '1500' }}
+          # '0' is a real value (no gap), so it is not replaced by the default.
+          BELAY_TEST_STALL_GAP: ${{ inputs.gap == '' && '200' || inputs.gap }}
           # Failing tests are the run's output, not a failure of the job (see the comment at the top).
           BELAY_TEST_STALL_REPORT_ONLY: '1'
           BELAY_TEST_STALL_LOG: ${{ runner.temp }}/stall-log
