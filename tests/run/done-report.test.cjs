@@ -240,7 +240,7 @@ test('the read answers the report only while the done record is current, and say
   assert.ok(!('held_notes' in out.closing_report));
   assert.strictEqual(out.last_done.ref, 'abc123');
   const held = await DRD.closingAnswer({ ...status, notes_held: { total: 3, queued: 0, by_ground: { reported: 3 }, by_project: { p: 3 }, awaiting_operator: 0 } }, call, {});
-  assert.strictEqual(held.closing_report.held_notes, '3 held: 3 reported wrong: review with belay memory review');
+  assert.strictEqual(held.closing_report.held_notes, '3 notes held for review (3 reported wrong): review with belay memory review');
   // the run moved on after its record: the whole status, as before, and the reason
   const stale = { ...status, last_done: { ...status.last_done, current: false } };
   const moved = await DRD.closingAnswer(stale, call, {});

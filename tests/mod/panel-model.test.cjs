@@ -140,9 +140,9 @@ test('parseMemoryNotice and buildSnapshot: the no-project notice rides the setti
 test('the held count is one count broken down by ground, with how many await the operator', () => {
   const g = M.normHeld({ events: [held(3, { acme: 3 }, { by_ground: { reported: 2, same_claim: 1 }, awaiting_operator: 1 })] });
   assert.deepStrictEqual([g.byGround, g.awaiting], [{ reported: 2, same_claim: 1 }, 1]);
-  assert.strictEqual(M.heldLine(g), '3 held: 2 reported wrong, 1 duplicate; 1 awaits you');
-  assert.strictEqual(M.heldLine(H({ count: 4, byGround: { reported: 2, report_confirmed: 1, unsupported: 1 }, awaiting: 2 })), '4 held: 3 reported wrong, 1 unsupported; 2 await you');
-  assert.strictEqual(M.heldLine(H({ count: 1, byGround: { reported: 1 }, awaiting: 0 })), '1 held: 1 reported wrong');
+  assert.strictEqual(M.heldLine(g), '3 notes held for review (2 reported wrong, 1 duplicate; 1 awaits you)');
+  assert.strictEqual(M.heldLine(H({ count: 4, byGround: { reported: 2, report_confirmed: 1, unsupported: 1 }, awaiting: 2 })), '4 notes held for review (3 reported wrong, 1 unsupported; 2 await you)');
+  assert.strictEqual(M.heldLine(H({ count: 1, byGround: { reported: 1 }, awaiting: 0 })), '1 note held for review (1 reported wrong)');
   assert.strictEqual(M.normHeld({ events: [held(2, { acme: 2 })] }).byGround, undefined, 'without a breakdown the line is as before');
 });
 
@@ -265,4 +265,15 @@ test('confirmLine: says a paused run does not hold the review; says nothing othe
   const h = { count: 2, byProject: { acme: 2 } };
   assert.ok(!M.confirmLine(h, 'acme').includes('paused'));
   assert.ok(M.confirmLine(h, 'acme', true).includes('the watched run is paused; the review does not wait for it'));
+});
+
+test('the panel line and the plain surfaces say the same thing for the same facts, and neither claims a note is hidden from workers', () => {
+  const P = require('../../src/cli/panel-common.cjs');
+  for (const [by, aw, q] of [[{ reported: 2, same_claim: 1 }, 1, 0], [{ unsupported: 2 }, 0, 0], [{ reported: 3, unsupported: 1 }, 2, 1]]) {
+    const count = Object.values(by).reduce((s, n) => s + n, 0) + q;
+    const panel = M.heldLine(H({ count, queued: q, byGround: by, awaiting: aw }));
+    const plain = P.heldText({ total: count, queued: q, by_ground: by, awaiting_operator: aw, by_project: { acme: count } }).replace(/: review with belay memory review$/, '');
+    assert.strictEqual(panel, plain);
+    assert.doesNotMatch(panel, /hidden|withheld|held back/);
+  }
 });
