@@ -16,6 +16,7 @@ const crypto = require('node:crypto');
 const { startWakePublisher, wakePipeName } = require('../../src/run/wake-pipe.cjs');
 const wakeStream = require('../../src/cli/cmd-wake-stream.cjs');
 const PC = require('../../src/run/plugin-copy.cjs');
+const { waitFor } = require('../helpers/wait.cjs');
 const { checkDebugLog } = require('../../src/run/interactive-surface.cjs');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -34,11 +35,6 @@ function client(pipe) {
   sock.on('error', () => {});
   return { lines, wakes: () => lines.filter((l) => l.id), sock, close: () => sock.destroy() };
 }
-async function until(fn, ms = 4000) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) { if (fn()) return true; await sleep(20); }
-  return false;
-}
 const row = (id, turns, seq, extra = {}) => ({ id, run_id: 'r1', state: 'running', turns, seq, pid_alive: true, mid_turn: 0, ...extra });
 function fakeCore() {
   const s = { rows: [row('w1', 0, 1)] };
@@ -53,7 +49,7 @@ test('publisher: wakes derived while held are queued and released in order when 
   await pub.listening;
   const c = client(pipe);
   try {
-    assert.ok(await until(() => c.lines.some((l) => l.hb)), 'a heartbeat on connect');
+    await waitFor(() => c.lines.some((l) => l.hb), { label: 'a heartbeat on connect' });
     await sleep(100); // baseline taken at turns 0
     core.s.rows = [row('w1', 1, 2)];
     await sleep(150);
@@ -62,7 +58,7 @@ test('publisher: wakes derived while held are queued and released in order when 
     assert.strictEqual(c.wakes().length, 0, 'held: nothing published');
     assert.ok(pub.stats().queued >= 2, JSON.stringify(pub.stats()));
     held = false;
-    assert.ok(await until(() => c.wakes().length === 2), 'released');
+    await waitFor(() => c.wakes().length === 2, { label: 'both wakes released' });
     const w = c.wakes();
     assert.match(w[0].text, /finished turn 1\./);
     assert.match(w[1].text, /finished turn 2\./);
@@ -78,21 +74,21 @@ test('publisher: a late client is replayed every wake; input is refused; stop cl
   await pub.listening;
   await sleep(100);
   core.s.rows = [row('w1', 1, 2)];
-  assert.ok(await until(() => pub.stats().published === 1));
+  await waitFor(() => pub.stats().published === 1, { label: 'the wake published' });
   const late = client(pipe);
   try {
-    assert.ok(await until(() => late.wakes().length === 1), 'replayed to a client that connected after');
+    await waitFor(() => late.wakes().length === 1, { label: 'the wake replayed to a client that connected after' });
     let closed = false;
     late.sock.on('close', () => { closed = true; });
     late.sock.write('{"cmd":"stop"}\n');
-    assert.ok(await until(() => closed), 'a connection that sends anything is cut');
+    await waitFor(() => closed, { label: 'a connection that sends anything to be cut' });
   } finally { late.close(); }
   const c2 = client(pipe);
-  assert.ok(await until(() => c2.lines.length > 0));
+  await waitFor(() => c2.lines.length > 0, { label: 'a first line on the second client' });
   let ended = false;
   c2.sock.on('close', () => { ended = true; });
   await pub.stop();
-  assert.ok(await until(() => ended), 'stop ends the connections');
+  await waitFor(() => ended, { label: 'stop to end the connections' });
 });
 
 test('wake-stream: prints the publisher\'s lines; exit 0 when the pipe closes', async () => {
@@ -104,7 +100,7 @@ test('wake-stream: prints the publisher\'s lines; exit 0 when the pipe closes', 
   const p = wakeStream.run({ argv: ['--run', 'r1', '--nonce', 'n1'], dataDir: 'x', emit: (t) => out.push(t), wakeStreamDeps: { pipe } });
   await sleep(100);
   core.s.rows = [row('w1', 1, 2)];
-  assert.ok(await until(() => out.join('').includes('"id"')));
+  await waitFor(() => out.join('').includes('"id"'), { label: 'a wake line on the stream' });
   await pub.stop();
   const res = await p;
   assert.strictEqual(res.code, 0);
