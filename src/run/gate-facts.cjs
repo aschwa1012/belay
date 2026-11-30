@@ -49,6 +49,8 @@ function blockedBy(snap, { runAlive = null } = {}) {
   const haltsOf = (x) => EX.halts(exs, all, runId).filter((h) => PW.haltScope(h.task, all).has(x.id)); // the active halts that cover the task, and so what lifts them
   const inFlight = require('./policy-exec.cjs').buildsInFlight({ runId, tasks: all, steps: snap.steps }).size; // the executor's own count of slots in use (a build being spawned counts)
   const held = run && run.ended_at != null ? 'the run has ended' : run && run.paused_at != null ? `the run is paused${run.paused_by ? ` (${clean(run.paused_by, 40)})` : ''}; nothing is taken until it resumes` : runAlive === false ? 'the run\'s adapter is not running, so nothing takes the next step' : null;
+  ctx.ended = !!run && run.ended_at != null; ctx.paused = !!run && !ctx.ended && run.paused_at != null; // what the build gate says of the run's state
+  ctx.running = !run || held !== null ? false : runAlive === true; // true only when the run is known live (adapter running, not paused, not ended): the build gate says a step is at work only then
   // What the pass does with a task whose gates are open: the filters it applies after `due`, in its order (policy-exec.cjs pass).
   const pass = (x, step, forWhat) => {
     const d = dueNow.find((e) => e.task_id === x.id && step.includes(e.step));
