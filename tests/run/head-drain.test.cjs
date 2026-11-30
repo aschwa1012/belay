@@ -14,10 +14,12 @@ const { EventEmitter } = require('node:events');
 
 const realExecFile = cp.execFile;
 let killLagMs = 250; // how long after its timeout the killed git's callback arrives; Infinity never calls back
+let given = []; // the timeout each stubbed rev-parse was handed
 // git-facts runs the absolute git found on PATH (git-safe gitPath), so the stub matches the executable by its base name
 const isGit = (file) => ['git', 'git.exe'].includes(require('node:path').basename(String(file)).toLowerCase());
 cp.execFile = function (file, args, opts, cb) {
   if (isGit(file) && Array.isArray(args) && args[0] === 'rev-parse') {
+    given.push(opts.timeout);
     const child = new EventEmitter();
     if (Number.isFinite(killLagMs)) {
       setTimeout(() => cb(Object.assign(new Error('timed out'), { killed: true, signal: 'SIGTERM' }), '', ''), (opts.timeout || 0) + killLagMs);
@@ -76,11 +78,16 @@ test('a git killed at its 5000 ms timeout 250 ms late still lands its head_error
   const dir = makeDir();
   try {
     killLagMs = 250;
+    given = [];
     const { core, w, ms } = await runShutdown(dir);
     const last = core.writes[core.writes.length - 1];
     assert.ok(core.writes.length >= 2, `rows: ${JSON.stringify(core.writes.map((r) => [r.state, r.head_sha, r.head_error]))}`);
     assert.strictEqual(last.head_sha, null);
-    assert.match(String(last.head_error), /timed out after 5000 ms/, JSON.stringify(last.head_error));
+    // The one attempt is handed all of head-lookup's 5000 ms still left, so a clock tick between the lookup's start and
+    // the attempt hands it 4999: the row names the timeout git was actually given, read off the stub.
+    assert.strictEqual(given.length, 1, JSON.stringify(given));
+    assert.ok(given[0] <= 5000 && given[0] > 4000, `git was given ${given[0]} ms`);
+    assert.strictEqual(String(last.head_error), `git rev-parse HEAD timed out after ${given[0]} ms`);
     assert.ok(!(w.lastError && w.lastError.where === 'after-shutdown'), JSON.stringify(w.lastError));
     // The drain is bounded at HEAD_DRAIN_MS (5500). Here git calls back at about 5250 ms, so an unbounded drain would end
     // near 5.3 s; only a drain that ran twice (about 11,000 ms) is told apart here, and the never-calls-back test below
