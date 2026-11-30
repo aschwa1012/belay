@@ -132,6 +132,8 @@ test('childPids finds a real grandchild and killTree removes the subtree', async
     }
   } finally {
     if (P.pidAlive(parent.pid)) await P.killTree(parent).catch(() => {});
+    // If the tree kill did nothing the parent is still running: end it directly through its live child handle.
+    if (parent.exitCode === null && parent.signalCode === null) { try { P.killPid(parent, 'SIGKILL'); } catch { /* already gone */ } }
     for (const [pid, created] of born) {
       if (!P.pidAlive(pid)) continue;
       const c = await P.createdOf(pid); // only the process recorded, never a later holder of a reused pid
