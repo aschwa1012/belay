@@ -11,6 +11,10 @@
 //   ms     delay range in milliseconds, drawn uniformly (default 200-1500)
 //   kinds  spawn (the seven child_process entry points), fs (writeFileSync, renameSync, rmSync, unlinkSync);
 //          write, rename or rm select one file operation (default spawn+fs)
+//   gap    the fewest wrapped calls between two stalls in one process (default 0, none; the runner, scripts/test-stall.cjs,
+//          passes 200). Without it the stalls pile into the files that make the most calls and the light files get none.
+//          A draw that would land inside the gap is spent and dropped, so the same seed and call order still give the same
+//          stalls (the stream is drawn the same for every call).
 // What is delayed, all by blocking the process (Atomics.wait) just before the real call, which is what a stalled
 // CreateProcess or file call looks like to the caller: the returned object, its events and its order are the real ones.
 //   spawn, spawnSync, exec, execSync, execFile, execFileSync, fork: the start of the child.
@@ -23,16 +27,19 @@
 //   child, and counting those would make the stream depend on scheduling.
 // Not delayed: the promise forms of fs, streams, and any call made from inside a native module. The same stalls come again
 // only when the calls come in the same order: a test whose calls are ordered differently draws differently.
-// Each stall is one JSON line {ev:'stall', file, pid, n, kind, fn, target, ms} in <BELAY_TEST_STALL_LOG>/<test file path>-<pid>.jsonl
-// (/ written as __), and each process ends with one {ev:'summary'} line counting its calls. Nothing here throws into the code
-// under test. Only a test file's own process is delayed (it carries NODE_TEST_CONTEXT): never the runner, and never the
-// processes a test starts.
+// Each stall is one JSON line {ev:'stall', file, pid, t, n, kind, fn, target, ms} in <BELAY_TEST_STALL_LOG>/<test file path>-<pid>.jsonl
+// (/ written as __): t is the UTC time (ISO 8601) at which the stall began and ms how long it lasted, so a failure can be matched
+// with the stalls that preceded it. The running test's name is not recorded: node's test context does not expose it to a
+// preload without wrapping `test`. Each process ends with one {ev:'summary'} line counting its calls. Nothing here throws into
+// the code under test. Only a test file's own process is delayed (it carries NODE_TEST_CONTEXT): never the runner, and never
+// the processes a test starts. The process that installs the wrappers marks its environment (BELAY_TEST_STALL_ACTIVE), so a
+// test that runs a nested `node --test` or scripts/test.cjs with the environment it was given does not stall that run's files.
 
 const path = require('node:path');
 
-const DEFAULTS = { p: 0.01, min: 200, max: 1500, kinds: ['spawn', 'fs'] };
+const DEFAULTS = { p: 0.01, min: 200, max: 1500, kinds: ['spawn', 'fs'], gap: 0 };
 
-// Returns { seed, p, min, max, kinds: Set } or null when the text is not a usable spec.
+// Returns { seed, p, min, max, kinds: Set, gap } or null when the text is not a usable spec.
 function parseSpec(raw) {
   if (typeof raw !== 'string' || !raw.trim()) return null;
   const o = {};
@@ -56,7 +63,9 @@ function parseSpec(raw) {
   const kinds = new Set((o.kinds === undefined ? DEFAULTS.kinds.join('+') : o.kinds).split('+').map((k) => k.trim()));
   if (kinds.has('fs')) { kinds.add('write'); kinds.add('rename'); kinds.add('rm'); }
   for (const k of kinds) if (!['spawn', 'fs', 'write', 'rename', 'rm'].includes(k)) return null;
-  return { seed: Number(o.seed), p, min, max, kinds };
+  if (o.gap !== undefined && !/^\d+$/.test(o.gap)) return null;
+  const gap = o.gap === undefined ? DEFAULTS.gap : Number(o.gap);
+  return { seed: Number(o.seed), p, min, max, kinds, gap };
 }
 
 // FNV-1a over the seed and the file name, then mulberry32: small, fast and the same on every machine.
@@ -89,7 +98,7 @@ function fileKey(script, root) {
 // Wraps the functions of `cp` and `fs` (stand-ins in the tests). Returns the counters.
 // skipDirs: writes under these folders (the spawn trace and the stall log) are neither counted, drawn for nor stalled, so the
 // stream does not depend on how many trace lines the run happened to write.
-function install(spec, { cp, fs, name = 'node', logDir = null, skipDirs = [], sleep = blockFor, pid = process.pid, summary = true } = {}) {
+function install(spec, { cp, fs, name = 'node', logDir = null, skipDirs = [], sleep = blockFor, pid = process.pid, summary = true, now = () => new Date() } = {}) {
   const rng = stream(spec.seed, name);
   // The log goes through the real fs by descriptor: appendFileSync calls writeFileSync inside Node, which would stall the log itself.
   const real = require('node:fs');
@@ -101,6 +110,7 @@ function install(spec, { cp, fs, name = 'node', logDir = null, skipDirs = [], sl
   const skip = skipDirs.filter(Boolean).map((d) => norm(d) + '/');
   const skipped = (target) => { if (!skip.length || typeof target !== 'string') return false; try { const t = norm(target) + '/'; return skip.some((d) => t.startsWith(d)); } catch { return false; } };
   let n = 0;
+  let lastStall = -Infinity; // the call number of the last stall, for the gap
   let busy = false; // held across the real call: a wrapped call made from inside one (exec runs execFile) is not a second call
 
   // The stall for one call, or 0. Always draws two numbers, so one seed lines up across different p.
@@ -111,10 +121,12 @@ function install(spec, { cp, fs, name = 'node', logDir = null, skipDirs = [], sl
       const r1 = rng();
       const r2 = rng();
       if (!(r1 < spec.p)) return 0;
+      if (n - lastStall < (spec.gap || 0)) return 0; // too close to the last stall: the draw is spent, nothing is delayed
       const ms = spec.min + Math.floor(r2 * (spec.max - spec.min + 1));
+      lastStall = n;
       state.stalls += 1;
       state.ms += ms;
-      log({ ev: 'stall', n, kind, fn, target: baseName(target), ms });
+      log({ ev: 'stall', t: now().toISOString(), n, kind, fn, target: baseName(target), ms });
       return ms;
     } catch { return 0; }
   };
@@ -172,10 +184,15 @@ function install(spec, { cp, fs, name = 'node', logDir = null, skipDirs = [], sl
 
 // Only a test file's own process carries NODE_TEST_CONTEXT: the runner and scripts/test.cjs never stall.
 function installFromEnv(env = process.env, targets = { cp: require('node:child_process'), fs: require('node:fs') }) {
-  if (!env.BELAY_TEST_STALL || globalThis.__belayStall || !env.NODE_TEST_CONTEXT) return null;
+  // BELAY_TEST_STALL_ACTIVE is set by the process that installed the wrappers, so a test process started from it (a nested test
+  // run that inherited the environment, and NODE_TEST_CONTEXT with it) does not install them again.
+  if (!env.BELAY_TEST_STALL || globalThis.__belayStall || !env.NODE_TEST_CONTEXT || env.BELAY_TEST_STALL_ACTIVE) return null;
   const spec = parseSpec(env.BELAY_TEST_STALL);
   if (!spec) return null;
   globalThis.__belayStall = true;
+  // The marker also reaches the product processes a test starts. That is deliberate: this preload is not loaded in them, so
+  // nothing there reads it, and a nested test run is the one thing that must see it.
+  env.BELAY_TEST_STALL_ACTIVE = '1';
   const name = fileKey(process.argv[1], path.join(__dirname, '..', '..'));
   return install(spec, { ...targets, name, logDir: env.BELAY_TEST_STALL_LOG || null, skipDirs: [env.BELAY_TEST_SPAWN_TRACE, env.BELAY_TEST_STALL_LOG] });
 }

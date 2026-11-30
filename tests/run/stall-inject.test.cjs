@@ -10,7 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { parseSpec, stream, install, fileKey } = require('../helpers/stall-inject.cjs');
-const { specFromEnv, failingFiles, stallsByFile, reproduce, runnerFacts, summaryText, exitFor } = require('../../scripts/test-stall.cjs');
+const { specFromEnv, failingFiles, stallsByFile, reproduce, report, runnerFacts, summaryText, exitFor, splitFailures, annotation, injectionStats, injectionLine, injectionProblem } = require('../../scripts/test-stall.cjs');
 
 const HELPERS = path.join(__dirname, '..', 'helpers');
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'belay-stall-test-'));
@@ -20,8 +20,9 @@ test('stall-inject: a spec parses, a bad one is refused, defaults fill the rest'
   const s = parseSpec('seed=7,p=0.5,ms=10-20,kinds=spawn');
   assert.deepStrictEqual([s.seed, s.p, s.min, s.max, [...s.kinds]], [7, 0.5, 10, 20, ['spawn']]);
   const d = parseSpec('seed=1');
-  assert.deepStrictEqual([d.p, d.min, d.max, d.kinds.has('spawn'), d.kinds.has('write'), d.kinds.has('rm')], [0.01, 200, 1500, true, true, true]);
-  for (const bad of ['', 'p=1', 'seed=x', 'seed=1,p=2', 'seed=1,ms=9-3', 'seed=1,kinds=net', 'seed=1,junk']) assert.strictEqual(parseSpec(bad), null, bad);
+  assert.deepStrictEqual([d.p, d.min, d.max, d.kinds.has('spawn'), d.kinds.has('write'), d.kinds.has('rm'), d.gap], [0.01, 200, 1500, true, true, true, 0]);
+  assert.strictEqual(parseSpec('seed=1,gap=200').gap, 200);
+  for (const bad of ['', 'p=1', 'seed=x', 'seed=1,p=2', 'seed=1,ms=9-3', 'seed=1,kinds=net', 'seed=1,junk', 'seed=1,gap=-1', 'seed=1,gap=x']) assert.strictEqual(parseSpec(bad), null, bad);
 });
 
 test('stall-inject: the same seed and file name give the same stream, another seed or file another', () => {
@@ -67,6 +68,36 @@ test('stall-inject: with p=1 every call is delayed inside the range, logged, and
   assert.deepStrictEqual(log.map((o) => [o.kind, o.fn, o.target]), [['spawn', 'spawn', 'node.exe'], ['rename', 'renameSync', 'a'], ['rm', 'rmSync', 'gone'], ['rm', 'unlinkSync', 'also'], ['write', 'writeFileSync', 'out.json']]);
   assert.deepStrictEqual(log.map((o) => o.ms), slept);
   assert.ok(log.every((o) => o.file === 'x.test' && o.pid === 42));
+  assert.ok(log.every((o) => /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(o.t) && Number.isFinite(Date.parse(o.t))), 'every stall line carries a parseable UTC time');
+});
+
+test('stall-inject: each stall line carries the time it began, from the clock it was given', () => {
+  const dir = tmp();
+  const { cp, fs: f } = standIns();
+  const times = [Date.UTC(2026, 10, 30, 3, 17, 5, 120), Date.UTC(2026, 10, 30, 3, 17, 6, 480)];
+  install(parseSpec('seed=3,p=1,ms=100-100'), { summary: false, cp, fs: f, name: 'x.test', logDir: dir, sleep: () => {}, now: () => new Date(times.shift()) });
+  cp.spawn('a');
+  f.renameSync('a', 'b');
+  assert.deepStrictEqual(readLog(dir).map((o) => [o.t, o.ms]), [['2026-11-30T03:17:05.120Z', 100], ['2026-11-30T03:17:06.480Z', 100]]);
+});
+
+test('stall-inject: no two stalls in one process come closer than the gap, and the same seed gives the same stalls', () => {
+  const run = (spec, calls) => {
+    const { cp, fs: f } = standIns();
+    const at = [];
+    let n = 0;
+    install(parseSpec(spec), { summary: false, cp, fs: f, name: 'g.test', sleep: () => at.push(n) });
+    for (let i = 0; i < calls; i++) { n += 1; f.renameSync('a', 'b'); }
+    return at;
+  };
+  assert.deepStrictEqual(run('seed=1,p=1,ms=1-1,gap=5', 20), [1, 6, 11, 16], 'p=1: a stall every gap-th call');
+  const gapped = run('seed=11,p=0.3,ms=1-1,gap=10', 600);
+  const free = run('seed=11,p=0.3,ms=1-1', 600);
+  assert.ok(gapped.length > 20, String(gapped.length));
+  for (let i = 1; i < gapped.length; i++) assert.ok(gapped[i] - gapped[i - 1] >= 10, `stalls at ${gapped[i - 1]} and ${gapped[i]}`);
+  assert.ok(free.some((c, i) => i > 0 && c - free[i - 1] < 10), 'without the gap the same seed does stall closer');
+  assert.deepStrictEqual(run('seed=11,p=0.3,ms=1-1,gap=10', 600), gapped, 'the same seed, the same calls, the same stalls');
+  assert.notDeepStrictEqual(run('seed=12,p=0.3,ms=1-1,gap=10', 600), gapped);
 });
 
 test('stall-inject: an append or descriptor write is delayed before the write, never pre-created', () => {
@@ -111,7 +142,7 @@ function runChild(env, body) {
   const script = path.join(dir, 'probe.cjs');
   fs.writeFileSync(script, body);
   const clean = { ...process.env };
-  delete clean.BELAY_TEST_STALL; delete clean.BELAY_TEST_SPAWN_TRACE; delete clean.BELAY_TEST_STALL_LOG; delete clean.NODE_TEST_CONTEXT;
+  delete clean.BELAY_TEST_STALL; delete clean.BELAY_TEST_SPAWN_TRACE; delete clean.BELAY_TEST_STALL_LOG; delete clean.NODE_TEST_CONTEXT; delete clean.BELAY_TEST_STALL_ACTIVE;
   const r = spawnSync(process.execPath, ['--require', path.join(HELPERS, 'tmp.cjs'), ...(env.__req || []), script, ...(env.args || [])], { env: { ...clean, ...env.vars }, encoding: 'utf8' });
   return { r, dir };
 }
@@ -148,8 +179,9 @@ console.log(JSON.stringify({out:r.stdout.trim(),status:r.status}));`;
 });
 
 test('test-stall: spec from the environment, failing files from the output, stalls from the log', () => {
-  assert.strictEqual(specFromEnv({ BELAY_TEST_STALL_SEED: '9' }), 'seed=9,p=0.01,ms=200-1500,kinds=spawn+fs');
-  assert.strictEqual(specFromEnv({}, () => 77), 'seed=77,p=0.01,ms=200-1500,kinds=spawn+fs');
+  assert.strictEqual(specFromEnv({ BELAY_TEST_STALL_SEED: '9' }), 'seed=9,p=0.01,ms=200-1500,kinds=spawn+fs,gap=200');
+  assert.strictEqual(specFromEnv({}, () => 77), 'seed=77,p=0.01,ms=200-1500,kinds=spawn+fs,gap=200');
+  assert.strictEqual(specFromEnv({ BELAY_TEST_STALL_SEED: '9', BELAY_TEST_STALL_P: '0.05', BELAY_TEST_STALL_GAP: '0' }), 'seed=9,p=0.05,ms=200-1500,kinds=spawn+fs,gap=0', '0 is a real gap (none), not a missing one');
   assert.throws(() => specFromEnv({ BELAY_TEST_STALL_SEED: 'abc' }), /not usable/);
   assert.deepStrictEqual(failingFiles('tests/core/ok.test.cjs ok\n'), []);
   const out = 'noise tests/core/early.test.cjs\n✖ failing tests:\n\ntest at file:///C:/w/tests/core/a.test.cjs:12:1\n✖ x (3ms)\ntest at tests\\run\\b.test.cjs:5:1\ntest at file:///C:/w/tests/run/b.test.cjs:9:1\n';
@@ -248,11 +280,50 @@ console.log(JSON.stringify({wrapped:fs.writeFileSync!==w,flag:!!globalThis.__bel
   assert.deepStrictEqual(run({ NODE_TEST_CONTEXT: 'child-v8' }), { wrapped: true, flag: true });
 });
 
+test('stall-inject: a test run started from a stalled test process is not stalled', () => {
+  const helper = JSON.stringify(path.join(HELPERS, 'stall-inject.cjs').split('\\').join('/'));
+  const body = `const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');
+require(${helper});
+const child=path.join(process.argv[2],'child.cjs');
+fs.writeFileSync(child,"require('${helper.slice(1, -1)}');console.log(JSON.stringify({flag:!!globalThis.__belayStall}));");
+const r=cp.spawnSync(process.execPath,[child],{encoding:'utf8',env:process.env});
+console.log(JSON.stringify({parent:!!globalThis.__belayStall,nested:JSON.parse(r.stdout).flag}));`;
+  const dir = tmp();
+  const { r } = runChild({ args: [dir], vars: { NODE_TEST_CONTEXT: 'child-v8', BELAY_TEST_STALL: 'seed=1,p=0' } }, body);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.deepStrictEqual(JSON.parse(r.stdout), { parent: true, nested: false }, 'the test file process stalls, the run it started does not');
+});
+
+test('test-stall: a failing file with no stall is reported as not a stall finding, apart from the stall findings', () => {
+  const dir = tmp();
+  const stall = { ev: 'stall', file: 'tests/core/a.test.cjs', t: '2026-11-30T03:17:05.120Z', n: 12, kind: 'spawn', fn: 'spawnSync', target: 'git', ms: 640 };
+  fs.writeFileSync(path.join(dir, 'a-1.jsonl'), JSON.stringify(stall) + '\n' + JSON.stringify({ ev: 'summary', file: 'tests/run/b.test.cjs', calls: {}, stalls: 0 }) + '\n');
+  const output = 'ℹ duration_ms 5\n✖ failing tests:\ntest at tests\\core\\a.test.cjs:1:1\ntest at tests\\run\\b.test.cjs:1:1\n';
+  const lines = [];
+  const files = report(output, 'seed=1', dir, (s) => lines.push(s));
+  assert.deepStrictEqual(files, ['tests/core/a.test.cjs', 'tests/run/b.test.cjs']);
+  const text = lines.join('\n');
+  assert.deepStrictEqual(splitFailures(files, stallsByFile(dir)), { stalled: ['tests/core/a.test.cjs'], unstalled: ['tests/run/b.test.cjs'] });
+  assert.ok(text.indexOf('stall findings') < text.indexOf('tests/core/a.test.cjs: 1 stalls recorded'));
+  assert.match(text, /call 12 spawnSync git: 640 ms at 2026-11-30T03:17:05\.120Z/, 'the stall is printed with its time');
+  assert.ok(text.indexOf('tests/core/a.test.cjs: 1 stalls') < text.indexOf('failed with no stall in this file (not a stall finding):'));
+  assert.ok(text.indexOf('failed with no stall in this file (not a stall finding):') < text.indexOf('tests/run/b.test.cjs: 0 stalls recorded'));
+  assert.doesNotMatch(text.split('failed with no stall')[0], /b\.test\.cjs/, 'the file without stalls is not under the stall findings');
+  assert.match(annotation('tests/core/a.test.cjs', [stall], '1'), /failed under stall seed 1 with 1 stalls recorded/);
+  assert.match(annotation('tests/run/b.test.cjs', [], '1'), /failed with no stall in this file \(not a stall finding\)/);
+  assert.doesNotMatch(annotation('tests/run/b.test.cjs', [], '1'), /stall finding[^)]/);
+  // The report-only exit is as before: failing tests the report names do not fail the night, with or without stalls.
+  assert.strictEqual(exitFor(1, phaseEnd(5, 'phase 1: exit 1'), files, true), 0);
+  assert.strictEqual(exitFor(1, phaseEnd(5, 'phase 1: exit 1'), ['tests/run/b.test.cjs'], true), 0);
+});
+
 test('test-stall: the repeat command loads what the run loaded, restores the shell and names no CI path', () => {
   const c = reproduce('tests/core/a.test.cjs', 'seed=1,p=0.01,ms=200-1500,kinds=spawn+fs');
   assert.match(c, /--test-timeout=60000 --require \.\/tests\/helpers\/tmp\.cjs --require \.\/tests\/helpers\/stall-inject\.cjs --require \.\/tests\/helpers\/spawn-trace\.cjs tests\/core\/a\.test\.cjs/);
   for (const v of ['BELAY_TEST_SPAWN_TRACE', 'BELAY_TEST_STALL_LOG', 'BELAY_MODEL_CACHE']) assert.match(c, new RegExp(`\\$env:${v} = "\\$d/`));
   assert.match(c, /\$env:BELAY_PHASE_EMPTY_CACHE = '1'/);
+  assert.match(c, /\$env:BELAY_TEST_PRELOADS = .*\/tests\/helpers\/stall-inject\.cjs'/);
+  assert.match(c, /\$env:BELAY_TEST_PHASES = '1'/);
   assert.match(c, /SetEnvironmentVariable\(\$n, \$saved\[\$n\]\)/);
   assert.doesNotMatch(c, /NODE_OPTIONS|[A-Z]:\/a\/|runner/i);
 });
@@ -265,14 +336,18 @@ test('test-stall: the repeat command sets the run\'s environment, then restores 
   const file = path.join(work, 'probe.test.cjs');
   fs.writeFileSync(file, `const fs = require('node:fs');
 const cache = process.env.BELAY_MODEL_CACHE;
-fs.writeFileSync(process.env.PROBE_OUT, JSON.stringify({ stall: process.env.BELAY_TEST_STALL, empty: process.env.BELAY_PHASE_EMPTY_CACHE, cacheEmpty: fs.readdirSync(cache).length === 0, installed: !!globalThis.__belayStall, trace: !!process.env.BELAY_TEST_SPAWN_TRACE }));`);
-  const cmd = `${reproduce(file.split('\\').join('/'), 'seed=2,p=0,ms=1-1')}; Write-Output ("AFTER " + $env:BELAY_MODEL_CACHE + "|" + $env:BELAY_TEST_STALL + "|" + [bool]$env:BELAY_TEST_STALL_LOG)`;
+fs.writeFileSync(process.env.PROBE_OUT, JSON.stringify({ stall: process.env.BELAY_TEST_STALL, empty: process.env.BELAY_PHASE_EMPTY_CACHE, cacheEmpty: fs.readdirSync(cache).length === 0, installed: !!globalThis.__belayStall, trace: !!process.env.BELAY_TEST_SPAWN_TRACE, preloads: process.env.BELAY_TEST_PRELOADS, phases: process.env.BELAY_TEST_PHASES }));`);
+  const cmd = `${reproduce(file.split('\\').join('/'), 'seed=2,p=0,ms=1-1')}; Write-Output ("AFTER " + $env:BELAY_MODEL_CACHE + "|" + $env:BELAY_TEST_STALL + "|" + [bool]$env:BELAY_TEST_STALL_LOG + "|" + $env:BELAY_TEST_PHASES + "|" + [bool]$env:BELAY_TEST_PRELOADS + "|" + $env:BELAY_TEST_STALL_ACTIVE)`;
   const clean = { ...process.env };
-  for (const k of ['BELAY_TEST_STALL', 'BELAY_TEST_STALL_LOG', 'BELAY_TEST_SPAWN_TRACE', 'BELAY_PHASE_EMPTY_CACHE', 'NODE_TEST_CONTEXT']) delete clean[k];
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd], { cwd: path.join(__dirname, '..', '..'), encoding: 'utf8', env: { ...clean, TEMP: temp, TMP: temp, BELAY_MODEL_CACHE: 'user-value', PROBE_OUT: out } });
+  for (const k of ['BELAY_TEST_STALL', 'BELAY_TEST_STALL_LOG', 'BELAY_TEST_SPAWN_TRACE', 'BELAY_PHASE_EMPTY_CACHE', 'BELAY_TEST_PRELOADS', 'NODE_TEST_CONTEXT', 'BELAY_TEST_STALL_ACTIVE']) delete clean[k];
+  // The shell has the marker set (as a shell started from a stalled test would): the repeat must clear it to install anything.
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd], { cwd: path.join(__dirname, '..', '..'), encoding: 'utf8', env: { ...clean, TEMP: temp, TMP: temp, BELAY_MODEL_CACHE: 'user-value', BELAY_TEST_PHASES: 'both', BELAY_TEST_STALL_ACTIVE: 'shell', PROBE_OUT: out } });
   assert.strictEqual(r.status, 0, r.stdout + r.stderr);
-  assert.deepStrictEqual(JSON.parse(fs.readFileSync(out, 'utf8')), { stall: 'seed=2,p=0,ms=1-1', empty: '1', cacheEmpty: true, installed: true, trace: true });
-  assert.match(r.stdout, /AFTER user-value\|\|False/, 'the shell\'s own value is back and the others are gone');
+  const seen = JSON.parse(fs.readFileSync(out, 'utf8'));
+  assert.strictEqual(path.resolve(seen.preloads), path.join(__dirname, '..', 'helpers', 'stall-inject.cjs'), 'the runner\'s preload variable points at the injector');
+  delete seen.preloads;
+  assert.deepStrictEqual(seen, { stall: 'seed=2,p=0,ms=1-1', empty: '1', cacheEmpty: true, installed: true, trace: true, phases: '1' });
+  assert.match(r.stdout, /AFTER user-value\|\|False\|both\|False\|shell/, 'the shell\'s own values are back and the others are gone');
   assert.deepStrictEqual(fs.readdirSync(temp), [], 'the repeat removed its folder');
 });
 
@@ -288,6 +363,35 @@ test('test-stall: the runner\'s own result decides an infrastructure error, not 
   assert.strictEqual(exitFor(1, 'no runner lines', files, true), 1, 'a missing result line is not read as clean');
   assert.strictEqual(exitFor(1, phaseEnd(5), files, false), 1, 'a local run stays red');
   assert.strictEqual(exitFor(0, phaseEnd(5, 'phase 1: exit 0'), [], true), 0);
+});
+
+test('test-stall: a run that injected nothing is an error in every mode; a tiny run or p=0 is not', () => {
+  const dir = tmp();
+  const none = injectionStats(path.join(dir, 'missing'));
+  assert.deepStrictEqual(none, { processes: 0, calls: 0, stalls: 0 });
+  const write = (name, lines) => fs.writeFileSync(path.join(dir, name), lines.map((o) => JSON.stringify(o)).join('\n') + '\n{"torn');
+  write('a-1.jsonl', [{ ev: 'stall', n: 1 }, { ev: 'summary', calls: { spawn: 100, write: 50, rename: 0, rm: 50 }, stalls: 0 }]);
+  write('b-2.jsonl', [{ ev: 'summary', calls: { spawn: 1, write: 2, rename: 3, rm: 4 }, stalls: 0 }]);
+  const counted = injectionStats(dir);
+  assert.deepStrictEqual(counted, { processes: 2, calls: 210, stalls: 0 });
+  assert.strictEqual(injectionLine({ processes: 2, calls: 210, stalls: 7 }), '2 processes, 210 calls, 7 stalls');
+  const ok = phaseEnd(5, 'phase 1: exit 0', '');
+  const files = [];
+  // No test process wrote a summary: nothing was injected.
+  const noneProblem = injectionProblem(none, 0.05);
+  assert.ok(noneProblem);
+  assert.strictEqual(exitFor(0, ok, files, true, noneProblem), 1, 'report-only: still an error');
+  assert.strictEqual(exitFor(0, ok, files, false, noneProblem), 1, 'a local run too');
+  // Many calls (210 > 10 / 0.05 = 200), no stall at all.
+  const zeroProblem = injectionProblem(counted, 0.05);
+  assert.match(zeroProblem, /drew no stall/);
+  assert.strictEqual(exitFor(0, ok, files, true, zeroProblem), 1);
+  assert.strictEqual(exitFor(1, phaseEnd(5, 'phase 1: exit 1'), ['tests/core/a.test.cjs'], true, zeroProblem), 1, 'failing tests do not excuse it');
+  // A small run, or p=0: nothing to expect.
+  assert.strictEqual(injectionProblem({ processes: 1, calls: 6, stalls: 0 }, 0.05), null);
+  assert.strictEqual(injectionProblem(counted, 0), null);
+  assert.strictEqual(injectionProblem({ processes: 3, calls: 5000, stalls: 4 }, 0.05), null);
+  assert.strictEqual(exitFor(0, ok, files, true, null), 0);
 });
 
 test('test-stall: a night in which no test ran is not clean in report-only mode', () => {
