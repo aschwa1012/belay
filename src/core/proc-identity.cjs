@@ -244,5 +244,5 @@ function childrenOf(rootPid, rootCreated, snap, image = null) {
 const ownImage = () => path.basename(process.execPath);
 
 module.exports = {
-  childrenOf, ownImage, IS_WINDOWS, SNAPSHOT_TIMEOUT_MS, SNAPSHOT_TIMEOUT_IGNORED, readSnapshotTimeout, gate, snapshotShared, stallMs, psArgs, processSnapshot, processSnapshotSync, snapshotRetry, createdOf, lookup, ownCreatedProbe, handleLive, checkIdentity, descendantsOf, imageIn,
+  parseSnapshot, childrenOf, ownImage, IS_WINDOWS, SNAPSHOT_TIMEOUT_MS, SNAPSHOT_TIMEOUT_IGNORED, readSnapshotTimeout, gate, snapshotShared, stallMs, psArgs, processSnapshot, processSnapshotSync, snapshotRetry, createdOf, lookup, ownCreatedProbe, handleLive, checkIdentity, descendantsOf, imageIn,
 };

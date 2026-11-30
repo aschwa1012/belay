@@ -92,11 +92,28 @@ test('childPids ends a query that never answers at its bound and kills it', asyn
 
 test('childPids answers the descendants of a pid from a query that returns, and defaults to the snapshot cap', async (t) => {
   if (process.platform !== 'win32') return t.skip('the query is a Windows one');
-  const rows = [{ ProcessId: 11, ParentProcessId: 5 }, { ProcessId: 12, ParentProcessId: 11 }, { ProcessId: 13, ParentProcessId: 99 }];
+  const rows = [{ p: 5, pp: 1, c: 1000 }, { p: 11, pp: 5, c: 2000 }, { p: 12, pp: 11, c: 3000 }, { p: 13, pp: 99, c: 4000 }];
   const seen = {};
   const kids = await P.childPids(5, { exec: asQuery('console.log(' + JSON.stringify(JSON.stringify(rows)) + ')', seen) });
   assert.deepEqual(kids.sort((a, b) => a - b), [11, 12]);
   assert.equal(seen.opts.timeout, require('../../src/core/proc-identity.cjs').SNAPSHOT_TIMEOUT_MS);
+});
+
+// A reused pid gives a dead parent's orphans to a new process: the listing keeps the kill path's rule (a descendant was created
+// at or after its parent, from one snapshot; a child whose creation time cannot be read under a parent whose time is known is
+// refused; a parent with no readable time checks nothing), so it never lists what killTree would leave alone.
+test('childPids lists only processes created at or after their parent, by the kill path\'s rule', async (t) => {
+  if (process.platform !== 'win32') return t.skip('the query is a Windows one');
+  const list = (rows) => P.childPids(5, { exec: asQuery('console.log(' + JSON.stringify(JSON.stringify(rows)) + ')') });
+  const root = { p: 5, pp: 1, c: 1000 };
+  assert.deepEqual((await list([root, { p: 11, pp: 5, c: 1000 }, { p: 12, pp: 5, c: 2000 }])).sort((a, b) => a - b), [11, 12], 'created at the parent\'s time or later');
+  const orphan = await list([root, { p: 20, pp: 5, c: 999 }, { p: 21, pp: 5, c: 1500 }]);
+  assert.deepEqual(orphan, [21], 'a process created before its parent is not a child');
+  const tree = await list([root, { p: 30, pp: 5, c: 500 }, { p: 31, pp: 30, c: 600 }, { p: 32, pp: 5, c: 1200 }, { p: 33, pp: 32, c: 1300 }]);
+  assert.deepEqual(tree.sort((a, b) => a - b), [32, 33], 'a rejected process takes its subtree with it');
+  assert.deepEqual(await list([root, { p: 40, pp: 5, c: null }, { p: 41, pp: 40, c: 5000 }]), [], 'an unreadable creation time under a known parent is refused, as killTree does');
+  assert.deepEqual((await list([{ p: 5, pp: 1, c: null }, { p: 50, pp: 5, c: 10 }])), [50], 'a parent with no readable creation time checks nothing, as killTree\'s walk does');
+  assert.deepEqual(await list([{ p: 60, pp: 5, c: 10 }]), [], 'a root absent from the snapshot has no listed descendants');
 });
 
 test('childPids finds a real grandchild and killTree removes the subtree', { timeout: HANG_GUARD_MS }, async (t) => {
