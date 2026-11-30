@@ -343,8 +343,16 @@ test('spawn: the worker process runs with TEMP, TMP and TMPDIR at belay/<run>/<w
   try {
     const row = await m.spawn({ substrate: 'claude-code', worktree: fwd(path.join(d, 'wt')), prompt: 'hi', worker_id: 'w-temp' });
     assert.equal(row.state, 'running');
-    for (let i = 0; i < 400 && !fs.existsSync(out); i++) await new Promise((r) => setTimeout(r, 25)); // the echo script is a grandchild: its file is the event
-    const seen = JSON.parse(fs.readFileSync(out, 'utf8'));
+    // The echo script is a grandchild. It renames its report into place, so the file existing means the content is complete;
+    // still read it as the event, and say which half failed if the bound runs out.
+    let seen = null; let why = 'never appeared';
+    for (let i = 0; i < 400 && !seen; i++) {
+      if (fs.existsSync(out)) {
+        try { seen = JSON.parse(fs.readFileSync(out, 'utf8')); } catch (e) { why = `appeared but never became complete (${e.message})`; }
+      }
+      if (!seen) await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.ok(seen, `the worker's temp report ${why}`);
     for (const k of ['TEMP', 'TMP', 'TMPDIR']) assert.strictEqual(norm(seen[k]), norm(dir), k);
     assert.ok(fs.statSync(dir).isDirectory());
     assert.ok(!norm(dir).startsWith(norm(data)), 'not under the data directory');
