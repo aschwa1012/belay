@@ -9,6 +9,7 @@ on:
   pull_request:
     paths-ignore:
       - 'docs/**'
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -17,20 +18,27 @@ concurrency:
 permissions:
   contents: read
 
-# The suite is split so a push gets its answer in about 15 minutes (ceiling 20; add a shard rather than raise a limit).
-#   tests    phase 1 of scripts/test.cjs, one slice of the files per matrix entry (the slices are dealt out by scripts/test.cjs)
-#   budgets  phase 2 of scripts/test.cjs (the timing budgets), alone on its own runner: a budget is measured with nothing else running
-#   npm test (Windows)  passes only when every job above passed; it keeps the check's name for anything that requires it
+# MEASUREMENT BRANCH, not meant to merge. The whole hosted runner has been seen to stall for about a minute while one
+# slice of the suite runs (every test process's children, git and node alike, going from tens of milliseconds to seconds).
+# This workflow runs that one slice (shard 5 of 6, with the real job's settings and bounds) three times with the scanner
+# as the image ships it and three times with scanner exclusions for the temp directories, the workspace and the git and
+# node processes, and records the machine while it runs:
+#   <trace>/*.jsonl                  every child process's start and end, one file per test process (tests/helpers/spawn-trace.cjs)
+#   <trace>/loop-delay/*.jsonl       each test process's event-loop delay, once a second (same helper, BELAY_TEST_LOOP_DELAY)
+#   <trace>/runner-counters.csv      the machine once a second: CPU, scanner CPU, busiest processes, drives (scripts/runner-sampler.ps1)
+#   <trace>/scanner.txt              the scanner's settings and state before and after the tests, and any exclusion it refused
+#   <trace>/job.txt                  the job's mode, repetition, runner image and step times
+# The trace folder is uploaded from every job, pass or fail.
 jobs:
   tests:
-    name: tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
+    name: tests (shard 5/6, rep ${{ matrix.rep }}, defender ${{ matrix.defender }})
     runs-on: windows-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        # The one place the shard count is written: BELAY_TEST_SHARD takes its total from the length of this list.
-        shard: [1, 2, 3, 4, 5, 6]
+        rep: [1, 2, 3]
+        defender: [default, excluded]
     steps:
       - uses: actions/checkout@v5
 
@@ -42,56 +50,127 @@ jobs:
       - name: Install
         run: npm ci
 
+      # Exclusions only, never real-time monitoring switched off. A refusal is logged and the job goes on.
+      - name: Scanner state (and exclusions, in the excluded jobs)
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          MODE: ${{ matrix.defender }}
+          TRACE: ${{ runner.temp }}/spawn-trace
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:TRACE | Out-Null
+          $report = Join-Path $env:TRACE 'scanner.txt'
+          function Say([string]$text) { Write-Host $text; Add-Content -LiteralPath $report -Value $text }
+          Say "mode $env:MODE, rep ${{ matrix.rep }}, at $((Get-Date).ToUniversalTime().ToString('o'))"
+          if ($env:MODE -eq 'excluded') {
+            $paths = @($env:RUNNER_TEMP, $env:TEMP, $env:TMP, [IO.Path]::GetTempPath(), (Join-Path $env:LOCALAPPDATA 'Temp'), $env:GITHUB_WORKSPACE) |
+              Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\', '/') } | Select-Object -Unique
+            $procs = @('git.exe', 'node.exe') + @(Get-Command git, node -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }) |
+              Select-Object -Unique
+            try { Add-MpPreference -ExclusionPath $paths -ErrorAction Stop; Say "added ExclusionPath: $($paths -join '; ')" }
+            catch { Say "Add-MpPreference -ExclusionPath FAILED: $($_.Exception.Message)" }
+            try { Add-MpPreference -ExclusionProcess $procs -ErrorAction Stop; Say "added ExclusionProcess: $($procs -join '; ')" }
+            catch { Say "Add-MpPreference -ExclusionProcess FAILED: $($_.Exception.Message)" }
+          } else {
+            Say 'no exclusions added (the image as it ships)'
+          }
+          try {
+            $p = Get-MpPreference -ErrorAction Stop
+            Say "Get-MpPreference: ExclusionPath = $(@($p.ExclusionPath) -join '; ')"
+            Say "Get-MpPreference: ExclusionProcess = $(@($p.ExclusionProcess) -join '; ')"
+            Say "Get-MpPreference: DisableRealtimeMonitoring = $($p.DisableRealtimeMonitoring)"
+          } catch { Say "Get-MpPreference FAILED: $($_.Exception.Message)" }
+          try {
+            $s = Get-MpComputerStatus -ErrorAction Stop
+            Say "Get-MpComputerStatus: RealTimeProtectionEnabled = $($s.RealTimeProtectionEnabled), AMServiceEnabled = $($s.AMServiceEnabled), OnAccessProtectionEnabled = $($s.OnAccessProtectionEnabled), AMRunningMode = $($s.AMRunningMode)"
+          } catch { Say "Get-MpComputerStatus FAILED: $($_.Exception.Message)" }
+
+      # One background PowerShell process, started without redirected handles (so it holds no pipe of this step), and
+      # stopped by its exact process id in the step after the tests. It also stops itself after 30 minutes.
+      - name: Start the machine sampler
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          TRACE: ${{ runner.temp }}/spawn-trace
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:TRACE | Out-Null
+          $self = (Get-Process -Id $PID).Path
+          $p = Start-Process -FilePath $self -PassThru -WindowStyle Hidden -ArgumentList @(
+            '-NoProfile', '-NonInteractive', '-File', "`"$env:GITHUB_WORKSPACE/scripts/runner-sampler.ps1`"",
+            '-Out', "`"$env:TRACE/runner-counters.csv`"", '-MaxMinutes', '30')
+          # The sampler's identity for the stop step: its id, image name and start time.
+          @("SAMPLER_PID=$($p.Id)", "SAMPLER_NAME=$($p.ProcessName)", "SAMPLER_STARTED=$($p.StartTime.ToUniversalTime().ToString('o'))") |
+            Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Add-Content -LiteralPath (Join-Path $env:TRACE 'job.txt') -Value @(
+            "rep ${{ matrix.rep }}, defender ${{ matrix.defender }}, run ${{ github.run_id }} attempt ${{ github.run_attempt }}",
+            "image $env:ImageOS $env:ImageVersion, runner $env:RUNNER_NAME, cores $([Environment]::ProcessorCount)",
+            "sampler pid $($p.Id) started $((Get-Date).ToUniversalTime().ToString('o'))")
+          Write-Host "sampler pid $($p.Id)"
+
       - name: Test
-        run: npm test
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:BELAY_TEST_SPAWN_TRACE | Out-Null
+          Add-Content -LiteralPath "$env:BELAY_TEST_SPAWN_TRACE/job.txt" -Value "tests started $((Get-Date).ToUniversalTime().ToString('o'))"
+          npm test
+          $code = $LASTEXITCODE
+          Add-Content -LiteralPath "$env:BELAY_TEST_SPAWN_TRACE/job.txt" -Value "tests ended $((Get-Date).ToUniversalTime().ToString('o')) exit $code"
+          exit $code
         env:
           BELAY_TEST_PHASES: '1'
-          BELAY_TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          BELAY_TEST_SHARD: '5/6'
           # The runner's own bound fires, and stops the tree, before the job's 20 minutes do (set-up takes under a minute).
           BELAY_TEST_PHASE1_TIMEOUT_MS: '1080000'
           # The concurrency is pinned to what a 4-core hosted runner uses by default, so a change of runner size does not change the load.
           BELAY_TEST_CONCURRENCY: '3'
-          # Every child process's start and end, one file per test process: uploaded below when a test fails.
+          # Every child process's start and end, one file per test process, and each test process's event-loop delay.
           BELAY_TEST_SPAWN_TRACE: ${{ runner.temp }}/spawn-trace
+          BELAY_TEST_LOOP_DELAY: '1'
 
-      - name: Upload the child process trace
-        if: failure() || cancelled()
+      - name: Stop the machine sampler
+        if: always()
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          TRACE: ${{ runner.temp }}/spawn-trace
+        run: |
+          $id = 0
+          [void][int]::TryParse("$env:SAMPLER_PID", [ref]$id)
+          if ($id -gt 0) {
+            $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+            $same = $p -and $p.ProcessName -eq $env:SAMPLER_NAME -and $p.StartTime.ToUniversalTime().ToString('o') -eq $env:SAMPLER_STARTED
+            if ($same) { Stop-Process -Id $id -Force; Write-Host "stopped the sampler, pid $id" }
+            elseif ($p) { Write-Host "pid $id is now $($p.ProcessName) started $($p.StartTime.ToUniversalTime().ToString('o')), not the sampler: left alone" }
+            else { Write-Host "the sampler, pid $id, had already exited" }
+          } else { Write-Host 'no sampler pid recorded' }
+          $report = Join-Path $env:TRACE 'scanner.txt'
+          try {
+            $s = Get-MpComputerStatus -ErrorAction Stop
+            Add-Content -LiteralPath $report -Value "after the tests: RealTimeProtectionEnabled = $($s.RealTimeProtectionEnabled), AMServiceEnabled = $($s.AMServiceEnabled), OnAccessProtectionEnabled = $($s.OnAccessProtectionEnabled)"
+          } catch { Add-Content -LiteralPath $report -Value "after the tests: Get-MpComputerStatus FAILED: $($_.Exception.Message)" }
+          $csv = Join-Path $env:TRACE 'runner-counters.csv'
+          if (Test-Path $csv) { Write-Host "runner-counters.csv: $((Get-Content $csv).Count - 1) rows" } else { Write-Host 'runner-counters.csv: missing' }
+
+      - name: Upload the trace and the machine samples
+        if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: spawn-trace-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          name: stall-measure-rep-${{ matrix.rep }}-defender-${{ matrix.defender }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/spawn-trace
           retention-days: 7
-          if-no-files-found: ignore
-
-  budgets:
-    name: timing budgets
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '24.x'
-          cache: npm
-
-      - name: Install
-        run: npm ci
-
-      - name: Budgets
-        run: npm test
-        env:
-          BELAY_TEST_PHASES: '2'
-          BELAY_TEST_PHASE2_TIMEOUT_MS: '900000'
+          if-no-files-found: warn
 
   all:
     name: npm test (Windows)
     if: ${{ always() }}
-    needs: [tests, budgets]
+    needs: [tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every test job passed
+      - name: Every measurement job passed
         run: |
-          echo "tests: ${{ needs.tests.result }}, budgets: ${{ needs.budgets.result }}"
-          test "${{ needs.tests.result }}" = "success" && test "${{ needs.budgets.result }}" = "success"
+          echo "tests: ${{ needs.tests.result }}"
+          test "${{ needs.tests.result }}" = "success"
