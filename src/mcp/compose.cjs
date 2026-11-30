@@ -105,7 +105,7 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
       if (!g.ok) return not(`nothing was sent to ${coreArgs.worker_id}: ${g.reason}. If ${coreArgs.worker_id} should have ${coreArgs.task_id}, call task_assign again`);
     }
     const rule = HB.rule(out, await HB.facts((id) => callCore('task.get', { task_id: id }), out, () => callCore('run.get', {})), launchedHere(r, coreArgs.worker_id) ? (r._worker(coreArgs.worker_id) || {}).substrate : null); // the hand-back rule for this task, sent below and kept for the worker
-    if (launchedHere(r, coreArgs.worker_id) && typeof r.retask === 'function') r.retask({ worker_id: coreArgs.worker_id, task_id: coreArgs.task_id, spec: out && out.task && out.task.spec, review: out && out.review, rule, lease_id: out && out.new_lease ? out.new_lease.id : null, task: out && out.task }); // the worker's current task follows the assignment, delivered or not
+    if (launchedHere(r, coreArgs.worker_id) && typeof r.retask === 'function') r.retask({ worker_id: coreArgs.worker_id, task_id: coreArgs.task_id, spec: out && out.task && out.task.spec, review: out && out.review, rule, lease_id: out && out.new_lease ? out.new_lease.id : null, task: out && out.task, scratch: out && out.scratch }); // the review's scratch folder is a Codex worker's writable root from its next turn; the worker's current task follows the assignment, delivered or not
     if (deliver === false) return not('deliver was false');
     if (!launchedHere(r, coreArgs.worker_id)) return not(`worker ${coreArgs.worker_id} was not launched by this session, so belay has no channel to it; send the task with worker_message`);
     const lease = out && out.new_lease ? out.new_lease.id : null;
