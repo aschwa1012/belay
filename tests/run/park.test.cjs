@@ -387,7 +387,7 @@ test('wait: a parked worker answers event paused established by the exit and the
   try {
     await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'one', worker_id: 'w1' });
     assert.ok(await pollUntil(() => { try { return fs.readFileSync(turnLog, 'utf8').includes('"kind":"turn"'); } catch { return false; } }, 30000), 'the fake never began its turn');
-    const waitP = m.wait({ worker_ids: ['w1'], timeout_ms: 30000 });
+    const waitP = m.wait({ worker_ids: ['w1'], timeout_ms: 8000 });
     const paused = await m.pause({ worker_id: 'w1', by: 'operator:1' });
     assert.strictEqual(paused.paused, true);
     const w1 = await waitP;

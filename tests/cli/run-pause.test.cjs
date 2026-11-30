@@ -285,7 +285,7 @@ test('run pause: a worker parked before the run pause is named already_parked an
     // must never get a chance to fire on its own — see s3).
     // It is held by a gate nothing writes, so it is open whenever the steps below run, however slow each CLI start is; a fixed 6,000 ms answer held it only while they fitted.
     const recvFile = `${dir}/recv.jsonl`;
-    ctx = await startRun(dir, {}, { FAKE_ANSWER_DELAY_MS: '6000', FAKE_ANSWER_GATE_FILE: `${dir}/orch.gate`, FAKE_RECV_FILE: recvFile });
+    ctx = await startRun(dir, {}, { FAKE_ANSWER_GATE_FILE: `${dir}/orch.gate`, FAKE_RECV_FILE: recvFile });
     const r1 = await ctx.m.spawn({ substrate: 'claude-code', worktree: workerWorktree(dir, 'w1'), prompt: 'hello', worker_id: 'w1' });
     const r2 = await ctx.m.spawn({ substrate: 'claude-code', worktree: workerWorktree(dir, 'w2'), prompt: 'hello', worker_id: 'w2' });
     spawnedPids.push({ pid: r1.pid, created: r1.pid_created }, { pid: r2.pid, created: r2.pid_created });

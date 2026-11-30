@@ -348,10 +348,10 @@ test('pause: E_BUSY from the adapter exits 1 naming the operation in flight', as
     ({ core, m, control } = await setupOwnerAndManager(dataDir, 'run-c7', FAKE_WITH_CHILD));
     await m.spawn({ substrate: 'claude-code', worktree: workerWorktree(dir, 'w1'), prompt: 'hello', worker_id: 'w1' });
     // fake-claude-with-child.cjs never answers a control_request and never exits on stdin close, so this
-    // pause holds the operation slot until its bound runs out or the worker's process is gone. The bounds are
-    // far longer than any CLI start, and the test ends the pause itself (by killing the worker's own process)
-    // once the resume has been refused: a CLI that starts slowly can no longer let the pause finish first.
-    const busyP = m.pause({ worker_id: 'w1', by: 'operator:1', interrupt_timeout_ms: 30000, exit_timeout_ms: 30000 });
+    // pause gives up on the interrupt after 800 ms, then waits for the worker to exit, holding the operation slot.
+    // That exit wait is bounded far beyond any CLI start and is ended by the real exit event: the test kills the
+    // worker's own process once the resume has been refused, so a slow CLI start cannot let the pause finish first.
+    const busyP = m.pause({ worker_id: 'w1', by: 'operator:1', interrupt_timeout_ms: 800, exit_timeout_ms: 30000 });
     await require('../helpers/wait.cjs').waitFor(() => m._worker('w1').op && m._worker('w1').op.name === 'pause', { label: 'the pause to hold the worker\'s operation slot' }); // the pause is in force from here
     const r = await cliAsync(['resume', 'w1'], dataDir);
     assert.strictEqual(r.status, 1, `${r.stdout} / ${r.stderr}`);
@@ -359,7 +359,7 @@ test('pause: E_BUSY from the adapter exits 1 naming the operation in flight', as
     assert.strictEqual(r.receipt.error.code, 'E_BUSY');
     assert.strictEqual(r.receipt.error.detail.op, 'pause');
     assert.match(r.receipt.reason, /busy with pause/);
-    require('../crash.cjs').crash(m._worker('w1').child); // the pause's own wait ends with the process
+    require('../crash.cjs').crash(m._worker('w1').child); // the pause's exit wait ends with the process
     await busyP;
   } finally { await teardown({ core, m, control, dir }); }
 });
