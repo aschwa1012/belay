@@ -341,13 +341,26 @@ test('flake-report: one annotation and one table row per flaky file; an empty fo
   assert.match(markdown, /\| 2\/6 \| `tests\/core\/a\.test\.cjs` \| a \\\| b \| 100% bad, really: yes \| 12 \/ 9 \|/);
   const summary = path.join(dir, 'summary.md');
   const output = path.join(dir, 'output.txt');
-  assert.strictEqual(F.main([dir], { GITHUB_STEP_SUMMARY: summary, GITHUB_OUTPUT: output }), 0);
-  assert.strictEqual(fs.readFileSync(output, 'utf8'), 'flaky=true\n', 'the workflow keeps the spawn trace when this is set');
-  const quiet = path.join(dir, 'quiet');
-  fs.mkdirSync(quiet);
-  const output2 = path.join(dir, 'output2.txt');
-  assert.strictEqual(F.main([quiet], { GITHUB_OUTPUT: output2 }), 0);
-  assert.ok(!fs.existsSync(output2), 'no flake, no output');
-  assert.match(fs.readFileSync(summary, 'utf8'), /Flaky tests/);
-  assert.strictEqual(F.main([path.join(dir, 'nope')], { GITHUB_STEP_SUMMARY: summary }), 0);
+  // main prints the annotation with console.log; a raw workflow command on this process's stdout would become a real
+  // annotation on the job, so the lines are captured here and checked instead.
+  const printed = [];
+  const realLog = console.log;
+  console.log = (...a) => { printed.push(a.join(' ')); };
+  try {
+    assert.strictEqual(F.main([dir], { GITHUB_STEP_SUMMARY: summary, GITHUB_OUTPUT: output }), 0);
+    assert.deepStrictEqual(printed, annotations, 'main prints exactly the annotations');
+    assert.strictEqual(fs.readFileSync(output, 'utf8'), 'flaky=true\n', 'the workflow keeps the spawn trace when this is set');
+    const quiet = path.join(dir, 'quiet');
+    fs.mkdirSync(quiet);
+    const output2 = path.join(dir, 'output2.txt');
+    printed.length = 0;
+    assert.strictEqual(F.main([quiet], { GITHUB_OUTPUT: output2 }), 0);
+    assert.deepStrictEqual(printed, [], 'no flake, nothing printed');
+    assert.ok(!fs.existsSync(output2), 'no flake, no output');
+    assert.match(fs.readFileSync(summary, 'utf8'), /Flaky tests/);
+    assert.strictEqual(F.main([path.join(dir, 'nope')], { GITHUB_STEP_SUMMARY: summary }), 0);
+    assert.deepStrictEqual(printed, [], 'a missing folder prints nothing');
+  } finally {
+    console.log = realLog;
+  }
 });
