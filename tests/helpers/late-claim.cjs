@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
+const { writeAtomic } = require('./write-atomic.cjs');
 
 const [, , started, portFile, out] = process.argv;
 fs.writeFileSync(started, String(process.pid));
@@ -17,5 +18,5 @@ const poll = setInterval(() => {
   try { port = fs.readFileSync(portFile, 'utf8').trim(); } catch { return; }
   if (!port) return;
   clearInterval(poll);
-  execFile(process.execPath, [path.join(__dirname, 'raw-claim.cjs'), port, 'tcp'], { windowsHide: true }, (e, stdout) => { fs.writeFileSync(out, stdout || String(e)); });
+  execFile(process.execPath, [path.join(__dirname, 'raw-claim.cjs'), port, 'tcp'], { windowsHide: true }, (e, stdout) => { writeAtomic(out, stdout || String(e)); });
 }, 50);
