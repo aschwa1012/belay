@@ -106,14 +106,31 @@ const win = { skip: process.platform !== 'win32' && 'a file open denies write sh
 test('an owner open retries through a short read-only hold and then writes', win, async () => {
   const dir = tmp();
   const db = bigStore(dir);
-  const h = holdFile(db, 200);
+  // The hold ends on events, not on a timer. The owner opens in a child (its retries block its own event loop). On its first refused
+  // attempt it says so and then waits, inside that refusal, until this process tells it the holder has exited; only then does its own
+  // retry open the released file. So how long the holder takes to let go cannot run the owner's retry window out.
+  const h = holdFile(db, 0);
   await h.held;
-  const t0 = Date.now();
-  const opened = writerOpens(db);
-  const ms = Date.now() - t0;
+  const code = `
+    const fs = require('node:fs');
+    const { Store } = require(${JSON.stringify(path.join(SRC, 'store.cjs'))});
+    const open = Store.prototype._open; let refused = 0;
+    Store.prototype._open = function () { try { return open.call(this); } catch (e) { if (!refused++) { fs.writeSync(1, 'refused\\n'); fs.readSync(0, Buffer.alloc(1)); } throw e; } };
+    let r;
+    try { const s = new Store(process.argv[1], { stamp: true }); s.db.exec('INSERT INTO big VALUES (1)'); s.db.close(); r = { ok: true }; }
+    catch (e) { r = { ok: false, code: e.code, message: e.message }; }
+    fs.writeSync(1, 'result ' + JSON.stringify(r) + '\\n');`;
+  const owner = spawn(process.execPath, ['-e', code, db], { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
+  const seen = [];
+  const ownerExit = new Promise(r => owner.on('exit', c => r(c)));
+  lines(owner, l => { seen.push(l); if (l === 'refused') { h.child.stdin.end('\n'); h.exited.then(() => owner.stdin.end('x')); } });
+  const ownerCode = await ownerExit;
+  if (!h.child.stdin.writableEnded) h.child.stdin.end('\n'); // frees the holder if the owner never met it
   await h.exited;
   fs.rmSync(dir, { recursive: true, force: true });
-  assert.deepEqual(opened, { ok: true }, `opened after ${ms} ms`);
+  assert.equal(ownerCode, 0);
+  assert.equal(seen[0], 'refused', `the owner's open met the hold and retried: ${seen}`);
+  assert.deepEqual(JSON.parse(seen[seen.length - 1].replace(/^result /, '')), { ok: true }, seen.join(' | '));
 });
 
 test('an owner open held read-only past its retries is refused naming the file, never served read-only', win, async () => {

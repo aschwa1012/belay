@@ -5,8 +5,8 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
 const { core, sandbox, cleanup, callerFor, listDataDir } = require('./helpers.cjs');
+const { deadPid } = require('../helpers/dead-pid.cjs');
 
 const { openCore } = core('index.cjs');
 const RUNGS = ['configured', 'store-present', 'owner-alive', 'run-alive', 'worker-alive', 'worker-responsive'];
@@ -115,13 +115,17 @@ test('the ladder climbs and the verdict follows it', async () => {
     assert.ok(by('worker-responsive').detail.workers[0].last_event_age_ms < 30000);
     assert.strictEqual(st.verdict, 'alive');
 
-    // A worker whose row says `running` but whose process has since exited is derived as not alive.
-    // The row is written while the pid really is alive, exactly as the run manager would write it, and
-    // then the process ends on its own: nothing about its death is self-reported.
-    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 300)'], { windowsHide: true });
-    await c.worker.write({ id: 'w2', substrate: 'codex', pid: child.pid, state: 'running' });
-    await new Promise(r => child.once('exit', r));
+    // A worker whose row claims a process (`starting` is watched like `running`) that is gone is derived as not alive: nothing about
+    // its death is self-reported. The pid is one no process holds and none will be handed (deadPid): the number of a child that has
+    // exited can be handed to another process at once on Windows, and status reads liveness from the bare number, so the row would
+    // then read alive. A `running` row cannot be written over a pid that is not alive (api.md §2), so the row says `starting`.
+    await c.worker.write({ id: 'w2', substrate: 'codex', pid: deadPid(), state: 'starting' });
+    // A starting row owes work, so it needs a fresh stream to stay responsive: then only worker-alive fails, and the verdict
+    // below depends on it alone.
+    fs.mkdirSync(path.join(dir, 'workers', 'w2'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'workers', 'w2', 'stream.jsonl'), '{"type":"assistant"}\n');
     st = await c.status.get({});
+    assert.strictEqual(by('worker-responsive').established, true, 'the stream is fresh, so only worker-alive fails');
     assert.strictEqual(by('worker-alive').established, false);
     assert.strictEqual(st.verdict, 'degraded');
     assert.ok(by('worker-alive').detail.workers.some(w => w.id === 'w2' && w.pid_alive === false));

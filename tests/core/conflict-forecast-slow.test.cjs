@@ -17,6 +17,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 
 const { forecastTask } = require('../../src/core/conflict-forecast.cjs');
+const { upTo } = require('../helpers/wait.cjs');
 const { sandbox, cleanup } = require('./helpers.cjs');
 const { git, write, commit, makeRepo } = require('./worktree-helpers.cjs');
 
@@ -46,11 +47,13 @@ test('slow git: one forecast ends at its overall deadline, not after a deadline 
   const dir = sandbox();
   try {
     const repo = repoWithConflict(dir);
-    process.env.SLEEP_GIT_MS = '1500';
+    process.env.SLEEP_GIT_MS = '5000'; // longer than the bound below with its slack: a forecast that waited for even one git call would miss it
     const t0 = Date.now();
     const r = await forecastTask({ id: 't1', worktree: { repo, branch: 'a' } }, 'run1', { totalMs: 700 });
     const ms = Date.now() - t0;
-    assert.ok(r === null || typeof r.unavailable === 'string', JSON.stringify(r));
-    assert.ok(ms < 1400, `the forecast took ${ms} ms against a 700 ms deadline`);
+    // Git sleeps 5 s, so on a correct product the overall deadline always answers first and says so; a null or another answer means the
+    // deadline was not the one that ended the forecast. The bound below is only a backstop.
+    assert.match(r && r.unavailable, /^deadline of 700 ms passed$/, JSON.stringify(r));
+    assert.ok(ms < upTo(700), `the forecast took ${ms} ms against a 700 ms deadline`);
   } finally { delete process.env.SLEEP_GIT_MS; cleanup(dir); }
 });

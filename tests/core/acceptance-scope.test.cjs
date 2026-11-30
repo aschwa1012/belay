@@ -184,7 +184,11 @@ test('one clock: the run\'s merge checks share the evaluation budget, a miss is 
   assert.deepStrictEqual(out.map((c) => [c.run_level === true, c.passed, c.not_finished === true]), [[false, false, false], [true, false, true], [true, false, true]], 'both run-level commands did not finish in the budget');
   assert.ok(out[1].detail.reason.includes('not run'));
   // A run-level command that has time and fails on its own is a failure, and one cut by the budget while running is not finished, not failed.
-  const rl = await runAcceptance({ commands: [{ ...node('-e', 'process.exit(1)'), run_level: true }, { ...hang, timeout_ms: 60000, run_level: true }] }, dir, null, { budgetMs: 1500 });
+  // The budget starts at the call, so it must cover the first command's node start: measure one run of it now and add that to the floor.
+  const exits = node('-e', 'process.exit(1)');
+  const t1 = Date.now();
+  await new Promise((r) => require('node:child_process').spawn(exits.argv[0], exits.argv.slice(1), { stdio: 'ignore', windowsHide: true }).once('close', r));
+  const rl = await runAcceptance({ commands: [{ ...exits, run_level: true }, { ...hang, timeout_ms: 60000, run_level: true }] }, dir, null, { budgetMs: 1500 + 3 * (Date.now() - t1) });
   assert.deepStrictEqual(rl.map((c) => [c.passed, c.not_finished === true]), [[false, false], [false, true]]);
   const PR = require('../../src/run/policy-rounds.cjs');
   assert.match(PR.checkName(rl[0]), /\(a merge check of the run\)$/);

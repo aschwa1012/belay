@@ -16,6 +16,7 @@ const MC = require('../../src/run/memory-capture.cjs');
 const TR = require('../../src/run/turn-record.cjs');
 const { memoryCore } = require('./fake-memory.cjs');
 const { cleanup } = require('../core/helpers.cjs');
+const { UP_DEADLINE } = require('../helpers/wait.cjs'); // a deadline that only says something is wrong, never a guess at how long a turn takes
 
 const FAKE = path.join(__dirname, 'fakes', 'fake-claude.cjs').replace(/\\/g, '/');
 const ON = { capture: true, observations: true, turn_rows: true }; // turn_rows: the safety-net turn row of a failed observation is written only when the lever is on
@@ -47,7 +48,7 @@ async function run(core, fn, env = {}) {
     cleanup(sb.data);
   }
 }
-async function until(fn, ms = 4000) {
+async function until(fn, ms = UP_DEADLINE) {
   const t0 = Date.now();
   while (Date.now() - t0 < ms) { if (fn()) return true; await sleep(20); }
   return false;
@@ -56,7 +57,7 @@ async function until(fn, ms = 4000) {
 // does not mean its writes are queued. Wait for the store count the turn writes, then for the queue to go quiet:
 // each pass awaits the tail it saw, and a job chained while it ran moves the tail and is awaited on the next.
 async function memoryDrained(core, m, id, storesAtLeast) {
-  assert.ok(await until(() => core.stores.length >= storesAtLeast, 30000), `the turn never stored (${storesAtLeast} expected)`);
+  assert.ok(await until(() => core.stores.length >= storesAtLeast), `the turn never stored (${storesAtLeast} expected)`);
   const w = m._worker(id);
   for (let q; q !== w.memoryQueue;) { q = w.memoryQueue; if (q) await q.catch(() => {}); }
 }
@@ -137,7 +138,7 @@ test('legacy: one row per turn: the observation is embedded, source harness, car
   const core = memoryCore({ levers: ON });
   await run(core, async (m, sb) => {
     await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'one', worker_id: 'w1', task_id: 't1' });
-    await m._waitTurn('w1', 8000);
+    await m._waitTurn('w1', UP_DEADLINE);
     assert.ok(await until(() => obsEvents(core).length === 1), 'no observation event');
     const obs = observations(core);
     assert.strictEqual(obs.length, 1);
@@ -174,9 +175,9 @@ test('legacy: two turns give two observations, each with only its own events', a
   const core = memoryCore({ levers: ON });
   await run(core, async (m, sb) => {
     await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'one', worker_id: 'w1' });
-    await m._waitTurn('w1', 8000);
+    await m._waitTurn('w1', UP_DEADLINE);
     await m.message({ worker_id: 'w1', text: 'two' });
-    await m._waitTurn('w1', 8000);
+    await m._waitTurn('w1', UP_DEADLINE);
     assert.ok(await until(() => observations(core).length === 2), 'second observation missing');
     const [a, b] = observations(core);
     assert.deepStrictEqual([a.turn, b.turn], [1, 2]);
@@ -190,7 +191,7 @@ test('legacy: a failed observation store is an ok 0 event with the code, is not 
   const core = memoryCore({ levers: ON, failStore: 'observation' });
   await run(core, async (m, sb) => {
     await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'one', worker_id: 'w1' });
-    await m._waitTurn('w1', 8000);
+    await m._waitTurn('w1', UP_DEADLINE);
     assert.ok(await until(() => obsEvents(core).length === 1));
     await memoryDrained(core, m, 'w1', 2); // the failed observation store, then the turn row that stands in
     assert.strictEqual(observations(core).length, 1, 'attempted exactly once');
@@ -211,7 +212,7 @@ test('legacy: a failed event write is named on the worker and never retried', as
   const core = memoryCore({ levers: ON, failEvent: true });
   await run(core, async (m, sb) => {
     await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'one', worker_id: 'w1' });
-    await m._waitTurn('w1', 8000);
+    await m._waitTurn('w1', UP_DEADLINE);
     assert.ok(await until(() => core.callsTo('memory.recordEvent').length === 1));
     await memoryDrained(core, m, 'w1', 1);
     assert.strictEqual(core.callsTo('memory.recordEvent').length, 1);
@@ -239,12 +240,12 @@ test('legacy: the jobs after a turn get the turn events and the observation id, 
     const core = memoryCore({ levers });
     await run(core, async (m, sb) => {
       await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'one', worker_id: 'w1' });
-      await m._waitTurn('w1', 8000);
+      await m._waitTurn('w1', UP_DEADLINE);
       await memoryDrained(core, m, 'w1', 1); // turn 1's work is finished before the module is swapped in
       const turn1Stores = core.stores.length;
       m._worker('w1').ctx.modules = { jobs: { afterTurn: async (w, ctx, a) => { seen.push(a); } } };
       await m.message({ worker_id: 'w1', text: 'two' });
-      await m._waitTurn('w1', 8000);
+      await m._waitTurn('w1', UP_DEADLINE);
       await memoryDrained(core, m, 'w1', turn1Stores + 1); // and turn 2's, so every call it makes has been counted
       assert.strictEqual(seen.length, expectCalls, JSON.stringify(levers));
       if (expectCalls) {
@@ -261,14 +262,14 @@ test('legacy: a jobs module that throws is named on the worker and does not brea
   const core = memoryCore({ levers: { ...ON, summaries: 'mechanical' } });
   await run(core, async (m, sb) => {
     await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'one', worker_id: 'w1' });
-    await m._waitTurn('w1', 8000);
+    await m._waitTurn('w1', UP_DEADLINE);
     await memoryDrained(core, m, 'w1', 1);
     m._worker('w1').ctx.modules = { jobs: { afterTurn: async () => { throw new Error('boom'); } } };
     await m.message({ worker_id: 'w1', text: 'two' });
-    await m._waitTurn('w1', 8000);
+    await m._waitTurn('w1', UP_DEADLINE);
     assert.ok(await until(() => m._worker('w1').lastError && m._worker('w1').lastError.where === 'memory.afterTurn'));
     await m.message({ worker_id: 'w1', text: 'three' });
-    await m._waitTurn('w1', 8000);
+    await m._waitTurn('w1', UP_DEADLINE);
     assert.ok(await until(() => observations(core).length === 3));
   });
 });

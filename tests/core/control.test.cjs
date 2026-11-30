@@ -11,6 +11,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { core, sandbox, cleanup, callerFor, deadPid, listDataDir, sleep } = require('./helpers.cjs');
+const { upTo } = require('../helpers/wait.cjs');
 
 const { openCore } = core('index.cjs');
 
@@ -109,7 +110,9 @@ test('control: an owner.lock directory with no owner.json names no readable owne
       assert.match(e.message, /names no readable owner/);
       return true;
     });
-    assert.ok(Date.now() - t0 < 500, `control took ${Date.now() - t0} ms against a lock dir with no owner.json`);
+    // control reads the lock dir and answers at once; what this catches is a wait for an owner that is not there (seconds), not a
+    // runner that was descheduled for a moment, which 500 ms left no room for.
+    assert.ok(Date.now() - t0 < upTo(500), `control took ${Date.now() - t0} ms against a lock dir with no owner.json`);
     assert.deepStrictEqual(listDataDir(dir), before, 'control created something beyond the pre-existing empty lock dir');
     await c.close();
   } finally { cleanup(dir); }

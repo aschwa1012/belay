@@ -11,7 +11,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 
 const P = require('../../src/run/process.cjs');
-const { waitJson } = require('../helpers/wait.cjs');
+const { UP_DEADLINE, waitFor, waitJson } = require('../helpers/wait.cjs');
 const G = require('../helpers/proc-gone.cjs'); // "gone" by identity: a bare pid may be handed to another process (ADR 0039)
 const { runPhase, runPhases, concurrencyFromEnv } = require('../../scripts/test.cjs');
 
@@ -36,6 +36,25 @@ async function withNestedEnv(extra, fn) {
   }
 }
 
+// runPhase starts its bound at the spawn call, so a bound of 1.5 or 2 s would also have to cover the node start of
+// the nested node --test, the fixture's own start, its detached grandchild and (for the identities) its first process snapshot: none of
+// that is the step under test. This spawn seam starts the phase, then holds the call until the fixture has written its pids (with their
+// creation times when `created`), so the bound starts when the fixture is up. `started.at` is the moment the bound began.
+function quietOnceUp(pidsFile, { created = false } = {}) {
+  const started = { at: null };
+  const spawnImpl = (cmd, args, o) => {
+    const child = quiet(cmd, args, o);
+    const t0 = Date.now();
+    while (Date.now() - t0 < UP_DEADLINE) {
+      try { const p = JSON.parse(fs.readFileSync(pidsFile, 'utf8')); if (!created || p.child_created !== undefined) break; } catch { /* not written yet, or written half */ }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+    started.at = Date.now();
+    return child;
+  };
+  return { spawnImpl, started };
+}
+
 // The fixture's two processes, gone by identity. `pids` is the fixture's file: the creation times are in it once its snapshot landed, and
 // until then a pid that is still held cannot be told from a reused number, which fails rather than counts as gone.
 const waitDead = (pid, created, ms) => G.waitGone(G.recorded(pid, created), { deadlineMs: ms, intervalMs: 100 });
@@ -54,9 +73,9 @@ test('test-runner: a hung phase is stopped by exact pid, its tree included, with
   const pidsFile = `${dir}/pids.json`;
   let pids = null;
   try {
-    const t0 = Date.now();
-    const r = await withNestedEnv({ H1_PIDS_FILE: pidsFile }, () => runPhase([HANG], { timeoutMs: 2000, spawnImpl: quiet }));
-    const took = Date.now() - t0;
+    const up = quietOnceUp(pidsFile, { created: true });
+    const r = await withNestedEnv({ H1_PIDS_FILE: pidsFile }, () => runPhase([HANG], { timeoutMs: 2000, spawnImpl: up.spawnImpl }));
+    const took = Date.now() - up.started.at;
     assert.strictEqual(r.timed_out, true, `the hung phase must report timed_out: ${JSON.stringify(r)}`);
     assert.strictEqual(r.status, 124);
     assert.ok(!r.stop_failed, `the tree must be confirmed stopped: ${JSON.stringify(r)}`);
@@ -104,15 +123,15 @@ test('test-runner: a phase whose tree could not be stopped reports stop_failed a
   const seen = [];
   const stub = async (target) => { seen.push(target); return { ok: false, error: 'stubbed killTree failure' }; };
   try {
-    const r = await withNestedEnv({ H1_PIDS_FILE: pidsFile }, () => runPhase([HANG], { timeoutMs: 1500, killTreeImpl: stub, spawnImpl: quiet }));
+    const r = await withNestedEnv({ H1_PIDS_FILE: pidsFile }, () => runPhase([HANG], { timeoutMs: 1500, killTreeImpl: stub, spawnImpl: quietOnceUp(pidsFile).spawnImpl }));
     assert.strictEqual(r.timed_out, true, JSON.stringify(r));
     assert.strictEqual(r.status, 124);
     assert.strictEqual(r.stop_failed, true, `a failed killTree must be reported: ${JSON.stringify(r)}`);
     assert.strictEqual(typeof seen[0], 'object', 'ADR 0039: the runner hands the kill its live child handle, never a bare pid');
     assert.strictEqual(seen[0].exitCode, null);
     // The stub stopped nothing, so both fixtures are alive: take their identities before ending them.
-    let live = null; // the fixture restates the file in place once its snapshot lands, so a read can catch it half written
-    for (let i = 0; i < 100 && !live; i++) { try { live = JSON.parse(fs.readFileSync(pidsFile, 'utf8')); } catch { await sleep(50); } }
+    // the fixture restates the file in place once its snapshot lands, so a read can catch it half written: wait for one that parses
+    const live = await waitJson(pidsFile, { label: 'the fixture to write its pids' }).catch(() => null);
     assert.ok(live, 'the fixture never wrote its pids');
     const [childId, grandchildId] = await G.identifyAll([live.child, live.grandchild]);
     const stopped = stopFixturePids(pidsFile); // end the fixture (and so the dispatcher) by its place in this test's own process tree
@@ -120,7 +139,7 @@ test('test-runner: a phase whose tree could not be stopped reports stop_failed a
 
     const dir2 = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-h1-runner-')));
     try {
-      const all = await withNestedEnv({ H1_PIDS_FILE: `${dir2}/pids.json` }, () => runPhases({ shard: null, phases: 'both', globs1: [HANG], glob2: PASS, timeout1: 1500, timeout2: 60000, killTreeImpl: stub, spawnImpl: quiet }));
+      const all = await withNestedEnv({ H1_PIDS_FILE: `${dir2}/pids.json` }, () => runPhases({ shard: null, phases: 'both', globs1: [HANG], glob2: PASS, timeout1: 1500, timeout2: 60000, killTreeImpl: stub, spawnImpl: quietOnceUp(`${dir2}/pids.json`).spawnImpl }));
       stopFixturePids(`${dir2}/pids.json`);
       assert.strictEqual(all.p1.stop_failed, true);
       assert.strictEqual(all.p2, null, 'phase 2 must not start when phase 1 could not be stopped');
