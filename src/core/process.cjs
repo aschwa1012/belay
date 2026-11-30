@@ -265,46 +265,24 @@ async function killMany(targets, opts = {}) {
 }
 
 // Descendant pids of a pid, from the OS, for measurement and for verifying a subtree is gone.
-// Windows: one WMIC-free query through PowerShell's CIM provider, ended at the snapshot's own cap (a query that
-// stalls is killed by its handle and answers []). `opts.timeoutMs` and `opts.exec` are seams for a test.
+// Windows: one query through PowerShell's CIM provider (the snapshot's own query, read by the snapshot's own parser), ended at
+// the snapshot's own cap (a query that stalls is killed by its handle and answers []). The tree is the kill path's: a process
+// is listed only if it was created at or after its recorded parent (a reused pid gives a dead parent's orphans to a new
+// process), judged from this one query, by the same walk killTree uses (proc-identity's descendantsOf). Leaves first.
+// `opts.timeoutMs` and `opts.exec` are seams for a test.
 function childPids(pid, opts = {}) {
   assertPid(pid);
   const { timeoutMs = ID.SNAPSHOT_TIMEOUT_MS, exec = execFile } = opts;
   return new Promise((resolve) => {
     if (!IS_WINDOWS) return resolve([]);
-    const ps =
-      'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId | ConvertTo-Json -Compress';
     exec(
       'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', ps],
-      { windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: timeoutMs },
+      ID.psArgs(),
+      { windowsHide: true, maxBuffer: 32 * 1024 * 1024, timeout: timeoutMs },
       (e, stdout) => {
         if (e) return resolve([]);
-        let rows;
-        try {
-          rows = JSON.parse(String(stdout));
-        } catch {
-          return resolve([]);
-        }
-        if (!Array.isArray(rows)) rows = [rows];
-        const byParent = new Map();
-        for (const r of rows) {
-          const p = Number(r.ParentProcessId);
-          if (!byParent.has(p)) byParent.set(p, []);
-          byParent.get(p).push(Number(r.ProcessId));
-        }
-        const out = [];
-        const stack = [pid];
-        const seen = new Set([pid]);
-        while (stack.length) {
-          for (const c of byParent.get(stack.pop()) || []) {
-            if (seen.has(c)) continue;
-            seen.add(c);
-            out.push(c);
-            stack.push(c);
-          }
-        }
-        resolve(out);
+        const snap = ID.parseSnapshot(stdout);
+        resolve(snap ? ID.descendantsOf(pid, snap).leavesFirst.map((d) => d.pid) : []);
       }
     );
   });
