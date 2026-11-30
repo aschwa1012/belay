@@ -43,10 +43,13 @@ function mergeEvents(integrations, runId, opts = {}) {
     const own = (Array.isArray(r.merged) ? r.merged : []).filter((m) => m && !m.carried_from); // a carried entry is an earlier integration's landing, shown at its own row
     // A work merged with its fix lands one commit and the row lists it twice: once for the work (judged as the fix's) and once for the fix, whose commit
     // "was already on the branch". That is one landing, so the second entry is folded into the first and named there (`merged_with`).
-    const foldedInto = (m) => (m.already ? own.find((a) => a !== m && a.sha === m.sha && a.judged_by === m.task_id && a.task_id !== m.task_id) : null);
+    // With several fix rounds the row lists the work and each fix, all judged by the newest fix: the lead is the entry that is not `already`, and every
+    // `already` entry at its commit that is the judging fix, or is judged by it, folds into it.
+    const joins = (lead, b) => b !== lead && !lead.already && b.already && b.sha === lead.sha && lead.task_id !== b.task_id && lead.judged_by != null && (b.judged_by === lead.judged_by || b.task_id === lead.judged_by);
+    const foldedInto = (m) => (m.already ? own.find((a) => joins(a, m)) : null);
     for (const m of own) {
       if (foldedInto(m)) continue;
-      const folded = own.filter((b) => b !== m && b.already && b.sha === m.sha && m.judged_by === b.task_id && m.task_id !== b.task_id);
+      const folded = own.filter((b) => joins(m, b));
       const forcedIds = r.forced && Array.isArray(r.forced.task_ids) ? r.forced.task_ids : [];
       out.push({
         ...base, state: 'merged', task_id: m.task_id, branch: m.branch ?? null, judged_commit: m.sha ?? null, judged_by: m.judged_by ?? null,

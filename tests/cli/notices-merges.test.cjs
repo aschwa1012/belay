@@ -101,6 +101,15 @@ test('mergeEvents: a work merged with its fix is one notice, naming the fix it c
   assert.strictEqual(two.length, 2, 'an entry already on the branch at a different commit is its own landing');
 });
 
+test('mergeEvents: a work merged with two fix rounds is one notice naming both fixes; an unrelated task at the same commit stays its own', () => {
+  const merged = [entry('w', 'fixcommit', { judged_by: 'f2' }), entry('f1', 'fixcommit', { already: true, judged_by: 'f2' }), entry('f2', 'fixcommit', { already: true, judged_by: 'f2' })];
+  const ev = mergeEvents([row('i1', 1, { task_ids: ['w', 'f1', 'f2'], merged, began_seq: 1 })], RUN);
+  assert.strictEqual(ev.length, 1);
+  assert.deepStrictEqual([ev[0].task_id, ev[0].merged_with], ['w', ['f1', 'f2']]);
+  const other = mergeEvents([row('i2', 1, { task_ids: ['w', 'f2', 'u'], merged: [merged[0], merged[2], entry('u', 'fixcommit', { already: true, judged_by: 'u' })], forced: { task_ids: ['u'], reason: 'x' }, began_seq: 1 })], RUN);
+  assert.deepStrictEqual(other.map((e) => [e.task_id, e.merged_with || null, e.forced]), [['w', ['f2'], false], ['u', null, true]]);
+});
+
 test('mergeEvents: a work merged with its fix names whose judgement the commit carries', () => {
   const [e] = mergeEvents([row('i1', 1, { task_ids: ['w', 'f'], merged: [entry('w', 'fixcommit', { judged_by: 'f' })], began_seq: 1 })], RUN);
   assert.strictEqual(e.judged_by, 'f');
