@@ -174,7 +174,7 @@ test('worker_wait during the queued turn waits for it: it does not answer "alrea
   assert.equal(core.currentWorker('rv').turns >= 1, true);
 });
 
-test('the row is written at once when the stream opens a turn belay did not write into, with the refresh knob unset', async (t) => {
+test('the row says mid-turn while the turn runs when the stream opens a turn belay did not write into, with the refresh knob unset', async (t) => {
   // FAKE_BG_TASK: the turn backgrounds a task that completes 1.5 s later and starts a turn of its own (an init, held FAKE_BG_TURN_DELAY_MS before its result).
   // No BELAY_ROW_REFRESH_MS: the refresh is its default minute, so only the at-once write (worker.cjs refreshRow, rowMid) can put mid_turn 1 on the row.
   const s = setup(t, { FAKE_BG_TASK: '1', FAKE_BG_TASK_MS: '1500', FAKE_BG_TURN_DELAY_MS: '2500', BELAY_ROW_REFRESH_MS: undefined, FAKE_ANSWER_GATE_FILE: undefined, FAKE_ANSWER_GATE_ONCE: undefined, FAKE_QUEUE: undefined, FAKE_HEARTBEAT_MS: undefined });
@@ -183,9 +183,10 @@ test('the row is written at once when the stream opens a turn belay did not writ
   await until(() => w.turns === 1 && s.core.currentWorker('bg').turns === 1, 'turn 1 and its row');
   assert.equal(s.core.currentWorker('bg').mid_turn, 0, 'between turns until the background task finishes');
   await until(() => w.streamTurnOpen, 'the task own turn to open on the stream');
-  const opened = Date.now();
-  await until(() => s.core.currentWorker('bg').mid_turn === 1, 'the row to say mid-turn', 1000);
-  assert.ok(Date.now() - opened < 1000, 'within a second of the init');
+  // "At once" is "while the turn still runs", not "within so many milliseconds": turn 1 is over (turns 1) and the next turn's own end writes
+  // mid_turn 0 with turns 2, so a row with turns 1 that says mid-turn can only have been written by the init of that turn (the refresh is its
+  // default minute). The rows are the history, so a slow test process cannot miss the row by polling after the turn is over.
+  await until(() => s.core.rowsFor('bg').find((r) => r.turns === 1 && r.mid_turn === 1), 'a row that says mid-turn after turn 1');
   assert.equal(w.turnEnded, true, 'belay wrote nothing into this turn');
   await until(() => s.core.currentWorker('bg').turns === 2 && s.core.currentWorker('bg').mid_turn === 0, 'the turn end to reach the row');
 });
