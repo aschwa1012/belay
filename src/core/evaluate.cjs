@@ -112,11 +112,17 @@ function runCommand(argvGiven, cwd, timeoutMs, { env, tail = TAIL, onChild, keep
     }
     const out = capture(keep, tail), errText = capture(cleanStderr ? 'ends' : keep); // cleanStderr: git's progress lines are not kept, and the end of stderr is (failing-check.cjs)
     const FC = cleanStderr ? require('./failing-check.cjs').progressFilter() : null; const dec = new StringDecoder('utf8');
-    let settled = false, timedOut = false, killing = null, pipesDropped = false;
+    let settled = false, timerFired = false, killing = null, pipesDropped = false;
+    // The command's own exit wins only when the kill ended nothing. When the kill's own report says the root was already gone and no
+    // process of its tree was killed (its exit had not yet reached us when the timer fired), the command ran to its own end and its exit
+    // code is the result. A root that exits because belay killed its child is not that: anything killed means the limit counts.
+    const rootGone = k => !!k && !(Array.isArray(k.killed) && k.killed.length > 0)
+      && (k.ok === true || (k.refused === 'identity' && k.kind === 'absent') || /exited meanwhile/.test(String(k.output || '')));
     const timer = setTimeout(() => {
-      timedOut = true; killing = killTree(child);
-      // A refused or failed tree kill leaves the child, and whatever holds its pipes, running: our ends are dropped either way.
-      Promise.resolve(killing).then(k => { if (!k || k.ok === false) { try { child.stdout.destroy(); child.stderr.destroy(); } catch { /* closed */ } } });
+      timerFired = true; killing = killTree(child);
+      // A refused or failed tree kill leaves the child, and whatever holds its pipes, running: our ends are dropped either way,
+      // unless the root had already exited: the drop armed at its exit covers that, and an early destroy would cut its output.
+      Promise.resolve(killing).then(k => { if ((!k || k.ok === false) && !rootGone(k)) { try { child.stdout.destroy(); child.stderr.destroy(); } catch { /* closed */ } } });
     }, timeoutMs);
     timer.unref();
     // ADR 0039: the exit, not the later close, ends the kill's right to fire (the pid may be reused from here on).
@@ -127,7 +133,7 @@ function runCommand(argvGiven, cwd, timeoutMs, { env, tail = TAIL, onChild, keep
       try { unregister(); } catch { /* the record stays; the next read retires it */ }
       // Only the kill's right to fire ends here; the pipe drop is armed after a timeout too, whatever the tree kill reported,
       // since a holder outside the killed tree (reparented away from the child) would keep `close` from ever arriving.
-      if (!timedOut) clearTimeout(timer);
+      if (!timerFired) clearTimeout(timer);
       const drop = setTimeout(() => { pipesDropped = true; try { child.stdout.destroy(); child.stderr.destroy(); } catch { /* closed */ } }, 2000);
       drop.unref();
       child.once('close', () => clearTimeout(drop));
@@ -143,11 +149,11 @@ function runCommand(argvGiven, cwd, timeoutMs, { env, tail = TAIL, onChild, keep
       settled = true;
       endActivity();
       clearTimeout(timer);
-      Promise.resolve(killing).then(k => resolve({ ...r, tree_kill: k || null, ...(pipesDropped ? { pipes_dropped: 'the command exited but a process it started still held its output pipes; belay closed its ends after 2000 ms and left that process running' } : {}) }));
+      Promise.resolve(killing).then(k => resolve({ ...r, timed_out: timerFired && !rootGone(k), tree_kill: k || null, ...(pipesDropped ? { pipes_dropped: 'the command exited but a process it started still held its output pipes; belay closed its ends after 2000 ms and left that process running' } : {}) }));
     };
-    child.on('error', e => finish({ executable: false, exit_code: null, ms: Date.now() - t0, timed_out: timedOut, stdout: out.text(), stderr: errText.text(), ...sizes(), spawn_error: e.code || e.message }));
+    child.on('error', e => finish({ executable: false, exit_code: null, ms: Date.now() - t0, stdout: out.text(), stderr: errText.text(), ...sizes(), spawn_error: e.code || e.message }));
     child.on('close', (code, signal) => { if (FC) { const l = FC.end(); if (l) errText.add(Buffer.from(l)); } finish({
-      executable: true, exit_code: code, signal: signal || null, ms: Date.now() - t0, timed_out: timedOut,
+      executable: true, exit_code: code, signal: signal || null, ms: Date.now() - t0,
       stdout: out.text(), stderr: errText.text(), ...sizes(), truncated: out.truncated,
     }); });
   });
