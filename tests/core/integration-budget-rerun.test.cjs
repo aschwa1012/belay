@@ -16,6 +16,7 @@ const PW = require('../../src/run/policy-wakes.cjs');
 const { due } = require('../../src/run/policy-exec.cjs');
 const { mergeText } = require('../../src/cli/cmd-worktree.cjs');
 const IC = require('../../src/core/integration-checks.cjs');
+const { ACCEPTANCE_BUDGET_MS } = require('../../src/core/evaluate.cjs');
 
 let dir, orch, op, testCtx;
 before(async () => {
@@ -53,7 +54,12 @@ slow('a repeat integrate of a merge whose check did not finish re-runs only that
   const fact = (await orch.task.list({})).tasks.find((t) => t.id === a.id).integration;
   assert.deepStrictEqual([fact.passed === false, fact.checks_passed], [false, undefined], 'neither failed nor passed on the task fact');
   assert.strictEqual(fs.readFileSync(counter, 'utf8'), 'x');
+  delete process.env.BELAY_TEST_MERGE_BUDGET_MS; // the repeat's own budget is fresh and its one command passes at once: how long it is does not matter, so a slow step cannot spend it
+  const s0 = Date.now();
   const again = await orch.integration.merge({ task_ids: [a.id], into: 'belay/integrate/test-run', checks: [countOnce, hangOnce], evaluate: false });
+  const wall = Date.now() - s0;
+  const rerun = again.checks.find((c) => !c.reused_from);
+  assert.ok(ACCEPTANCE_BUDGET_MS - rerun.budget_capped_ms <= wall, `a fresh budget: only this call's own time was spent before the check began (${ACCEPTANCE_BUDGET_MS - rerun.budget_capped_ms} ms of ${wall} ms)`);
   assert.strictEqual(fs.readFileSync(counter, 'utf8'), 'x', 'the check that passed at that head was reused, not run again');
   assert.strictEqual(again.passed, true, 'checked once every command passed');
   assert.ok(again.checks.some((c) => c.reused_from) && !IC.unfinishedOf(again.checks).length);
@@ -72,6 +78,7 @@ slow('a repeat call naming only the tasks (the run merge checks apply by themsel
     const { DatabaseSync } = require('node:sqlite');
     const db = new DatabaseSync(`${dir}/data/memory.db`);
     try { db.prepare("UPDATE integration SET acted_by = 'policy' WHERE id = ?").run(first.id); } finally { db.close(); }
+    delete process.env.BELAY_TEST_MERGE_BUDGET_MS; // the repeat's own budget is fresh and its one command passes at once: how long it is does not matter, so a slow step cannot spend it
     const again = await orch.integration.merge({ task_ids: [a.id], into: 'belay/integrate/test-run', evaluate: false });
     assert.notStrictEqual(again.existing, true, 'not answered by the standing row');
     assert.notStrictEqual(again.id, first.id, 'a new row');
