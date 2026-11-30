@@ -1,6 +1,7 @@
 'use strict';
 // agents-footer-combined.test.cjs: the footer's combined total counts every agent, the orchestrator included. Only a worker row carries cost_combined_usd (its reported cost plus
 // the estimate for messages no result line reported); the orchestrator row carries only cost_usd, and the total used to leave it out.
+require('../helpers/temp-root.cjs').enforceSafeTemp(process.env); // scratch never lands in an indexed folder, even for a bare `node file`
 
 const test = require('node:test');
 const assert = require('node:assert');
