@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { guarded, makeRepo, write, commit, git } = require('../core/worktree-helpers.cjs');
 const HC = require('../../src/run/handback-commit.cjs');
+const { within, commitLive, hung } = require('./handback-commit-helpers.cjs');
 const { env, PASS, RUN } = require('./policy-review-env.cjs');
 const { createRunManager } = require('../../src/run/index.cjs');
 const { callerFor } = require('../core/helpers.cjs');
@@ -276,25 +277,6 @@ test('every committed path is on the commit record', async () => {
   } finally { await r.e.close(); }
 });
 
-const within = (p, ms) => { let h; return Promise.race([p, new Promise((_, rej) => { h = setTimeout(() => rej(new Error(`did not end in ${ms} ms`)), ms); })]).finally(() => clearTimeout(h)); };
-// Resolves once the git call in flight is the commit itself (the calls before it can be slow on a loaded machine), and at least `afterMs` into the commit.
-async function commitLive(job, afterMs) {
-  let at = 0;
-  for (const end = Date.now() + 20000; Date.now() < end; await new Promise((res) => setTimeout(res, 25))) {
-    const live = job.child && job.child.pid && job.cancelled === null && (job.child.spawnargs || []).includes('commit');
-    if (!live) { at = 0; continue; }
-    at = at || Date.now();
-    if (Date.now() - at >= afterMs) return;
-  }
-  throw new Error('the commit call was never live');
-}
-async function hung(r) {
-  const hook = git(r.tree, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks/pre-commit');
-  fs.mkdirSync(path.dirname(hook), { recursive: true });
-  fs.writeFileSync(hook, '#!/bin/sh\nsleep 60\n', { mode: 0o755 });
-  write(r.tree, 'src/mod.txt', 'two\n');
-  await r.release();
-}
 
 test('a stop ends a hung commit hook by its child handle, and the commit is recorded as failed', async () => {
   const r = await released('hc-cancel');
@@ -330,18 +312,24 @@ test('one bound covers the whole hand-back commit: a hung hook ends at the bound
   } finally { await r.e.close(); }
 });
 
-test('the bound is one deadline for every git call of the hand-back: a job past its deadline refuses a call and spawns nothing', async () => {
+test('the bound is one deadline for every git call of the hand-back: a call after the deadline passed is refused and spawns nothing', async () => {
   const G = require('../../src/core/git.cjs');
   const real = G.run; let spawned = 0;
-  G.run = function counted(...a) { spawned += 1; return real.apply(this, a); };
+  const job = HC.newJob(300);
+  // A stand-in git: the first call ends only once the job's deadline has passed (no race with a timer of the test's own), so the second call finds it spent.
+  G.run = async function standIn() {
+    spawned += 1;
+    while (Date.now() <= job.deadline) await new Promise((res) => setTimeout(res, 10));
+    return { ok: true, exit_code: 0, stdout: '', stderr: '' };
+  };
   try {
-    const job = HC.newJob(3000);
-    job.deadline = Date.now() - 1;
-    const r = await job.git(process.cwd(), ['rev-parse', 'HEAD']);
-    assert.strictEqual(r.ok, false);
-    assert.match(r.stderr, /^the hand-back commit passed its 3 s bound/);
-    assert.strictEqual(HC.reasonOf(r, 'git'), 'bound');
-    assert.strictEqual(spawned, 0, 'no git process was started');
+    const first = await job.git(process.cwd(), ['rev-parse', 'HEAD']);
+    assert.strictEqual(first.ok, true, 'the first call ran and ended after the deadline');
+    const second = await job.git(process.cwd(), ['status']);
+    assert.strictEqual(second.ok, false);
+    assert.match(second.stderr, /^the hand-back commit passed its \d+ s bound/);
+    assert.strictEqual(HC.reasonOf(second, 'git'), 'bound');
+    assert.strictEqual(spawned, 1, 'exactly one git process was started');
   } finally { G.run = real; }
 });
 
@@ -501,7 +489,6 @@ test('a hand-back commit ended by a stop on a hung hook leaves no index.lock beh
     const lockPath = git(r.tree, 'rev-parse', '--path-format=absolute', '--git-path', 'index.lock');
     const job = HC.newJob();
     const p = HC.commitFor(r.w, await r.row(), job);
-    const t0 = Date.now();
     await commitLive(job, 1500);
     await job.cancel('stop');
     const got = await within(p, 20000);
