@@ -91,6 +91,16 @@ test('mergeEvents: a user-branch merge whose re-check failed is a failed merge w
   assert.match(summaryOf(ev[1]), /PREPARED into main, waiting for you.*run git merge --ff-only f00dfeed/);
 });
 
+test('mergeEvents: a work merged with its fix is one notice, naming the fix it carries; forcing the fix alone still shows as forced', () => {
+  const ev = mergeEvents([row('i1', 1, { task_ids: ['w', 'f'], merged: [entry('w', 'fixcommit', { judged_by: 'f' }), entry('f', 'fixcommit', { already: true, by_this_call: false })], forced: { task_ids: ['f'], reason: 'x' }, began_seq: 1 })], RUN);
+  assert.strictEqual(ev.length, 1);
+  assert.deepStrictEqual([ev[0].task_id, ev[0].merged_with, ev[0].forced], ['w', ['f'], true]);
+  assert.match(summaryOf(ev[0]), /forced/);
+  assert.doesNotMatch(summaryOf(ev[0]), /already on the branch/);
+  const two = mergeEvents([row('i2', 1, { task_ids: ['a', 'b'], merged: [entry('a', 'c1'), entry('b', 'c2', { already: true })], began_seq: 1 })], RUN);
+  assert.strictEqual(two.length, 2, 'an entry already on the branch at a different commit is its own landing');
+});
+
 test('mergeEvents: a work merged with its fix names whose judgement the commit carries', () => {
   const [e] = mergeEvents([row('i1', 1, { task_ids: ['w', 'f'], merged: [entry('w', 'fixcommit', { judged_by: 'f' })], began_seq: 1 })], RUN);
   assert.strictEqual(e.judged_by, 'f');
