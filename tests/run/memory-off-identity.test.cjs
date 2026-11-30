@@ -22,6 +22,9 @@ const { createFakeCore, handback } = require('./fake-core.cjs');
 const { PROCESS_LINE } = require('../../src/run/task-body.cjs');
 const { memoryCore } = require('./fake-memory.cjs');
 const { cleanup } = require('../core/helpers.cjs');
+// The silent-worker check reads the run row's silent_after_ms on a pid-poll tick that lands while a reply is owed; that
+// is a lever read outside the memory claim and is timing, so the manager is handed the product default instead.
+const { DEFAULT_MS: SILENT_DEFAULT_MS } = require('../../src/run/silent-worker.cjs');
 
 const FAKE = path.join(__dirname, 'fakes', 'fake-claude.cjs').replace(/\\/g, '/');
 const RL = 'task t1 state assigned; next step: (stated) none yet';
@@ -46,7 +49,7 @@ const isPidRestatement = (r, prev) => !!prev && r.expect_seq !== undefined && r.
 async function runScript(core, { handLevers = true, readDelayMs = null } = {}) {
   const sb = sandbox();
   const m = createRunManager({
-    core, dataDir: sb.data, runId: 'run-fake', memoryLevers: handLevers ? { ...(core.runRow ? leversOfRow(core.runRow) : DEFAULTS), turn_rows: true } : null, // legacy: the turn row exists only with turn_rows
+    core, dataDir: sb.data, runId: 'run-fake', silentAfterMs: SILENT_DEFAULT_MS, memoryLevers: handLevers ? { ...(core.runRow ? leversOfRow(core.runRow) : DEFAULTS), turn_rows: true } : null, // legacy: the turn row exists only with turn_rows
     paths: { claudeExe: FAKE, codexExe: FAKE, userSettings: path.join(__dirname, 'fixtures', 'user-settings.json') },
   });
   const recv = path.join(sb.data, 'recv.jsonl');
