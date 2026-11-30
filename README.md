@@ -13,7 +13,7 @@ You watch the run and can step in at any point.
 
 The name is the climbing sense: belay does not do the climbing. It holds the rope, keeps the record and catches the fall.
 
-Status: **0.5.0, early.** belay is built and used by one developer. Spec keys, defaults and the store layout can still change between releases. Read [CHANGELOG.md](CHANGELOG.md) before you upgrade.
+Status: **0.5.1, early.** belay is built and used by one developer. Spec keys, defaults and the store layout can still change between releases. Read [CHANGELOG.md](CHANGELOG.md) before you upgrade.
 
 ## What belay is not
 
@@ -40,7 +40,7 @@ belay also downloads one embedding model, about 252 MB, once per machine. A run 
 ## First run, in about five minutes
 
 ```powershell
-npm install -g github:aschwa1012/belay#v0.5.0   # see INSTALL.md
+npm install -g github:aschwa1012/belay#v0.5.1   # see INSTALL.md
 cd C:\path\to\your-project                      # a git repository with a commit
 belay init --gitignore                          # writes belay.config.json, creates .belay\, offers the model download
 belay doctor                                    # should say "ready to run"
