@@ -80,6 +80,45 @@ for (const [name, report] of Object.entries(OURS)) {
   });
 }
 
+// A wrapper root that exits 0 because belay killed its child: the kill ended a descendant, the root was gone by the time it was signalled.
+const KILLED_CHILD = (pid) => ({ tool: 'process.kill', pid, ok: true, killed: [pid + 1000000], output: '' });
+
+test('the kill ended a descendant and the root then exited 0 by itself: the limit counts', { timeout: 20000 }, async (t) => {
+  const flag = flagFile();
+  stubGone(t, flag, KILLED_CHILD);
+  const r = await runCommand(poll(flag, 0), tree, 100);
+  assert.strictEqual(r.exit_code, 0);
+  assert.strictEqual(r.timed_out, true);
+});
+
+test('at a hand-back, a check whose child the kill ended fails even when its root exits 0', { timeout: 20000 }, async (t) => {
+  const flag = flagFile();
+  stubGone(t, flag, KILLED_CHILD);
+  const [c] = await runAcceptance({ commands: [{ argv: poll(flag, 0), timeout_ms: 100 }] }, tree, []);
+  assert.strictEqual(c.passed, false);
+  assert.strictEqual(c.detail.timed_out, true);
+});
+
+test('at a merge, a check whose child the budget kill ended is not passed and is not finished', { timeout: 20000 }, async (t) => {
+  const flag = flagFile();
+  stubGone(t, flag, KILLED_CHILD);
+  const out = await rerun([], tree, () => null, 'h', null, [{ argv: poll(flag, 0), timeout_ms: 600000 }], Date.now() + 300);
+  assert.strictEqual(out[0].timed_out, true);
+  assert.strictEqual(out[0].passed, null);
+  assert.strictEqual(out[0].not_finished, true);
+});
+
+test('a root already gone at the kill keeps the output it writes as it exits: the pipes are not closed early', { timeout: 20000 }, async (t) => {
+  const flag = flagFile();
+  // The report comes back at once, before the command has seen the flag and written its last line.
+  PROC.killTree = async (c) => { fs.writeFileSync(flag, ''); return GONE['the root exited while the snapshot was read'](c.pid); };
+  t.after(() => { PROC.killTree = realKill; });
+  const r = await runCommand(poll(flag, 0), tree, 100);
+  assert.strictEqual(r.timed_out, false);
+  assert.strictEqual(r.exit_code, 0);
+  assert.match(r.stdout, /done/, 'the last line was not cut by an early close of the pipes');
+});
+
 test('the real tree kill of a command that overruns is a timeout', { timeout: 30000 }, async () => {
   const r = await runCommand([process.execPath, '-e', 'setInterval(() => {}, 1000)'], tree, 300);
   assert.strictEqual(r.timed_out, true);

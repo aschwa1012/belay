@@ -113,9 +113,10 @@ function runCommand(argvGiven, cwd, timeoutMs, { env, tail = TAIL, onChild, keep
     const out = capture(keep, tail), errText = capture(cleanStderr ? 'ends' : keep); // cleanStderr: git's progress lines are not kept, and the end of stderr is (failing-check.cjs)
     const FC = cleanStderr ? require('./failing-check.cjs').progressFilter() : null; const dec = new StringDecoder('utf8');
     let settled = false, timerFired = false, killing = null, pipesDropped = false;
-    // The time limit counts only if the kill ended the root. When the kill's own report says the root was already gone (its exit had
-    // not yet reached us when the timer fired), the command ran to its own end and its exit code is the result.
-    const rootGone = k => !!k && !(Array.isArray(k.killed) && k.killed.includes(child.pid))
+    // The command's own exit wins only when the kill ended nothing. When the kill's own report says the root was already gone and no
+    // process of its tree was killed (its exit had not yet reached us when the timer fired), the command ran to its own end and its exit
+    // code is the result. A root that exits because belay killed its child is not that: anything killed means the limit counts.
+    const rootGone = k => !!k && !(Array.isArray(k.killed) && k.killed.length > 0)
       && (k.ok === true || (k.refused === 'identity' && k.kind === 'absent') || /exited meanwhile/.test(String(k.output || '')));
     const timer = setTimeout(() => {
       timerFired = true; killing = killTree(child);
