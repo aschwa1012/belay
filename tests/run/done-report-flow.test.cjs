@@ -157,7 +157,7 @@ test('the closing report names every fact the orchestrator wrote its last messag
     assert.strictEqual(got.closing_report.works_total, 4);
     assert.deepStrictEqual(got.closing_report.works.map((w) => w.ended), R.works.map((w) => w.ended));
     assert.deepStrictEqual(got.closing_report.open_findings.listed.map((f) => f.title), R.open_findings.listed.map((f) => f.title));
-    assert.strictEqual(got.closing_report.held_notes, '3 held: 2 wrong, 1 duplicate: review with belay memory review');
+    assert.strictEqual(got.closing_report.held_notes, '3 notes held for review (2 wrong, 1 duplicate): review with belay memory review');
     assert.strictEqual(got.last_done.merged.total, 4, 'the record is still there');
     assert.ok(!('workers' in got) && !('rungs' in got), 'and nothing of the rest of status');
     assert.ok(Buffer.byteLength(JSON.stringify(got)) <= DRD.ANSWER_MAX, `${Buffer.byteLength(JSON.stringify(got))} bytes`);
