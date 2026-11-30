@@ -9,6 +9,10 @@ const { CLOSE_GRACE_MS, KILL_WAIT_MS } = require('../../src/core/gpu.cjs');
 const UP_DEADLINE = 30000; // a child is up: a cold node start with a virus scan, on a loaded machine
 const GRACE = 3000; // slack on a product's own upper bound, for a slow runner
 const upTo = (boundMs) => boundMs + GRACE;
+// A timer of N ms and a Date.now() difference measured around it can disagree by a millisecond or two (the timer counts
+// from the loop's cached time on a different clock, and both truncate to whole ms). Subtract it from an exact LOWER bound
+// that equals a delay the test set; never add it to an upper bound, and never use it on a minimum the product promises.
+const CLOCK_SLACK_MS = 2;
 const GONE_DEADLINE = CLOSE_GRACE_MS + KILL_WAIT_MS + GRACE + 2000; // a close's worst case (grace, then the kill wait) plus slack
 
 const tick = (ms) => new Promise(r => setTimeout(r, ms));
@@ -63,4 +67,4 @@ async function waitGone(target, { deadlineMs = GONE_DEADLINE } = {}) {
   return G.waitGone(target, { deadlineMs, intervalMs: 20 });
 }
 
-module.exports = { waitLine, waitFor, waitEvent, waitGone, countProgress, upTo, tick, UP_DEADLINE, GRACE, GONE_DEADLINE };
+module.exports = { waitLine, waitFor, waitEvent, waitGone, countProgress, upTo, tick, UP_DEADLINE, GRACE, GONE_DEADLINE, CLOCK_SLACK_MS };

@@ -12,6 +12,7 @@ const assert = require('node:assert');
 
 const { createStopControl } = require('../../src/run/stop.cjs');
 const { createFakeCore } = require('./fake-core.cjs');
+const { CLOCK_SLACK_MS } = require('../helpers/wait.cjs');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -43,14 +44,15 @@ test("stop control: ms_to_exit and every worker-phase timestamp measure from the
 
   // The upper bound separates the stop's own t0 from the child's lifetime, which the stub reports as 987,654 ms; 1000 sat
   // 140 ms over what a hosted runner took for this whole test, so it is 30,000.
-  assert.ok(receipt.orchestrator.ms_to_exit >= STOP_DELAY_MS && receipt.orchestrator.ms_to_exit < 30000,
-    `ms_to_exit ${receipt.orchestrator.ms_to_exit} was not between ${STOP_DELAY_MS} and 30,000`);
+  // The lower bound is the stub's own 300 ms timer, measured with Date.now(); the two clocks can disagree by a millisecond.
+  assert.ok(receipt.orchestrator.ms_to_exit >= STOP_DELAY_MS - CLOCK_SLACK_MS && receipt.orchestrator.ms_to_exit < 30000,
+    `ms_to_exit ${receipt.orchestrator.ms_to_exit} was not between ${STOP_DELAY_MS - CLOCK_SLACK_MS} and 30,000`);
 
   assert.strictEqual(receipt.workers.length, 1);
   const m = receipt.workers[0].established_by.match(/at (\d+) ms after the stop began/);
   assert.ok(m, `established_by did not match the expected shape: ${receipt.workers[0].established_by}`);
   const capturedMs = Number(m[1]);
-  assert.ok(capturedMs >= STOP_DELAY_MS, `captured ${capturedMs} ms was under the stop delay of ${STOP_DELAY_MS} ms`);
+  assert.ok(capturedMs >= STOP_DELAY_MS - CLOCK_SLACK_MS, `captured ${capturedMs} ms was under the stop delay of ${STOP_DELAY_MS} ms`);
   assert.ok(capturedMs <= receipt.ms, `captured ${capturedMs} ms exceeded the receipt's own total ms ${receipt.ms}`);
   // The discriminating check (evidence for the coder's revert below): measured from the stop's own t0,
   // the timestamp must lead worker_phase_ms — which measures only the worker phase itself — by roughly
