@@ -10,6 +10,9 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 
+// CI sets this for the run (the recorded retry, scripts/test-retry.cjs); the runner checks below decide for themselves, in tests/run/test-runner-retry.test.cjs.
+delete process.env.BELAY_TEST_RETRY_FAILED;
+
 const P = require('../../src/run/process.cjs');
 const G = require('../helpers/proc-gone.cjs'); // "gone" by identity: a bare pid may be handed to another process (ADR 0039)
 const { runPhase, runPhases, concurrencyFromEnv } = require('../../scripts/test.cjs');

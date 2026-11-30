@@ -13,12 +13,14 @@
 // Phase 2 always runs its files one at a time (`--test-concurrency=1`, whatever the environment says): a budget gate is measured in a
 // phase that runs nothing else (invariant 9), and `node --test` would otherwise run the budget files beside each other.
 // `npm run test:budgets` runs the budgets glob alone, one file at a time too.
+// BELAY_TEST_RETRY_FAILED=1 re-runs each failed phase-1 file once, alone, and records it as a flake (scripts/test-retry.cjs); unset, nothing changes.
 
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { killTree } = require('../src/core/process.cjs');
+const retryLib = require('./test-retry.cjs');
 
 // tests/acceptance/*.selftest.cjs are the acceptance rows' pure self-tests; the rows themselves run by npm run test:acceptance.
 const PHASE1_GLOBS = [
@@ -128,13 +130,13 @@ function leaked(scratch) {
 }
 
 // Resolves { status, timed_out, ms, killed[, stop_failed] }. Never rejects. `killTreeImpl` is a test seam.
-function runPhase(globs, { timeoutMs, label = 'phase', killTreeImpl = killTree, env, concurrency = null, spawnImpl = spawn } = {}) {
+function runPhase(globs, { timeoutMs, label = 'phase', killTreeImpl = killTree, env, concurrency = null, spawnImpl = spawn, extraArgs = [] } = {}) {
   return new Promise((resolve) => {
     const t0 = Date.now();
     let settled = false;
     let timer = null;
     let timedOut = false;
-    const child = spawnImpl(process.execPath, ['--test', '--test-timeout=60000', ...(concurrency ? [`--test-concurrency=${concurrency}`] : []), '--require', TMP_HELPER, ...traceRequire(), ...globs], { stdio: 'inherit', windowsHide: true, ...(env ? { env } : {}) });
+    const child = spawnImpl(process.execPath, ['--test', '--test-timeout=60000', ...(concurrency ? [`--test-concurrency=${concurrency}`] : []), '--require', TMP_HELPER, ...traceRequire(), ...extraArgs, ...globs], { stdio: 'inherit', windowsHide: true, ...(env ? { env } : {}) });
     const closed = new Promise((r) => child.once('close', () => r(true)));
     const finish = (r) => { if (settled) return; settled = true; if (timer) clearTimeout(timer); resolve(r); };
     child.once('error', () => finish({ status: 1, timed_out: false, ms: Date.now() - t0, killed: null }));
@@ -164,9 +166,29 @@ function runPhase(globs, { timeoutMs, label = 'phase', killTreeImpl = killTree, 
   });
 }
 
+// BELAY_TEST_RETRY_FAILED=1 (see scripts/test-retry.cjs): after a phase 1 that failed by itself, run each failed file once more, alone,
+// in what is left of phase 1's own bound. Returns phase 1's result, its status 0 when every re-run passed; `retry` names what happened.
+async function retryFailedFiles(p1, { reportFile, reportDir, env1, timeout1, killTreeImpl, spawnImpl, shard }) {
+  const report = retryLib.readReport(reportFile);
+  let n = 0;
+  const run = async (file, bound) => {
+    const dest = path.join(reportDir, `retry-${++n}.json`);
+    const r = await runPhase([file], { timeoutMs: bound, label: 'retry', killTreeImpl, env: env1, spawnImpl, extraArgs: retryLib.reporterArgs(dest) });
+    const rep = retryLib.readReport(dest);
+    return { ...r, tests: rep.files.flatMap((f) => f.tests), report: rep };
+  };
+  const res = await retryLib.retryFailed({ p1, report, run, boundMs: timeout1 - p1.ms });
+  const stop = res.stop_failed ? { stop_failed: true } : {}; // a re-run's tree that could not be stopped keeps phase 2 from starting, as in phase 1
+  try { retryLib.writeRecord(res, { shard }); } catch (e) { // a result that cannot be recorded is never green; the caller still removes its scratch
+    console.log(`flake record NOT written (${String(e && e.message).split('\n')[0]}): phase 1 stays red`);
+    return { ...p1, status: p1.status || 1, retry: 'record_failed', ...stop };
+  }
+  return res.outcome === 'none' ? p1 : { ...p1, status: res.status, retry: res.outcome, ...stop };
+}
+
 // Both phases in order. Phase 2 starts only after phase 1 has exited, and never when phase 1's tree could
 // not be stopped. Returns { p1, p2 (null when skipped), code }.
-async function runPhases({ globs1 = PHASE1_GLOBS, glob2 = PHASE2_GLOB, timeout1 = bound('BELAY_TEST_PHASE1_TIMEOUT_MS', PHASE1_TIMEOUT_MS), timeout2 = bound('BELAY_TEST_PHASE2_TIMEOUT_MS', PHASE2_TIMEOUT_MS), killTreeImpl, guard = true, concurrency = concurrencyFromEnv(), spawnImpl, shard = shardFromEnv(), phases = phasesFromEnv() } = {}) {
+async function runPhases({ globs1 = PHASE1_GLOBS, glob2 = PHASE2_GLOB, timeout1 = bound('BELAY_TEST_PHASE1_TIMEOUT_MS', PHASE1_TIMEOUT_MS), timeout2 = bound('BELAY_TEST_PHASE2_TIMEOUT_MS', PHASE2_TIMEOUT_MS), killTreeImpl, guard = true, concurrency = concurrencyFromEnv(), spawnImpl, shard = shardFromEnv(), phases = phasesFromEnv(), retry = retryLib.retryEnabled() } = {}) {
   // Review 3, finding F: phase 1 runs with an EMPTY model cache unless the caller has named one, because
   // the run path stores every turn's text and would otherwise load the 243 MB model in every owner. The
   // files that need the model opt back in (tests/core/helpers.cjs optInModel) by seeing the marker.
@@ -185,8 +207,15 @@ async function runPhases({ globs1 = PHASE1_GLOBS, glob2 = PHASE2_GLOB, timeout1 
     p1 = { status: 0, timed_out: false, ms: 0, killed: null };
     if (emptyCache) { try { fs.rmSync(emptyCache, { recursive: true, force: true }); } catch { /* best effort */ } }
   } else if (phases !== '2') {
-    try { p1 = await runPhase(files1 || globs1, { timeoutMs: timeout1, label: 'phase 1', killTreeImpl, env: env1, concurrency, spawnImpl }); }
-    finally { if (emptyCache) { try { fs.rmSync(emptyCache, { recursive: true, force: true }); } catch { /* best effort */ } } }
+    const reportDir = retry ? fs.mkdtempSync(path.join(os.tmpdir(), 'belay-test-report-')) : null; // the failure report, and each retry's
+    try {
+      const reportFile = reportDir && path.join(reportDir, 'phase1.json');
+      p1 = await runPhase(files1 || globs1, { timeoutMs: timeout1, label: 'phase 1', killTreeImpl, env: env1, concurrency, spawnImpl, extraArgs: reportDir ? retryLib.reporterArgs(reportFile) : [] });
+      if (reportDir && p1.status !== 0) p1 = await retryFailedFiles(p1, { reportFile, reportDir, env1, timeout1, killTreeImpl, spawnImpl, shard });
+    } finally {
+      if (emptyCache) { try { fs.rmSync(emptyCache, { recursive: true, force: true }); } catch { /* best effort */ } }
+      if (reportDir) { try { fs.rmSync(reportDir, { recursive: true, force: true }); } catch { /* best effort */ } }
+    }
     leak1 = scratch ? leaked(scratch) : [];
   } else if (emptyCache) { try { fs.rmSync(emptyCache, { recursive: true, force: true }); } catch { /* best effort */ } }
   let p2 = null;
@@ -196,7 +225,7 @@ async function runPhases({ globs1 = PHASE1_GLOBS, glob2 = PHASE2_GLOB, timeout1 
     console.log('phase 2: not started (phase 1 could not be stopped)');
   } else {
     if (wantP2) p2 = await runPhase([glob2], { timeoutMs: timeout2, label: 'phase 2', killTreeImpl, concurrency: BUDGET_CONCURRENCY, spawnImpl, env: scratch ? { ...process.env, ...tmpEnv } : undefined });
-    console.log(p1 ? `phase 1: exit ${p1.status}` : 'phase 1: not run (BELAY_TEST_PHASES=2)');
+    console.log(p1 ? `phase 1: exit ${p1.status}${p1.retry === 'passed_after_retry' ? ' (passed ONLY after a retry of the files listed as "flake:" above)' : ''}` : 'phase 1: not run (BELAY_TEST_PHASES=2)');
     console.log(p2 ? `phase 2: exit ${p2.status}` : 'phase 2: not run (BELAY_TEST_PHASES=1)');
   }
   // The guard and the scratch removal run on every path, the stop-failed one included.

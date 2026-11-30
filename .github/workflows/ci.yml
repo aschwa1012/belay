@@ -53,9 +53,28 @@ jobs:
           BELAY_TEST_CONCURRENCY: '3'
           # Every child process's start and end, one file per test process: uploaded below when a test fails.
           BELAY_TEST_SPAWN_TRACE: ${{ runner.temp }}/spawn-trace
+          # A test file that failed is run once more, alone (at most five files, never after the phase's own time bound), and when it
+          # passes the job is green but the file is recorded as a flake: printed, written to this folder, listed below. See scripts/test-retry.cjs.
+          BELAY_TEST_RETRY_FAILED: '1'
+          BELAY_TEST_FLAKE_DIR: ${{ runner.temp }}/flakes
+
+      - name: List the flaky tests
+        id: flakes
+        if: always()
+        run: node scripts/flake-report.cjs "${{ runner.temp }}/flakes"
+
+      - name: Upload the flake record
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: flakes-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/flakes
+          retention-days: 30
+          if-no-files-found: ignore
 
       - name: Upload the child process trace
-        if: failure() || cancelled()
+        # also when the job went green only after a retry: the trace is what explains that flake
+        if: failure() || cancelled() || steps.flakes.outputs.flaky == 'true'
         uses: actions/upload-artifact@v5
         with:
           name: spawn-trace-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
@@ -81,6 +100,7 @@ jobs:
       - name: Budgets
         run: npm test
         env:
+          # No BELAY_TEST_RETRY_FAILED here: a timing budget is a product rule and is never re-run.
           BELAY_TEST_PHASES: '2'
           BELAY_TEST_PHASE2_TIMEOUT_MS: '900000'
 
