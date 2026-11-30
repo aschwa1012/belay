@@ -151,6 +151,18 @@ async function observeAll(seed, names = Object.keys(ACTS)) {
   }
   return { halt, acts };
 }
+// A follow-up the plan made (no plan revision of its own) whose hand-back escalated, evaluated done: one plan amend of it lifts, as for any task.
+SEEDS['escalation/done-follow-up'] = { kind: 'escalation', plan: require('./follow-up-tree-env.cjs').PLAN, run: async (e) => {
+  const F = require('./follow-up-tree-env.cjs');
+  const { wt } = await F.held(e, { cap: 1 });
+  await e.tick(); await e.tick(); // the work integrates, then the plan makes the follow-up
+  const fu = (await F.followUps(e))[0];
+  write(wt, 'f.txt', 'f\n'); commit(wt, 'follow-up work');
+  const l = M.leaseOf(e, fu.id);
+  await (await e.worker(l.holder)).lease.release({ lease_id: l.id, reason: 'done', result: { ...ESCAPED, head: 'f' } });
+  await F.evalIn(e, fu.id, wt);
+  return { root: fu.id, origin: fu.id };
+} };
 // A merged head that is red (a's file breaks b's check) and the builder of the fix_checks step stopped by the orchestrator: E8 on done work that is merged.
 SEEDS['E8/done-merged'] = { kind: 'E8', run: async (e) => {
   const repo = makeRepo(e.dir);

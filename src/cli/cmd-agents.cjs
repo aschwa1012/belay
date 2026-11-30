@@ -182,7 +182,7 @@ function footerOf(agents) {
     total_in_flight_usd: agents.some((a) => a.cost_in_flight_usd != null) ? agents.reduce((n, a) => n + (a.cost_in_flight_usd || 0), 0) : null,
     cost_estimated_agents: agents.filter((a) => a.cost_estimated).length,
     total_cost_estimated_usd: agents.some((a) => a.cost_estimated_usd != null) ? agents.reduce((s, a) => s + (a.cost_estimated_usd || 0), 0) : null,
-    total_cost_combined_usd: agents.some((a) => a.cost_combined_usd != null) ? agents.reduce((s, a) => s + (a.cost_combined_usd || 0), 0) : null,
+    total_cost_combined_usd: agents.some((a) => a.cost_combined_usd != null || a.cost_usd != null) ? agents.reduce((s, a) => s + (a.cost_combined_usd ?? a.cost_usd ?? 0), 0) : null, // an agent with no estimate counts its reported cost: the orchestrator has no estimate and is still part of the total
     as_of_ms: stamped.length ? Math.max(...stamped) : null,
     as_of_source: 'timestamp of the last stream line before the newest result line counted; a result line carries none of its own',
     highest_context_pct: agents.reduce((m, a) => (a.context_pct != null && (m == null || a.context_pct > m) ? a.context_pct : m), null),
@@ -286,4 +286,4 @@ async function run(ctx) {
   }
 }
 
-module.exports = { run, fillFromTranscript, leaseTasksOf, renderText, scanTail, contextOf, orchestratorRow, workerRow, TAIL_MAX_BYTES };
+module.exports = { run, fillFromTranscript, leaseTasksOf, renderText, scanTail, contextOf, orchestratorRow, workerRow, footerOf, TAIL_MAX_BYTES };
