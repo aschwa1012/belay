@@ -24,8 +24,8 @@ const isVerdict = (task) => !!(task && task.acceptance && task.acceptance.verdic
 // `getTask(id)` reads a task row; a task that cannot be read, or has no results, adds nothing.
 const SHOWN = 3, NAME_MAX = 60;
 const nameOf = (c) => (c.kind === 'command' && Array.isArray(c.argv) ? c.argv.map((a) => (/\s/.test(a) ? JSON.stringify(a) : a)).join(' ') : String(c.kind || '')).slice(0, NAME_MAX);
-// S3: a builder in its own tree is also told the run's merge checks, which belay adds to its evaluation when the tree holds the integration head
-// (a conflict, checks or merge-fix round merges it in). `getRun` reads the run row; a failed read, or a run without merge checks, adds nothing.
+// A builder in its own tree is also told the run's merge checks: belay runs them on the merged integration head at every integrate, and adds them to the
+// hand-back's evaluation when the tree holds that head (a conflict, checks or merge-fix round merges it in). They can be run in the tree before the hand-back either way. `getRun` reads the run row; a failed read, or a run without merge checks, adds nothing.
 async function runChecksLine(getRun, task) {
   if (typeof getRun !== 'function' || !task || !task.run_id || !(task.worktree && task.worktree.path && !task.worktree.removed_at)) return '';
   let list = [];
@@ -33,7 +33,10 @@ async function runChecksLine(getRun, task) {
   list = (Array.isArray(list) ? list : []).filter((c) => c && Array.isArray(c.argv) && c.argv.length);
   if (!list.length) return '';
   const names = CD.labels(list, LINE_MAX).map((s, i) => `${s}${list[i].cwd ? ` (cwd ${list[i].cwd})` : ''}`);
-  return `\n\nIf your tree holds the merged integration head (belay/integrate/${task.run_id}), belay also runs the run's merge checks when you hand back, and each must exit 0: ${names.slice(0, CHECKS_SHOWN).map((s, i) => `${i + 1}) ${s}`).join('; ')}${names.length > CHECKS_SHOWN ? `; and ${names.length - CHECKS_SHOWN} more` : ''}.`;
+  const more = names.length > CHECKS_SHOWN ? `; and ${names.length - CHECKS_SHOWN} more, not shown here (belay runs every one at integrate)` : '';
+  // Facts: what belay runs and where, that each must exit 0 there, that the builder may run them first for an early answer (belay neither requires nor checks that),
+  // that a check can be slow, and that in a tree without the merged head one can fail on work not merged into it yet (to be reported, not fixed outside the task's own area).
+  return `\n\nThe run's merge checks are commands belay runs on the merged integration head (belay/integrate/${task.run_id}) at every integrate, and again when you hand back if your tree holds that head; each must exit 0 there. You can run them in your own tree first for an early answer (some may be slow). In a tree without that head one can fail on work not merged into it yet: report that in your findings rather than change what your task does not own: ${names.slice(0, CHECKS_SHOWN).map((s, i) => `${i + 1}) ${s}`).join('; ')}${more}.`;
 }
 
 async function facts(getTask, assigned, getRun) {
