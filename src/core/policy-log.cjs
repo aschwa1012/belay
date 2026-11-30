@@ -11,9 +11,21 @@ const MAX_LIMIT = 500;
 
 const missing = (e) => /no such table/i.test(String(e && e.message)); // only a store from before the tables reads as empty; a missing column or a busy read is an error
 
-function view(r, cost) {
+// Does the run keep a usage ledger? Usage rows are written only then (a budget forces it on; else the run's recorded memory lever cost_ledger). 'unknown' when the row
+// records no levers (a run before the column, or one attached with none) or records text that is not an object: no claim is made either way.
+function ledgerOf(run) {
+  if (!run) return 'unknown';
+  if (run.budget_usd != null) return 'on';
+  let lv = run.memory_levers;
+  if (typeof lv === 'string') { try { lv = JSON.parse(lv); } catch { return 'unknown'; } }
+  if (!lv || typeof lv !== 'object' || Array.isArray(lv)) return 'unknown';
+  return lv.cost_ledger === true ? 'on' : 'off';
+}
+
+function view(r, cost, ended, ledger) {
   const c = r.turn != null ? cost.get(`${r.worker_id == null ? '' : r.worker_id}|${r.turn}`) : null;
   return {
+    cost_ledger: ledger, ...(ended ? { run_ended: true } : {}),
     seq: r.seq, step: r.step, task_id: r.task_id == null ? null : r.task_id,
     trigger: `${r.trigger_table}:${r.trigger_id}${r.trigger_seq ? `:${r.trigger_seq}` : ''}`, policy_rev: r.policy_rev == null ? null : r.policy_rev,
     outcome: r.outcome, row_ref: r.row_ref == null ? null : r.row_ref, error: r.error == null ? null : r.error,
@@ -37,7 +49,9 @@ function readLog(E, runId, limit) {
       for (const g of E.store.p(`SELECT COALESCE(worker_id, '') AS w, turn, SUM(cost_usd) AS usd, COUNT(*) AS n FROM usage WHERE run_id = ? AND turn IN (${turns.map(() => '?').join(', ')}) GROUP BY w, turn`).all(runId, ...turns)) cost.set(`${g.w}|${g.turn}`, { usd: g.usd == null ? null : g.usd, n: g.n });
     } catch (e) { if (!missing(e)) throw e; }
   }
-  return { steps: rows.map((r) => view(r, cost)), total };
+  const run = rows.length ? require('./rows.cjs').current(E.store, 'run', runId) : null; // one read: whether the run keeps a ledger, and whether it has ended
+  const ended = !!(run && run.ended_at != null), ledger = ledgerOf(run);
+  return { steps: rows.map((r) => view(r, cost, ended, ledger)), total };
 }
 
 // policy.log { run_id?, limit? } -> { steps, total }
@@ -60,7 +74,7 @@ const clean = (x, cap = 80) => Array.from(String(x).replace(CONTROL, ' ').replac
 
 // One line per step: facts only.
 function line(s) {
-  const cost = s.turn == null ? 'no turn' : (s.turn_cost_rows ? `turn ${s.turn} ${s.turn_cost_usd == null ? 'cost not priced' : usd(s.turn_cost_usd)}` : `turn ${s.turn} cost not yet recorded`);
+  const cost = s.turn == null ? 'no turn' : (s.turn_cost_rows ? `turn ${s.turn} ${s.turn_cost_usd == null ? 'cost not priced' : usd(s.turn_cost_usd)}` : (s.cost_ledger === 'off' ? `turn ${s.turn} no cost ledger in this run` : s.cost_ledger === 'on' ? `turn ${s.turn} cost ${s.run_ended ? 'not recorded; the run has ended' : 'not yet recorded'}` : `turn ${s.turn} cost not recorded`));
   const effect = s.row_ref ? ` -> ${s.row_ref}` : (s.error ? ` error: ${clean(s.error, 120)}` : '');
   return `step ${s.seq} ${s.step} ${s.task_id == null ? '-' : clean(s.task_id)} on ${clean(s.trigger)}${s.policy_rev == null ? '' : ` rev ${s.policy_rev}`} at ${when(s.at)}: ${s.outcome}${effect} (${cost})`;
 }
@@ -77,4 +91,4 @@ const statusLines = (receipt) => {
   return [`policy steps: ${p.total} in all${p.total > p.steps.length ? `, newest ${p.steps.length}` : ''}`, ...p.steps.map((s) => `  ${line(s)}`)];
 };
 
-module.exports = { list, readLog, line, statusOf, statusLines, STATUS_N, MAX_LIMIT };
+module.exports = { list, readLog, line, ledgerOf, statusOf, statusLines, STATUS_N, MAX_LIMIT };
