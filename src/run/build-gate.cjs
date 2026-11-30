@@ -86,7 +86,14 @@ function buildBlock(x, plan, ctx) {
   if (x.lease) return { code: 'leased', text: 'a worker holds its lease' };
   if (ctx.built.has(x.id)) {
     const o = typeof ctx.built.get === 'function' ? ctx.built.get(x.id) : null;
-    return { code: 'build_taken', text: `a build step already took it${o ? ` (${o})` : ''} and its builder did not finish it: the orchestrator was woken and decides` };
+    // The readers set `ctx.running` (the run is known live: adapter running, not paused, not ended), `ctx.paused` and `ctx.ended`. A step whose claim is `started` is at work only in a live run.
+    // Whether the plan will still do something for the task (restart a dead builder: policy-relaunch.cjs due() reads the worker rows and the operator's kill mark) is not known to a reader
+    // that reads neither, so the line gives the fact alone and promises nothing about the plan and names no call; the stall wake and the death wake tell the orchestrator what to do.
+    if (o === 'started' && ctx.running === true) return { code: 'build_in_flight', text: 'a build step is giving it to its builder now' };
+    const what = `a build step ${o === 'started' ? 'started on it' : `took it${o ? ` (${o})` : ''}`} and no worker holds it now`;
+    if (ctx.ended) return { code: 'build_taken', text: `${what}; the run has ended, so no step runs` };
+    if (ctx.paused) return { code: 'build_taken', text: `${what}; the run is paused, so no step runs until it resumes` };
+    return { code: 'build_taken', text: what };
   }
   for (const d of arr(x.depends_on)) { const b = depBlock(d, ctx); if (b && !(ctx.repairsHead && ctx.repairsHead(x))) return b; }
   return null;
