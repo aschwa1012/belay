@@ -12,8 +12,8 @@ function load(dir) {
   for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.jsonl'))) {
     for (const line of fs.readFileSync(path.join(dir, f), 'utf8').split('\n')) {
       let o;
-      try { o = JSON.parse(line); } catch { continue; } // a torn last line of a killed process
-      const key = `${o.pid}/${o.id}/${f}`;
+      try { o = JSON.parse(line); } catch { continue; } // a torn last line of a killed process, last in its file
+      const key = `${f}/${o.id}`; // starts pair with ends inside one file (one file per process life);
       if (o.ev === 'start') open.set(key, o);
       else if (o.ev === 'end' && open.has(key)) { done.push({ ...open.get(key), ...o, ev: 'end' }); open.delete(key); }
     }

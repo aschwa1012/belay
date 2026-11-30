@@ -55,10 +55,10 @@ jobs:
           BELAY_TEST_SPAWN_TRACE: ${{ runner.temp }}/spawn-trace
 
       - name: Upload the child process trace
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v5
         with:
-          name: spawn-trace-shard-${{ matrix.shard }}
+          name: spawn-trace-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/spawn-trace
           retention-days: 7
           if-no-files-found: ignore

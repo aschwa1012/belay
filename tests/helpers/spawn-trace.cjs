@@ -1,7 +1,7 @@
 'use strict';
 // tests/helpers/spawn-trace.cjs: loaded into every test-file process by scripts/test.cjs (`node --test --require`)
 // ONLY when BELAY_TEST_SPAWN_TRACE names a directory. Every child process the process starts is written, as one JSON line
-// at its start and one at its end, to <dir>/<pid>.jsonl (synchronous appends, so a killed process loses nothing).
+// at its start and one at its end, to <dir>/<pid>-<start ms>.jsonl, one file per process life (synchronous appends, so a killed process loses nothing).
 // A child with a start line and no end line is one that never ended. Measurement only: arguments, options, return values
 // and errors pass through untouched, and nothing here ever throws into the code under test. The environment is never recorded.
 // Unset, this module does nothing at all.
@@ -18,16 +18,19 @@ function install(traceDir) {
   const { errorMonitor } = require('node:events');
   fs.mkdirSync(traceDir, { recursive: true });
   globalThis.__belaySpawnTrace = true;
-  const file = path.join(traceDir, `${process.pid}.jsonl`);
+  const file = path.join(traceDir, `${process.pid}-${Date.now()}.jsonl`);
   const append = fs.appendFileSync.bind(fs);
   const by = path.basename(String(process.argv[1] || ''));
   const base = (s) => String(s).replace(/^"|"$/g, '').split(/[\\/]/).pop();
   let seq = 0;
+  let inside = false; // exec and execSync call execFile and spawnSync themselves: only the outer call is recorded
+  const errorText = (e) => (e && (e.code || (e.status != null ? 'exit ' + e.status : String(e.message).split('\n')[0]))) || 'error';
 
   const emit = (o) => {
     try {
-      // The arguments are capped so a line stays near 300 characters.
-      append(file, JSON.stringify({ pid: process.pid, by, ...o, ...(o.args ? { args: String(o.args).slice(0, 180) } : {}) }) + '\n');
+      // Every free-text field is capped so a line stays near 300 characters.
+      const cap = (k, n) => (o[k] ? { [k]: String(o[k]).slice(0, n) } : {});
+      append(file, JSON.stringify({ pid: process.pid, by: by.slice(0, 80), ...o, ...cap('args', 180), ...cap('prog', 80), ...cap('error', 120) }) + '\n');
     } catch { /* never into the code under test */ }
   };
 
@@ -45,7 +48,9 @@ function install(traceDir) {
   const wrap = (fn, sync) => {
     const real = cp[fn];
     if (typeof real !== 'function') return;
+    const outer = fn === 'exec' || fn === 'execSync';
     const wrapped = function (...a) {
+      if (inside) return real.apply(this, a);
       const id = ++seq;
       const t0 = Date.now();
       let timeout = 0;
@@ -57,19 +62,21 @@ function install(traceDir) {
       const end = (code, signal, error) => emit({ ev: 'end', id, ms: Date.now() - t0, code: code ?? null, signal: signal || null, timedOut: error === 'ETIMEDOUT' || !!(timeout && signal && Date.now() - t0 >= timeout), ...(error ? { error: String(error) } : {}) });
       if (sync) {
         let res;
-        try { res = real.apply(this, a); } catch (e) {
-          try { end(e && e.status, e && e.signal, (e && (e.code || e.message)) || 'error'); } catch { /* */ }
+        try { inside = outer; res = real.apply(this, a); inside = false; } catch (e) {
+          inside = false;
+          try { end(e && e.status, e && e.signal, errorText(e)); } catch { /* */ }
           throw e;
         }
         try {
-          if (fn === 'spawnSync') end(res && res.status, res && res.signal, res && res.error && (res.error.code || res.error.message));
+          if (fn === 'spawnSync') end(res && res.status, res && res.signal, res && res.error && errorText(res.error));
           else end(0, null, null);
         } catch { /* */ }
         return res;
       }
       let child;
-      try { child = real.apply(this, a); } catch (e) {
-        try { end(null, null, (e && (e.code || e.message)) || 'error'); } catch { /* */ }
+      try { inside = outer; child = real.apply(this, a); inside = false; } catch (e) {
+        inside = false;
+        try { end(null, null, errorText(e)); } catch { /* */ }
         throw e;
       }
       try {
@@ -78,7 +85,7 @@ function install(traceDir) {
           const once = (code, signal, error) => { if (!done) { done = true; end(code, signal, error); } };
           child.once('exit', (code, signal) => once(code, signal, null));
           // errorMonitor sees an error without counting as a listener, so an unhandled spawn error still throws as before.
-          child.on(errorMonitor, (e) => once(null, null, (e && (e.code || e.message)) || 'error'));
+          child.on(errorMonitor, (e) => once(null, null, errorText(e)));
         }
       } catch { /* */ }
       return child;
