@@ -241,6 +241,23 @@ test('a failed belay commit wakes with the remedy first and who can fix it, then
   assert.match(wakeText((await poll2())[0]), /task t2 could not be evaluated at release \(E_GIT\); call task_evaluate to run it/);
 });
 
+test('a commit refused because the worker runs in another folder than the task\'s says the operator has to fix it and promises no re-assign', async () => {
+  const TREE = "worker cx1 runs in C:/work/a/one, not in the task's worktree C:/work/b/two; nothing was committed";
+  const roomy = await commitWake(TREE, 'tree', 't1', 'w1');
+  const longest = await commitWake(TREE, 'tree');
+  console.log(`WAKE tree roomy (${Buffer.byteLength(roomy)} B): ${roomy}`);
+  console.log(`WAKE tree longest (${Buffer.byteLength(longest)} B): ${longest}`);
+  assert.match(roomy, /task t1 was not committed; the operator has to fix it \(git: "worker cx1 runs in /, roomy);
+  assert.match(longest, new RegExp(`task ${LONG_T} was not committed; the operator has to fix it`), longest);
+  for (const text of [roomy, longest]) {
+    assert.ok(!/task_assign|task_evaluate|then /.test(text), `no remedy that cannot work: ${text}`);
+    assert.ok(Buffer.byteLength(text) <= 221, `${Buffer.byteLength(text)} bytes`);
+  }
+  // any other reason keeps the remedy that works
+  assert.match(await commitWake('git commit failed: hook exited 1', 'hook', 't1', 'w1'), /the worker must fix it, then task_assign it back/);
+  assert.match(await commitWake('HEAD is detached in the worktree; nothing was committed', 'head', 't1', 'w1'), /the operator \(or a Claude Code worker\) must fix it, then task_assign it back/);
+});
+
 test('a failure that landed before the turn_end poll rides on the held wake; a failure of an earlier hand-back is ignored; a cancel drops the entry silently', async () => {
   const s = { tasks: [released('t1')], t: 1000, fails: [failedEv('t1', 'E_ARGS', 5, 1)] }; // written before this hand-back (at 10)
   const seen = new Map();
