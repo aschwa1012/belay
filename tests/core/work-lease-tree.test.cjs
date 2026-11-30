@@ -5,12 +5,14 @@ require('../helpers/git-env.cjs');
 // hand-back (`handoff.foreign_writes`) with the tree, its task and the paths; the task's own tree, a change before the grant
 // or after the hand-back, and a missing tree are not flagged and never throw. Detection only: the hand-back is accepted.
 
-const { test, before, after, afterEach } = require('node:test');
+const { test: nodeTest, before, after, afterEach } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { core, sandbox, cleanup, callerFor } = require('./helpers.cjs');
+const { guarded } = require('./worktree-helpers.cjs');
+const test = guarded(nodeTest); // a longer hang guard than the runner's 60 s; see guarded
 
 const { openCore } = core('index.cjs');
 let dir, orch;

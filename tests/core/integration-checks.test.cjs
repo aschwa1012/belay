@@ -3,12 +3,13 @@
 // the integration row as integrate-level checks. Real git in throwaway repositories under the sandbox. A command that counts its own
 // runs shows what really ran, and where.
 
-const { test, before, after } = require('node:test');
+const { test: nodeTest, before, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { core, sandbox, cleanup, callerFor } = require('./helpers.cjs');
-const { makeRepo, write, commit, rejectsCode } = require('./worktree-helpers.cjs');
+const { makeRepo, write, commit, rejectsCode, guarded } = require('./worktree-helpers.cjs');
+const test = guarded(nodeTest); // a longer hang guard than the runner's 60 s; see guarded
 const V = require('../../src/mcp/views.cjs');
 
 const { openCore } = core('index.cjs');

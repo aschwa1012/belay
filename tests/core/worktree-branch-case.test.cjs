@@ -3,10 +3,11 @@
 // packed (a packed ref is not found by resolving a variant). Otherwise commits on the variant would move the user's branch on a host whose
 // refs compare equal across case.
 
-const { test, before, after } = require('node:test');
+const { test: nodeTest, before, after } = require('node:test');
 const assert = require('node:assert');
 const { core, sandbox, cleanup, callerFor } = require('./helpers.cjs');
-const { makeRepo, git, rejectsCode } = require('./worktree-helpers.cjs');
+const { makeRepo, git, rejectsCode, guarded } = require('./worktree-helpers.cjs');
+const test = guarded(nodeTest); // a longer hang guard than the runner's 60 s; see guarded
 
 const { openCore } = core('index.cjs');
 
