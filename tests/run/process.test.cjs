@@ -7,6 +7,7 @@ const assert = require('node:assert');
 const { spawn } = require('node:child_process');
 
 const P = require('../../src/run/process.cjs');
+const { waitLine } = require('../helpers/wait.cjs');
 const G = require('../helpers/proc-gone.cjs'); // "gone" by the child's own handle: a bare pid may be handed to another process (ADR 0039)
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -98,11 +99,13 @@ test('childPids answers the descendants of a pid from a query that returns, and 
 
 test('childPids finds a real grandchild and killTree removes the subtree', async (t) => {
   if (process.platform !== 'win32') return t.skip('subtree measurement is a Windows question here');
-  const src = 'const{spawn}=require("child_process");spawn(process.execPath,["-e","setTimeout(()=>{},60000)"],{stdio:"ignore"});setTimeout(()=>{},60000)';
-  const parent = spawn(process.execPath, ['-e', src], { stdio: 'ignore', windowsHide: true });
-  await sleep(900);
+  // The parent reports the grandchild's pid once it has spawned it. A parent with no grandchild at all still has a console-host child on
+  // Windows, so asking only for "some child" would pass without one: the grandchild's own pid must be among the answer.
+  const src = 'const{spawn}=require("child_process");const k=spawn(process.execPath,["-e","setTimeout(()=>{},60000)"],{stdio:"ignore"});console.log(JSON.stringify({grandchild:k.pid}));setTimeout(()=>{},60000)';
+  const parent = spawn(process.execPath, ['-e', src], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  const { grandchild } = await waitLine(parent.stdout, 'grandchild');
   const kids = await P.childPids(parent.pid);
-  assert.ok(kids.length >= 1, 'the grandchild must be visible: ' + JSON.stringify(kids));
+  assert.ok(kids.includes(grandchild), 'the grandchild ' + grandchild + ' must be visible: ' + JSON.stringify(kids));
   const born = new Map();
   for (const k of kids) { const c = await P.createdOf(k); if (c) born.set(k, c.created); }
   const r = await P.killTree(parent); // ADR 0039: the live handle is the identity

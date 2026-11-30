@@ -22,6 +22,7 @@ const FAKE = path.join(__dirname, 'fakes', 'fake-claude.cjs').replace(/\\/g, '/'
 const FAKE_NOREADY = path.join(__dirname, 'fakes', 'fake-claude-noready.cjs').replace(/\\/g, '/');
 const FAKE_WITH_CHILD = FAKE.replace('fake-claude.cjs', 'fake-claude-with-child.cjs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const { waitFor } = require('../helpers/wait.cjs');
 
 // Wave-2 flake fix (build 12): the pid poll can find a killed child gone long before the child's own
 // 'exit' event is delivered (receipts/w2-flakes/exit-lag-32.txt: gone at 0.4 ms, exit at 4.7 s under CPU
@@ -117,7 +118,7 @@ test('legacy: a turn writes a harness checkpoint with a tool digest and stores t
   try {
     await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hello', worker_id: 'w1', task_id: 't1' });
     await m._waitTurn('w1', 8000);
-    await sleep(120);
+    await waitFor(() => core.checkpoints.length >= 1 && core.memories.length >= 1, { label: 'the checkpoint and memory entry of the turn' });
 
     assert.equal(core.checkpoints.length, 1);
     const cp = core.checkpoints[0];
@@ -147,7 +148,7 @@ test('legacy: a worker with no task gets no checkpoint, says why, and its turn s
   try {
     await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hello', worker_id: 'wn' });
     await m._waitTurn('wn', 8000);
-    await sleep(120);
+    await waitFor(() => core.memories.length >= 1 && m._worker('wn').checkpointsSkipped >= 1, { label: 'the memory entry and the skipped checkpoint of the turn' });
     // continuity.checkpoint refuses E_ARGS without a task_id, so there is nothing to checkpoint
     // against. The turn is not lost: it still goes to memory, tagged with the worker and the turn.
     assert.equal(core.checkpoints.length, 0);
@@ -255,7 +256,7 @@ test('legacy: message writes to stdin, counts a turn, and refuses a worker with 
     assert.equal(r.pid, row.pid);
     assert.equal(r.turn, 2);
     await m._waitTurn('w4', 8000);
-    await sleep(120);
+    await waitFor(() => core.checkpoints.length >= 2 && core.memories.length >= 2, { label: 'the checkpoint and memory entry of the second turn' });
     assert.equal(core.checkpoints.length, 2, 'a checkpoint per turn');
     assert.equal(core.memories[1].tags[core.memories[1].tags.length - 1], 'turn:2');
 
@@ -370,6 +371,7 @@ test('legacy: restart resumes at any age, says when the cache is cold, and repla
     // The replacement really was told to read the file that was written for it: the fake echoes the
     // first message back, and that echo is what reached memory. (The assertion here used to be on a
     // property no worker record has, so it held whatever the code did.)
+    await waitFor(() => core.memories.some((e) => /Read resume\.md in your worker directory/.test(e.text)), { label: 'the first turn of the replacement in memory' });
     const lastTurnText = core.memories[core.memories.length - 1].text;
     assert.match(lastTurnText, /Read resume\.md in your worker directory/);
     assert.ok(!lastTurnText.includes('You were interrupted and resumed'), 'that is the resume branch line, not the replace one');
@@ -426,7 +428,7 @@ test('an unsolicited turn is still checkpointed, and marked as one the harness d
   process.env.FAKE_EXTRA_INIT = '1';
   try {
     await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'one', worker_id: 'wc', task_id: 'tc' });
-    await sleep(600);
+    await waitFor(() => core.checkpoints.length >= 2, { label: 'the checkpoints of both turns' });
     // Two turns arrived from one stdin write: the harness's own and the injected one.
     assert.equal(core.checkpoints.length, 2);
     // The session id never changed, so the second init was not treated as a restart.
