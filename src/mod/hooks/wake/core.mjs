@@ -114,16 +114,57 @@ export const heldNotice = (n) => (n > 0 ? `belay: ${n} wake${n === 1 ? '' : 's'}
 // many in a row the mod says so on its status line, once, until a line arrives again.
 export const DOWN_AFTER_CONNECTS = 2
 export const downNotice = () => 'belay: the wake channel is down: this session is not being woken when workers finish, halt or die. belay keeps trying to reconnect; until this line clears, check on the run yourself'
+// A claimed wake whose submit failed for any reason but an unbound session is retried beside the line, on its own clock: 1 s, doubling,
+// capped at 30 s, never given up while the module is loaded. `failed` is how many retries have already failed (0 before the first).
+export const RETRY_MIN_MS = 1000
+export const RETRY_MAX_MS = 30000
+export const nextRetryMs = (failed) => Math.min(RETRY_MIN_MS * (2 ** Math.max(0, Math.min(failed, 20))), RETRY_MAX_MS)
+// The status line while claimed wakes are being retried; `error` is the submit's, cut to 60 bytes. '' when none is.
+export const retryNotice = (n, error) => (n > 0 ? `belay: ${n} wake${n === 1 ? '' : 's'} not delivered: Claude Code refused the submit (${capText(String(error || 'unknown error'), 60)}); belay keeps trying, waiting longer each time (up to 30 s). Until this clears, check on the run yourself` : '')
+// How long the scheduler waits before it calls retryPending again, or null when nothing is waiting. `backoffMs` paces held and unwritten
+// wakes (at most HELD_RETRY_MS while one is held); `dueIn` is the time until the earliest retry of a failed submit, or null.
+export function nextPause({ backoffMs, held = 0, waiting = false, dueIn: due = null }) {
+  const dueIn = held > 0 ? null : due // no retry is submitted while a wake is held, so a due one must not spin the scheduler
+  const a = waiting ? Math.min(backoffMs, held > 0 ? HELD_RETRY_MS : RETRY_MAX_MS) : null
+  if (a === null) return dueIn === null ? null : Math.max(0, dueIn)
+  return dueIn === null ? a : Math.max(0, Math.min(a, dueIn))
+}
+// The one pending timer of the retry scheduler. `plan(now, pause)` answers null when nothing is to be armed (no pause, or a timer already
+// armed to fire no later than this one) and otherwise { gen, ms }: arm a timer of `ms` and pass `gen` to `fire` when it goes off. A pause that
+// would fire earlier than the armed timer re-arms (a held wake, or a second failed wake with its own 1 s clock, must not wait for a long
+// timer); the older timer then fires with a stale `gen` and does nothing. `fire(gen)` is true for the current timer only, and only when
+// no retryPending of the caller is still queued or running: at most one is on the caller's chain at a time, so a line that arrives waits
+// behind at most one slow retry submit. The caller calls `done()` when that retryPending has finished, then plans again.
+export function createTimerPlan() {
+  let gen = 0
+  let at = null
+  let queued = false
+  return {
+    plan(now, pause) {
+      if (pause === null || pause === undefined) return null
+      const want = now + Math.max(0, pause)
+      if (at !== null && at <= want) return null
+      gen += 1
+      at = want
+      return { gen, ms: Math.max(0, pause) }
+    },
+    fire(g) { if (g !== gen || at === null) return false; at = null; if (queued) return false; queued = true; return true },
+    done() { queued = false },
+  }
+}
 // How long, in words a toast can carry.
 const spell = (ms) => (ms < 60000 ? `${Math.max(1, Math.round(ms / 1000))} s` : ms < 3600000 ? `${Math.round(ms / 60000)} min` : `${(ms / 3600000).toFixed(1)} h`)
+// The toast for claimed wakes delivered after their submit had failed (they were never held for want of a session).
+export const retriedNotice = (n, longestMs) => `belay: ${n} wake${n === 1 ? '' : 's'} could not be submitted at first and went out after retrying for up to ${spell(longestMs)}`
 // The toast once held wakes have gone out: the status line cannot be seen while the session is away, so this names what happened.
 export const releasedNotice = (n, longestMs) => `belay: ${n} wake${n === 1 ? '' : 's'} held for up to ${spell(longestMs)} while no session was open in this window, delivered now`
 
 // Delivery (ADR 0037 amendment 5 item 7, as amended), in the order the wakes came.
 // - A claimed wake (isClaimedWake) is delivered at least once, as ADR 0074 amendment 1 accepts for halts and deaths: it is submitted
 //   first and recorded after, so a crash or reload between the two delivers it again and its ref names the repeat. A record write that
-//   fails is written again, never submitted again. A submit that fails (other than for an unbound session) is not recorded and not
-//   submitted again by this load: the publisher finds it unnamed past its delivery bound and releases it to worker_wait.
+//   fails is written again, never submitted again. A submit that fails (other than for an unbound session) is not recorded: it is retried
+//   beside the line (1 s, doubling, capped at 30 s, never given up while this module is loaded), so later wakes go on being delivered. A
+//   reload loses the retry; the publisher replays the line, the file does not name it, and it is submitted again with the same ref.
 // - Every other wake is delivered at most once, as before: its id is recorded (memory and file) only after the write has succeeded,
 //   and submitted only after that, so a crash between the two loses it but never duplicates it. A failed write submits nothing and is
 //   tried again.
@@ -139,8 +180,10 @@ export function createDelivery({ file, initial = '', io, now = () => Date.now(),
   const pending = new Map() // id -> text, in arrival order: a held (or unwritten) wake first, then every wake that came behind it
   const held = new Map() // id -> when it was first held, for the ids in pending refused for want of a bound session
   const unrecorded = new Set() // claimed wakes submitted whose record write failed: written again, never submitted again
+  const retry = new Map() // id -> { text, retries, nextAt, since, error }: claimed wakes whose submit failed, retried beside the line
   const logged = new Set()
   let released = { n: 0, longestMs: 0 } // held wakes delivered since the last takeReleased
+  let retried = { n: 0, longestMs: 0 } // retried wakes delivered since the last takeRetried
   const logOnce = (id, stage, entry) => {
     if (logged.has(`${stage}:${id}`)) return
     logged.add(`${stage}:${id}`)
@@ -166,16 +209,55 @@ export function createDelivery({ file, initial = '', io, now = () => Date.now(),
     done.set(id, error !== null ? 'submit-failed' : 'submitted')
   }
   const submit = async (text) => { try { await io.submit(cap(text)); return null } catch (e) { return String((e && e.message) || e) } }
+  const startRetry = (id, text, error) => {
+    const since = held.has(id) ? held.get(id) : now()
+    pending.delete(id)
+    held.delete(id)
+    retry.set(id, { text, retries: 0, nextAt: now() + nextRetryMs(0), since, error })
+    logOnce(id, 'submit', { error })
+    done.set(id, 'retrying')
+  }
+  // Submits the oldest failed claimed wake that is due, and no more: one slow submit per call, so a line that arrived meanwhile is
+  // delivered before the next retry (the scheduler asks again at once while another is due). Never while a wake is held (every submit
+  // would be refused). A retry the session refuses as unbound becomes a held wake and goes first in line; any other failure waits longer.
+  const walkRetry = async () => {
+    for (const [id, r] of [...retry]) {
+      if (held.size) return
+      if (now() < r.nextAt) continue
+      const error = await submit(r.text)
+      if (error === null) {
+        retry.delete(id)
+        delivered.add(id)
+        retried.n += 1
+        retried.longestMs = Math.max(retried.longestMs, now() - r.since)
+        logOnce(id, 'retried', { retries: r.retries })
+        await record(id)
+      } else if (isUnboundSubmit(error)) {
+        retry.delete(id)
+        const rest = [...pending]
+        pending.clear()
+        pending.set(id, r.text)
+        for (const [k, v] of rest) pending.set(k, v)
+        hold(id, error)
+      } else {
+        r.retries += 1
+        r.error = error
+        r.nextAt = now() + nextRetryMs(r.retries)
+      }
+      return
+    }
+  }
   const flush = async () => {
     for (const id of [...unrecorded]) await record(id)
     for (const [id, text] of [...pending]) {
       if (isClaimedWake(text)) {
         const error = await submit(text)
         if (error !== null && isUnboundSubmit(error)) return hold(id, error)
-        settle(id, error)
-        // Only a submit that succeeded is recorded. A failed one reached no session: left unnamed in the file, the publisher
-        // releases its claim after the delivery bound and worker_wait offers it.
-        if (error === null) await record(id)
+        if (error !== null) { startRetry(id, text, error); continue }
+        settle(id, null)
+        // Only a submit that succeeded is recorded. A failed one reached no session: it is not recorded, and walkRetry submits it
+        // again on its own clock, beside the line.
+        await record(id)
         continue
       }
       const before = content
@@ -193,13 +275,21 @@ export function createDelivery({ file, initial = '', io, now = () => Date.now(),
     pending,
     held,
     unrecorded,
+    retry,
+    // The error of the oldest wake still being retried, for the status line; null when none is.
+    retryError() { for (const r of retry.values()) return r.error; return null },
+    // Milliseconds until the earliest retry is due (0 when overdue), or null when none is waiting.
+    retryDueIn() { let at = null; for (const r of retry.values()) if (at === null || r.nextAt < at) at = r.nextAt; return at === null ? null : Math.max(0, at - now()) },
     // Held wakes delivered since the last call. -> { n, longestMs }.
+    // Retried wakes delivered since the last call. -> { n, longestMs }.
+    takeRetried() { const r = retried; retried = { n: 0, longestMs: 0 }; return r },
     takeReleased() { const r = released; released = { n: 0, longestMs: 0 }; return r },
     // Tries the held and unwritten wakes and the unwritten records again, in order; the caller schedules this while any is left.
-    async retryPending() { await flush(); return pending.size + unrecorded.size },
-    // -> 'skip' (delivered before) | 'held' or 'write-failed' (waits, first in line) | 'queued' (waits behind one of those) | 'submitted' | 'submit-failed' (never re-run).
+    async retryPending() { await flush(); await walkRetry(); return pending.size + unrecorded.size + retry.size },
+    // -> 'skip' (delivered before) | 'retrying' (a claimed wake whose submit failed: submitted again on its own clock) | 'held' or 'write-failed' (waits, first in line) | 'queued' (waits behind one of those) | 'submitted' | 'submit-failed' (never re-run).
     async deliver(id, text) {
       if (delivered.has(id)) return 'skip'
+      if (retry.has(id)) return 'retrying' // a replay of a wake already being retried adds no submit
       if (!pending.has(id)) pending.set(id, text)
       done.delete(id)
       await flush()

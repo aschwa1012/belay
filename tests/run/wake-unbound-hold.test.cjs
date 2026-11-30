@@ -146,17 +146,20 @@ test('only "no session is bound" holds a wake; any other refusal stays recorded 
   assert.deepStrictEqual(log.map((e) => e.stage), ['submit']);
 });
 
-test('a claimed wake whose submit fails for another reason is not recorded as delivered, and is not submitted again by this load', async () => {
+test('a claimed wake whose submit fails for another reason is not recorded as delivered, and is retried rather than given up', async () => {
   const m = await import(MOD);
   let submits = 0;
+  let clock = 1000;
   const writes = [];
   const log = [];
-  const d = m.createDelivery({ file: 'F', io: { write: async (f, c) => { writes.push(c); }, submit: async () => { submits += 1; throw new Error('the turn was aborted'); }, log: (e) => log.push(e) } });
-  assert.strictEqual(await d.deliver('d1', DEATH), 'submit-failed');
+  const d = m.createDelivery({ file: 'F', now: () => clock, io: { write: async (f, c) => { writes.push(c); }, submit: async () => { submits += 1; throw new Error('the turn was aborted'); }, log: (e) => log.push(e) } });
+  assert.strictEqual(await d.deliver('d1', DEATH), 'retrying');
   assert.deepStrictEqual(writes, [], 'a claimed wake that reached no session was written to the delivered file: its claim would stand for good');
-  assert.strictEqual(await d.retryPending(), 0, 'nothing is left for this load to retry');
-  assert.strictEqual(await d.deliver('d1', DEATH), 'skip');
-  assert.strictEqual(submits, 1);
+  assert.strictEqual(await d.retryPending(), 1, 'not due yet: it stays waiting');
+  assert.strictEqual(submits, 1, 'and is not submitted before it is due');
+  clock += 1000;
+  assert.strictEqual(await d.retryPending(), 1, 'due, failed again: still waiting');
+  assert.strictEqual(submits, 2);
   assert.deepStrictEqual(writes, []);
   assert.deepStrictEqual(log.map((e) => e.stage), ['submit']);
 });
