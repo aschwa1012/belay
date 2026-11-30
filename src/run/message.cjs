@@ -50,6 +50,7 @@ function createMessage({ core, ctx, forWorker, refuseIfPaused, sendStdin, launch
     }
     // Codex: the previous process has exited by design, so a message is a new resume process
     // (ADR 0001 §4, ADR 0008 §6). Returns at once with the new pid; the turn lands later.
+    require('./shutdown-gate.cjs').refuse(ctx.shutdownFlags, 'message', { worker_id }); // a relaunch is a start: none once shutdown has begun
     if (w.state === 'stopped') fail('E_SUBSTRATE', `codex worker ${worker_id} is stopped, so it takes no message (a stopped Claude Code worker is refused the same way); worker_restart it to resume its thread`, { worker_id, substrate: w.substrate, state: w.state, stopped_by: w.stoppedBy || null }); // a stop finishes a Codex worker as it does a Claude Code one
     if (!w.sessionId) fail('E_SUBSTRATE', 'codex worker has no thread id to resume', { worker_id, substrate: w.substrate, state: w.state });
     const foreign = !w.child && await PI.verifiedLive(w); // by identity, never the pid number alone: an idle worker's pid is free for reuse

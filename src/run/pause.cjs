@@ -49,7 +49,7 @@ function isOwnActiveRow(row, adapterPid, relaunchedSincePark) {
   return row.state === 'starting' || row.state === 'running' || row.state === 'stopping' || row.state === 'paused';
 }
 
-function createPause({ core, forWorker, doStop, doRestart, runOp, adapterPid = process.pid, writeRow }) {
+function createPause({ core, forWorker, doStop, doRestart, runOp, adapterPid = process.pid, writeRow, shutdownFlags = null }) {
   // Refuses `message` and `restart` while a park is under way or complete (`w.parkRequested` is set the
   // instant a park begins, and stays set through a fully-paused row).
   function refuseIfPaused(w) {
@@ -282,6 +282,7 @@ function createPause({ core, forWorker, doStop, doRestart, runOp, adapterPid = p
   }
 
   async function resume({ worker_id, by, message: text = null }) {
+    require('./shutdown-gate.cjs').refuse(shutdownFlags, 'resume', { worker_id }); // before the slot: the worker stays parked exactly as it was
     if (typeof by !== 'string' || !by) fail('E_ARGS', 'resume needs by as a non-empty string naming who is resuming', { worker_id });
     if (text !== null && (typeof text !== 'string' || !text)) fail('E_ARGS', 'resume needs message to be null or a non-empty string', { worker_id });
     const w = await forWorker(worker_id); // adopts a parked worker from the store when this adapter never saw it

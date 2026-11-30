@@ -133,7 +133,8 @@ async function drainMemoryQueues(workers, turns = false, boundMs = MEMORY_DRAIN_
   }));
   return gaveUp;
 }
-async function shutdown(workers, { stop, core, clearPoll, markClosed, markOwnerGone, onDrained, beforeStop, markClosing, drainBudgetMs }) {
+async function shutdown(workers, { stop, core, clearPoll, markClosed, markOwnerGone, onDrained, beforeStop, markClosing, markBegun, drainBudgetMs }) {
+  if (markBegun) markBegun(); // first, in the entry tick: from here no spawn, restart, resume or relaunch starts a process (shutdown-gate.cjs)
   // A review task's verdict application in flight finishes before any worker is stopped (beforeStop, bounded).
   let queuesGaveUp = null;
   // ONE budget (NOTE_REVIEW_DRAIN_MS) covers the first drain and the second: `belay run` gives the adapter that much and
@@ -161,12 +162,13 @@ async function shutdown(workers, { stop, core, clearPoll, markClosed, markOwnerG
   const stopOne = async (w) => {
     seen.add(w.id);
     if (w.staleSince) { left_stale.push(w.id); return; }
-    if (parked(w)) { left_parked.push(w.id); return; }
-    if (w.op && w.op.name === 'pause') {
+    // The operation in flight is read before the state: a resume in flight reads as parked (state `paused`, no child) until its launch,
+    // so it is waited out here, as a pause is, and the worker is then left parked (the start was refused) or stopped (it is up).
+    if (w.op && (w.op.name === 'pause' || w.op.name === 'resume')) {
       await w.op.promise.catch(() => {});
       if (w.staleSince) { left_stale.push(w.id); return; }
-      if (parked(w)) { left_parked.push(w.id); return; }
     }
+    if (parked(w)) { left_parked.push(w.id); return; }
     try {
       await stop({ worker_id: w.id, mode: 'graceful', timeout_ms: 10000, by: 'run_close' });
       stopped.push(w.id);
@@ -196,6 +198,15 @@ async function shutdown(workers, { stop, core, clearPoll, markClosed, markOwnerG
   // ADR 0041/0043: the run's end-of-run memory jobs run once every queue has drained and before the owner goes, so
   // their writes cannot re-elect one. They catch their own failures; this await never blocks the shutdown on one.
   if (onDrained) await onDrained().catch(() => {});
+  // A last sweep, a safety net behind the refusals and the wait above: a child this manager started that is still alive now is ended by its
+  // live handle (killSurvivor never kills by a bare pid) and named in the result. A parked worker has no process, and a stale record's
+  // process is another adapter's, so neither is touched.
+  const swept = [];
+  for (const w of workers.values()) {
+    if (left_stale.includes(w.id) || stop_failed.some((s) => s.worker_id === w.id)) continue; // a failed stop already killed and named its worker
+    const k = await killSurvivor(w, null);
+    if (k) { w.lastError = { where: 'shutdown', state: 'swept', pid: k.pid }; swept.push(k); }
+  }
   clearPoll();
   // ADR 0029 amendment 2 item 3: stop only an owner this process holds. An adapter that is not the owner
   // would otherwise send the pipe `shutdown` to belay run's own store owner. A core with no isOwner is a
@@ -215,7 +226,7 @@ async function shutdown(workers, { stop, core, clearPoll, markClosed, markOwnerG
     await new Promise((res) => setImmediate(res));
   }
   if (holdsOwner && typeof core.shutdownOwner === 'function') await core.shutdownOwner().catch(() => {});
-  return { stopped, left_parked, left_stale, stop_failed, memory_gave_up: gaveUp, paired_gave_up: pairedGaveUp, ...(verdictDrain && (verdictDrain.pending.length || verdictDrain.error || (verdictDrain.receipt && verdictDrain.receipt !== 'written')) ? { verdict_drain: verdictDrain } : {}), ms: now() - t0 };
+  return { stopped, left_parked, left_stale, stop_failed, ...(swept.length ? { swept } : {}), memory_gave_up: gaveUp, paired_gave_up: pairedGaveUp, ...(verdictDrain && (verdictDrain.pending.length || verdictDrain.error || (verdictDrain.receipt && verdictDrain.receipt !== 'written')) ? { verdict_drain: verdictDrain } : {}), ms: now() - t0 };
 }
 
 // build step 6e-5 design item 5 (review 1/2, worker.cjs's `adopt`): the worker row carries no column for

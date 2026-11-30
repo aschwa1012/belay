@@ -8,6 +8,7 @@
 const fs = require('node:fs');
 const { err } = require('../core/errors.cjs');
 const L = require('./launch.cjs');
+const SG = require('./shutdown-gate.cjs');
 
 function hasBinds(core) { return !!core && typeof core.bindOpen === 'function'; }
 
@@ -49,7 +50,7 @@ async function bindWorker({ core, runId, root, mcpPath }, w) {
 // so no exit listener will ever settle the row the spawn wrote as `starting`. A first launch settles it `dead` before the refusal is handed
 // back, as every other pre-launch refusal does. A relaunch keeps the terminal row the worker already had. The refusal stays the error.
 async function settleUnregistered(env, w, e) {
-  if (!(e && e.detail && ['spawn_register', 'spawn_throw', 'argv_too_long'].includes(e.detail.reason)) || w.state !== 'starting' || w.child || !env.writeRow) return;
+  if (!(e && e.detail && ['spawn_register', 'spawn_throw', 'argv_too_long', 'shutdown'].includes(e.detail.reason)) || w.state !== 'starting' || w.child || !env.writeRow) return;
   w.launchFailed = true;
   try { await env.writeRow(w, 'dead'); } catch { /* the registration refusal is the error to report */ }
 }
@@ -66,14 +67,16 @@ async function launchBound(env, w, doLaunch) {
   w.launchSlot = true;
   try {
     if (!hasBinds(env.core)) {
-      try { return await doLaunch(); } catch (e) { await settleUnregistered(env, w, e); throw e; }
+      try { SG.refuse(env.shutdownFlags, `the launch of worker ${w.id}`, { worker_id: w.id, reason: 'shutdown' }); return await doLaunch(); } catch (e) { await settleUnregistered(env, w, e); throw e; } // the refusal and the spawn are one tick
     }
     const stops = w.stopCalls || 0;
     try {
       await bindWorker(env, w);
-      if ((w.stopCalls || 0) !== stops) {
+      let down = null; try { SG.refuse(env.shutdownFlags, `the launch of worker ${w.id}`, { worker_id: w.id, reason: 'shutdown' }); } catch (e) { down = e; } // a shutdown that began during the bind: same tick as the spawn
+      if (down || (w.stopCalls || 0) !== stops) {
         const spent = w.bindId; w.bindId = null;
         if (spent) { try { await env.core.bindRevoke(spent); } catch { /* the owner is gone, or the bind already closed */ } }
+        if (down) throw down;
         throw err('E_SUBSTRATE', `worker ${w.id}: a stop arrived while the launch was opening its bind; the launch is abandoned and no process was started`, { worker_id: w.id, substrate: w.substrate, state: w.state, reason: 'stopped_during_launch' });
       }
     } catch (e) {
