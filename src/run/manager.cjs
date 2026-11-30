@@ -471,9 +471,10 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     heldLeases: (id) => (workers.has(id) ? LSET.held(workers.get(id), core) : Promise.resolve([])), dropLease: ({ worker_id, task_id }) => LSET.drop(workers.get(worker_id), { task_id }),
     // A task_assign to this live worker: the task it holds now. Restart, park-resume, death handling, the memory records and the worker
     // row read `taskId`, so it follows the assignment (the spawn's task is no longer the worker's).
-    retask: ({ worker_id, task_id, spec, review, rule, lease_id = null, task = null }) => {
+    retask: ({ worker_id, task_id, spec, review, rule, lease_id = null, task = null, scratch = null }) => {
       const w = workers.get(worker_id);
       if (!w || !task_id) return false;
+      if (scratch && w.substrate === 'codex') w.scratchDir = scratch; // a review given by task_assign: the folder the text names must be writable on the next turn; never cleared by a later task (it is the worker's own, removed at run close)
       require('./lost-tasks.cjs').noteWorked(w); w.taskId = task_id; w.taskSpec = typeof spec === 'string' ? spec : ''; w.review = review || null; w.handbackRule = rule || ''; w.treeSentence = require('./tree-line.cjs').treeLine(task, w.substrate); LSET.add(w, lease_id, task_id, task);
       return true;
     },

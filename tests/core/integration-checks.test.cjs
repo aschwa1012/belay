@@ -193,7 +193,9 @@ test('a task integration reflects only its own checks; integrate checks are repo
 test('an integration check runs as a registered check process', async () => {
   const repo = makeRepo(dir), seen = counterFile();
   const a = await work(repo, { 'a.txt': 'a\n' });
-  const asks = `const f = require('path').join(process.env.BELAY_SPAWN_REGISTRY, process.pid + '.json'); require('fs').writeFileSync(${JSON.stringify(seen)}, require('fs').existsSync(f) ? JSON.parse(require('fs').readFileSync(f, 'utf8')).kind : 'unregistered')`;
+  // The owner writes the child's record just after the spawn returns, and the product promises it only before the child can reach
+  // the owner, so the child waits (bounded) for its own record and reports the kind it finds; no record by then is 'unregistered'.
+  const asks = `const fs = require('fs'); const f = require('path').join(process.env.BELAY_SPAWN_REGISTRY, process.pid + '.json'); const end = Date.now() + 10000; while (!fs.existsSync(f) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); let kind = 'unregistered'; for (let i = 0; i < 50 && kind === 'unregistered' && fs.existsSync(f); i++) { try { kind = JSON.parse(fs.readFileSync(f, 'utf8')).kind; } catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); } } fs.writeFileSync(${JSON.stringify(seen)}, kind)`;
   const r = await orch.integration.merge({ task_ids: [a.id], into: into(), evaluate: false, checks: [{ argv: [process.execPath, '-e', asks] }] });
   assert.strictEqual(r.passed, true, JSON.stringify(mine(r)));
   assert.strictEqual(fs.readFileSync(seen, 'utf8'), 'check');

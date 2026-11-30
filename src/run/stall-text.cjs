@@ -36,11 +36,11 @@ const heldTask = (w) => (/\(\S+ busy with (\S+)\)$/.exec(w) || [])[1]; // the ta
 // -> the text. `lead`: its opening, `stale`: a worker is mid-turn on a stream gone quiet, `tail`: closing words counted in the cap, `everyKind`: when the cap would drop a whole kind of work, name every kind with fewer ids (the close; the time wake keeps its counted parts).
 function compose({ st, halts, lead, stale = false, tail = '', everyKind = false }) {
   const ids = idsOf(st, halts);
-  const KINDS = [[st.open.length + st.handed.length, 'open or handed back', st.open.concat(st.handed)], [st.unmerged.length, 'done, not merged', st.unmerged], [st.waiting.length + st.paused.length, 'held steps', []], [st.due.length, 'due steps', st.due.map((x) => x.id).filter(Boolean)], [st.onPause.length, 'on a pause', st.onPause.map((x) => x.id).filter(Boolean)], [st.unknown.length, 'cause unknown', st.unknown.map((x) => x.id).filter(Boolean)]];
+  const KINDS = [[st.open.length + st.handed.length, 'open or handed back', st.open.concat(st.handed)], [st.unmerged.length, 'done, not landed', st.unmerged], [st.waiting.length + st.paused.length, 'held steps', []], [st.due.length, 'due steps', st.due.map((x) => x.id).filter(Boolean)], [st.onPause.length, 'on a pause', st.onPause.map((x) => x.id).filter(Boolean)], [st.unknown.length, 'cause unknown', st.unknown.map((x) => x.id).filter(Boolean)]];
   const build = (k, short = false, counted = false) => {
     const seg = [];
     if (st.open.length || st.handed.length) seg.push(`${st.open.length + st.handed.length} open or handed back, nobody assigned (waits on you): ${names(st.open.concat(st.handed), k)}`);
-    if (st.unmerged.length) seg.push(`${st.unmerged.length} done, not merged, no step or fix round at work (waits on you): ${names(st.unmerged, k)}`);
+    if (st.unmerged.length) seg.push(`${st.unmerged.length} done, not landed${k >= IDS && !short && !counted ? ' (not merged, or merged with checks failed or unfinished)' : ''}, no step or fix round at work (waits on you): ${names(st.unmerged, k)}`);
     if (st.paused.length) seg.push(`step held on E_NOT_NOW, waits on the pause: ${st.paused.slice(0, k).join(', ')}`);
     if (st.waiting.length) seg.push(`step held on E_NOT_NOW (waits on ${st.waiting.some(onHolder) ? 'you: its holder is not moving' : 'belay'}): ${st.waiting.slice(0, k).map((w) => (short ? w.replace(/, tree of \S+\)/, ')') : w)).join(', ')}`);
     if (st.waiting.some((w) => / \(tree_\w+/.test(w))) seg.unshift(seg.pop()); // a wait on a tree names its holder: first, so the wake's cap cuts the open tasks and not it
@@ -66,11 +66,11 @@ function compose({ st, halts, lead, stale = false, tail = '', everyKind = false 
   }
   for (let s = IDS; Buffer.byteLength(text) > PW.WAKE_TEXT_MAX && s > 0; s--) text = build(s, true); // then without the tree names and the lift words
   if (Buffer.byteLength(text) > PW.WAKE_TEXT_MAX && wholeCut(text).split('; ').length <= 2) { // the cut keeps no task at all: counts by kind and whole ids, no explanation
-    const kinds = [[st.open.length + st.handed.length, 'open or handed back'], [st.unmerged.length, 'done, not merged'], [st.waiting.length + st.paused.length, 'held steps'], [st.due.length, 'due steps'], [st.onPause.length, 'on a pause'], [st.unknown.length, 'cause unknown'], [halts.length, 'halted']].filter((x) => x[0]).map((x) => `${x[0]} ${x[1]}`).join(', ');
+    const kinds = [[st.open.length + st.handed.length, 'open or handed back'], [st.unmerged.length, 'done, not landed'], [st.waiting.length + st.paused.length, 'held steps'], [st.due.length, 'due steps'], [st.onPause.length, 'on a pause'], [st.unknown.length, 'cause unknown'], [halts.length, 'halted']].filter((x) => x[0]).map((x) => `${x[0]} ${x[1]}`).join(', ');
     for (let n = ids.length; n >= 0; n--) { text = `${lead}; ${kinds}: ${names(ids, n)}.${tail}`; if (n === 0 || Buffer.byteLength(text) <= PW.WAKE_TEXT_MAX) break; }
   }
   if (everyKind && Buffer.byteLength(text) > PW.WAKE_TEXT_MAX) { // still over the cap: if the cut would drop a whole kind of work, name every kind with fewer ids each
-    const per = [['halted', halts.map((h) => h.task)], ['open or handed back', st.open.concat(st.handed)], ['done, not merged', st.unmerged], ['held steps', st.waiting.concat(st.paused).map((w) => w.split(' ')[1])], ['due steps', st.due.map((x) => x.id)], ['on a pause', st.onPause.map((x) => x.id)], ['cause unknown', st.unknown.map((x) => x.id)]]
+    const per = [['halted', halts.map((h) => h.task)], ['open or handed back', st.open.concat(st.handed)], ['done, not landed', st.unmerged], ['held steps', st.waiting.concat(st.paused).map((w) => w.split(' ')[1])], ['due steps', st.due.map((x) => x.id)], ['on a pause', st.onPause.map((x) => x.id)], ['cause unknown', st.unknown.map((x) => x.id)]]
       .map(([label, xs]) => [label, xs.length, xs.filter(Boolean)]).filter((x) => x[1]);
     const cut = wholeCut(text);
     if (per.some((p) => p[2][0] && !cut.includes(p[2][0]))) {

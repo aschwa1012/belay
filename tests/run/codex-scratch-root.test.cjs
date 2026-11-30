@@ -98,6 +98,45 @@ test('an adopted Codex reviewer record gets its scratch folder back from the dat
   } finally { cleanup(data); }
 });
 
+test('a review given to a live Codex coder (retask with its scratch folder) makes that folder its writable root on the next turn; a retask without one, and a Claude Code worker, change nothing', async () => {
+  const RS = require('../../src/run/review-scratch.cjs');
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-cx-retask-')).split(path.sep).join('/');
+  const worktree = `${data}/wt`;
+  fs.mkdirSync(worktree, { recursive: true });
+  const m = createRunManager({ core: createFakeCore(), dataDir: data, runId: 'run-cxt', paths: { claudeExe: FAKE, codexExe: FAKE_CODEX, userSettings: path.join(__dirname, 'fixtures', 'user-settings.json') } });
+  const rootsOf = (id) => JSON.parse(fs.readFileSync(`${data}/workers/${id}/argv.json`, 'utf8')).spec.args.filter((a) => /writable_roots/.test(a));
+  const turn = async (id) => { const deadline = Date.now() + 20000; while (Date.now() < deadline) { try { await m.message({ worker_id: id, text: 'again' }); return; } catch (e) { await new Promise((r) => setTimeout(r, 50)); } } };
+  try {
+    await m.spawn({ substrate: 'codex', worktree, prompt: 'one', worker_id: 'cod1', agent_type: 'coder' });
+    await m.spawn({ substrate: 'codex', worktree, prompt: 'one', worker_id: 'cod2', agent_type: 'coder' });
+    await m.spawn({ substrate: 'claude-code', worktree, prompt: 'one', worker_id: 'cc1', agent_type: 'coder' });
+    const dir = RS.ensure(data, 'cod1', 'run-cxt');
+    assert.ok(dir);
+    assert.strictEqual(m.retask({ worker_id: 'cod1', task_id: 'rv1', spec: 'review', review: { tree: worktree }, rule: '', scratch: dir }), true);
+    assert.strictEqual(m.retask({ worker_id: 'cod2', task_id: 'rv2', spec: 'review', review: { tree: worktree }, rule: '' }), true); // no scratch given
+    assert.strictEqual(m.retask({ worker_id: 'cc1', task_id: 'rv3', spec: 'review', review: { tree: worktree }, rule: '', scratch: dir }), true);
+    assert.strictEqual(m._worker('cc1').scratchDir, null, 'a Claude Code worker has no writable roots to add');
+    for (const id of ['cod1', 'cod2']) await turn(id);
+    assert.deepStrictEqual(rootsOf('cod1'), [`sandbox_workspace_write.writable_roots=["${dir}"]`]);
+    assert.deepStrictEqual(rootsOf('cod2'), []);
+    m.retask({ worker_id: 'cod1', task_id: 'work2', spec: 'work', review: null, rule: '' }); // a later task that is not a review keeps the folder: it is the worker's own
+    assert.strictEqual(m._worker('cod1').scratchDir, dir);
+  } finally { await m.shutdown().catch(() => {}); cleanup(data); }
+});
+
+test('task_assign of a review passes the review scratch folder to the manager retask', async () => {
+  const { createCompose } = require('../../src/mcp/compose.cjs');
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-cx-compose-')).split(path.sep).join('/');
+  const seen = [];
+  const callCore = async (m, a) => (m === 'task.assign' ? { task: { id: a.task_id, spec: 'judge', state: 'assigned', acceptance: { verdict: true } }, new_lease: { id: 'L2' }, review: { tree: 'C:/p/t', cwd: 'C:/p/t', reviewed_task_id: 't0' } } : m === 'task.get' ? { id: a.task_id, state: 'assigned', lease: { id: 'L2' } } : { text: 'head' });
+  const mgr = { _worker: () => ({ substrate: 'codex' }), retask: (a) => { seen.push(a); return true; }, message: async (a) => ({ worker_id: a.worker_id, channel: 'stdin', bytes: 1 }) };
+  try {
+    await createCompose({ callCore, manager: () => mgr, dataDir: data, runId: 'run-cxc' }).assign({ task_id: 't1', worker_id: 'cod1' });
+    assert.strictEqual(seen.length, 1);
+    assert.strictEqual(seen[0].scratch, `${data}/scratch/run-cxc/cod1`, 'the folder the text names');
+  } finally { cleanup(data); }
+});
+
 // A Codex turn that finishes and exits 0 before the running row is written: the null write must wait for the exit event, not
 // fail the start (E_NO_READY) on the state it still has. The exit event is held back by a seam; the running write comes back null.
 test('a Codex worker whose turn exits 0 before the running row is written starts idle, not E_NO_READY', async () => {

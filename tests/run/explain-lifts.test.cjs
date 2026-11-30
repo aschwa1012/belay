@@ -26,7 +26,7 @@ const THRESHOLD = 120000;
 // The cell each seed must make (the exception, whose task it is answered on, the state).
 const SEED_CELL = {
   'escalation/released': 'escalation/self/released', 'escalation/done': 'escalation/self/done', 'escalation/done-refuted': 'escalation/self/done',
-  'escalation/done-merged': 'escalation/self/merged', 'escalation-on-fix/released': 'escalation/fix/released', 'escalation-on-fix/done': 'escalation/fix/done',
+  'escalation/done-merged': 'escalation/self/merged', 'escalation/done-follow-up': 'escalation/self/done', 'escalation-on-fix/released': 'escalation/fix/released', 'escalation-on-fix/done': 'escalation/fix/done',
   'escalation-on-review/released': 'escalation/review/released', 'escalation-on-review/done': 'escalation/review/done',
   'E1/open': 'E1/self/open', 'E1/done': 'E1/self/done', 'E2/released': 'E2/self/released', 'E2/done': 'E2/self/done', 'E2/done-soft': 'E2/self/done', 'E3/done': 'E3/self/done',
   'E5/released': 'E5/self/released', 'E6/released': 'E6/self/released', 'E7/done': 'E7/self/done',

@@ -48,7 +48,7 @@ let msgsSeen = 0;
 const ANSWER_DELAY_MS = Number(process.env.FAKE_ANSWER_DELAY_MS || 0);
 // Hold every answer until this file exists, so a test decides when a turn ends instead of guessing a delay.
 const ANSWER_GATE_FILE = process.env.FAKE_ANSWER_GATE_FILE || null;
-// FAKE_ANSWER_GATE_ONCE=1: the gate file opens one answer and is removed, so the next turn (a queued text's own) is held again until the test writes it again.
+// FAKE_ANSWER_GATE_ONCE=1: turn k is held until the file `<gate>.<k>` exists (`.1`, `.2`, ...), so each turn (a queued text's own included) has its own gate and none is deleted.
 const GATE_ONCE = process.env.FAKE_ANSWER_GATE_ONCE === '1';
 const HEARTBEAT_MS = Number(process.env.FAKE_HEARTBEAT_MS || 0);
 // The belay MCP server's reported status: 'connected', any other, 'none' (empty list), 'absent' (no key).
@@ -346,9 +346,10 @@ function answer(text, uuid) {
     batch = null;
     process.stdout.write(burst);
   };
-  if (ANSWER_GATE_FILE && !require('node:fs').existsSync(ANSWER_GATE_FILE)) {
+  const gateFile = ANSWER_GATE_FILE && GATE_ONCE ? `${ANSWER_GATE_FILE}.${turn}` : ANSWER_GATE_FILE; // ONCE: this turn's own file; nothing is deleted
+  if (gateFile && !require('node:fs').existsSync(gateFile)) {
     const hb = HEARTBEAT_MS > 0 ? setInterval(() => say({ type: 'tool_progress', session_id: SESSION }), HEARTBEAT_MS) : null; // FAKE_HEARTBEAT_MS: the stream moves while the gate holds the turn
-    const timer = setInterval(() => { if (require('node:fs').existsSync(ANSWER_GATE_FILE)) { clearInterval(timer); if (hb) clearInterval(hb); if (GATE_ONCE) require('node:fs').rmSync(ANSWER_GATE_FILE, { force: true }); finish(); } }, 20);
+    const timer = setInterval(() => { if (require('node:fs').existsSync(gateFile)) { clearInterval(timer); if (hb) clearInterval(hb); finish(); } }, 20);
     pendingFinish = { uuid, timer, finish }; // an interrupt's clearTimeout clears this interval too
   } else if (ANSWER_DELAY_MS > 0) {
     // FAKE_HEARTBEAT_MS: a tool_progress line this often until the turn ends, as the real binary does mid-tool.
