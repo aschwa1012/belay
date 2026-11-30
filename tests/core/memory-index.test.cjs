@@ -186,9 +186,15 @@ test('R7: identical inputs give identical bytes under two clocks, and the text h
   } finally { Date.now = realNow; }
   assert.strictEqual(a.text, b.text);
   assert.strictEqual(a.sha256, b.sha256);
-  assert.doesNotMatch(a.text, /\d{4}-\d{2}-\d{2}/, 'no ISO date');
-  assert.doesNotMatch(a.text, /\b\d{10,}\b/, 'no epoch seconds or milliseconds');
-  assert.doesNotMatch(a.text, /\bago\b|\bminutes?\b|\bhours?\b|\byesterday\b/i, 'no relative time');
+  // Row ids are random uuids and a uuid's last group can be twelve digits, so the ids are taken out first:
+  // what is left must hold no time. The ids the text lists are the rows' own, removed by name, and anything
+  // else shaped like a uuid goes with them.
+  const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+  const bare = a.row_ids.reduce((t, id) => t.split(id).join('<id>'), a.text).replace(UUID, '<id>');
+  assert.ok(bare.includes('<id>') && !bare.includes(a.row_ids[0]), 'the ids were found and removed');
+  assert.doesNotMatch(bare, /\d{4}-\d{2}-\d{2}/, 'no ISO date');
+  assert.doesNotMatch(bare, /\b\d{10,}\b/, 'no epoch seconds or milliseconds');
+  assert.doesNotMatch(bare, /\bago\b|\bminutes?\b|\bhours?\b|\byesterday\b/i, 'no relative time');
 });
 
 test('the footer stays within its 300 byte bound', () => {
