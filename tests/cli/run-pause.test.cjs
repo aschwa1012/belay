@@ -283,15 +283,18 @@ test('run pause: a worker parked before the run pause is named already_parked an
   try {
     // The orchestrator's own prompt turn stays open past this test's own steps (the idle-close rule
     // must never get a chance to fire on its own — see s3).
-    ctx = await startRun(dir, {}, { FAKE_ANSWER_DELAY_MS: '6000' });
+    // It is held by a gate nothing writes, so it is open whenever the steps below run, however slow each CLI start is; a fixed 6,000 ms answer held it only while they fitted.
+    const recvFile = `${dir}/recv.jsonl`;
+    ctx = await startRun(dir, {}, { FAKE_ANSWER_DELAY_MS: '6000', FAKE_ANSWER_GATE_FILE: `${dir}/orch.gate`, FAKE_RECV_FILE: recvFile });
     const r1 = await ctx.m.spawn({ substrate: 'claude-code', worktree: workerWorktree(dir, 'w1'), prompt: 'hello', worker_id: 'w1' });
     const r2 = await ctx.m.spawn({ substrate: 'claude-code', worktree: workerWorktree(dir, 'w2'), prompt: 'hello', worker_id: 'w2' });
     spawnedPids.push({ pid: r1.pid, created: r1.pid_created }, { pid: r2.pid, created: r2.pid_created });
-    await sleep(400);
+    assert.ok(await waitForFileLine(`${ctx.orchestratorDir}/stream.jsonl`, '"subtype":"init"', 60000), "the orchestrator's prompt turn never began");
 
     const preParked = await cliAsync(['pause', 'w1'], ctx.dataDir); // the worker form, ahead of any run pause
     assert.strictEqual(preParked.status, 0, `${preParked.stdout} / ${preParked.stderr}`);
-    await sleep(300); // let the orchestrator's own poll see and echo w1's paused row before the run pause
+    // The orchestrator's own poll has seen and echoed w1's paused row (its wake text reached the orchestrator) before the run pause.
+    assert.ok(await waitForFileLine(recvFile, 'worker w1 was paused by', 60000), "the poll never echoed w1's paused row");
 
     const p = await cliAsync(['pause', ctx.runId], ctx.dataDir);
     assert.strictEqual(p.status, 0, `${p.stdout} / ${p.stderr}`);
@@ -355,7 +358,8 @@ test('run pause: an interrupted orchestrator write is answered by its cancelled 
   try {
     // The orchestrator's prompt turn is held by a gate nothing writes, so the pause below lands mid-turn however long this test's
     // setup and the pause's own operator check (ADR 0045) take; a fixed 6,000 ms answer held it only while they fitted.
-    ctx = await startRun(dir, { mcp_tool_timeout_ms: 120000 }, { FAKE_ANSWER_DELAY_MS: '6000', FAKE_FOLD: '1', FAKE_ANSWER_GATE_FILE: `${dir}/orch.gate` });
+    const recvFile = `${dir}/recv.jsonl`;
+    ctx = await startRun(dir, { mcp_tool_timeout_ms: 120000 }, { FAKE_ANSWER_DELAY_MS: '6000', FAKE_FOLD: '1', FAKE_ANSWER_GATE_FILE: `${dir}/orch.gate`, FAKE_RECV_FILE: recvFile });
     process.env.FAKE_ANSWER_DELAY_MS = '300'; // the worker's own turn, inherited at spawn
     const row = await ctx.m.spawn({ substrate: 'claude-code', worktree: workerWorktree(dir, 'w1'), prompt: 'hello', worker_id: 'w1' });
     delete process.env.FAKE_ANSWER_DELAY_MS;
@@ -369,7 +373,8 @@ test('run pause: an interrupted orchestrator write is answered by its cancelled 
       return w && w.turns === 1 ? w : null;
     }, 10000, 100);
     assert.ok(turned, "w1's own first turn never landed in the store");
-    await sleep(600); // the poll (300 ms) has had a chance to see it and write the wake
+    // The poll has seen it and written the wake: its text reached the orchestrator, mid-turn.
+    assert.ok(await waitForFileLine(recvFile, 'worker w1 finished turn 1', 60000), "the poll never wrote w1's wake to the orchestrator");
 
     const p = await cliAsync(['pause', ctx.runId], ctx.dataDir);
     assert.strictEqual(p.status, 0, `${p.stdout} / ${p.stderr}`);
