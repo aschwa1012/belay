@@ -286,13 +286,16 @@ function attachMemory(levers) {
   return m ? { memory_levers: JSON.stringify(m), project: m.project === undefined ? null : m.project, memory_notice } : { memory_levers: null, project: null, memory_notice };
 }
 
-// The memory levers that differ from the defaults, as `name value` pairs (the project is named on its own); the full block is the receipt's
-// `levers.memory_levers`, so nothing printed here is lost to --json.
+// The memory levers that differ from the defaults a run really gets, as `name value` pairs (the project is named on its own); the full block is
+// the receipt's `levers.memory_levers`, so nothing printed here is lost to --json. The defaults are the core's own resolution for a block that
+// holds only this block's project (notes and the first-message index follow it), so the line cannot drift from the core.
 function memoryChanged(block) {
   const out = [];
+  const given = block && block.project != null && block.redact !== false ? { project: block.project } : {};
+  const base = ML.parseMemoryBlock(given).value;
   for (const [k, v] of Object.entries(block || {})) {
     if (k === 'project') continue;
-    if (JSON.stringify(v) !== JSON.stringify(ML.DEFAULTS[k])) out.push(`${k} ${typeof v === 'object' && v !== null ? JSON.stringify(v) : v}`);
+    if (JSON.stringify(v) !== JSON.stringify(base[k])) out.push(`${k} ${typeof v === 'object' && v !== null ? JSON.stringify(v) : v}`);
   }
   return out;
 }
