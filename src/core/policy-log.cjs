@@ -2,7 +2,7 @@
 // policy-log.cjs — the policy step log shown to the human (0.4.0, ADR 0072 decision 3 and ADR 0075 decision 4). A read: the newest steps of a
 // run in claim order, each with its trigger, outcome, the row it names or the error, and the cost of the turn it started. The cost is the
 // usage ledger's own figure for (run, worker, turn): facts, no judgement, null when the step carries no turn or the ledger has no row for it.
-// One indexed query for the steps and one for the costs of the turns shown; a store from before the tables answers empty.
+// One indexed query for the steps, one for the costs of the turns shown and one read of the run row; a store from before the tables answers empty.
 
 const { err } = require('./errors.cjs');
 
