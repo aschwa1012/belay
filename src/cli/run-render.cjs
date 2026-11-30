@@ -21,9 +21,7 @@ function renderText(receipt) {
         `ended_by: ${receipt.ended_by}`,
         `exit_code: ${receipt.orchestrator.exit_code}`,
       ]),
-    `holds: ${receipt.holds.length}`,
-    `polls: ${receipt.polls}`,
-  ];
+  ]; // `holds` and `polls` are the run manager's own counters: they stay in the receipt and --json, not on the console
   if (receipt.mode === 'interactive') lines.splice(1, 0, `mode: ${receipt.mode}`); // the headless text is unchanged
   // 5c: named only when a `belay stop` actually ended this run — the operator's proof that the CLI
   // exit they are looking at was an intervention, not the orchestrator ending on its own.
