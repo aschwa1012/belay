@@ -42,6 +42,10 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Probe before
+        run: node scripts/ci-probe.cjs before
+        continue-on-error: true
+
       - name: Test
         run: npm test
         env:
@@ -51,6 +55,11 @@ jobs:
           BELAY_TEST_PHASE1_TIMEOUT_MS: '1080000'
           # The concurrency is pinned to what a 4-core hosted runner uses by default, so a change of runner size does not change the load.
           BELAY_TEST_CONCURRENCY: '3'
+
+      - name: Probe after
+        if: always()
+        run: node scripts/ci-probe.cjs after
+        continue-on-error: true
 
   budgets:
     name: timing budgets
@@ -67,11 +76,20 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Probe before
+        run: node scripts/ci-probe.cjs before
+        continue-on-error: true
+
       - name: Budgets
         run: npm test
         env:
           BELAY_TEST_PHASES: '2'
           BELAY_TEST_PHASE2_TIMEOUT_MS: '900000'
+
+      - name: Probe after
+        if: always()
+        run: node scripts/ci-probe.cjs after
+        continue-on-error: true
 
   all:
     name: npm test (Windows)
