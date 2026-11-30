@@ -71,41 +71,50 @@ test('publisher: a late client is replayed every wake; input is refused; stop cl
   const core = fakeCore();
   const pipe = uniquePipe();
   const pub = startWakePublisher({ core, runId: 'r1', pipeName: pipe, pollMs: 25 });
-  await pub.listening;
-  await sleep(100);
-  core.s.rows = [row('w1', 1, 2)];
-  await waitFor(() => pub.stats().published === 1, { label: 'the wake published' });
-  const late = client(pipe);
+  const clients = [];
+  // The publisher keeps the pipe server open until it is stopped, so a failed wait must still stop it or the file never exits.
   try {
+    await pub.listening;
+    await sleep(100);
+    core.s.rows = [row('w1', 1, 2)];
+    await waitFor(() => pub.stats().published === 1, { label: 'the wake published' });
+    const late = client(pipe);
+    clients.push(late);
     await waitFor(() => late.wakes().length === 1, { label: 'the wake replayed to a client that connected after' });
     let closed = false;
     late.sock.on('close', () => { closed = true; });
     late.sock.write('{"cmd":"stop"}\n');
     await waitFor(() => closed, { label: 'a connection that sends anything to be cut' });
-  } finally { late.close(); }
-  const c2 = client(pipe);
-  await waitFor(() => c2.lines.length > 0, { label: 'a first line on the second client' });
-  let ended = false;
-  c2.sock.on('close', () => { ended = true; });
-  await pub.stop();
-  await waitFor(() => ended, { label: 'stop to end the connections' });
+    late.close();
+    const c2 = client(pipe);
+    clients.push(c2);
+    await waitFor(() => c2.lines.length > 0, { label: 'a first line on the second client' });
+    let ended = false;
+    c2.sock.on('close', () => { ended = true; });
+    await pub.stop();
+    await waitFor(() => ended, { label: 'stop to end the connections' });
+  } finally { clients.forEach((c) => c.close()); await pub.stop(); }
 });
 
 test('wake-stream: prints the publisher\'s lines; exit 0 when the pipe closes', async () => {
   const core = fakeCore();
   const pipe = uniquePipe();
   const pub = startWakePublisher({ core, runId: 'r1', pipeName: pipe, pollMs: 25 });
-  await pub.listening;
   const out = [];
-  const p = wakeStream.run({ argv: ['--run', 'r1', '--nonce', 'n1'], dataDir: 'x', emit: (t) => out.push(t), wakeStreamDeps: { pipe } });
-  await sleep(100);
-  core.s.rows = [row('w1', 1, 2)];
-  await waitFor(() => out.join('').includes('"id"'), { label: 'a wake line on the stream' });
-  await pub.stop();
-  const res = await p;
-  assert.strictEqual(res.code, 0);
-  assert.strictEqual(res.json.ended, 'pipe closed');
-  assert.ok(out.every((l) => l.endsWith('\n')) && out.some((l) => JSON.parse(l).hb));
+  let p = null;
+  // A failed wait still stops the publisher, which closes the stream's pipe so the stream ends and the file can exit.
+  try {
+    await pub.listening;
+    p = wakeStream.run({ argv: ['--run', 'r1', '--nonce', 'n1'], dataDir: 'x', emit: (t) => out.push(t), wakeStreamDeps: { pipe } });
+    await sleep(100);
+    core.s.rows = [row('w1', 1, 2)];
+    await waitFor(() => out.join('').includes('"id"'), { label: 'a wake line on the stream' });
+    await pub.stop();
+    const res = await p;
+    assert.strictEqual(res.code, 0);
+    assert.strictEqual(res.json.ended, 'pipe closed');
+    assert.ok(out.every((l) => l.endsWith('\n')) && out.some((l) => JSON.parse(l).hb));
+  } finally { await pub.stop(); if (p) await p.catch(() => {}); }
 });
 
 test('wake-stream: no line for the heartbeat timeout is exit 1; an unreachable pipe is exit 1; bad args are exit 2', async () => {
