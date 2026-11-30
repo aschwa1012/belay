@@ -358,7 +358,11 @@ test('M8: a gate failure with claude exiting 0 (the kill suppressed) still makes
   const exitFile = `${dir}/stub-exit`; // the un-killed stub exits 0 by itself once the kill was tried, however slow the attach was
   const deps = { killPid: (target) => { killed.push(target.pid); fs.writeFileSync(exitFile, ''); return { signalled: false }; }, killTree: async (pid) => { killed.push(pid); return null; } };
   const r = start(dir, { gate, deps, env: { FAKE_EXIT_FILE: exitFile, FAKE_EXIT_CODE: '0' } });
-  const res = await r.done;
+  // If a regression stops the kill from being tried, nothing would write the exit file and the fake would wait forever; this timer
+  // ends it, so the assertion below is what fails, in seconds.
+  const fallback = setTimeout(() => { try { fs.writeFileSync(exitFile, ''); } catch { /* the folder is gone */ } }, 20000);
+  let res;
+  try { res = await r.done; } finally { clearTimeout(fallback); }
   assert.ok(killed.length >= 1, 'the gate failure never tried to kill claude');
   assert.strictEqual(res.json.orchestrator.exit_code, 0, 'the stub did not exit 0 by itself');
   assert.strictEqual(res.code, 1, res.text);
