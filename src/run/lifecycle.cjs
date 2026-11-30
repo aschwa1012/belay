@@ -203,7 +203,7 @@ async function shutdown(workers, { stop, core, clearPoll, markClosed, markOwnerG
   // process is another adapter's, so neither is touched.
   const swept = [];
   for (const w of workers.values()) {
-    if (left_stale.includes(w.id) || stop_failed.some((s) => s.worker_id === w.id)) continue; // a failed stop already killed and named its worker
+    if (left_stale.includes(w.id) || stop_failed.some((s) => s.worker_id === w.id && s.pid_gone_ms != null)) continue; // a failed stop already ended and named its worker; one whose process is still alive is swept
     const k = await killSurvivor(w, null);
     if (k) { w.lastError = { where: 'shutdown', state: 'swept', pid: k.pid }; swept.push(k); }
   }

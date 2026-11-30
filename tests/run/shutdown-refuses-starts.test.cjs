@@ -222,6 +222,25 @@ test('a worker whose stop failed is killed once and named once: the sweep does n
   assert.ok(!('swept' in res), 'already reported under stop_failed');
 });
 
+test('a worker whose stop failed and whose first kill did not end it is ended by the sweep and reported', { timeout: 120000 }, async (tcx) => {
+  const { m } = await rig(tcx, 'still-alive', ['w1']);
+  const survivor = m._worker('w1');
+  const pid = survivor.pid;
+  // The seam: the first kill ends nothing and its wait reports the pid not gone (null), as a kill that did not take would.
+  const kill = PR.killProcess; const wait = PR.waitPidGone; let n = 0;
+  PR.killProcess = async (...a) => { n += 1; return n === 1 ? { tree: null } : kill(...a); };
+  PR.waitPidGone = async (...a) => (n === 1 ? null : wait(...a));
+  tcx.after(() => { PR.killProcess = kill; PR.waitPidGone = wait; });
+  const res = await LC.shutdown(new Map([['w1', survivor]]), { stop: async () => { throw Object.assign(new Error('row write refused'), { code: 'E_X' }); }, core: {}, clearPoll: () => {} });
+  assert.strictEqual(res.stop_failed.length, 1);
+  assert.strictEqual(res.stop_failed[0].pid_gone_ms, null, 'the first kill did not end it');
+  assert.ok(Array.isArray(res.swept) && res.swept.length === 1, 'the sweep ended it and says so');
+  assert.strictEqual(res.swept[0].worker_id, 'w1');
+  assert.strictEqual(res.swept[0].pid, pid);
+  assert.ok(!PR.pidAlive(pid), 'its exact pid is gone');
+  assert.match(require('../../src/run/close-line.cjs').closeLine({ ...res, worker_temp: null }), /swept_workers=\[w1\]/);
+});
+
 test('the adapter close line names the workers the sweep ended, under their own key', () => {
   const { closeLine } = require('../../src/run/close-line.cjs');
   const plain = closeLine({ stopped: ['w1'], ms: 5, worker_temp: null });
