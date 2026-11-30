@@ -17,6 +17,7 @@ const { spawn } = require('node:child_process');
 const P = require('../../src/core/process.cjs');
 const ID = require('../../src/core/proc-identity.cjs');
 const RP = require('../../src/run/process.cjs');
+const { waitText } = require('../helpers/wait.cjs');
 const G = require('../helpers/proc-gone.cjs'); // gone by identity: the host may hand a killed pid to another process
 const { makeConsole } = require('../../src/run/orchestrator-interactive.cjs');
 const { closeRunWorkers } = require('../../src/cli/run-close.cjs');
@@ -31,14 +32,13 @@ test('stop vs fast close: the second killer waits, re-snapshots and finds the wo
   const log = path.join(dir, 'kills.jsonl'); const kidFile = path.join(dir, 'kid.pid');
   const prevLog = process.env.BELAY_KILL_LOG; process.env.BELAY_KILL_LOG = log;
   // The worker and its descendant: the descendant's pid is the one nothing holds.
-  const src = `const{spawn}=require('child_process');const k=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});require('fs').writeFileSync(${JSON.stringify(kidFile)},String(k.pid));setInterval(()=>{},1000);`;
+  const src = `const{spawn}=require('child_process');const k=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});require('fs').writeFileSync(${JSON.stringify(kidFile + '.tmp')},String(k.pid));require('fs').renameSync(${JSON.stringify(kidFile + '.tmp')},${JSON.stringify(kidFile)});setInterval(()=>{},1000);`;
   const w = spawn(process.execPath, ['-e', src], { windowsHide: true, stdio: 'ignore' });
   const realRun = RP.snapshotShared;
   const ce = makeConsole();
   let stopKill = null;
   try {
-    for (let i = 0; i < 100 && !fs.existsSync(kidFile); i++) await sleep(50);
-    const kid = Number(fs.readFileSync(kidFile, 'utf8'));
+    const kid = Number(await waitText(kidFile, { accept: /^[1-9]\d*$/, label: 'the worker\'s descendant pid' })); // a pid, not an empty file (which reads as 0)
     const pre = await ID.processSnapshot(); // both alive in it, with their creation times
     assert.ok(pre && pre.get(w.pid) && pre.get(kid), 'the worker or its descendant is not in the snapshot');
     const row = { id: 'w-race', run_id: 'r', substrate: 'claude-code', state: 'running', pid: w.pid, pid_created: pre.get(w.pid).created, pid_image: 'node.exe' };

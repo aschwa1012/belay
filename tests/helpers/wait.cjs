@@ -44,6 +44,19 @@ function countProgress(child) {
   return { get count() { return n; }, reach: (k, deadlineMs = UP_DEADLINE) => (n >= k ? Promise.resolve(n) : new Promise((res, rej) => { const w = { n: k, res }; waiters.push(w); setTimeout(() => rej(new Error(`timed out waiting for ${k} progress messages (saw ${n})`)), deadlineMs).unref(); })) };
 }
 
+// readComplete(file, parse) -> { v } with the parsed content, or undefined while the file is missing, empty or only partly written. A file
+// another process creates exists before it is full, so "it exists" is not "it is ready": the content is the event.
+function readComplete(file, parse) {
+  try { const v = parse(require('node:fs').readFileSync(file, 'utf8')); return v === undefined ? undefined : { v }; } catch { return undefined; }
+}
+
+// waitJson(file, { deadlineMs, label }) resolves with the parsed JSON once the file holds a complete document, and names the file at the deadline.
+const waitJson = (file, { deadlineMs = UP_DEADLINE, label = file } = {}) => waitFor(() => readComplete(file, JSON.parse), { deadlineMs, label: `a complete JSON document in ${label}` }).then((r) => r.v);
+
+// waitText(file, { accept, deadlineMs, label }) resolves with the trimmed text once it satisfies `accept` (a RegExp; default: any non-empty text),
+// for a pid or another plain value a fixture writes.
+const waitText = (file, { accept = /\S/, deadlineMs = UP_DEADLINE, label = file } = {}) => waitFor(() => readComplete(file, (s) => (accept.test(s.trim()) ? s.trim() : undefined)), { deadlineMs, label: `complete text in ${label}` }).then((r) => r.v);
+
 // Resolves with the first JSON line a child prints on `stream` that has `key` (a fixture's one-line report), or rejects at the deadline.
 function waitLine(stream, key, { deadlineMs = UP_DEADLINE } = {}) {
   return new Promise((resolve, reject) => {
@@ -63,4 +76,4 @@ async function waitGone(target, { deadlineMs = GONE_DEADLINE } = {}) {
   return G.waitGone(target, { deadlineMs, intervalMs: 20 });
 }
 
-module.exports = { waitLine, waitFor, waitEvent, waitGone, countProgress, upTo, tick, UP_DEADLINE, GRACE, GONE_DEADLINE };
+module.exports = { waitLine, waitJson, waitText, waitFor, waitEvent, waitGone, countProgress, upTo, tick, UP_DEADLINE, GRACE, GONE_DEADLINE };

@@ -11,6 +11,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 
 const P = require('../../src/run/process.cjs');
+const { waitJson } = require('../helpers/wait.cjs');
 const G = require('../helpers/proc-gone.cjs'); // "gone" by identity: a bare pid may be handed to another process (ADR 0039)
 const { runPhase, runPhases, concurrencyFromEnv } = require('../../scripts/test.cjs');
 
@@ -62,8 +63,9 @@ test('test-runner: a hung phase is stopped by exact pid, its tree included, with
     // timeoutMs is 2000. A phase that was not stopped runs until the fixture ends itself at 30 s, so 20,000 separates the two; the
     // old 10,000 left a loaded runner (7.2 s for this whole test) under 3 s of room.
     assert.ok(took < 20000, `runPhase took ${took} ms, over the 20,000 ms bound`);
-    assert.ok(fs.existsSync(pidsFile), 'the fixture never wrote its pids: it was stopped before it started, so the tree claim is unchecked');
-    pids = JSON.parse(fs.readFileSync(pidsFile, 'utf8'));
+    // The phase is over and the fixture stopped, so nothing will write the file again: a complete document is there or it never was.
+    pids = await waitJson(pidsFile, { deadlineMs: 2000 }).catch(() => null);
+    assert.ok(pids, 'the fixture never wrote its pids: it was stopped before it started, so the tree claim is unchecked');
     assert.ok(await waitDead(pids.child, pids.child_created, 5000), `fixture child pid ${pids.child} is still alive`);
     assert.ok(await waitDead(pids.grandchild, pids.grandchild_created, 5000), `fixture grandchild pid ${pids.grandchild} is still alive: the tree was not stopped`);
   } finally {

@@ -15,6 +15,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { core, sandbox, cleanup, ownSpawnRegistry } = require('./helpers.cjs');
 
+const { waitText } = require('../helpers/wait.cjs');
 const G = require('../helpers/proc-gone.cjs'); // "gone" by identity: a bare pid may be handed to another process (ADR 0039)
 const SR = core('spawn-register.cjs');
 const { Owner } = core('owner.cjs');
@@ -137,8 +138,8 @@ test('a hard-killed owner mid-check: a process the check started after its first
     assert.ok(await G.waitGone(G.recorded(checkPid, checkCreatedText ? Number(checkCreatedText) : null), { deadlineMs: 20000 }), 'the check did not end');
     await withOwner(async (o) => {
       fs.writeFileSync(f('port'), `${o.tcpPort}:${o.tcpSecret}`);
-      await waitFor(() => fs.existsSync(f('out')), 60000, 'the detached process to get an answer');
-      const forged = JSON.parse(fs.readFileSync(f('out'), 'utf8').trim().split('\n').pop());
+      const answer = await waitText(f('out'), { deadlineMs: 60000, label: 'the detached process\'s answer' }); // the file exists before the answer is in it
+      const forged = JSON.parse(answer.split('\n').pop());
       assert.strictEqual(forged.error && forged.error.code, 'E_UNBOUND', `the check's orphan was vouched for as the operator: ${JSON.stringify(forged)}`);
       assert.strictEqual(o.store.db.prepare("SELECT COUNT(*) AS n FROM memory_entries WHERE text LIKE 'forged%'").get().n, 0);
     });

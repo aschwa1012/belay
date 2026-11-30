@@ -61,18 +61,20 @@ test('a contender that judged the lock reused, then lost the CPU while another p
   plant(dir, { pid: stand.pid, token: 'reusedrace02', acquired_at: Date.now() - 60000 });
   const marker = path.join(dir, 'second-won.json');
   // The other process takes the reused lock over and stays alive, holding it, until its stdin closes.
-  const holdCode = `${CONTEND.replace('process.stdout.write(', `require('fs').writeFileSync(process.argv[4], `)} process.stdin.resume(); process.stdin.on('end', () => process.exit(0));`;
+  const holdCode = `${CONTEND.replace('process.stdout.write(', `((f, d) => { require('fs').writeFileSync(f + '.tmp', d); require('fs').renameSync(f + '.tmp', f); })(process.argv[4], `)} process.stdin.resume(); process.stdin.on('end', () => process.exit(0));`;
   let second = null;
+  let won = null;
   try {
     const r = acquireLock(dir, { pipe: 'late' }, {
       staleToken: 'reusedrace02', attempts: 3,
       onStale: () => {
         if (second) return;
         second = spawn(process.execPath, ['-e', holdCode, LOCK, dir, 'reusedrace02', marker], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
-        for (let i = 0; i < 3000 && !fs.existsSync(marker); i++) waitSync(10); // the event: the other process has answered
+        // the event: the other process has answered, which is a complete document in the marker (a file that exists may still be empty)
+        for (let i = 0; i < 3000 && !won; i++) { try { won = JSON.parse(fs.readFileSync(marker, 'utf8')); } catch { waitSync(10); } }
       },
     });
-    const won = JSON.parse(fs.readFileSync(marker, 'utf8'));
+    assert.ok(won, 'the other process never answered');
     assert.strictEqual(won.won, true, 'the other process took the reused lock');
     assert.strictEqual(r.won, false, 'the late contender must not take the live lock that replaced the reused one');
     assert.strictEqual(r.holder.pid, second.pid);
