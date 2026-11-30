@@ -15,6 +15,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { core, sandbox, cleanup, ownSpawnRegistry } = require('./helpers.cjs');
 
+const W = require('../helpers/wait.cjs');
 const G = require('../helpers/proc-gone.cjs'); // "gone" by identity: a bare pid may be handed to another process (ADR 0039)
 const SR = core('spawn-register.cjs');
 const { Owner } = core('owner.cjs');
@@ -51,15 +52,21 @@ test('a check command run by task.evaluate that claims the operator is refused; 
 });
 
 test('a check command is retired from the register when it exits, and its tombstone keeps its lifetime', { timeout: 60000 }, async () => {
-  ownSpawnRegistry();
+  const reg = ownSpawnRegistry();
   let pid = null;
   const run = runCommand([process.execPath, '-e', 'setTimeout(() => {}, 300)'], os.tmpdir(), 30000, { register: 'check', onChild: (c) => { pid = c.pid; } });
   const during = SR.list({ persist: false }).map((x) => `${x.pid}:${x.kind}`); // the record is written before runCommand returns its promise
   const r = await run;
   assert.strictEqual(r.exit_code, 0);
   assert.deepStrictEqual(during, [`${pid}:check`], 'recorded as a check while it ran');
-  assert.deepStrictEqual(SR.list({ persist: false }), [], 'no record left');
-  assert.ok(SR.tombstones().some((t) => t.pid === pid && t.kind === 'check'), 'the tombstone names the check');
+  assert.deepStrictEqual(SR.list({ persist: false }), [], 'no record left'); // a dead pid reads as no record whether or not the file is still there
+  // The record's file is removed only after the tombstone was written, so its absence right after the exit proves the retirement
+  // happened at the exit, not later.
+  assert.ok(!fs.existsSync(path.join(reg.dir, `${pid}.json`)), 'the record file was removed when the check exited');
+  // A read of the tombstone can fail for longer than the register's own retries (a read refused for that long is injected to show
+  // it); a pure read (nothing persisted, so a retirement that never happened is not made up) is repeated until it shows.
+  const tomb = await W.waitFor(() => SR.tombstones().find((t) => t.pid === pid && t.kind === 'check'), { deadlineMs: 10000, label: 'the check\'s tombstone', pollMs: 25 });
+  assert.ok(tomb, 'the tombstone names the check');
 });
 
 test('a register that cannot be written ends the check command at once', { timeout: 60000 }, async () => {
