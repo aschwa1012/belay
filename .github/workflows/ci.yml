@@ -30,7 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         # The one place the shard count is written: BELAY_TEST_SHARD takes its total from the length of this list.
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@v5
 
