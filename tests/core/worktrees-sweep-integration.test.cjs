@@ -3,11 +3,12 @@
 // once its work is merged. Real git in throwaway repositories; the engine runs in this process, merges are real integration.merge calls.
 // Each test names the facts it relies on: the branch and its head survive, and what stays is kept with a reason.
 
-const { test, before, after } = require('node:test');
+const { test: nodeTest, before, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const { core, sandbox, cleanup, callerFor } = require('./helpers.cjs');
-const { makeRepo, git, write, commit } = require('./worktree-helpers.cjs');
+const { makeRepo, git, write, commit, guarded } = require('./worktree-helpers.cjs');
+const test = guarded(nodeTest); // a longer hang guard than the runner's 60 s; see guarded
 
 const { Engine } = core('engine.cjs');
 const { Store } = core('store.cjs');

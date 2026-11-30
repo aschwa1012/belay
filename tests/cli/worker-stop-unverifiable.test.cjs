@@ -7,6 +7,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { sandbox, cleanup, readStoreCopy } = require('./stop-helpers.cjs');
+// A hang guard, not a budget: the runner's 60 s cap leaves this test little room on a slow host (worktree-helpers' guarded).
+const HANG_GUARD_MS = 240000;
 const { openCore } = require('../../src/core/index.cjs');
 const { createRunManager, createWorkerControl } = require('../../src/run/index.cjs');
 
@@ -45,9 +47,9 @@ async function teardown({ core, m, control, dir }) {
 }
 const wtOf = (dir, id) => { const p = `${dir}/${id}-wt`; fs.mkdirSync(p, { recursive: true }); return p; };
 
-test('worker stop of an adopted row whose pid cannot be proven exits non-zero, says it was not stopped, and gives the manual step', async () => {
+test('worker stop of an adopted row whose pid cannot be proven exits non-zero, says it was not stopped, and gives the manual step', { timeout: HANG_GUARD_MS }, async () => {
   const dir = sandbox(); const dataDir = `${dir}/.belay`; const home = `${dir}/home`; fs.mkdirSync(home);
-  let ctx = {}; const s = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { windowsHide: true, stdio: 'ignore' });
+  let ctx = {}; const s = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 300000)'], { windowsHide: true, stdio: 'ignore' });
   try {
     ctx = await setup(dataDir, 'run-unv-stop');
     await ctx.core.worker.write({ id: 'w-p', substrate: 'claude-code', pid: s.pid, state: 'running', session_id: 'sess-1', worktree: wtOf(dir, 'w-p'), started_at: Date.now(), pid_created: null, pid_created_error: 'the process snapshot was unreadable at spawn' });

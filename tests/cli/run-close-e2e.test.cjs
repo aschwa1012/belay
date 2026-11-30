@@ -13,6 +13,8 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
 
+// A hang guard, not a budget: the runner's 60 s cap leaves this test little room on a slow host (worktree-helpers' guarded).
+const HANG_GUARD_MS = 240000;
 const H = require('./stop-helpers.cjs');
 const { survivors, describe, dropped } = require('./survivors.cjs');
 
@@ -114,7 +116,7 @@ test('run close e2e: the real adapter terminated 350 ms after the orchestrator e
   } finally { await finish(ctx); }
 });
 
-test('run close e2e: a graceful adapter at the default close_grace_ms is waited for, nothing is killed and nothing is written after run.end', async () => {
+test('run close e2e: a graceful adapter at the default close_grace_ms is waited for, nothing is killed and nothing is written after run.end', { timeout: HANG_GUARD_MS }, async () => {
   const ctx = await driveReal('graceful', 10000);
   try {
     const exited = await waitForExit(ctx.run.proc, 120000);

@@ -6,10 +6,11 @@ require('../helpers/tmp.cjs');
 // `after` is asserted. Every after is the same or stricter. force changes nothing for a sharer (it admits listed tasks that are not done, and never
 // a sharer, as before). A cancelled sharer is not changed here. Nothing here reads git history.
 
-const { test, before, after } = require('node:test');
+const { test: nodeTest, before, after } = require('node:test');
 const assert = require('node:assert');
 const { core, sandbox, cleanup, callerFor } = require('./helpers.cjs');
-const { makeRepo, write, commit } = require('./worktree-helpers.cjs');
+const { makeRepo, write, commit, guarded } = require('./worktree-helpers.cjs');
+const test = guarded(nodeTest); // a longer hang guard than the runner's 60 s; see guarded
 
 const { openCore } = core('index.cjs');
 const PASS = { commands: [{ argv: [process.execPath, '-e', 'process.exit(0)'], timeout_ms: 20000 }] };

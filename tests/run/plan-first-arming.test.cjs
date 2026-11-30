@@ -12,6 +12,8 @@ const path = require('node:path');
 const { runOrchestrator } = require('../../src/run/orchestrator.cjs');
 const { createFakeCore } = require('./fake-core.cjs');
 const { cleanup } = require('../core/helpers.cjs');
+// A hang guard, not a budget: the runner's 60 s cap leaves this test little room on a slow host (worktree-helpers' guarded).
+const HANG_GUARD_MS = 240000;
 
 const RUN = 'r1';
 const fwd = (p) => String(p).split(path.sep).join('/');
@@ -22,7 +24,7 @@ test('cmd-run passes the run plan to the orchestrator loop, so the policy watche
   assert.match(src, /policy: !!parsed\.levers\.policy_default,/);
 });
 
-test('armed at start: the orchestrator ends its turn with no worker yet, and the due build holds the close', async () => {
+test('armed at start: the orchestrator ends its turn with no worker yet, and the due build holds the close', { timeout: HANG_GUARD_MS }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-pf-arm-'));
   const saved = process.env.BELAY_CLAUDE_EXE;
   process.env.BELAY_CLAUDE_EXE = fwd(path.join(__dirname, 'fakes', 'fake-claude.cjs'));
