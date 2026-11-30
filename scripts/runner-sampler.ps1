@@ -10,9 +10,16 @@
 # cannot be read (protected ones, such as MsMpEng) are skipped there and covered by their own counters. Every figure
 # covers the second before its row's timestamp. Process CPU is a percentage of the whole machine (per-core time divided
 # by the logical processor count), on the same scale as cpu_total. Timestamps are UTC ISO.
+#
+# Busy system processes: when one of the three busiest is above -HotPercent of the machine and is not a test's own
+# (node, git, PowerShell), the sampler appends to hot-processes.jsonl beside <csv>, at most once per process id every
+# 10 s: its thread and handle counts and working set, its cumulative I/O transfer and operation counts, command line,
+# parent and creation time, and the services it hosts. Those queries go through WMI, which may itself be what is slow,
+# so they run one at a time on a second runspace and never hold up a row; each line says when its query finished.
 param(
   [Parameter(Mandatory = $true)][string]$Out,
-  [int]$MaxMinutes = 30
+  [int]$MaxMinutes = 30,
+  [double]$HotPercent = 15
 )
 $ErrorActionPreference = 'Continue'
 $log = "$Out.log"
@@ -37,7 +44,7 @@ $perCore = @('msmpeng_cpu', 'system_cpu') # process counters count one core as 1
 # Map each counter's path, as Get-Counter returns it (lower case, after the machine name), to its column.
 $byPath = @{}
 foreach ($k in $fixed.Keys) { $byPath[$fixed[$k].ToLower()] = $k }
-$columns = @('t') + @($fixed.Keys) + @('top1', 'top1_cpu', 'top2', 'top2_cpu', 'top3', 'top3_cpu')
+$columns = @('t') + @($fixed.Keys) + @('top1', 'top1_cpu', 'top2', 'top2_cpu', 'top3', 'top3_cpu', 'top1_pid', 'top2_pid', 'top3_pid')
 $dir = Split-Path -Parent $Out
 if ($dir) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
 [IO.File]::AppendAllText($Out, ($columns -join ',') + "`n")
@@ -58,6 +65,38 @@ $readCpu = {
   $m
 }
 $lastCpu = & $readCpu
+
+# The detail of one busy process, run on the second runspace (see the header).
+$hotFile = Join-Path $dir 'hot-processes.jsonl'
+$detail = {
+  param($procId, $name, $cpu, $t, $file)
+  $o = [ordered]@{ t = $t; pid = $procId; name = $name; cpu = [Math]::Round($cpu, 1) }
+  try {
+    $p = Get-Process -Id $procId -ErrorAction Stop
+    $o.threads = $p.Threads.Count; $o.handles = $p.HandleCount; $o.ws_mb = [Math]::Round($p.WorkingSet64 / 1MB, 1)
+  } catch { $o.process_error = $_.Exception.Message }
+  try {
+    $w = Get-CimInstance Win32_Process -Filter "ProcessId=$procId" -OperationTimeoutSec 30 -ErrorAction Stop
+    if ($w) {
+      $o.read_bytes = $w.ReadTransferCount; $o.write_bytes = $w.WriteTransferCount; $o.other_bytes = $w.OtherTransferCount
+      $o.read_ops = $w.ReadOperationCount; $o.write_ops = $w.WriteOperationCount; $o.other_ops = $w.OtherOperationCount
+      $o.page_faults = $w.PageFaults; $o.ppid = $w.ParentProcessId
+      if ($w.CommandLine) { $o.cmd = ([string]$w.CommandLine).Substring(0, [Math]::Min(300, ([string]$w.CommandLine).Length)) }
+      if ($w.CreationDate) { $o.created = $w.CreationDate.ToUniversalTime().ToString('o') }
+    }
+  } catch { $o.process_query_error = $_.Exception.Message }
+  try {
+    $o.services = @(Get-CimInstance Win32_Service -Filter "ProcessId=$procId" -OperationTimeoutSec 30 -ErrorAction Stop | ForEach-Object { $_.Name })
+  } catch { $o.service_query_error = $_.Exception.Message }
+  $o.done = (Get-Date).ToUniversalTime().ToString('o')
+  [IO.File]::AppendAllText($file, (ConvertTo-Json $o -Compress) + "`n")
+}
+$aside = $null
+$pending = $null
+try { $aside = [runspacefactory]::CreateRunspace(); $aside.Open() } catch { [IO.File]::AppendAllText($log, "no second runspace: $($_.Exception.Message)`n"); $aside = $null }
+$lastDetail = @{}
+$own = @('node', 'git', 'pwsh', 'powershell', 'Idle')
+
 $deadline = (Get-Date).AddMinutes($MaxMinutes)
 while ((Get-Date) -lt $deadline) {
   try {
@@ -89,9 +128,27 @@ while ((Get-Date) -lt $deadline) {
       $i = 0
       foreach ($pair in @(@($k1, $v1), @($k2, $v2), @($k3, $v3))) {
         $i++
-        if ($null -ne $pair[0]) { $row["top$i"] = $pair[0].Split('|')[1]; $row["top${i}_cpu"] = 100 * $pair[1] / $span }
+        if ($null -ne $pair[0]) {
+          $parts = $pair[0].Split('|')
+          $row["top$i"] = $parts[1]; $row["top${i}_cpu"] = 100 * $pair[1] / $span; $row["top${i}_pid"] = [int]$parts[0]
+        }
       }
       $t = $_.Timestamp.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ', $inv)
+      # A busy process that is not a test's own: its detail, once per id every 10 s, one query at a time, never waited on.
+      if ($aside) {
+        try {
+          if ($pending -and $pending.Handle.IsCompleted) { try { $pending.Shell.EndInvoke($pending.Handle) | Out-Null } catch { }; $pending.Shell.Dispose(); $pending = $null }
+          for ($i = 1; $i -le 3 -and -not $pending; $i++) {
+            $name = $row["top$i"]; $hotPid = $row["top${i}_pid"]
+            if ($null -eq $name -or $own -contains $name -or $row["top${i}_cpu"] -lt $HotPercent) { continue }
+            if ($lastDetail.ContainsKey($hotPid) -and $now - $lastDetail[$hotPid] -lt 10000) { continue }
+            $lastDetail[$hotPid] = $now
+            $shell = [powershell]::Create(); $shell.Runspace = $aside
+            [void]$shell.AddScript($detail).AddArgument($hotPid).AddArgument($name).AddArgument($row["top${i}_cpu"]).AddArgument($t).AddArgument($hotFile)
+            $pending = @{ Shell = $shell; Handle = $shell.BeginInvoke() }
+          }
+        } catch { [IO.File]::AppendAllText($log, "detail: $($_.Exception.Message)`n") }
+      }
       $cells = foreach ($c in $columns) {
         if ($c -eq 't') { $t }
         elseif ($c -match '^top\d$') { [string]$row[$c] }
