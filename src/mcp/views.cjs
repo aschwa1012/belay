@@ -332,7 +332,16 @@ async function viewed(name, args, run, facts = null) { // `facts`: { call, dataD
     delete rest.task_ids;
     if (ids !== undefined && ids !== null && (!Array.isArray(ids) || ids.some((x) => typeof x !== 'string'))) throw bad('task_list: task_ids must be an array of task ids', { tool: name, field: 'task_ids', expected: 'array' });
   }
+  let stepsSince = null;
+  if (name === 'status' && rest.steps_since !== undefined) { // the core's status knows no such argument: it is read after the answer (status-steps.cjs)
+    stepsSince = rest.steps_since;
+    delete rest.steps_since;
+    if (!Number.isInteger(stepsSince) || stepsSince < 0) throw bad('status: steps_since must be a non-negative integer (0 for the whole log)', { tool: name, field: 'steps_since', expected: 'integer >= 0' });
+  }
+  if (stepsSince !== null && !(facts && typeof facts.call === 'function')) throw bad('status: steps_since needs the adapter\'s run to read its steps', { tool: name, field: 'steps_since' }); // never answered without the steps
   let answer = await run(rest);
+  // view debug is the core's answer as it is (deep and done_full are honoured there), and steps_since is honoured with it: the steps are added to that answer
+  if (stepsSince !== null) return require('./status-steps.cjs').add(view === 'debug' ? answer : await shape(answer, facts, rest), facts.call, facts.runId, stepsSince);
   if (view === 'debug') {
     if (!Array.isArray(ids) || !ids.length || !answer || !Array.isArray(answer.tasks)) return answer;
     return narrow(answer, ids, (t) => t);

@@ -196,9 +196,9 @@ function readDigests(dataDir, runId) {
   return out.sort((a, b) => a.n - b.n);
 }
 
-// Every policy step of the run, read in pages after the last seq of the page before (policy.list is capped at 2,000 a call).
-async function listSteps(core, runId) {
-  const rows = []; let since = 0;
+// Every policy step of the run (after seq `from`), read in pages after the last seq of the page before (policy.list is capped at 2,000 a call).
+async function listSteps(core, runId, from = 0) {
+  const rows = []; let since = from;
   for (let page = 0; page < 100; page += 1) {
     const got = ((await core.policy.list({ run_id: runId, since_seq: since, limit: PAGE })) || {}).rows || [];
     rows.push(...got);
@@ -222,8 +222,8 @@ async function listFresh(core, dataDir, runId) {
 // leaves in the 221-byte line). Null when the room is too small to show a step (nothing is claimed; the steps wait for the next asker).
 const FOLD_HEAD = ' | belay did: ';
 const FOLD_MIN_CAP = bytes(FOLD_HEAD) + 40; // the head and one short step line
-// A room too small for a step line still says how many steps wait, when it can: a pointer, claiming nothing (the steps stay owed, and worker_wait returns them).
-const pointer = (n) => ` | +${n} step${n === 1 ? '' : 's'}: worker_wait`;
+// A room too small for a step line still says how many steps wait, when it can: a pointer, claiming nothing (the steps stay owed; `status` with steps_since lists them, claiming nothing).
+const pointer = (n) => ` | +${n} step${n === 1 ? '' : 's'}: status steps_since`;
 const POINTER_MIN_CAP = bytes(pointer(1)); // the shortest pointer; the one for the real count is checked against `cap` below
 async function foldDigest({ core, dataDir, runId, cap, now = Date.now, claimant = null, hooks = {} }) {
   if (!(cap >= FOLD_MIN_CAP)) {

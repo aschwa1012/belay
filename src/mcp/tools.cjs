@@ -142,7 +142,7 @@ const BOTH = [
   {
     name: 'status',
     description: 'The liveness ladder: each rung, whether it held and what established it, the run, and this run\'s workers, each with pid_alive, last-event age, turns, tokens and cost. last_done: the done wake\'s result.',
-    inputSchema: S({ deep: bool('Also query the substrate registry; slower'), done_full: bool('Closing report.') }),
+    inputSchema: S({ deep: bool('Also query the substrate registry; slower'), done_full: bool('Closing report.'), steps_since: int('List policy steps after this seq: the last #seq you saw, 0 for all') }),
   },
   {
     name: 'task_list',
