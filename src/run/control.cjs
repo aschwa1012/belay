@@ -13,6 +13,8 @@ const fs = require('node:fs');
 const { adapterPipeName } = require('../core/lock.cjs');
 
 const MAX_LINE_BYTES = 1024 * 1024;
+const CLOSE_BOUND_MS = 5000;
+const closeBoundMs = () => { const n = Number(process.env.BELAY_CONTROL_CLOSE_MS); return process.env.BELAY_TEST_MODE === '1' && Number.isInteger(n) && n > 0 ? n : CLOSE_BOUND_MS; }; // the knob is test-only: a test holds the close open on an event of its own
 const METHODS = ['worker.message', 'worker.stop', 'worker.restart', 'worker.pause', 'worker.resume', 'worker.standDown']; // standDown: a worker whose task moved or ended (stand-down.cjs)
 
 // `redeem` (ADR 0045 decision 5): ({ ticket, worker_id, verb }) => a promise that rejects unless the owner redeems that ticket; the
@@ -132,7 +134,7 @@ function createWorkerControl({ dataDir, manager, pid = process.pid, redeem }) {
       await new Promise((resolve) => {
         let settled = false;
         const done = () => { if (!settled) { settled = true; clearTimeout(timer); resolve(); } };
-        const timer = setTimeout(done, 5000);
+        const timer = setTimeout(done, closeBoundMs());
         Promise.allSettled(pending).then(done);
       });
     }

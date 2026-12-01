@@ -19,6 +19,7 @@
 // too. A death a relaunch handled is claimed, so no path returns it later.
 
 const KM = require('../core/kill-mark.cjs');
+const SG = require('./shutdown-gate.cjs');
 
 const MAX_RELAUNCHES = 1; // a relaunch step per task; the second death of the same task wakes
 const HOLD_MAX_MS = 120000; // a death's wake waits this long for the relaunch step before it is sent anyway
@@ -103,6 +104,7 @@ async function run(c, env) {
       return skipped(`relaunch refused: ${why.join('; ')}`);
     } catch (e) {
       if (e && e.code === 'E_PAUSED') return paused('the run was paused as the builder was restarted');
+      if (SG.isRefusal(e)) return SG.skipped('the adapter is shutting down as the builder was restarted');
       why.push(`restart: ${errText(e)}`);
     }
   } else why.push('this run has no restart path');
@@ -119,6 +121,7 @@ async function run(c, env) {
       if (env.stop && row && row.id) { try { await env.stop(row.id); } catch { /* the reason below stands */ } }
     } catch (e) {
       if (e && e.code === 'E_PAUSED') return paused('the run was paused as the coder was spawned');
+      if (SG.isRefusal(e)) return SG.skipped('the adapter is shutting down as the coder was spawned');
       why.push(`spawn: ${errText(e)}`);
     }
   }

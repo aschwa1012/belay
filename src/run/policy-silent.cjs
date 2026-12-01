@@ -13,6 +13,7 @@
 // did not work or the worker went silent again. `holdSilent` (release-eval.cjs enrichWakes) keeps a waiting silence back for HOLD_MAX_MS.
 
 const PR = require('./policy-relaunch.cjs');
+const SG = require('./shutdown-gate.cjs');
 const { sinceOf } = require('./silent-wake.cjs');
 
 const MAX_SILENT_RESTARTS = 1; // a restart step per task
@@ -87,12 +88,13 @@ async function run(c, env) {
   const runRow = env.core.run ? ((await env.core.run.get({})) || {}).run : null;
   if (runRow && runRow.paused_at != null) return { outcome: 'skipped', error: 'E_PAUSED: the run is paused; the claim is reopened and the step retaken after the resume' };
   if (!env.restart) return skipped('this run has no restart path; nothing was restarted');
-  const once = env.restartOnce ? await env.restartOnce(c) : true;
+  let once; try { once = env.restartOnce ? await env.restartOnce(c) : true; } catch (e) { if (SG.isRefusal(e)) return SG.skipped(`the adapter is shutting down; ${c.worker} was not restarted and no restart was spent`); throw e; }
   if (once === 'recent') return { outcome: 'skipped', error: `E_NOT_NOW: ${c.worker} was restarted a moment ago and may not be up yet; the step is looked at again shortly` };
   if (!once) return skipped(`restart of ${c.worker} was started earlier for this step and its row still shows it silent`);
   let rec;
   try { rec = await env.restart(c.worker); } catch (e) {
     if (e && e.code === 'E_PAUSED') return { outcome: 'skipped', error: 'E_PAUSED: the run was paused as the worker was restarted; the claim is reopened and the step retaken after the resume' };
+    if (SG.isRefusal(e)) return SG.skipped(`the adapter is shutting down as ${c.worker} was restarted`);
     return skipped(`restart of ${c.worker} failed: ${errText(e)}`);
   }
   if (rec && rec.relaunch_in_flight === true) return { outcome: 'skipped', error: `E_NOT_NOW: ${c.worker} is being restarted and is not up yet; the step is looked at again once it is` };

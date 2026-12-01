@@ -454,6 +454,9 @@ async function shutdown() {
       try { await runPromise; } catch { /* creation failed; there is nothing to stop */ }
     }
     if (runManager) {
+      // From here no worker is started (shutdown-gate.cjs): set before the control closes, because that close waits on calls in flight while the pipe
+      // still takes new ones, and the plan executor runs until the manager's own shutdown. The manager's shutdown sets it too, so a failure here is no reason to skip it.
+      try { runManager.refuseStarts(); wlog('##', 'worker starts refused'); } catch (e) { wlog('##', `refuseStarts failed: ${e && e.message}`); }
       // build step 6c: the control closes first, so no worker.stop/restart/message verb can land
       // during teardown once the graceful stop of every worker below has begun.
       if (workerControl) {
