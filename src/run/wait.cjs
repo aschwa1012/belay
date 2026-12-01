@@ -15,9 +15,9 @@ const EV = require('./wait-eval.cjs'); // gap 9: a later wait holds for a releas
 
 const now = () => Date.now();
 // ADR 0058: messages queued during a compaction that a pause, park or relaunch dropped are named in every answer about the worker.
-const dropped = (w) => (w.queuedDropped && w.queuedDropped.length ? { queued_dropped: w.queuedDropped } : {});
 // The previous process's terminal row a relaunch overtook (exit.cjs lifeWrite): its exit facts, on the answers about this life only.
-const priorRow = (w) => (w.droppedRow && w.droppedRow.launch === w.launches ? { previous_row_dropped: w.droppedRow } : {});
+// Both are derived in wait-facts.cjs, which the orchestrator's `status` reads too.
+const { dropped, priorRow } = require('./wait-facts.cjs');
 
 function createWait({ workers, get, core = null, policyWait = () => null }) {
   // ADR 0015 §1. Blocks until one of the named workers (or any worker this manager launched)

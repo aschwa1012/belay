@@ -303,8 +303,9 @@ async function callTool(name, args) {
     // its result reaches no tool of its own, and a reattach that declared workers dead would
     // otherwise be invisible to the session that caused it. Absent until the adapter has attached,
     // so its presence is itself the fact that an attach happened.
-    if (name === 'status' && ATTACH && row && typeof row === 'object' && !Array.isArray(row)) {
-      return { ...row, attach: { reattached: ATTACH.reattached, workers_marked_dead: ATTACH.workers_marked_dead } };
+    // The same call adds, from a run manager that is already open (it never opens one), the per-worker facts worker_wait also carries.
+    if (name === 'status' && row && typeof row === 'object' && !Array.isArray(row)) {
+      return require('./status-facts.cjs').add(ATTACH ? { ...row, attach: { reattached: ATTACH.reattached, workers_marked_dead: ATTACH.workers_marked_dead } } : row, runManager, opts.runId);
     }
     return row;
   }
