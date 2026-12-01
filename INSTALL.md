@@ -43,7 +43,7 @@ belay starts every session in Claude Code's `auto` permission mode. A worker tha
 Nothing is on the npm registry yet. Install from GitHub:
 
 ```powershell
-npm install -g github:aschwa1012/belay#v0.5.1
+npm install -g github:aschwa1012/belay#v0.5.2
 ```
 
 This installs the package `@aschwa1012/belay` and puts `belay` on your PATH. It has one optional dependency, `@huggingface/transformers` 4.3.0, which runs the embedding model. Do not install with `--omit=optional`, or a run will refuse to start.
@@ -54,7 +54,7 @@ Check it:
 belay --version
 ```
 
-It should print `belay 0.5.1`. `belay --help` prints `belay 0.5.1 — orchestration harness`, then every command with its mode.
+It should print `belay 0.5.2`. `belay --help` prints `belay 0.5.2 — orchestration harness`, then every command with its mode.
 
 ### If belay cannot find Claude Code
 
@@ -258,7 +258,7 @@ belay transcript <run-id>
 2. Install again:
 
    ```powershell
-   npm install -g github:aschwa1012/belay#v0.5.1
+   npm install -g github:aschwa1012/belay#v0.5.2
    ```
 
 3. Check the store and your instructions:
