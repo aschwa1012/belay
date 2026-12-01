@@ -21,14 +21,14 @@ function abortIfStopped(w) {
 
 // The paused-run gate in the last tick of a spawn's or a restart's pre-launch work. The core is asked first; the held pause is read
 // after it, synchronously, so a pause that lands from here on is held and answered at ready. `restart`: the old process has already
-// been stopped, so the refusal says so (the worker is stopped, not parked: a run resume does not bring it back).
+// been stopped, so the refusal says so (the worker is not parked: a run resume does not bring it back).
 async function refuseIfPaused(core, runId, w, { restart = false } = {}) {
   let refusal = null;
   try { await require('./paused-gate.cjs').refuseSpawnIfPaused(core, runId); } catch (e) { refusal = e; }
   if (!refusal && w && w.pauseOnLaunch) refusal = new CoreError('E_PAUSED', `run ${runId} is paused (${w.pauseOnLaunch.by}), and a paused run starts no new work`, { run_id: runId });
   if (!refusal) return;
   if (restart && refusal.code === 'E_PAUSED') {
-    refusal.message = `${refusal.message}. worker ${w.id}'s earlier process has ended and no new one was started: it is stopped, not parked, so a run resume will not bring it back; restart it after the resume`;
+    refusal.message = `${refusal.message}. worker ${w.id}'s earlier process has ended and no new one was started; it is not parked, so a run resume will not bring it back: restart it after the resume`;
     refusal.detail = { ...(refusal.detail || {}), worker_id: w.id, old_pid: w.pid, launched: false, state: w.state };
   }
   throw refusal;

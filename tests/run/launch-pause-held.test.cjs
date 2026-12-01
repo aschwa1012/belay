@@ -120,7 +120,7 @@ async function restartRig({ stop = true } = {}) {
   return r;
 }
 
-test('a run pause landing during a restart of a live worker: the pause is held, the restart is refused after the stop, and the error says stopped, not parked', async () => {
+test('a run pause landing during a restart of a live worker: the pause is held, the restart is refused after the stop, and the error says not parked', async () => {
   const r = await restartRig({ stop: false });
   let release; const gate = new Promise((res) => { release = res; });
   let entered; const stalled = new Promise((res) => { entered = res; });
@@ -136,7 +136,10 @@ test('a run pause landing during a restart of a live worker: the pause is held, 
     const out = await rs;
     const receipt = await pausePromise;
     assert.ok(out.err && out.err.code === 'E_PAUSED', `${out.err && out.err.code}`);
-    assert.match(out.err.message, /stopped, not parked/);
+    assert.match(out.err.message, /not parked/);
+    assert.match(out.err.message, /the worker row is now dead/); // the refusal leaves a terminal row: no process will start, and `stopped` would keep the lease to its TTL
+    assert.strictEqual(r.core.currentWorker('w1').release_leases, true);
+    assert.strictEqual(stateOf(r, 'w1'), 'dead');
     assert.strictEqual(out.err.detail.old_pid, pidBefore);
     assert.notStrictEqual(r.m._worker('w1').pid, undefined);
     const kept = r.m._worker('w1').child; // no handle, or the old one (its process stopped); any other pid is a new process

@@ -12,7 +12,8 @@
 // relaunch). So the failure chains onto the worker's queue, after any row in flight, and if the record is then `dead` (no row of a
 // new life was written; a failed resume leaves `paused`, which keeps its lease) it restates the dead row once with release_leases,
 // and the core releases whatever the worker still holds. A relaunch that fails after launch() writes its own dead row
-// (start-fail.cjs) with the flag clear, which releases as normal.
+// (start-fail.cjs) with the flag clear, which releases as normal. A restart refused after it stopped the old process, with no process
+// to follow, is not `dead` yet (its row is `stopped`): its caller's `onFail` writes that row first (relaunch-refused.cjs).
 
 //
 // One relaunch owns the window. A second one (two Codex messages, a message and a restart) is refused E_BUSY before it enters
@@ -28,7 +29,9 @@ function refuseIfRelaunching(w, what) {
   }
 }
 
-async function relaunching(w, writeRow, fn) {
+// `onFail(e)`: a refusal's own terminal row (relaunch-refused.cjs), written after any row in flight; true when it wrote one, so the
+// restatement below, which would only repeat it, is skipped.
+async function relaunching(w, writeRow, fn, onFail = null) {
   const me = {}; const launches = w.launches;
   (w.relaunching || (w.relaunching = new Set())).add(me);
   const done = () => { if (w.relaunching && w.relaunching.delete(me) && !w.relaunching.size) w.relaunching = null; };
@@ -37,7 +40,7 @@ async function relaunching(w, writeRow, fn) {
     out = await fn();
   } catch (e) {
     done();
-    await (w.queue = w.queue.then(() => (w.relaunching == null && w.launches === launches && w.state === 'dead' ? writeRow(w, 'dead', { releaseLeases: true }) : null)).catch((err) => {
+    await (w.queue = w.queue.then(async () => ((onFail && await onFail(e)) ? null : (w.relaunching == null && w.launches === launches && w.state === 'dead' ? writeRow(w, 'dead', { releaseLeases: true }) : null))).catch((err) => {
       w.lastError = { where: 'worker.write/relaunch-release', code: err && err.code, message: err && err.message };
     }));
     throw e;
