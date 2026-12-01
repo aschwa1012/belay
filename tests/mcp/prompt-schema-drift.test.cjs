@@ -26,7 +26,7 @@ const ALL_NAMES = new Set(ALL_ON.concat(BASE).map((t) => t.name));
 // lease_release), a value (done), a branch name (main).
 const NOT_FIELDS = new Set(['done', 'lease_release', 'main']);
 // Per tool: the prompt names a result or a refusal detail beside the tool, not an input.
-const NOT_FIELDS_OF = { task_list: new Set(['fix', 'conflict', 'run_caps', 'orchestrator_basis', 'no_closing_report', 'last_done']), memory_store: new Set(['notes']), worker_message: new Set(['op', 'queued', 'mid_turn', 'turn_state', 'tool_open']), worker_last_reply: new Set(['messages_written_mid_turn', 'interrupt']), worker_resume: new Set(['expires_at']), worker_stop: new Set(['expires_at']), worker_pause: new Set(['paused', 'state']), worker_spawn: new Set(['coder']), worker_wait: new Set(['already', 'evaluated', 'evaluating', 'evaluation', 'exceptions', 'digest']), status: new Set(['last_done']), task_assign: new Set(['delivered']), task_create: new Set(['flaky', 'refused', 'named_workers', 'agents', 'per_follow_up', 'live_workers', 'parked_workers', 'pending_spawns', 'start', 'now', 'side_by_side', 'max_parallel_builds']), memory_retrieve: new Set(['memory_ids']) };
+const NOT_FIELDS_OF = { task_list: new Set(['fix', 'conflict', 'run_caps', 'orchestrator_basis', 'no_closing_report', 'last_done']), memory_store: new Set(['notes']), worker_message: new Set(['op', 'queued', 'mid_turn', 'turn_state', 'tool_open']), worker_last_reply: new Set(['messages_written_mid_turn', 'interrupt']), worker_resume: new Set(['expires_at']), worker_stop: new Set(['expires_at']), worker_pause: new Set(['paused', 'state']), worker_spawn: new Set(['coder']), worker_wait: new Set(['already', 'evaluated', 'evaluating', 'evaluation', 'exceptions', 'digest']), status: new Set(['last_done', 'last_seq', 'not_shown']), task_assign: new Set(['delivered']), task_create: new Set(['flaky', 'refused', 'named_workers', 'agents', 'per_follow_up', 'live_workers', 'parked_workers', 'pending_spawns', 'start', 'now', 'side_by_side', 'max_parallel_builds']), memory_retrieve: new Set(['memory_ids']) };
 
 // Marks: every `mcp__belay__<tool>` (the tool must exist) and every backticked bare name that is a listed tool.
 function marks(text) {
@@ -124,9 +124,10 @@ for (const f of ['orchestrator.md', 'orchestrator-interactive.md']) {
   test(`${f}: every tool and field the prompt names is in the orchestrator listing`, () => {
     const ps = check(f, read(f), BASE);
     for (const [t, k] of [['task_create', 'acceptance.verdict'], ['task_create', 'spec'], ['worker_spawn', 'substrate'], ['worker_spawn', 'agent_type'],
-      ['worker_spawn', 'worktree'], ['task_evaluate', 'task_id'], ['worker_wait', 'worker_ids'], ['memory_search', 'query']]) {
+      ['worker_spawn', 'worktree'], ['task_evaluate', 'task_id'], ['task_list', 'task_ids'], ['memory_search', 'query']]) {
       assert.ok(has(ps, t, k), `the extraction finds ${t}.${k}`);
     }
+    assert.ok(!read(f).includes('worker_wait'), 'the prompt no longer names the wait tool');
   });
 }
 

@@ -22,9 +22,10 @@ test('orchestrator prompt: every mcp__belay__ tool name the template mentions is
   assert.ok(listed.has('task_create') && listed.has('lease_release'), 'tools.cjs lists task_create and lease_release');
   const named = [...new Set([...text.matchAll(/mcp__belay__([a-z_]+)/g)].map((m) => m[1]))];
   for (const n of named) assert.ok(listed.has(n), `mcp__belay__${n} is not a tool tools.cjs lists`);
-  for (const must of ['task_create', 'task_assign', 'worker_spawn', 'worker_wait', 'task_evaluate', 'task_list']) {
+  for (const must of ['task_create', 'task_assign', 'worker_spawn', 'status', 'task_evaluate', 'task_list']) {
     assert.ok(named.includes(must), `the template names mcp__belay__${must}`);
   }
+  assert.ok(!named.includes('worker_wait'), 'the template does not send the orchestrator to the wait tool');
   // Operator 2026-10-15: the orchestrator passes agent_type; a reviewer's effort high is the built-in default for that type.
   assert.match(text, /`agent_type`, always \(`coder\|tester\|reviewer\|researcher`/, 'the template always passes agent_type');
   assert.match(text, /only when your plan needs another/, 'model and effort only to override');

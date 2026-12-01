@@ -27,7 +27,6 @@ const REPLACED = [
   'is not mid-turn, and the run closes.',
   'To stop on purpose, say why, then end a turn with no worker mid-turn.',
   // amendment 6: the headless waiting rules
-  'a timeout is a result: the worker is still working, so end your turn',
   'Never end a turn just after a `task_assign` whose',
 ];
 // The same sentences as the default fix_cutoff substitution carries them (run-levers.cjs cutoffRule).
@@ -62,24 +61,24 @@ test('interactive prompt: says what the mode is', () => {
   // (wait-loop probe: the old "re-call it" text held a turn 165 s in two waits, the new text none).
   assert.ok(!/Re-call it/.test(TWIN), 'no instruction to re-call worker_wait');
   assert.ok(!/wait on its id/.test(TWIN), 'no "wait on its id"');
-  assert.match(TWIN, /`timeout_ms: 5000`[^]*Never call it in a loop\./);
+  assert.ok(!/worker_wait/.test(TWIN), 'the prompt does not name the wait tool');
+  assert.match(TWIN, /check with `mcp__belay__status`[^]*Never call `mcp__belay__status` in a loop\./);
   const iWait = T.indexOf('- After you start work (a spawn with a prompt, or a `worker_message`), name the workers you are');
-  assert.deepStrictEqual(T.slice(iWait, iWait + 11), [
+  assert.deepStrictEqual(T.slice(iWait, iWait + 10), [
     '- After you start work (a spawn with a prompt, or a `worker_message`), name the workers you are',
     '  waiting for so the operator can see it. When a wake names a worker, read its',
-    '  hand-back with `mcp__belay__task_list` and its `task_ids`. Use',
-    '  `mcp__belay__worker_wait` only as a check when no wake came for a worker you expected: pass',
-    '  `worker_ids` and `timeout_ms: 5000`. A timeout means the worker is still working: end your turn',
-    '  again. Never call it in a loop.',
-    '  `already: true` means that worker\'s turn ended before your call, not that the work is done.',
+    '  hand-back with `mcp__belay__task_list` and its `task_ids`. When',
+    '  no wake came for a worker you expected, check with `mcp__belay__status`: it shows a worker that is',
+    '  idle without a task and queued messages that were dropped. If the worker is still working, end your',
+    '  turn again. Never call `mcp__belay__status` in a loop.',
     '- In a run where tasks carry a plan, a wake names an exception, and the tail of a wake line after `| belay did:` is the steps',
     '  belay took since the last wake, with a count of any it left out. Each step is shown once; it is belay\'s record, not a request.',
     '- A worker whose turn has ended without what you waited for is idle, not working. Instead call',
     '  `mcp__belay__worker_message` to tell it what is missing: that starts a turn. Then end your turn.',
   ], 'the waiting bullets, pinned line for line');
   // The last bullet is the close: the result in order, the landing command and the offer (tests/run/orchestrator-sizing-close.test.cjs pins its facts).
-  assert.ok(T[iWait + 11].startsWith('- When every task is `done`, or when you stop on purpose, tell the operator the result. At the end, read `status { done_full: true }`:'), 'the close follows the waiting bullets');
-  assert.ok(T[iWait + 11].endsWith('Then wait for them.'));
+  assert.ok(T[iWait + 10].startsWith('- When every task is `done`, or when you stop on purpose, tell the operator the result. At the end, read `status { done_full: true }`:'), 'the close follows the waiting bullets');
+  assert.ok(T[iWait + 10].endsWith('Then wait for them.'));
   assert.ok(!/check its work with `task_evaluate`/.test(TWIN), 'a hand-back with a result is evaluated at release; task_evaluate on a done task is refused (E_TASK_DONE)');
   assert.match(TWIN, /stop on purpose, tell the operator the result[^\n]*Then wait for them\./);
   // the no-wakes wording is one self-contained paragraph a later amendment can swap
@@ -116,7 +115,7 @@ test('interactive prompt: apart from four named ranges the twin equals orchestra
   // The fourth named difference: the digest sentence of the plans section. The interactive wake line is 221 bytes, so the digest rides it only when it fits;
   // the headless wake carries it whole.
   const HEADLESS_DIGEST = "The digest of steps no wake showed rides the last exception or done wake of a poll.";
-  const INTERACTIVE_DIGEST = "A wake carries a digest of belay's steps when it fits in the wake line; routine steps never wake you on their own, and `mcp__belay__worker_wait` returns the steps no wake showed or counted.";
+  const INTERACTIVE_DIGEST = "A wake carries a digest of belay's steps when it fits in the wake line; routine steps never wake you on their own, and `mcp__belay__status` with `steps_since` (the last #seq you saw, or 0 for the whole log; while the answer's `not_shown` is above 0, call again with its `last_seq`) lists the steps no wake showed or counted.";
   const plans = hs.get("## Plans: belay's policy manager").map((l) => l.replace(HEADLESS_DIGEST, INTERACTIVE_DIGEST));
   assert.notDeepStrictEqual(plans, hs.get("## Plans: belay's policy manager"), 'the digest substitution applied');
   assert.deepStrictEqual(ts.get("## Plans: belay's policy manager"), plans, "Plans: belay's policy manager");
