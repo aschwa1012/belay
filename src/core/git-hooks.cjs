@@ -11,6 +11,7 @@ const path = require('node:path');
 const { err } = require('./errors.cjs');
 const G = require('./git.cjs');
 const { safeGit } = require('./git-safe.cjs');
+const Q = require('./worktree-queue.cjs');
 const rows = require('./rows.cjs');
 const T = require('./trace-sweep.cjs');
 
@@ -77,14 +78,55 @@ const phrase = (rej, what) => (rej.hook
 
 // `git worktree add` with hooks on. A failure a hook caused is E_GIT naming the hook and its output tail; any other failure is
 // the plain E_GIT. A hook that fails after the tree was made leaves the tree behind, so `undo` (optional) removes it.
+//
+// Adds in one repository run one at a time (worktree-queue.cjs): a failed add's `undo` runs inside its turn. Another process
+// can still add at the same moment, and git then fails reading the half-written admin directory of the other's tree. That one
+// failure, and no other, is tried again: the branch this attempt made is deleted (when it still points at the commit the add started from), the call waits (outside the queue) and adds
+// again, three attempts in all.
+const ADD_ATTEMPTS = 3;
+const ADD_WAITS_MS = [50, 150]; // before the second and the third attempt
+const HALF_WRITTEN = /failed to read [^\r\n]*worktrees[\\/][^\\/\r\n]+[\\/](?:commondir|gitdir)\b/;
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The branch a `worktree add -b <name>` makes, or null.
+function newBranchOf(args) {
+  const i = args.indexOf('-b');
+  return i >= 0 && typeof args[i + 1] === 'string' ? args[i + 1] : null;
+}
+
 async function mustAdd(cwd, args, what, undo) {
-  const r = await runTraced(cwd, args);
-  if (r.ok) return r.stdout;
-  const rej = await rejection(cwd, r);
-  if (!rej) throw G.failure(r, what);
-  const detail = { argv: r.argv, cwd: r.cwd, exit_code: r.exit_code, hook: rej.hook || null, hooks_present: rej.may_be || null, stderr: r.stderr_tail };
-  if (undo) detail.rollback = await undo();
-  throw err('E_GIT', `${phrase(rej, what)}${r.stderr_tail ? `: ${r.stderr_tail}` : ''}`, detail);
+  const branch = newBranchOf(args);
+  let ours = !branch; // whether a failed attempt left a branch this call made: with no `-b` there is none, and a branch that existed before is never ours
+  const tried = [];
+  for (let attempt = 1; ; attempt++) {
+    const out = await Q.serialized(cwd, async () => {
+      if (attempt === 1 && branch) ours = !(await G.branchExists(cwd, branch));
+      const r = await runTraced(cwd, args);
+      if (r.ok) return { r };
+      const hookFailed = !!(r.hooks && r.hooks.some((h) => h.exit_code !== 0)); // a hook that rejected the add is never taken for a collision
+      if (HALF_WRITTEN.test(r.stderr_tail) && ours && !hookFailed) {
+        // The failed attempt's own branch, deleted inside the turn. update-ref, not `branch -D`: that lists the worktrees and dies on the
+        // same half-written file. It deletes only a branch still at the commit the add started from (the last argument).
+        const gone = branch ? (await G.run(cwd, ['update-ref', '-d', `refs/heads/${branch}`, args[args.length - 1]])).ok : true;
+        tried.push({ attempt, exit_code: r.exit_code, stderr: r.stderr_tail, ...(branch ? { branch, branch_deleted: gone } : {}) });
+        return attempt < ADD_ATTEMPTS && gone ? { again: true } : { r, stuck: !gone };
+      }
+      const rej = await rejection(cwd, r);
+      if (!rej) return { r };
+      const detail = { argv: r.argv, cwd: r.cwd, exit_code: r.exit_code, hook: rej.hook || null, hooks_present: rej.may_be || null, stderr: r.stderr_tail };
+      if (undo) detail.rollback = await undo();
+      return { r, rej, detail };
+    });
+    if (out.again) { await pause(ADD_WAITS_MS[attempt - 1]); continue; }
+    if (out.r.ok) return out.r.stdout;
+    if (out.rej) throw err('E_GIT', `${phrase(out.rej, what)}${out.r.stderr_tail ? `: ${out.r.stderr_tail}` : ''}`, out.detail);
+    const e = G.failure(out.r, what);
+    if (tried.length) {
+      e.message += `; tried ${tried.length} time${tried.length === 1 ? '' : 's'} and git read another worktree's half-written files each time${out.stuck ? ', and the branch it made could not be deleted' : ''}`;
+      e.detail = { ...(e.detail || {}), attempts: tried };
+    }
+    throw e;
+  }
 }
 
 // The tree a merge of `sha` into HEAD would write with no hook, or null when git cannot say (an old git, a conflict).
