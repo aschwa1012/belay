@@ -37,7 +37,7 @@ function createStartFail({ core, writeRow }) {
     // delivers one (by seconds under load). Wait, bounded, for it.
     if (exitCode && W.deathByPidCheck(w)) await W.awaitExitCode(w, W.exitCodeBudgetMs(w));
     await step(() => w.queue);
-    if (w.deferDead) w.deadDeferred = true; // a resume that fails is replaced by a second launch (resume-fallback.cjs): the dead row is written there, only if no second launch follows
+    if (w.deferDead && !w.readyAt) w.deadDeferred = true; // a resume that fails before ready is replaced by a second launch (resume-fallback.cjs): the dead row is written there, only if no second launch follows. A process that reached ready is never replaced; its dead row is the exit handler's (exit.cjs)
     else if (w.state !== 'dead' && !park && !(w.stopRequested && w.state === 'stopped')) await step(() => writeRow(w, 'dead')); // a row the operator's stop made terminal stays
     return bind;
   }

@@ -108,7 +108,7 @@ function settle(w, code, signal, establishedBy, ctx) {
   }
   for (const r of w.exitWaiters.splice(0)) r({ code, signal, at: w.exitedAt, established_by: establishedBy });
   for (const r of w.readyWaiters.splice(0)) r(null);
-  if (w.deferDead && w.launches > w.deferFrom && state === 'dead') { w.deadDeferred = true; return; } // a failed resume that a second launch replaces (resume-fallback.cjs): not a death, no row, no wake
+  if (w.deferDead && w.launches > w.deferFrom && state === 'dead' && !w.readyAt) { w.deadDeferred = true; return; } // a failed resume that a second launch replaces (resume-fallback.cjs): not a death, no row, no wake. A process that reached ready is never replaced, so its death is written now
   // Until the decision no restater (write-row.cjs) writes a row and no death is announced (`w.exitUndecided`). It is taken at the child's close, which the
   // bound timer above forces by dropping the pipes; a backstop of one more bound covers a close that never comes. So a turn_end delivered late still finds it open.
   // A clean Codex exit handled before its stdout's turn_end was parsed (no pendingTurnEnd yet) is decided once the child's streams have closed, when that turn_end has been
