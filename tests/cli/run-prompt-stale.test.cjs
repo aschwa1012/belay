@@ -45,6 +45,11 @@ test('an older marker warns; the same or a newer one does not', () => {
   const w = check(t.replace(/belay-prompt \S+/, 'belay-prompt 0.2.0'), notesOff());
   assert.deepStrictEqual(w.map((x) => x.code), ['prompt_older']);
   assert.match(w[0].message, /0\.2\.0/);
+  for (const mode of ['headless', 'interactive']) {
+    const old = check(shipped(mode).replace(/belay-prompt \S+/, 'belay-prompt 0.5.0'), notesOff(), mode);
+    assert.deepStrictEqual(old.map((x) => x.code), ['prompt_older'], `a 0.5.0 ${mode} copy is warned`);
+    assert.match(old[0].message, /from template version 0\.5\.0, belay's is 0\.5\.2/);
+  }
   assert.deepStrictEqual(check(t.replace(/belay-prompt \S+/, 'belay-prompt 99.0.0'), notesOff()), []);
   assert.deepStrictEqual(check(t.replace(/belay-prompt \S+/, 'belay-prompt 0.10.0'), notesOff()), [], 'compared by number, not text');
 });

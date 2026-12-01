@@ -400,8 +400,8 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
   // ADR 0048: over MCP the call must answer inside MCP_TOOL_TIMEOUT (120 s). `mcp_budget_ms` (set only by the MCP adapter, about
   // 100 s) is the total this call may spend, the stop, the relaunch and the first turn together. When the relaunch or the first
   // turn is not done by then the call is not held: it returns `first_turn_awaited: false`, status `not ready yet`, and the
-  // relaunch carries on (the slot is released when it ends, and a failed one writes its own dead row), so the caller waits with
-  // worker_wait as after a spawn. The CLI passes no budget and is unchanged.
+  // relaunch carries on (the slot is released when it ends, and a failed one writes its own dead row), so the caller waits for the
+  // wake as after a spawn. The CLI passes no budget and is unchanged.
   async function restart({ worker_id, first_turn_timeout_ms = 180000, mcp_budget_ms = null }) {
     require('./shutdown-gate.cjs').refuse(shutdownFlags, 'restart', { worker_id }); // before the slot: a refusal has no effect
     await require('./paused-gate.cjs').refuseSpawnIfPaused(ctx.core, ctx.runId); // a paused run starts no new work; a parked worker's resume is not a restart

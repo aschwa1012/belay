@@ -15,18 +15,21 @@ const read = (f) => flat(fs.readFileSync(path.join(ROOT, 'src/run/prompts', f), 
 test('the headless prompt waits by the wake: no blocking wait, at most a short check', () => {
   const h = read('orchestrator.md');
   assert.ok(h.includes('To wait for a worker that is working, end your turn: belay wakes you'));
-  assert.ok(h.includes('Do not hold a turn open in `mcp__belay__worker_wait`: every result, exception, death and digest you act on reaches you by a wake, and what it alone answers is status detail'));
+  assert.ok(h.includes('Every result, exception, death and digest you act on reaches you by a wake.'));
   assert.ok(h.includes('only while some worker is mid-turn or, under a plan, belay holds the run for a step'));
-  assert.ok(h.includes('Use it at most as a short check, with `worker_ids` and `timeout_ms: 5000`'));
+  assert.ok(h.includes('check with `mcp__belay__status` and `mcp__belay__task_list`; `status` also shows a worker that is idle without a task and queued messages that were dropped. If the worker is still working, end your turn; do not poll in a loop.'));
+  assert.ok(!h.includes('worker_wait'),'the prompt does not name the wait tool');
   // A delivered wake is claimed and worker_wait never returns it: the prompt does not offer the run wait as a second source of exceptions or digests.
   assert.ok(!h.includes('returns the same exceptions'), 'no claim that the run wait returns what a wake delivered');
   assert.ok(!h.includes('wait on its id'), 'every "wait on its id" is now "end your turn until its wake"');
   assert.ok(!h.includes('wait for the run instead of ending your turn'), 'no advice to hold the run open by waiting');
 });
 
-test('the interactive prompt says the run wait returns only the steps no wake showed', () => {
+test('the interactive prompt reads the steps no wake showed with status steps_since', () => {
   const t = read('orchestrator-interactive.md');
-  assert.ok(t.includes('`mcp__belay__worker_wait` returns the steps no wake showed or counted.'), 'a check for steps a wake had no room for, not a way to wait');
+  assert.ok(t.includes('`mcp__belay__status` with `steps_since` (the last #seq you saw, or 0 for the whole log; repeat with the answer\'s `last_seq`) lists the steps no wake showed or counted.'), 'a check for steps a wake had no room for, not a way to wait');
+  assert.ok(!t.includes('worker_wait'), 'the prompt does not name the wait tool');
+  assert.ok(t.includes('check with `mcp__belay__status`: it shows a worker that is idle without a task and queued messages that were dropped.'));
   assert.ok(!t.includes('returns the same exceptions'), 'no claim that the run wait returns what a wake delivered');
   assert.ok(t.includes('Never call it in a loop.'));
 });
