@@ -6,6 +6,7 @@
 //   waits: { spawn: true, share, task } a share label whose builder is not spawned yet: `task` is the task that spawns it
 // Pure over rows.
 
+const { holdsLease } = require('./lease-reads.cjs');
 const isReview = (t) => !!(t && t.acceptance && t.acceptance.verdict === true);
 
 // worker id -> the task it holds: an unexpired lease whose holder is alive (a dead holder's task is not a busy builder: the step brings the worker back).
@@ -13,7 +14,7 @@ function busyMap(tasks) {
   const out = new Map();
   for (const t of tasks || []) {
     const l = t.lease;
-    if (!l || l.expired || l.released_at || !l.holder || t.state === 'done' || t.state === 'cancelled' || t.holder_pid_alive === false) continue;
+    if (!holdsLease(t) || l.released_at || !l.holder || t.state === 'done' || t.state === 'cancelled' || t.holder_pid_alive === false) continue;
     if (!out.has(l.holder)) out.set(l.holder, t.id);
   }
   return out;
@@ -25,7 +26,7 @@ function busyNow(tasks, steps, runId) {
   for (const s of steps || []) {
     if (s.run_id !== runId || (s.step !== 'build' && s.step !== 'relaunch') || s.outcome !== 'started' || !s.worker_id || out.has(s.worker_id)) continue;
     const t = byId.get(s.task_id);
-    if (t && !isReview(t) && t.state !== 'done' && t.state !== 'cancelled' && !(t.lease && !t.lease.expired)) out.set(s.worker_id, t.id);
+    if (t && !isReview(t) && t.state !== 'done' && t.state !== 'cancelled' && !holdsLease(t)) out.set(s.worker_id, t.id);
   }
   return out;
 }

@@ -10,6 +10,14 @@ const holds = require('./task-holds.cjs');
 const OPEN = new Set(['open', 'assigned', 'released']);
 const isReview = (t) => !!(t.acceptance && t.acceptance.verdict === true);
 const merges = (t) => !!(t.policy && t.policy.integrate);
+// A task's lease as the executor counts it: unreleased and not expired, or expired but still its running, live holder's (lease-held.cjs).
+const holdsNow = (store, o) => {
+  const l = rows.currentLeaseForTask(store, o.id);
+  if (!l || l.released_at) return null;
+  if (!(Number.isFinite(l.expires_at) && l.expires_at <= Date.now())) return l;
+  const w = l.holder_role === 'worker' ? rows.current(store, 'worker', l.holder) : null;
+  return require('./lease-held.cjs').heldThroughExpiry(l, o, w, !!w && require('./lock.cjs').pidAlive(w.pid)) ? l : null;
+};
 const DEFAULT_BUILDS = 10; // the executor's cap on builds in flight when the run states none (policy-exec.cjs MAX_PARALLEL_BUILDS)
 
 function startOf(store, t) {
@@ -32,7 +40,7 @@ function startOf(store, t) {
 function builderWait(store, t, all) {
   const b = t.policy && t.policy.build;
   if (!b || typeof b !== 'object' || t.state !== 'open' || t.repairs) return null;
-  const heldBy = (w) => { const o = all.find((x) => x.id !== t.id && x.run_id === t.run_id && x.state !== 'done' && x.state !== 'cancelled' && (() => { const l = rows.currentLeaseForTask(store, x.id); return !!(l && !l.released_at && l.holder === w && !(Number.isFinite(l.expires_at) && l.expires_at <= Date.now())); })()); return o ? o.id : null; };
+  const heldBy = (w) => { const o = all.find((x) => x.id !== t.id && x.run_id === t.run_id && x.state !== 'done' && x.state !== 'cancelled' && (() => { const l = holdsNow(store, x); return !!(l && l.holder === w); })()); return o ? o.id : null; };
   const BS = require('./build-share.cjs');
   const label = BS.labelOfTask(t);
   let w = typeof b.worker === 'string' ? b.worker : null;
@@ -52,7 +60,7 @@ function slotNote(store, t, all) {
   const cap = run && Number.isInteger(run.max_parallel_builds) && run.max_parallel_builds > 0 ? run.max_parallel_builds : DEFAULT_BUILDS;
   const mine = all.filter((o) => o.run_id === t.run_id && !isReview(o) && !o.repairs && o.state !== 'cancelled');
   // In flight as the executor counts them: every work task (a fix too) with an unreleased lease that is not done.
-  const inUse = all.filter((o) => o.run_id === t.run_id && !isReview(o) && o.state !== 'done' && o.state !== 'cancelled' && (() => { const l = rows.currentLeaseForTask(store, o.id); return !!(l && !l.released_at && !(Number.isFinite(l.expires_at) && l.expires_at <= Date.now())); })()).length; // an expired lease holds no slot, as the executor reads it
+  const inUse = all.filter((o) => o.run_id === t.run_id && !isReview(o) && o.state !== 'done' && o.state !== 'cancelled' && !!holdsNow(store, o)).length; // an expired lease holds no slot unless its holder is still running, as the executor reads it
   const ahead = mine.filter((o) => o.state === 'open' && o.policy && o.policy.build && startOf(store, o) === 'now' && Number(o.seq) < Number(t.seq) && !builderWait(store, o, all)).length;
   return inUse + ahead >= cap ? `after a build slot frees (${cap} build${cap === 1 ? '' : 's'} at a time; ${cap} of ${cap} in use or ahead of it)` : null;
 }

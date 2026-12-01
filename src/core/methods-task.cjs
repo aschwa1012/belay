@@ -211,7 +211,7 @@ function view(E, task, liveness, ctx) {
     lease = { id: l.id, holder: l.holder, holder_role: l.holder_role, granted_at: l.granted_at, ttl_ms: l.ttl_ms, expires_at: l.expires_at, expired: l.expires_at != null && Number(l.expires_at) < t };
     if (l.holder_role === 'worker' && l.holder) {
       const w = rows.current(E.store, 'worker', l.holder);
-      holderPidAlive = w ? pidAlive(w.pid) : false;
+      holderPidAlive = w ? pidAlive(w.pid) : false; if (lease.expired && require('./lease-held.cjs').heldThroughExpiry(l, task, w, holderPidAlive)) lease.held_through_expiry = true; // still its running, live holder's (lease-held.cjs): the plan reads it as held until renewed
     }
   }
   // The newest lease, when it is released: who held it last and how it ended (lease stays null). A task given to another worker and handed back, finished or cancelled reads
@@ -355,7 +355,7 @@ async function renew(E, caller, args) {
     if (l.released_at != null) throw err('E_LEASE_EXPIRED', `lease ${l.id} was released at ${l.released_at} and a released lease cannot be renewed`, { lease_id: l.id, released_at: l.released_at });
     if (l.expires_at != null && Number(l.expires_at) < t) {
       const task = rows.current(E.store, 'task', l.task_id);
-      if (!task || task.state !== 'assigned') throw err('E_LEASE_EXPIRED', `lease ${l.id} expired at ${l.expires_at}, ${t - Number(l.expires_at)} ms ago, and task ${l.task_id} is ${task ? task.state : 'gone'}, so the orchestrator must assign it again`, { lease_id: l.id, expires_at: l.expires_at, task_state: task ? task.state : null });
+      if (!require('./lease-held.cjs').currentlyHeld(l, task)) throw err('E_LEASE_EXPIRED', `lease ${l.id} expired at ${l.expires_at}, ${t - Number(l.expires_at)} ms ago, and task ${l.task_id} is ${task ? task.state : 'gone'}, so the orchestrator must assign it again`, { lease_id: l.id, expires_at: l.expires_at, task_state: task ? task.state : null });
     }
     return rows.append(E.store, 'lease', { ...l, expires_at: t + ttlFrom(args), ttl_ms: ttlFrom(args) }, E.writtenBy(caller), t);
   });

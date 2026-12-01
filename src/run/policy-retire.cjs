@@ -2,7 +2,7 @@
 // policy-retire.cjs — the close of a plan-spawned worker once the work it was spawned for is finished (moved out of policy-exec.cjs, which is at its line budget).
 
 const PW = require('./policy-wakes.cjs');
-
+const { holdsLease } = require('./lease-reads.cjs');
 const FUP = require('./policy-follow-up.cjs');
 const RS = require('../core/review-share.cjs');
 const BS = require('../core/build-share.cjs');
@@ -65,7 +65,7 @@ function createRetire({ spawnedFor, shareOf = new Map(), buildShareOf = new Map(
       let tasks; // read just before each stop: this pass's own steps and the orchestrator's hand assigns have written since the pass read
       try { tasks = await read(g.task.list, 'tasks', []); } catch (e) { log(`policy retire read: ${errText(e)}`); return; }
       if (!candidates(tasks).some(([id]) => id === wid)) continue;
-      if (tasks.some((t) => t.lease && t.lease.holder === wid && !t.lease.expired && t.state !== 'done' && t.state !== 'cancelled')) continue;
+      if (tasks.some((t) => holdsLease(t) && t.lease.holder === wid && t.state !== 'done' && t.state !== 'cancelled')) continue;
       if (tasks.some((t) => RE().awaitsEvaluation(t, runId, wid, now(), recordOf ? recordOf(wid) : null))) continue; // a hand-back no evaluation has read yet: a stop now makes the run manager skip it or cancel it, so the worker goes on a later pass, once the evaluation has ended (the same rule as the guard inside the stop)
       if (await pausedNow(wid)) continue; // a pause (the operator's, a run's or the orchestrator's) holds it: a stop would let a queued round revive it and lift the pause by another route; retried once it is resumed
       retired.add(wid);

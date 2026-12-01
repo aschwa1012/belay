@@ -12,6 +12,7 @@
 
 const NB = require('./review-neighbours.cjs'); // the other work of the run, named in a review the plan makes
 const FUP = require('./policy-follow-up.cjs'); // a same-tree follow-up: who raised its findings, and the review text that names the commit it starts from
+const { holdsLease } = require('./lease-reads.cjs');
 const LIVE = new Set(['starting', 'running', 'idle']);
 const errText = (e) => `${(e && e.code) || 'E_INTERNAL'}: ${String((e && e.message) || e).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 800)}`;
 const exception = (error, row_ref) => ({ outcome: 'exception', error, ...(row_ref ? { row_ref } : {}) });
@@ -34,7 +35,7 @@ async function availability(env, id, role) {
   }
   if (!LIVE.has(w.state) || (w.pid_alive === false && w.substrate !== 'codex')) return { text: `${role} ${id} is ${w.state}${w.pid_alive === false ? ' and its pid is gone' : ''}`, busy: null };
   const tasks = recheck || ((await env.core.task.list({})) || {}).tasks || []; // the rows the executor read moments ago for its recheck after the claim: used once, by the first check (no step write has happened since)
-  const busy = tasks.find((t) => t.lease && t.lease.holder === id && !t.lease.expired && t.state !== 'done' && t.state !== 'cancelled');
+  const busy = tasks.find((t) => holdsLease(t) && t.lease.holder === id && t.state !== 'done' && t.state !== 'cancelled');
   const starting = w.state === 'starting' && w.pid_alive !== false; // a launch still coming up (a restart's relaunch holds the worker's slot): a task assigned now would be refused after its lease is written
   return busy ? { text: `${role} ${id} is busy with task ${busy.id}`, busy: { task_id: busy.id, dir: typeof w.worktree === 'string' ? w.worktree : null }, starting } : { text: null, busy: null, starting, rows: tasks, worker: w };
 }
