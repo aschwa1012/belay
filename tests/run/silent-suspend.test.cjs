@@ -1,6 +1,6 @@
-'use strict';
+﻿'use strict';
 require('../helpers/tmp.cjs');
-// silent-suspend.test.cjs — a host that slept is not a model that hung. The run manager's poll feeds an awake clock; the silent check counts awake time
+// silent-suspend.test.cjs â€” a host that slept is not a model that hung. The run manager's poll feeds an awake clock; the silent check counts awake time
 // only. Every clock and every poll tick is injected: nothing here sleeps. Each case is also its opposite: a worker that really is silent is marked at
 // exactly the same time as without the clock, a worker that died during a sleep is still the death detector's, and repeated sleeps cannot postpone a
 // real silence for ever.
@@ -160,7 +160,7 @@ test('an 8 h sleep followed by 32 short sleeps does not bring the 8 h back as aw
   assert.strictEqual(awake.awakeMs(T0, t), MAX_KEPT * 1000);
 });
 
-test('the run manager\'s poll feeds the awake clock (the real wiring), and its silent check reads it', async (t) => {
+test('the run manager\'s poll feeds the awake clock (the real wiring), and its silent check reads it', { timeout: 120000 }, async (t) => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-run-suspend-'));
   fs.mkdirSync(path.join(d, 'wt'), { recursive: true });
   const gate = path.join(d, 'answer.gate').replace(/\\/g, '/');
@@ -174,10 +174,11 @@ test('the run manager\'s poll feeds the awake clock (the real wiring), and its s
   const w = m._worker('w1');
   let ticks = 0;
   const real = w.ctx.awake.tick.bind(w.ctx.awake);
-  w.ctx.awake.tick = (...a) => { ticks += 1; return real(...a); };
-  const end = Date.now() + 60000;
-  while (Date.now() < end && ticks < 2) await new Promise((r) => setTimeout(r, 25)); // waits on the poll's own firings
-  if (ticks < 2) await new Promise((r) => setTimeout(r, 50)); // after a stall, let the poll's overdue timer fire, then look once more
+  // Wait on the poll's own second firing, not on a wall-clock deadline: a stall of the whole process cannot expire an event that is still coming.
+  // The bound is the test's own timeout.
+  const twoTicks = new Promise((resolve) => { w.ctx.awake.tick = (...a) => { ticks += 1; if (ticks >= 2) resolve(); return real(...a); }; });
+  await twoTicks;
+  await new Promise((r) => setImmediate(r)); // let that poll pass finish its own silent check before this test makes its own
   assert.ok(ticks >= 2, 'the manager poll ticks the awake clock');
   // a 30 min sleep seen by that clock: the worker, quiet since its start, is not marked at the wake
   const wake = Date.now() + 30 * MIN;

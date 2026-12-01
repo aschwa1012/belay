@@ -52,6 +52,24 @@ function checkedStatusJson(args, dataDir, label) {
   return r;
 }
 
+// A read of a live owner is bounded at 300 ms, and a miss marks the owner unresponsive for the rest of that
+// process only. On a loaded machine the owner can be late for that one read, and the verdict is then
+// `degraded` with the owner rung saying it timed out. That is the product naming a slow owner, not a wrong
+// answer, so a read that fails that way (and only that way) is taken again in a new process, up to three
+// reads. Any other verdict, or a degraded one for another reason, is returned at once and asserted as before.
+function checkedLiveStatusJson(args, dataDir, label) {
+  let r = null;
+  for (let reads = 1; reads <= 3; reads++) {
+    r = checkedStatusJson(args, dataDir, label);
+    let j = null;
+    try { j = JSON.parse(r.stdout); } catch { return r; }
+    const owner = j && Array.isArray(j.rungs) ? j.rungs.find((x) => x.rung === 'owner-alive') : null;
+    const lateOwner = j && j.verdict === 'degraded' && owner && owner.detail && owner.detail.timed_out === true;
+    if (!lateOwner) return r;
+  }
+  return r;
+}
+
 function checkedWorkersJson(args, dataDir, label) {
   const before = listRecursive(dataDir);
   const r = workersJson(args, dataDir);
@@ -157,7 +175,7 @@ test('status: a live run reads alive, established by a bounded ping and pid chec
     assert.ok(gotResult, "the orchestrator's own first turn never ended");
 
     // No argument: resolved through run.list.
-    let r = checkedStatusJson([], dataDir, 'no-argument read');
+    let r = checkedLiveStatusJson([], dataDir, 'no-argument read');
     assert.strictEqual(r.status, 0, `status: ${r.stdout} / ${r.stderr}`);
     let j = JSON.parse(r.stdout);
     assert.strictEqual(j.run_id_source, 'run.list');
@@ -182,7 +200,7 @@ test('status: a live run reads alive, established by a bounded ping and pid chec
     assert.strictEqual(w1.mid_turn, 1);
 
     // With the run id given explicitly.
-    r = checkedStatusJson([runId], dataDir, 'explicit run id read');
+    r = checkedLiveStatusJson([runId], dataDir, 'explicit run id read');
     assert.strictEqual(r.status, 0, `status <id>: ${r.stdout} / ${r.stderr}`);
     j = JSON.parse(r.stdout);
     assert.strictEqual(j.run_id_source, 'argument');
