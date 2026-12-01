@@ -41,8 +41,30 @@ function createAwakeClock({ now = () => Date.now(), jumpMs = JUMP_MS } = {}) {
     },
     // Awake ms between two instants.
     awakeMs(from, to) { return Math.max(0, to - from - this.suspendedMs(from, to)); },
+    // The instant at which `ms` of awake time have passed since `from`: the inverse of awakeMs, for a bound added to a past instant ("its last event plus the bound").
+    afterAwake(from, ms) {
+      let t = from; let left = ms;
+      if (t < foldedEnd) { const awakeFolded = Math.max(0, (foldedEnd - t) - Math.min(foldedTotal, foldedEnd - t)); if (awakeFolded >= left) return t + left; left -= awakeFolded; t = foldedEnd; }
+      for (const s of slept) {
+        if (s.to <= t) continue;
+        const start = Math.max(t, s.from);
+        if (start - t >= left) return t + left;
+        left -= start - t; t = s.to;
+      }
+      return t + left;
+    },
     intervals: () => slept.map((s) => ({ ...s })),
   };
 }
 
-module.exports = { createAwakeClock, JUMP_MS, MAX_KEPT };
+// Ticks `clock` once a second from a timer of its own, whatever the process is awaiting: a pass that takes a minute, a slow store or a long poll interval is
+// then never mistaken for the host sleeping, and only a real gap in the process's own timers is. The timer is unref'd (it never keeps the process alive); the
+// caller stops it where it stops the thing it serves. `setTimer` and `clearTimer` are test seams. -> { stop }
+function keepTicking(clock, { now = () => Date.now(), everyMs = 1000, setTimer = setInterval, clearTimer = clearInterval } = {}) {
+  clock.tick(now());
+  const handle = setTimer(() => clock.tick(now()), everyMs);
+  if (handle && typeof handle.unref === 'function') handle.unref();
+  return { stop() { clearTimer(handle); } };
+}
+
+module.exports = { createAwakeClock, keepTicking, JUMP_MS, MAX_KEPT };

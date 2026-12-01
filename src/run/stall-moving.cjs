@@ -31,7 +31,7 @@ function ctxOf(snap, ctx = {}) {
   const silentMs = run && Number.isSafeInteger(run.silent_after_ms) && run.silent_after_ms > 0 ? run.silent_after_ms : SILENT_MS;
   let act = null;
   const runIds = new Set(((snap && snap.tasks) || []).filter((t) => t.run_id === snap.runId).map((t) => t.id)); // a check of another run in the shared owner moves nothing here
-  return { runIds, now: ctx.now, silentMs, pidAlive: ctx.pidAlive || pidAlive, activity: () => (act || (act = typeof ctx.activity === 'function' ? (ctx.activity() || []) : [])) };
+  return { runIds, now: ctx.now, age: (from) => (ctx.awake ? ctx.awake.awakeMs(from, ctx.now) : ctx.now - from), silentMs, pidAlive: ctx.pidAlive || pidAlive, activity: () => (act || (act = typeof ctx.activity === 'function' ? (ctx.activity() || []) : [])) }; // age: awake time since `from`, the host's sleep left out (awake-clock.cjs)
 }
 
 // How long after its last stream event a mid-turn worker still counts as moving. Codex writes no event inside a command: twenty minutes, or the run's lever when that is longer.
@@ -40,25 +40,25 @@ function workerMoves(w, c) {
   if (!isMidTurn(w) || w.silent_since != null) return false;
   if (c.now === undefined) return true;
   const last = [num(w.last_event_at), num(w.started_at), num(w.written_at)].find(Number.isFinite);
-  return last !== undefined && c.now - last < silentBound(w, c.silentMs);
+  return last !== undefined && c.age(last) < silentBound(w, c.silentMs);
 }
 
 function evalMoves(t, c) {
   if (c.now === undefined) return true;
   const at = num(t.handoff && t.handoff.at);
-  if (!Number.isFinite(at) || c.now - at < EVAL_GRACE_MS) return true;
-  return c.activity().some((i) => (i.kind === 'evaluation_check' || i.kind === 'integration_check') && i.ms < CHECK_MS && Array.isArray(i.task_ids) && i.task_ids.some((id) => c.runIds.has(id)));
+  if (!Number.isFinite(at) || c.age(at) < EVAL_GRACE_MS) return true;
+  return c.activity().some((i) => (i.kind === 'evaluation_check' || i.kind === 'integration_check') && (Number.isFinite(i.since) ? c.age(i.since) : i.ms) < CHECK_MS && Array.isArray(i.task_ids) && i.task_ids.some((id) => c.runIds.has(id)));
 }
 
 const stepBound = (s) => (CHECK_STEPS.test(String(s.step)) ? CHECK_MS : STEP_MS);
 function stepMoves(s, c) {
   if (!s.claimant_pid || !c.pidAlive(Number(s.claimant_pid))) return false; // a claim with no live claimant is a dead one's
-  return c.now === undefined || (Number.isFinite(num(s.at)) && c.now - num(s.at) < stepBound(s));
+  return c.now === undefined || (Number.isFinite(num(s.at)) && c.age(num(s.at)) < stepBound(s));
 }
 function mergeMoves(i, c) {
   if (i.owner_pid != null && !c.pidAlive(Number(i.owner_pid))) return false;
   const at = [num(i.written_at), num(i.at)].find(Number.isFinite);
-  return c.now === undefined || at === undefined || c.now - at < CHECK_MS;
+  return c.now === undefined || at === undefined || c.age(at) < CHECK_MS;
 }
 
 // What is left of "moving" once nothing moves, named for the wake: the tasks and rows no other reading explains.
