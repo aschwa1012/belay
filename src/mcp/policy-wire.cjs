@@ -24,7 +24,7 @@ const viaPath = (core, dotted, args) => {
 // Belay's close of finished work (retire) never stops a worker that holds a live lease: read inside the stop's own op, the last moment before the close. The
 // orchestrator's and the operator's explicit stops do not come through here.
 async function liveLease(h, id) {
-  const live = (((await h.task.list({})) || {}).tasks || []).find((t) => t.lease && t.lease.holder === id && !t.lease.expired && t.state !== 'done' && t.state !== 'cancelled');
+  const live = (((await h.task.list({})) || {}).tasks || []).find((t) => require('../run/lease-reads.cjs').holdsLease(t) && t.lease.holder === id && t.state !== 'done' && t.state !== 'cancelled');
   if (live) throw Object.assign(new Error(`worker ${id} holds a live lease on task ${live.id}, so belay's close of finished work does not stop it; stop it by hand (worker_stop) when it should go`), { code: 'E_BUSY' });
 }
 

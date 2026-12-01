@@ -21,7 +21,7 @@ before(async () => {
   dir = sandbox();
   orch = await openCore({ dataDir: dir, caller: callerFor('orchestrator'), embed: false });
   await orch.run.attach({ adapter_pid: process.pid });
-  for (const id of ['w1', 'w2']) await orch.worker.write({ id, substrate: 'claude-code', pid: process.pid, state: 'running', session_id: `s-${id}`, last_event_at: Date.now() });
+  for (const id of ['w1', 'w2']) await orch.worker.write({ id, substrate: 'claude-code', pid: process.pid, state: 'running', mid_turn: 1, session_id: `s-${id}`, last_event_at: Date.now() });
   w1 = await openCore({ dataDir: dir, caller: callerFor('worker', { worker_id: 'w1' }), embed: false });
   w2 = await openCore({ dataDir: dir, caller: callerFor('worker', { worker_id: 'w2' }), embed: false });
   operator = await openCore({ dataDir: dir, caller: callerFor('operator'), embed: false });
@@ -50,8 +50,7 @@ test('a lease that ran out under a host sleep is renewed by its holder: the same
   sleepFor(HOUR);
   const gone = await view(task.id);
   assert.strictEqual(gone.lease.expired, true, 'the read says the lease ran out');
-  const free = await PS.availability({ core: orch }, 'w1', 'reviewer');
-  assert.strictEqual(free.text, null, 'before the renew the plan reads the busy worker as free (the defect)');
+  assert.strictEqual(gone.lease.held_through_expiry, true, 'before the renew the core says the lease is still its running holder\'s, so the plan reads the worker as busy');
   const row = await w1.lease.renew({ lease_id: lease.id });
   assert.strictEqual(row.id, lease.id, 'the same lease is restated, no second lease exists');
   assert.ok(row.expires_at > Date.now(), 'its expiry is in the future');

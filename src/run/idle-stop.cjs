@@ -5,6 +5,7 @@
 // `stop`, so it is the same graceful stop, by exact pid, as worker_stop, and its receipt is returned to the caller.
 
 const { fail } = require('./errors.cjs');
+const { holdsLease } = require('./lease-reads.cjs');
 const MT = require('./midturn.cjs'); // one definition of mid-turn: belay's own flag or a turn the stream opened
 
 // `manager` is the run manager; `ctx.stopIdleOnDone` the lever. `taskRow` is the row that just became done.
@@ -32,7 +33,7 @@ async function idleReason(ctx, w, workerId, launches, commit = false) {
   const seq = w.assignSeq || 0;
   let tasks;
   try { tasks = ((await ctx.core.task.list({ states: ['assigned'] })) || {}).tasks || []; } catch (e) { return `its leases could not be read: ${e && e.message}`; }
-  const other = tasks.find((t) => t.lease && t.lease.holder === workerId && t.lease.holder_role === 'worker' && !t.lease.expired);
+  const other = tasks.find((t) => holdsLease(t) && t.lease.holder === workerId && t.lease.holder_role === 'worker');
   if (other) return `it holds the lease on task ${other.id}`;
   if (MT.isMid(w) || (w.settled && !codexIdle(w)) || w.stopRequested || w.parkRequested || w.relaunching != null) return 'the worker is not idle';
   if ((w.assigning || 0) > 0 || (w.assignSeq || 0) !== seq) return 'the worker was given new work';

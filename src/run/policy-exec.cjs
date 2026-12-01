@@ -60,7 +60,7 @@ const mergedOk = PW.mergedOk; // landed, and its integration's checks did not fa
 // of a slot: due() spends it, and gate-facts.cjs (task_list, the status line) reads the same number.
 function buildsInFlight({ runId, tasks, steps }) {
   const byId = new Map((tasks || []).map((t) => [t.id, t]));
-  const leasedNow = (t) => t.lease && !t.lease.expired;
+  const leasedNow = require('./lease-reads.cjs').holdsLease;
   const busy = require('./builder-wait.cjs').busyMap(tasks);
   const out = new Set((tasks || []).filter((t) => t.run_id === runId && t.state !== 'cancelled' && !isReviewTask(t) && leasedNow(t) && t.state !== 'done').map((t) => t.id));
   for (const s of steps || []) {
