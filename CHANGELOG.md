@@ -69,12 +69,14 @@ Changed
 
 Fixed
 - a restart whose relaunch was refused after the old process had been
-  stopped (the run was paused meanwhile, the bind or the spawn failed, a
-  step threw) left the worker stopped with no process, holding its lease
-  until it lapsed, and told nobody. It now ends in a dead row with its
-  leases released and death_established_by naming the refusal, and the
-  death wake carries it. The refusal during a pause says the worker is
-  not parked and to restart it after the resume
+  stopped (a pause of that worker, or in a headless run a run pause,
+  landed meanwhile; the bind or the spawn failed; a step threw) left the
+  worker stopped with no process, holding its lease until it lapsed, and
+  told nobody. It now ends in a dead row with its leases released and
+  death_established_by naming the refusal, and the death wake carries
+  it. The refusal during a pause says the worker is not parked and to
+  restart it after the resume. An interactive run's pause does not
+  refuse the relaunch: see Known limits
 - a worker that died right after a restart's resume became ready could
   be left without a dead row. A death after ready is now written at
   once; a resume that fails before ready is still replaced by a fresh
@@ -194,6 +196,12 @@ Known limits
   retired worker_wait said so)
 - when two wake publishers serve one run, a wake whose claim the other
   publisher holds is not offered again by this one
+- in an interactive run, a run pause given while belay worker restart is
+  still stopping the old process does not stop the relaunch: the worker
+  comes back running in the paused run, and neither the pause nor the
+  restart says so. To park it, run belay pause <worker-id> once belay
+  workers shows it running; a later belay resume <run-id> leaves it
+  parked, so resume it with belay resume <worker-id>
 - carried from 0.5.0: a headless run that ends with a red head exits 0
   with no console line; a merge with evaluate: false and one passing
   check of its own still lifts a red-head halt and the done wake says
