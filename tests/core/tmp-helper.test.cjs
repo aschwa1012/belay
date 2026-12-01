@@ -11,6 +11,8 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { leaked, leakFacts, snapshotResidue } = require('../../scripts/test.cjs');
 
+const { deadPid } = require('../helpers/dead-pid.cjs');
+
 const HELPER = path.join(__dirname, '..', 'helpers', 'tmp.cjs');
 
 test('tmp helper: a directory held by a surviving child is left for the guard, and exit does not stall', () => {
@@ -69,7 +71,7 @@ test('guard facts: a leftover read copy is reported with its age, its pid, wheth
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-guardfacts-'));
   try {
     const ro = path.join(tmp, 'belay-ro');
-    const dead = spawnSync(process.execPath, ['-e', '0']).pid; // exited, so nothing holds the pid now (a reuse in the next lines is the only risk)
+    const dead = deadPid(); // a pid no process holds and none will be handed; an exited child's pid is reused on Windows
     const liveDir = path.join(ro, `${process.pid}-x`);
     const deadDir = path.join(ro, `${dead}-y`);
     fs.mkdirSync(liveDir, { recursive: true });
