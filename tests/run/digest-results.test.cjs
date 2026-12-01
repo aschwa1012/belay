@@ -95,9 +95,9 @@ test('a wake with no room for a step line claims nothing: a pointer says how man
   try {
     const dataDir = fwd(base);
     assert.strictEqual(await D.foldDigest({ core, dataDir, runId: RUN, cap: 10 }), null, 'no room even for a pointer');
-    assert.strictEqual(await D.foldDigest({ core, dataDir, runId: RUN, cap: bytes(' | +2 steps: worker_wait') - 1 }), null, 'a room one byte short of the pointer for the real count');
+    assert.strictEqual(await D.foldDigest({ core, dataDir, runId: RUN, cap: bytes(' | +2 steps: status steps_since') - 1 }), null, 'a room one byte short of the pointer for the real count');
     const ptr = await D.foldDigest({ core, dataDir, runId: RUN, cap: 40 });
-    assert.deepStrictEqual(ptr, { text: ' | +2 steps: worker_wait', n: null });
+    assert.deepStrictEqual(ptr, { text: ' | +2 steps: status steps_since', n: null });
     assert.deepStrictEqual(D.readDigests(dataDir, RUN), [], 'nothing claimed');
     const fold = await D.foldDigest({ core, dataDir, runId: RUN, cap: 161 });
     assert.match(fold.text, /#1 review T1: refuted, 2 blocking, 0 should-fix/);
@@ -148,13 +148,13 @@ test('interactive: a restarted publisher does not list again a step the last one
   } finally { cleanup(base); }
 });
 
-test('the pointer is sized from the real count: 100 owed steps do not fit 25 bytes', async () => {
+test('the pointer is sized from the real count: 100 owed steps do not fit the room of one', async () => {
   const rows = Array.from({ length: 100 }, (_, i) => row(i + 1, 'fix', `t${i}`, `task:f${i}`));
   const core = coreOf({ steps: rows });
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-dres-'));
   try {
     const dataDir = fwd(base);
-    const text = ' | +100 steps: worker_wait';
+    const text = ' | +100 steps: status steps_since';
     assert.strictEqual(await D.foldDigest({ core, dataDir, runId: RUN, cap: bytes(text) - 1 }), null);
     assert.deepStrictEqual(await D.foldDigest({ core, dataDir, runId: RUN, cap: bytes(text) }), { text, n: null });
   } finally { cleanup(base); }
