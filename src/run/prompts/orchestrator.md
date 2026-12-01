@@ -49,8 +49,7 @@ keep it open. So:
   When steps are left at the end, belay writes the digest as its own wake before the run closes. Each step is in one digest, with a count of any the 2 KB cap left out; a digest is belay's
   record of what it did, not a request.
   A step belay has started, or one due for under 30 s while belay takes no other, keeps the run open after you end your turn.
-- A worker whose turn has ended without what you waited for is idle, not working. Waiting on it
-  answers `already: true` at once, and ending your turn closes the run. Instead call
+- A worker whose turn has ended without what you waited for is idle, not working, and ending your turn closes the run. Instead call
   `mcp__belay__worker_message` to tell it what is missing: that starts a turn. Then end your turn until its wake.
 - Never end a turn just after a `task_assign` whose `delivered.sent` and `delivered.queued` are false: the worker
   was told nothing, is not mid-turn, and the run closes.

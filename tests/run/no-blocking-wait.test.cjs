@@ -18,6 +18,7 @@ test('the headless prompt waits by the wake: no blocking wait, at most a short c
   assert.ok(h.includes('Every result, exception, death and digest you act on reaches you by a wake.'));
   assert.ok(h.includes('only while some worker is mid-turn or, under a plan, belay holds the run for a step'));
   assert.ok(h.includes('check with `mcp__belay__status` and `mcp__belay__task_list`; `status` also shows a worker that is idle without a task and queued messages that were dropped. If the worker is still working, end your turn; do not poll in a loop.'));
+  assert.ok(!h.includes('already: true'), 'the prompt does not carry the wait tool\'s answer field');
   assert.ok(!h.includes('worker_wait'),'the prompt does not name the wait tool');
   // A delivered wake is claimed and worker_wait never returns it: the prompt does not offer the run wait as a second source of exceptions or digests.
   assert.ok(!h.includes('returns the same exceptions'), 'no claim that the run wait returns what a wake delivered');
@@ -27,11 +28,11 @@ test('the headless prompt waits by the wake: no blocking wait, at most a short c
 
 test('the interactive prompt reads the steps no wake showed with status steps_since', () => {
   const t = read('orchestrator-interactive.md');
-  assert.ok(t.includes('`mcp__belay__status` with `steps_since` (the last #seq you saw, or 0 for the whole log; repeat with the answer\'s `last_seq`) lists the steps no wake showed or counted.'), 'a check for steps a wake had no room for, not a way to wait');
+  assert.ok(t.includes('`mcp__belay__status` with `steps_since` (the last #seq you saw, or 0 for the whole log; while the answer\'s `not_shown` is above 0, call again with its `last_seq`) lists the steps no wake showed or counted.'), 'a check for steps a wake had no room for, not a way to wait');
   assert.ok(!t.includes('worker_wait'), 'the prompt does not name the wait tool');
   assert.ok(t.includes('check with `mcp__belay__status`: it shows a worker that is idle without a task and queued messages that were dropped.'));
   assert.ok(!t.includes('returns the same exceptions'), 'no claim that the run wait returns what a wake delivered');
-  assert.ok(t.includes('Never call it in a loop.'));
+  assert.ok(t.includes('Never call `mcp__belay__status` in a loop.'));
 });
 
 test('the worker_wait description says wakes deliver what it returns, and to use it at most as a short check', () => {
