@@ -131,6 +131,52 @@ function leaked(scratch) {
   return out;
 }
 
+// Facts about each leftover entry, one line per entry, for the lines printed under the guard's first line. `leaks` is what `leaked`
+// returned. For each: creation time, modification time and age in seconds now; for a `<pid>-...` name, the pid, whether a process with that pid is
+// alive now and, when it is, its image and creation time from ONE process snapshot (read once, and only when some entry is alive);
+// and the file names with sizes (at most 20, then a count). Never throws: a failed stat is printed as such.
+// `now`, `alive` and `snapshot` are test seams.
+const FACT_NAMES = 20;
+const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return !!(e && e.code === 'EPERM'); } };
+function leakFacts(scratch, leaks, { now = Date.now(), alive = pidAlive, snapshot = null } = {}) {
+  const rows = [];
+  let snap; // read at most once
+  const snapOf = () => {
+    if (snap === undefined) {
+      try { snap = (snapshot || require('../src/core/proc-identity.cjs').processSnapshotSync)() || null; } catch { snap = null; }
+    }
+    return snap;
+  };
+  for (const leak of leaks) {
+    let line = `tmp guard:   ${leak}:`;
+    try {
+      const rel = String(leak).replace(/\/\{.*\}$/, '');
+      const full = path.join(scratch, rel);
+      const st = fs.statSync(full);
+      // The creation time is what matches a pid to one process life (pids are reused fast); a partial delete changes the modification time.
+      const born = Number.isFinite(st.birthtimeMs) && st.birthtimeMs > 0 ? new Date(st.birthtimeMs).toISOString() : 'unknown';
+      line += ` created ${born}, modified ${st.mtime.toISOString()} (age ${Math.round((now - st.mtimeMs) / 1000)} s)`;
+      const m = /^(\d+)-/.exec(path.basename(rel));
+      if (m) {
+        const pid = Number(m[1]);
+        const up = alive(pid);
+        line += `; pid ${pid} alive ${up}`;
+        if (up) {
+          const e = snapOf() && snapOf().get(pid);
+          line += e ? ` (image ${e.image}, created ${e.created == null ? 'unknown' : new Date(e.created).toISOString()})` : ' (image and creation time not read)';
+        }
+      }
+      if (st.isDirectory()) {
+        const names = fs.readdirSync(full);
+        const shown = names.slice(0, FACT_NAMES).map((n) => { try { const s = fs.statSync(path.join(full, n)); return s.isDirectory() ? n + '/' : `${n} (${s.size} bytes)`; } catch (e) { return `${n} (stat failed: ${e && e.code})`; } });
+        line += `; files: ${shown.length ? shown.join(', ') : 'none'}${names.length > FACT_NAMES ? `, and ${names.length - FACT_NAMES} more` : ''}`;
+      } else line += `; a file of ${st.size} bytes`;
+    } catch (e) { line += ` could not be read (${e && e.code ? e.code : String(e && e.message).split('\n')[0]})`; }
+    rows.push(line);
+  }
+  return rows;
+}
+
 // Resolves { status, timed_out, ms, killed[, stop_failed] }. Never rejects. `killTreeImpl` is a test seam.
 function runPhase(globs, { timeoutMs, label = 'phase', killTreeImpl = killTree, env, concurrency = null, spawnImpl = spawn, extraArgs = [] } = {}) {
   return new Promise((resolve) => {
@@ -236,6 +282,7 @@ async function runPhases({ globs1 = PHASE1_GLOBS, glob2 = PHASE2_GLOB, timeout1 
   if (scratch) {
     leaks = [...new Set([...leak1, ...leaked(scratch)])];
     console.log(`tmp guard: ${leaks.length} top-level entries left in the suite's temp dir${leaks.length ? ' (possibly held by a surviving child): ' + leaks.slice(0, 20).join(', ') + (leaks.length > 20 ? ', ...' : '') : ''}`);
+    try { for (const l of leakFacts(scratch, leaks.slice(0, 20))) console.log(l); } catch { /* facts are extra: never fail the report */ }
     console.log(`tmp guard: ${snapshotResidue(scratch)} PowerShell probe files in belay-snapshot (swept by a later snapshot)`);
     try { fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* checked below */ }
     scratchLeft = fs.existsSync(scratch);
@@ -251,6 +298,6 @@ async function main() {
   process.exit((await runPhases()).code);
 }
 
-module.exports = { traceRequire, concurrencyFromEnv, parseShard, shardFromEnv, phasesFromEnv, listFiles, shardFiles, runPhase, runPhases, leaked, snapshotResidue, PHASE1_GLOBS, PHASE2_GLOB };
+module.exports = { traceRequire, concurrencyFromEnv, parseShard, shardFromEnv, phasesFromEnv, listFiles, shardFiles, runPhase, runPhases, leaked, leakFacts, snapshotResidue, PHASE1_GLOBS, PHASE2_GLOB };
 
 if (require.main === module) main();
