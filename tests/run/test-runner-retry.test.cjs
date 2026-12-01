@@ -15,7 +15,7 @@ const { EventEmitter } = require('node:events');
 const { runPhases } = require('../../scripts/test.cjs');
 const R = require('../../scripts/test-retry.cjs');
 const F = require('../../scripts/flake-report.cjs');
-
+const req = (f) => `require(${JSON.stringify(f).replace(/"/g, "'")})`; // a require line inside fixture text (the fixture files exist only in a temp folder)
 const RUNNER = path.resolve(__dirname, '..', '..', 'scripts', 'test.cjs');
 
 // A project folder with stand-in test files under tests/core, plus a run log: every run of a stand-in appends one line to it.
@@ -48,10 +48,29 @@ function project(t, files, sub = '') { // `sub`: a folder name inside the temp f
       loop: `const again = fs.existsSync(${JSON.stringify(marker(name))}); fs.writeFileSync(${JSON.stringify(marker(name))}, 'x');\nlet i = 0; for (const n of ['same', 'same']) { const mine = i++; test(n, { skip: again && mine === 0 }, () => { if (!again && mine === 0) throw new Error('loop broken'); }); }`,
       // its failing test is GONE on the second run, which passes a different test instead
       vanish: `if (!fs.existsSync(${JSON.stringify(marker(name))})) { fs.writeFileSync(${JSON.stringify(marker(name))}, 'x'); test('first only', () => { throw new Error('gone next time'); }); } else test('something else', () => {});`,
+      // the same as flaky and always, but the test is registered through tests/core/helper.cjs, as node then names the HELPER as the test's file
+      hflaky: `const { guarded } = ${req('./helper.cjs')};\nguarded('flaky case', () => { if (!fs.existsSync(${JSON.stringify(marker(name))})) { fs.writeFileSync(${JSON.stringify(marker(name))}, 'x'); throw new Error('boom once'); } });`,
+      halways: `const { guarded } = ${req('./helper.cjs')};\nguarded('always case', () => { throw new Error('always broken'); });`,
+      hstable: `const { guarded } = ${req('./helper.cjs')};\nguarded('stable case', () => {});`,
+      // a failing test that is skipped, todo or absent on the re-run, with a same-named test beside it from the same helper line that passes
+      hdupskip: `const { describe } = require('node:test'); const { guarded } = ${req('./helper.cjs')}; const again = fs.existsSync(${JSON.stringify(marker(name))}); fs.writeFileSync(${JSON.stringify(marker(name))}, 'x');\ndescribe('A', () => { guarded('x', { skip: again }, () => { throw new Error('A x broken'); }); });\ndescribe('B', () => { guarded('x', () => {}); });`,
+      hdupabsent: `const { describe } = require('node:test'); const { guarded } = ${req('./helper.cjs')}; const again = fs.existsSync(${JSON.stringify(marker(name))}); fs.writeFileSync(${JSON.stringify(marker(name))}, 'x');\ndescribe('A', () => { if (!again) guarded('x', () => { throw new Error('A x broken'); }); });\ndescribe('B', () => { guarded('x', () => {}); });`,
+      htodo: `const { guarded } = ${req('./helper.cjs')}; const again = fs.existsSync(${JSON.stringify(marker(name))}); fs.writeFileSync(${JSON.stringify(marker(name))}, 'x');\nguarded('t', (t) => { if (again) { t.todo('later'); return; } throw new Error('t broken'); });\nguarded('t', () => {});`,
+      // fails once; on the re-run it is gone, and a test whose name is the failed name plus "#2" passes at the same line
+      hprefix: `const { guarded } = ${req('./helper.cjs')}; const again = fs.existsSync(${JSON.stringify(marker(name))}); fs.writeFileSync(${JSON.stringify(marker(name))}, 'x');\nif (!again) guarded('x', () => { throw new Error('x broken'); });\nguarded('x#2', () => {});`,
+      // wx owns a function that always throws and a test of the same name as wy's; wy's test calls into wx
+      wx: `const { guarded } = ${req('./helper.cjs')};\nexports.check = () => { throw new Error('always broken in y'); };\nguarded('shared name', () => {});`,
+      wy: `const { guarded } = ${req('./helper.cjs')}; const x = ${req('./x.test.cjs')};\nguarded('shared name', () => { x.check(); });`,
+      // wx2 has no same-named test: wy2 calls into it, still frames of two test files on the stack
+      wx2: `const { guarded } = ${req('./helper.cjs')};\nexports.check = () => { throw new Error('always broken in y'); };\nguarded('x own', () => {});`,
+      wy2: `const { guarded } = ${req('./helper.cjs')}; const x = ${req('./x.test.cjs')};\nguarded('y case', () => { x.check(); });`,
+      // a describe parent and its helper-registered failing leaf: one failure is one record
+      hnested: `const { describe } = require('node:test'); const { guarded } = ${req('./helper.cjs')}; const again = fs.existsSync(${JSON.stringify(marker(name))}); fs.writeFileSync(${JSON.stringify(marker(name))}, 'x');\ndescribe('A', () => { guarded('only case', () => { if (!again) throw new Error('once'); }); });`,
       flaky: `test('flaky case', () => { if (!fs.existsSync(${JSON.stringify(marker(name))})) { fs.writeFileSync(${JSON.stringify(marker(name))}, 'x'); throw new Error('boom once ' + process.env.RETRY_PROBE_SECRET + ' ' + 'z'.repeat(400) + '\\nsecond line'); } });`,
     }[kind];
     fs.writeFileSync(path.join(dir, 'tests', 'core', `${name}.test.cjs`), head + body + '\n');
   }
+  if (Object.values(files).some((k) => /^[hw]/.test(k))) fs.writeFileSync(path.join(dir, 'tests', 'core', 'helper.cjs'), "const { test } = require('node:test');\nexports.guarded = (name, opts, fn) => { if (!fn) { fn = opts; opts = {}; } return test(name, { timeout: 60000, ...opts }, fn); };\n");
   const runs = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean) : []);
   return { dir, runs };
 }
@@ -136,6 +155,121 @@ test('retry: a file that always fails alone is retried once, stays red, and noth
   assert.deepStrictEqual(flakeLines(r.out), []);
   assert.ok(!/passed ONLY after a retry/.test(r.out));
   assert.deepStrictEqual(readRecords(flakeDir).map((x) => [x.outcome, x.flakes.length, x.still_failing.length]), [['failed', 0, 1]]);
+});
+
+test('retry: a test registered through a helper file is retried in its own test file, and a flake there is recorded', (t) => {
+  const p = project(t, { a_hstable: 'hstable', b_hflaky: 'hflaky' });
+  const flakeDir = path.join(p.dir, 'flake-out');
+  const r = runRunner(p.dir, { BELAY_TEST_RETRY_FAILED: '1', BELAY_TEST_FLAKE_DIR: flakeDir, BELAY_TEST_CONCURRENCY: '1' });
+  assert.strictEqual(r.status, 0, r.out);
+  assert.deepStrictEqual(p.runs().sort(), ['a_hstable', 'b_hflaky', 'b_hflaky'], 'the test file ran twice, the helper is never a target');
+  assert.match(r.out, /retry: 1 test file\(s\) failed in phase 1; running each again once, alone: tests\/core\/b_hflaky\.test\.cjs\r?\n/);
+  const lines = flakeLines(r.out);
+  assert.strictEqual(lines.length, 1, r.out);
+  assert.match(lines[0], /^flake: tests\/core\/b_hflaky\.test\.cjs :: flaky case :: boom once/);
+  assert.ok(!/helper\.cjs \(/.test(r.out) && !/failed again on retry/.test(r.out), r.out);
+  const rec = readRecords(flakeDir)[0];
+  assert.strictEqual(rec.outcome, 'passed_after_retry');
+  assert.deepStrictEqual(rec.flakes.map((x) => x.file), ['tests/core/b_hflaky.test.cjs']);
+});
+
+test('retry: a test registered through a helper file that always fails stays red and names the test file', (t) => {
+  const p = project(t, { halways: 'halways', stable: 'stable' });
+  const flakeDir = path.join(p.dir, 'flake-out');
+  const r = runRunner(p.dir, { BELAY_TEST_RETRY_FAILED: '1', BELAY_TEST_FLAKE_DIR: flakeDir });
+  assert.strictEqual(r.status, 1, r.out);
+  assert.deepStrictEqual(p.runs().sort(), ['halways', 'halways', 'stable']);
+  assert.match(r.out, /failed again on retry: tests\/core\/halways\.test\.cjs \(exit 1\)/);
+  assert.deepStrictEqual(flakeLines(r.out), []);
+  assert.deepStrictEqual(readRecords(flakeDir).map((x) => [x.outcome, x.flakes.length, x.still_failing.map((s) => s.file)]), [['failed', 0, ['tests/core/halways.test.cjs']]]);
+});
+
+// The reporter on a hand-made event stream: what a helper-registered failure is filed under.
+async function reportOf(events) {
+  const reporter = require('../../scripts/test-failure-reporter.cjs');
+  let doc;
+  for await (const chunk of reporter((async function* () { yield* events; })())) doc = JSON.parse(chunk);
+  return doc;
+}
+const HELPER = path.join(path.sep === '\\' ? 'C:\\x' : '/x', 'tests', 'helper.cjs');
+const ROOT = path.join(path.dirname(HELPER), 'a.test.cjs');
+const OTHER = path.join(path.dirname(HELPER), 'z.test.cjs');
+const fileEvent = (file) => ({ type: 'test:enqueue', data: { file, name: path.basename(file), nesting: 0, testId: 0, line: 1, column: 1, type: 'test' } }); // how node announces a file it was given
+const helperFail = (stack, nth = 1) => ({ type: 'test:fail', data: { file: HELPER, name: 'h case', nesting: 0, testId: nth, line: 3, column: 7, details: { duration_ms: 1, error: { failureType: 'testCodeFailure', message: 'x', cause: { message: 'boom', stack } } } } });
+test('retry: the reporter files a helper-registered failure under the root test file on its stack, in any event order', async () => {
+  const stack = `Error: boom\n    at helperThing (${HELPER}:5:1)\n    at Object.<anonymous> (${ROOT}:9:3)`;
+  for (const events of [[fileEvent(ROOT), fileEvent(OTHER), helperFail(stack)], [helperFail(stack), fileEvent(OTHER), fileEvent(ROOT)]]) {
+    const doc = await reportOf(events);
+    assert.deepStrictEqual(Object.keys(doc.files).filter((f) => doc.files[f].failures.length), [ROOT], 'the failure sits under the root on its stack, not the helper');
+    assert.strictEqual(doc.files[ROOT].failures[0].key, '3:7:h case#1');
+    assert.strictEqual(doc.files[ROOT].failures[0].stack, undefined);
+    assert.ok(!doc.files[HELPER] || !doc.files[HELPER].failures.length);
+  }
+  const url = `Error: boom\n    at file:///${ROOT.replace(/\\/g, '/')}:9:3`;
+  assert.ok((await reportOf([fileEvent(ROOT), helperFail(url)])).files[ROOT].failures.length, 'a file URL frame is found too');
+});
+
+test('retry: a helper-registered failure with no root test file on its stack is left unattributed, so nothing is retried', async (t) => {
+  const doc = await reportOf([fileEvent(ROOT), helperFail(`Error: timed out\n    at Timeout._onTimeout (${HELPER}:2:2)`)]);
+  assert.deepStrictEqual(Object.keys(doc.files).filter((f) => doc.files[f].failures.length), ['']);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-retry-report-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const f = path.join(dir, 'r.json');
+  fs.writeFileSync(f, JSON.stringify(doc));
+  const report = R.readReport(f);
+  assert.strictEqual(report.ok, false);
+  const logs = [];
+  const res = await R.retryFailed({ p1: { status: 1, timed_out: false, ms: 5 }, report, run: async () => { throw new Error('must not run'); }, boundMs: 600000, log: (l) => logs.push(l) });
+  assert.strictEqual(res.outcome, 'none');
+  assert.match(logs[0], /^retry: not attempted: /);
+});
+
+test('retry: the reporter leaves a helper-registered failure unattributed when the stack holds two test files, or another test has its name at the helper line', async () => {
+  const two = `Error: boom\n    at helperThing (${HELPER}:5:1)\n    at check (${OTHER}:2:1)\n    at Object.<anonymous> (${ROOT}:9:3)`;
+  const doc = await reportOf([fileEvent(ROOT), fileEvent(OTHER), helperFail(two)]);
+  assert.deepStrictEqual(Object.keys(doc.files).filter((f) => doc.files[f].failures.length), [''], 'two root files on the stack');
+  const one = `Error: boom\n    at Object.<anonymous> (${ROOT}:9:3)`;
+  const pass = { type: 'test:pass', data: { file: HELPER, name: 'h case', nesting: 0, testId: 5, line: 3, column: 7, details: { duration_ms: 1 } } };
+  const same = await reportOf([fileEvent(ROOT), fileEvent(OTHER), pass, helperFail(one)]);
+  assert.deepStrictEqual(Object.keys(same.files).filter((f) => same.files[f].failures.length), [''], 'a same-named test at the same helper line, in any file');
+});
+
+// The reviewed ways a wrong test could be called a flake, each through the real runner: all must stay red, with no flake line.
+for (const [label, files, why] of [
+  ['a test that calls into another test file, with a same-named test there', { x: 'wx', y: 'wy' }, /not attempted/],
+  ['the same without a same-named test there', { x: 'wx2', y: 'wy2' }, /not attempted/],
+  ['a failing test skipped on the re-run beside a same-named test that passes', { a: 'hdupskip' }, /not attempted/],
+  ['a failing test absent on the re-run beside a same-named test that passes', { a: 'hdupabsent' }, /not attempted/],
+  ['a failing test turned todo on the re-run beside a same-named test that passes', { a: 'htodo' }, /not attempted/],
+]) {
+  test(`retry: helper-registered, ${label}: stays red and is not called a flake`, (t) => {
+    const p = project(t, files);
+    const flakeDir = path.join(p.dir, 'flake-out');
+    const r = runRunner(p.dir, { BELAY_TEST_RETRY_FAILED: '1', BELAY_TEST_FLAKE_DIR: flakeDir });
+    assert.strictEqual(r.status, 1, r.out);
+    assert.deepStrictEqual(flakeLines(r.out), []);
+    assert.ok(!/passed ONLY after a retry/.test(r.out), r.out);
+    assert.match(r.out, why);
+    assert.deepStrictEqual(readRecords(flakeDir).filter((x) => x.flakes.length), []);
+  });
+}
+
+test('retry: helper-registered, a failing test that is gone on the re-run, beside a test named like it plus "#2", stays red', (t) => {
+  const p = project(t, { a: 'hprefix' });
+  const r = runRunner(p.dir, { BELAY_TEST_RETRY_FAILED: '1' });
+  assert.strictEqual(r.status, 1, r.out);
+  assert.deepStrictEqual(flakeLines(r.out), []);
+  assert.match(r.out, /did not run and pass: x \(line \d+\)/);
+});
+
+test('retry: helper-registered, one failing test inside a describe is one flake record', (t) => {
+  const p = project(t, { a: 'hnested' });
+  const flakeDir = path.join(p.dir, 'flake-out');
+  const r = runRunner(p.dir, { BELAY_TEST_RETRY_FAILED: '1', BELAY_TEST_FLAKE_DIR: flakeDir });
+  assert.strictEqual(r.status, 0, r.out);
+  assert.strictEqual(flakeLines(r.out).length, 1, r.out);
+  assert.match(flakeLines(r.out)[0], /:: only case ::/);
+  assert.strictEqual(readRecords(flakeDir)[0].flakes[0].tests.length, 1);
 });
 
 test('retry: more than five failed files is not flake: nothing is re-run and the phase fails as before', (t) => {
@@ -256,7 +390,6 @@ test('retry: retryVerdict passes only a re-run whose own report shows a pass and
 });
 
 // ---- the pieces, without a real run ----
-
 function fakeSpawn(argvs, status) {
   return (_exe, argv) => { argvs.push(argv); const c = new EventEmitter(); c.pid = 0; c.exitCode = null; c.signalCode = null; setImmediate(() => { c.exitCode = status; c.emit('exit', status, null); c.emit('close', status); }); return c; };
 }
