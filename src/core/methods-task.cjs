@@ -343,17 +343,22 @@ function requireCurrentLease(E, leaseId) {
   return l;
 }
 
+// A lease that ran out is still its holder's while it is the task's current, unreleased lease and the task is `assigned`: a release is accepted
+// on it (releaseNow) and so is a renew, or a host that slept past the lease's length would lose every lease. One transaction, so no second live lease.
 async function renew(E, caller, args) {
-  const l = requireCurrentLease(E, args.lease_id);
-  if (l.holder !== caller.worker_id || l.holder_role !== 'worker' || require('./worker-run-guard.cjs').leaseOfOtherRun(E, caller, l)) {
-    throw err('E_NOT_HOLDER', `lease ${l.id} is held by ${l.holder_role} ${l.holder} under run ${l.run_id}, and this call came from worker ${caller.worker_id} of run ${caller.run_id}`, { lease_id: l.id, holder: l.holder, holder_role: l.holder_role, lease_run_id: l.run_id });
-  }
-  const t = Date.now();
-  if (l.released_at != null) throw err('E_LEASE_EXPIRED', `lease ${l.id} was released at ${l.released_at} and a released lease cannot be renewed`, { lease_id: l.id, released_at: l.released_at });
-  if (l.expires_at != null && Number(l.expires_at) < t) {
-    throw err('E_LEASE_EXPIRED', `lease ${l.id} expired at ${l.expires_at}, ${t - Number(l.expires_at)} ms ago, so the orchestrator must assign it again`, { lease_id: l.id, expires_at: l.expires_at });
-  }
-  const row = rows.append(E.store, 'lease', { ...l, expires_at: t + ttlFrom(args), ttl_ms: ttlFrom(args) }, E.writtenBy(caller), t);
+  const row = E.store.tx(() => {
+    const l = requireCurrentLease(E, args.lease_id);
+    if (l.holder !== caller.worker_id || l.holder_role !== 'worker' || require('./worker-run-guard.cjs').leaseOfOtherRun(E, caller, l)) {
+      throw err('E_NOT_HOLDER', `lease ${l.id} is held by ${l.holder_role} ${l.holder} under run ${l.run_id}, and this call came from worker ${caller.worker_id} of run ${caller.run_id}`, { lease_id: l.id, holder: l.holder, holder_role: l.holder_role, lease_run_id: l.run_id });
+    }
+    const t = Date.now();
+    if (l.released_at != null) throw err('E_LEASE_EXPIRED', `lease ${l.id} was released at ${l.released_at} and a released lease cannot be renewed`, { lease_id: l.id, released_at: l.released_at });
+    if (l.expires_at != null && Number(l.expires_at) < t) {
+      const task = rows.current(E.store, 'task', l.task_id);
+      if (!task || task.state !== 'assigned') throw err('E_LEASE_EXPIRED', `lease ${l.id} expired at ${l.expires_at}, ${t - Number(l.expires_at)} ms ago, and task ${l.task_id} is ${task ? task.state : 'gone'}, so the orchestrator must assign it again`, { lease_id: l.id, expires_at: l.expires_at, task_state: task ? task.state : null });
+    }
+    return rows.append(E.store, 'lease', { ...l, expires_at: t + ttlFrom(args), ttl_ms: ttlFrom(args) }, E.writtenBy(caller), t);
+  });
   E.noteWrite();
   return row;
 }
