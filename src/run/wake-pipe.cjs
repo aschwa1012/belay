@@ -13,8 +13,7 @@
 // Every published wake is retained (bounded) and replayed to a client that connects later: the mod
 // dedupes by id in a file, so a replay after a mod reload costs nothing and a gap loses nothing. A claim the publisher takes when it
 // publishes a wake stays taken for as long as the publisher lives: the mod retries a refused submit on its own clock and the publisher
-// replays the line to a client that connects, so worker_wait is never offered a wake the mod still owes. The claims the delivered file
-// never named are released only when the publisher stops (sweepOwed). A claimed wake the delivered file does not name is replayed on
+// replays the line to a client that connects. The claims the delivered file never named are released only when the publisher stops (sweepOwed). A claimed wake the delivered file does not name is replayed on
 // connect even after the retained cap has pushed its line out.
 
 const net = require('node:net');
@@ -78,8 +77,8 @@ function startWakePublisher({
 
   const send = (sock, line) => { try { sock.write(line); } catch { clients.delete(sock); } };
 
-  // ADR 0074 decision 4: a policy exception the run wait (worker_wait) already returned is not published again, and the reverse: the claim
-  // (run-digest.cjs claimException) is taken at the instant of publishing. Without a data dir there is no wait to share it with.
+  // ADR 0074 decision 4: the claim (run-digest.cjs claimException) is taken at the instant of publishing, so a wake is published once and the plan's
+  // relaunch and silence steps read the claim as "the orchestrator was told". A wake whose claim is already held is not published again. Without a data dir there is no claim.
   const claimed = (w) => {
     const D = dataDir ? require('./run-digest.cjs') : null;
     const uid = D ? D.wakeUid({ ...(w.ev || {}), worker_id: w.worker_id }) : null;
@@ -88,16 +87,14 @@ function startWakePublisher({
     try { won = D.claimException({ dataDir, runId, uid }); } catch { won = true; } // a claim that cannot be made delivers: never lose a wake for want of a file
     if (won) owedRef.set(w.id, uid);
     if (won && deliveredFile) owed.set(uid, { id: w.id, at: now() }); // claimed at publish, not yet delivered: named away by sweepOwed, released by it only at stop
-    if (!won) lost.set(uid, w); // kept: if worker_wait's claim is released (its reply was lost), this wake is published after all
     return won;
   };
   const owedRef = new Map(); // wake id -> delivery key, for the claims this publisher took
   const owed = new Map(); // uid -> { id, at }: wakes this publisher claimed that the mod's delivered file has not yet named
   // The claim is taken before the mod has the line and is kept while this publisher lives, however long the delivery takes: the mod tries a
-  // refused submit again on its own clock, and a line the delivered file does not name is replayed to every client that connects, so a
-  // second path (worker_wait) offering the same wake would only deliver it twice. A poll drops what the delivered file names (the claim
-  // then stands for good). `all` is the final sweep at stop: nothing more can arrive, so a wake the file never named is released and
-  // worker_wait (ADR 0074 decision 4, the second read path) offers it.
+  // refused submit again on its own clock, and a line the delivered file does not name is replayed to every client that connects. A poll
+  // drops what the delivered file names (the claim then stands for good). `all` is the final sweep at stop: nothing more can arrive, so a wake
+  // the file never named is released (and recorded in stats.released), so a later publisher of the run is not held back by it.
   function sweepOwed(all = false) {
     if (!owed.size) return;
     const named = namedIds() || new Set(); // no file yet: nothing is named
@@ -111,7 +108,6 @@ function startWakePublisher({
       try { D.release({ dataDir, runId, uids: [uid] }); } catch { stats.errors += 1; stats.last_error = 'release'; }
     }
   }
-  const lost = new Map(); // uid -> the wake another path's claim kept this one from publishing
   // Claimed wakes the delivered file has not named: id -> line. Kept past RETAIN_MAX, so a client that connects later is still replayed a
   // claimed wake it never submitted. Dropped once the file names it; a client that already submitted it dedupes the replay by id, so the
   // worst case of an unreadable file is a repeat the mod ignores, never a loss.
@@ -129,7 +125,7 @@ function startWakePublisher({
   // `rider`: a digest folded into this wake's own line ({ text, n }), after the wake's text and its ref, which are never cut. -> true when published.
   function publish(w, rider = null) {
     if (!claimed(w)) return false;
-    const ref = owedRef.get(w.id); // a claimed wake carries its delivery key, so a repeat after a release is recognisable (worker_wait names the same key)
+    const ref = owedRef.get(w.id); // a claimed wake carries its delivery key, so a repeat is recognisable
     const text = (ref ? WR.withRef(w.text, WR.shortRef(ref)) : w.text) + (rider ? rider.text : '');
     if (receipt.length < RECEIPT_MAX) receipt.push(require('./wake-record.cjs').wakeRecord({ ...(w.ev || {}), event: w.event || (w.ev && w.ev.event), worker_id: w.worker_id, rider }, text, now() - t0, null)); // the run receipt's wakes[], as headless fills it
     const line = `${JSON.stringify({ id: w.id, text })}\n`;
@@ -199,7 +195,6 @@ function startWakePublisher({
       if (stopped) { dropQueued(); return; } // a pass that was awaiting the store when stop() ran: what it just derived goes into the record too
       if (budgetWake) for (const bw of budgetWake.takeWakes()) publish({ id: bw.id, text: bw.text, event: 'budget_pause', ev: bw }); // the budget pause's own wake is the one a hold does not keep back
       sweepOwed();
-      if (lost.size) for (const [uid, w] of lost) if (!require('./run-digest.cjs').isClaimed({ dataDir, runId, uid })) { lost.delete(uid); queue.push(w); } // a released claim: publish what it had held back
       if (dataDir && queue.some((q) => q.event === 'death')) await planned.check(); // a death has a second delivery path once the store shows a plan
       stats.held_max = Math.max(stats.held_max, queue.length);
       let held = false;
@@ -256,8 +251,8 @@ function startWakePublisher({
   listening.catch(() => {}); // the caller reads the failure from `listening`; an unread one must not crash the process
 
   // What is still queued (a run pause) or held for its release evaluation is not published once the publisher has stopped:
-  // each is recorded with its reason, so no wake found is missing from the receipt. A queued death or exception the run wait already claimed
-  // was delivered by that path (ADR 0074 decision 4), so it is left out rather than called unpublished.
+  // each is recorded with its reason, so no wake found is missing from the receipt. A queued death or exception whose claim is already held
+  // was delivered (ADR 0074 decision 4), so it is left out rather than called unpublished.
   function dropQueued() {
     const D = dataDir ? require('./run-digest.cjs') : null;
     const elsewhere = (q) => { try { const uid = D && D.wakeUid({ ...(q.ev || {}), worker_id: q.worker_id }); return !!uid && D.isClaimed({ dataDir, runId, uid }); } catch { return false; } };

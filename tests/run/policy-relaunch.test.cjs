@@ -131,7 +131,7 @@ test('holdDeaths: a death the plan will relaunch waits, is dropped and claimed w
   w.byId.set('T', leased()); w.steps = [built('T'), relStep(2, 'done', { trigger_seq: 8, row_ref: 'lease:l1' })];
   assert.deepStrictEqual(await w.call([]), [], 'done: dropped');
   assert.strictEqual(w.seen.deathHeld.size, 0);
-  assert.ok(w.isClaimed(ev), 'and claimed, so a later worker_wait does not return it');
+  assert.ok(w.isClaimed(ev), 'and claimed, so no later path delivers it');
   const w2 = wakeSide([built('T')]);
   const ev2 = death({ seq: 12, life: '4242:2' });
   assert.deepStrictEqual(await w2.call([ev2]), []);
@@ -169,25 +169,6 @@ test('holdDeaths: an operator kill, a second death, and a death the plan cannot 
   assert.ok(await passes(() => {}, [built('T'), relStep(2, 'done')]), 'the one relaunch is used: this is the second death');
   assert.ok(await passes((m) => m.set('T', task('T', { policy: { review: { worker: 'r' } } })), [built('T')]), 'a plan with no build step');
   assert.ok(await passes((m) => m.set('T', leased()), [built('T')]), 'a task held by someone: nothing to relaunch');
-});
-
-test('the run wait does not return a death a relaunch is handling, and claims it once the relaunch is done', async () => {
-  const { createRunWait } = require('../../src/run/run-wait.cjs');
-  const dataDir = tmpDir();
-  let tasks = [task('T')]; let steps = [built('T')];
-  const core = { task: { list: async () => ({ tasks }) }, policy: { list: async () => ({ rows: steps.slice() }) }, integration: { list: async () => ({ integrations: [] }) } };
-  const clock = { t: 0, now: () => clock.t, sleep: async (ms) => { clock.t += ms; } };
-  const rw = createRunWait({ core, runId: 'r', dataDir, claimant: { pid: process.pid, created: 'x' }, watcher: { poll: async () => [] }, pollMs: 10, clock });
-  const dead1 = [{ id: 'b1', settled: true, state: 'dead', pid: 4242, pidCreated: '1', exitCode: 1, turns: 1, deathEstablishedBy: 'exit' }];
-  const first = await rw.wait({ ms: 50, t0: 0, workers: dead1 });
-  assert.strictEqual(first.event, null, `a relaunch is due: the death is not told ${JSON.stringify(first)}`);
-  tasks = [task('T', { state: 'assigned', lease: { holder: 'b1', expired: false } })]; steps = [built('T'), relStep(2, 'done')];
-  const second = await rw.wait({ ms: 50, t0: clock.t, workers: dead1 });
-  assert.strictEqual(second.event, null, 'the relaunch is done: still not told');
-  tasks = [task('T', { state: 'done' })];
-  const third = await rw.wait({ ms: 50, t0: clock.t, workers: dead1 });
-  assert.strictEqual(third.event, null, 'claimed when it was handled: not told later either, even when the task has moved on');
-  assert.ok(D.isClaimed({ dataDir, runId: 'r', uid: D.deathUid('b1', 'death', D.lifeOf(4242, '1')) }));
 });
 
 test('a restart that leaves the task with someone else stops the restarted worker, and says so', async () => {
@@ -262,19 +243,11 @@ test('the kill mark matches the process by pid and creation time, reports a fail
   assert.strictEqual(KM.mark(blocker, 'b1', 7, '100'), false, 'a write that cannot be made says so (the kill receipt carries mark_written: false)');
 });
 
-test('the run wait ends its hold after the same bound as the wake, and a death already reported to the orchestrator is not relaunched', async () => {
-  const { createRunWait } = require('../../src/run/run-wait.cjs');
+test('a death already reported to the orchestrator (its claim is held) is not relaunched', async () => {
   const dataDir = tmpDir();
-  const core = { task: { list: async () => ({ tasks: [task('T')] }) }, policy: { list: async () => ({ rows: [built('T')] }) }, integration: { list: async () => ({ integrations: [] }) } };
-  const clock = { t: 0, now: () => clock.t, sleep: async (ms) => { clock.t += ms; } };
-  const rw = createRunWait({ core, runId: 'r', dataDir, claimant: { pid: process.pid, created: 'x' }, watcher: { poll: async () => [] }, pollMs: 10, clock });
-  const dead1 = [{ id: 'b1', settled: true, state: 'dead', pid: 4242, pidCreated: '1', exitCode: 1, turns: 1, deathEstablishedBy: 'exit' }];
-  assert.strictEqual((await rw.wait({ ms: 50, t0: 0, workers: dead1 })).event, null, 'held');
-  clock.t += RL.HOLD_MAX_MS;
-  const later = await rw.wait({ ms: 50, t0: clock.t, workers: dead1 });
-  assert.strictEqual(later.event, 'exception', 'past the bound the death is told');
-  // The step: its death was told, so the plan does not restart the worker under the orchestrator.
+  // The wake that told the orchestrator claimed the death's marker: the step reads it as "told", so the plan does not restart the worker under the orchestrator.
   const uid = D.deathUid('b1', 'death', D.lifeOf(4242, '1'));
+  assert.ok(D.claimException({ dataDir, runId: 'r', uid }));
   assert.ok(D.isClaimed({ dataDir, runId: 'r', uid }));
   let restarted = 0;
   const env = { runId: 'r', dataDir, restart: async () => { restarted += 1; }, core: { task: { get: async () => ({ id: 'T', state: 'open', lease: null }) }, worker: { list: async () => ({ workers: [{ id: 'b1', state: 'dead', pid: 4242, pid_created: '1' }] }) } } };

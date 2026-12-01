@@ -41,8 +41,7 @@ function parseArgv(argv) {
         + 'See src/run/launch.cjs orchestratorLaunchArgv');
     }
     if (a === '--no-embed') { out.embed = false; continue; }
-    // Accepted and ignored. It gated worker_wait while ADR 0014 finding 1 was being probed; ADR 0015
-    // admitted the tool, so the flag names the default. Kept so older probe drivers
+    // Accepted and ignored. It gated a wait tool in an earlier probe, and the tool has since been retired (the orchestrator waits by the wake). Kept so older probe drivers
     // that pass it still run against this adapter unchanged.
     if (a === '--experimental-worker-wait') continue;
     // --permit is a worker adapter's flag; the role check runs once argv is fully parsed.

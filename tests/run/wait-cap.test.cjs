@@ -48,6 +48,32 @@ async function withEnv(value, fn) {
   }
 }
 
+test('the bound: the default is 110 s, and MCP_TOOL_TIMEOUT less 10 s caps any request', () => {
+  const { boundOf, DEFAULT_WAIT_MS } = require('../../src/run/wait.cjs');
+  assert.strictEqual(DEFAULT_WAIT_MS, 110000);
+  assert.deepStrictEqual(boundOf(undefined, {}), { ms: 110000, capNote: null });
+  assert.deepStrictEqual(boundOf(0, {}), { ms: 110000, capNote: null }, 'a falsy request is the default');
+  assert.deepStrictEqual(boundOf(600000, { MCP_TOOL_TIMEOUT: '120000' }), { ms: 110000, capNote: { timeout_capped: { requested_ms: 600000, used_ms: 110000, by: 'MCP_TOOL_TIMEOUT 120000 ms less a 10,000 ms margin' } } });
+  assert.strictEqual(boundOf(110000, { MCP_TOOL_TIMEOUT: '12000' }).ms, 2000);
+  assert.strictEqual(boundOf(110000, { MCP_TOOL_TIMEOUT: '5000' }).ms, 1000, 'at least 1,000 ms');
+  assert.strictEqual(boundOf(110000, { MCP_TOOL_TIMEOUT: 'soon' }).ms, 110000, 'a non-numeric variable changes nothing');
+});
+
+test('the run manager still has its per-worker wait, and no worker named with none launched is E_ARGS', async () => {
+  const sb = sandbox();
+  const m = mgr(sb);
+  try {
+    assert.equal(typeof m.wait, 'function');
+    assert.equal(m.setPolicyWait, undefined, 'no run wait is wired in: the manager takes none');
+    await assert.rejects(() => m.wait({ timeout_ms: 50 }), (e) => e.code === 'E_ARGS' && /launched none/.test(e.message));
+    await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hello', worker_id: 'c0' });
+    await m._waitTurn('c0', 8000);
+    const r = await m.wait({ worker_ids: ['c0'], timeout_ms: 1000 });
+    assert.deepEqual([r.event, r.already, r.timed_out], ['turn_end', true, false]);
+    assert.equal((await m.wait({ timeout_ms: 1000 })).event, 'turn_end', 'no worker named: the workers this manager launched');
+  } finally { await m.shutdown(); }
+});
+
 test('a request above the cap comes back timed_out near the cap, naming requested and used', async () => {
   const m = await midTurn('c1');
   try {

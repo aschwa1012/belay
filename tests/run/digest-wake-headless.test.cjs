@@ -1,9 +1,9 @@
 'use strict';
 require('../helpers/tmp.cjs');
-// digest-wake-headless.test.cjs — ADR 0074 amendment 2, the headless path: every policy step reaches the orchestrator in exactly one digest,
-// whether it waits for the run or is only woken. Before it, the headless run wrote wakes to stdin and never a digest, so an orchestrator that
-// never called worker_wait saw none of belay's steps (a run woken 13 times with no wait had 11 steps in no digest). Through the run's own
-// orchestrator loop (fake executable, fake core) and the run wait; the claim files are the record of what was shown.
+// digest-wake-headless.test.cjs — ADR 0074 amendment 2, the headless path: every policy step reaches the orchestrator in exactly one digest.
+// Before it, the headless run wrote wakes to stdin and never a digest, so an orchestrator that was only woken saw none of belay's steps (a run
+// woken 13 times had 11 steps in no digest). Through the run's own orchestrator loop (fake executable, fake core); the claim files are
+// the record of what was shown.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -13,7 +13,6 @@ const path = require('node:path');
 
 const D = require('../../src/run/run-digest.cjs');
 const DW = require('../../src/run/digest-wake.cjs');
-const { createRunWait } = require('../../src/run/run-wait.cjs');
 const { runOrchestrator } = require('../../src/run/orchestrator.cjs');
 const { createFakeCore } = require('./fake-core.cjs');
 const { cleanup } = require('../core/helpers.cjs');
@@ -49,9 +48,8 @@ async function withFake(fn) {
 }
 const digestWakes = (out) => out.wakes.filter((w) => w.event === 'policy_digest');
 const shownSeqs = (dataDir) => D.readDigests(dataDir, RUN).flatMap((d) => d.lines.map((l) => l.step_seq));
-const clock = () => { const c = { t: 0, now: () => c.t, sleep: async (ms) => { c.t += ms; } }; return c; };
 
-test('woken, never waiting: the steps reach the orchestrator in a digest written after the wake, once', async () => {
+test('woken: the steps reach the orchestrator in a digest that rides the wake, once', async () => {
   const steps = [stepRow(1, 'fix', 'W', 'task:f1'), stepRow(2, 're_review', 'W', 'task:r2'), stepRow(3, 'integrate', 'W', 'integration:i1')];
   const { root, sb, core } = setup([W], steps);
   try {
@@ -62,8 +60,7 @@ test('woken, never waiting: the steps reach the orchestrator in a digest written
     const ds = D.readDigests(sb.dataDir, RUN);
     assert.deepStrictEqual(ds.map((d) => d.via), ['wake']);
     assert.deepStrictEqual(shownSeqs(sb.dataDir), [1, 2, 3], 'every step shown, each once');
-    const r = await createRunWait({ core, runId: RUN, dataDir: sb.dataDir, pollMs: 100, clock: clock() }).wait({ ms: 300, t0: 0, workers: [] });
-    assert.strictEqual(r.digest, undefined, 'the wait does not show them again');
+    assert.strictEqual(D.claimDigest({ dataDir: sb.dataDir, runId: RUN, rows: await D.listFresh(core, sb.dataDir, RUN) }), null, 'no later asker is shown them again');
   } finally { cleanup(root); }
 });
 
@@ -76,11 +73,11 @@ test('a step after the last wake: the idle close writes the digest first, then c
   } finally { cleanup(root); }
 });
 
-test('a mix: steps a wait already showed are not in the wake\'s digest, and the rest are, once each', async () => {
+test('a mix: steps an earlier digest already showed are not in the wake\'s digest, and the rest are, once each', async () => {
   const steps = [stepRow(1, 'fix', 'W', 'task:f1'), stepRow(2, 're_review', 'W', 'task:r2')];
   const { root, sb, core } = setup([W], steps);
   try {
-    const waited = D.claimDigest({ dataDir: sb.dataDir, runId: RUN, rows: steps.slice(0, 1), via: 'wait' }); // the orchestrator waited once, then only by the wake
+    const waited = D.claimDigest({ dataDir: sb.dataDir, runId: RUN, rows: steps.slice(0, 1), via: 'wait' }); // a digest an earlier version of belay took for a wait (a resumed run)
     assert.deepStrictEqual(waited.lines.map((l) => l.step_seq), [1]);
     const out = await withFake(() => runWith(core, sb));
     assert.strictEqual(digestWakes(out).length, 0, 'the digest rode the wake');
@@ -90,11 +87,11 @@ test('a mix: steps a wait already showed are not in the wake\'s digest, and the 
   } finally { cleanup(root); }
 });
 
-test('the wait claimed every step first: the run writes no digest wake', async () => {
+test('an earlier digest claimed every step first: the run writes no digest wake', async () => {
   const steps = [stepRow(1, 'fix', 'W', 'task:f1')];
   const { root, sb, core } = setup([W], steps);
   try {
-    assert.ok(D.claimDigest({ dataDir: sb.dataDir, runId: RUN, rows: steps, via: 'wait' }));
+    assert.ok(D.claimDigest({ dataDir: sb.dataDir, runId: RUN, rows: steps, via: 'wait' })); // as an earlier version's wait left it
     const out = await withFake(() => runWith(core, sb));
     assert.strictEqual(digestWakes(out).length, 0, JSON.stringify(out.wakes));
     assert.deepStrictEqual(D.readDigests(sb.dataDir, RUN).map((d) => d.via), ['wait']);
@@ -110,8 +107,8 @@ test('a digest wake the run could not write gives its claim back, so the steps s
     const state = { wakesSuppressed: [] };
     const ev = { event: 'policy_digest', worker_id: `digest:${RUN}`, text: rec.text, digest_n: rec.n };
     assert.strictEqual(DW.deliver(ev, { writeWake: (e) => state.wakesSuppressed.push({ ...e, reason: 'stdin was broken' }), state, dataDir, runId: RUN }), false);
-    const again = D.claimDigest({ dataDir, runId: RUN, rows, via: 'wait' });
-    assert.ok(again && again.lines[0].step_seq === 1, 'released: the wait is offered the step');
+    const again = D.claimDigest({ dataDir, runId: RUN, rows, via: 'wake' });
+    assert.ok(again && again.lines[0].step_seq === 1, 'released: the next asker is offered the step');
   } finally { cleanup(root); }
 });
 
@@ -169,9 +166,9 @@ test('a claim that fails on a file error (EPERM) claims nothing and does not thr
   } finally { nodeFs.linkSync = realLink; cleanup(root); }
 });
 
-// The operator's rule for 0.4.0: the orchestrator does not use worker_wait. A run where it never calls it still gets every exception, every
-// death and every step, each exactly once, by the wake, and still closes. The fake orchestrator makes no tool call at all.
-test('an orchestrator that never calls worker_wait gets every exception, death and step once, by the wake, and the run closes', async () => {
+// The orchestrator waits by the wake: a run where it makes no tool call at all still gets every exception, every death and every step,
+// each exactly once, by the wake, and still closes. The fake orchestrator makes no tool call at all.
+test('an orchestrator that makes no call gets every exception, death and step once, by the wake, and the run closes', async () => {
   const steps = [stepRow(1, 'fix', 'W', 'task:f1'), stepRow(2, 're_review', 'W', 'task:r2'), stepRow(3, 'integrate', 'W', 'integration:i1')];
   const { root, sb, core } = setup([W], steps);
   try {
@@ -180,52 +177,34 @@ test('an orchestrator that never calls worker_wait gets every exception, death a
     assert.strictEqual(out.wakes.filter((w) => w.exception === 'E5').length, 1, JSON.stringify(out.wakes));
     assert.strictEqual(out.wakes.filter((w) => w.event === 'death' && w.worker_id === 'w2').length, 1, 'the death, once');
     assert.deepStrictEqual(shownSeqs(sb.dataDir), [1, 2, 3], 'every step in a digest, once');
-    assert.ok(D.readDigests(sb.dataDir, RUN).every((d) => d.via === 'wake'), 'no wait was needed');
-    assert.deepStrictEqual(out.wakes_suppressed.filter((w) => w.reason === 'delivered by worker_wait'), [], 'nothing left to a wait');
+    assert.ok(D.readDigests(sb.dataDir, RUN).every((d) => d.via === 'wake'), 'every digest rode a wake');
+    assert.deepStrictEqual(out.wakes_suppressed.filter((w) => /already delivered/.test(w.reason)), [], 'nothing was held back as already delivered');
   } finally { cleanup(root); }
 });
 
-// A wait that claimed an exception first and then gave the claim back (cancelled before its reply, or its adapter gone) leaves it to the
-// stdin path, which offers it again: a released exception is not left to a later wait.
-test('an exception a wait claimed and then released reaches the orchestrator by the stdin wake, once', async () => {
-  const { root, sb, core } = setup([W], []);
-  try {
-    const PW = require('../../src/run/policy-wakes.cjs');
-    const w = (await PW.createPolicyWatcher({ core, runId: RUN, enabled: true }).poll())[0];
-    const uid = `${w.worker_id}:${w.key}`;
-    assert.ok(D.claimException({ dataDir: sb.dataDir, runId: RUN, uid }), 'a wait claimed it first');
-    let polls = 0;
-    const list = core.worker && core.worker.list ? core.worker.list : async () => ({ workers: [] });
-    core.worker = { ...(core.worker || {}), list: async (a) => { polls += 1; if (polls === 2) D.release({ dataDir: sb.dataDir, runId: RUN, uids: [uid] }); return list(a); } }; // the wait's reply was never sent
-    const out = await withFake(() => runWith(core, sb));
-    assert.strictEqual(out.wakes_suppressed.filter((s) => s.exception === 'E5' && s.reason === 'delivered by worker_wait').length, 1, 'first held back for the wait');
-    assert.strictEqual(out.wakes.filter((x) => x.exception === 'E5').length, 1, `then written once the claim was given back: ${JSON.stringify(out.wakes)}`);
-  } finally { cleanup(root); }
-});
-
-// The done wake is delivered once, headless as well: the stdin wake claims it like an exception, so a run wait that took it first suppresses it.
-test('headless: the done wake is written once, and not at all when the run wait claimed it first', async () => {
+// The done wake is delivered once, headless as well: the stdin wake claims it like an exception, so a claim already held suppresses it.
+test('headless: the done wake is written once, and not at all when its claim is already held', async () => {
   const PLAN = { review: { worker: 'rv' }, integrate: 'on_hold' };
   const done = [
     { id: 'A', seq: 10, run_id: RUN, state: 'done', policy: PLAN, policy_rev: 1, depends_on: [], repairs: null, lease: null, acceptance: { commands: [] }, review: { review_id: 'R', state: 'holds' }, integration: { state: 'merged' }, results: { trigger: 'release', executable: true, passed: true, checks: [] } },
     { id: 'R', seq: 11, run_id: RUN, state: 'done', policy: null, depends_on: ['A'], repairs: null, lease: null, acceptance: { verdict: true }, results: { trigger: 'release', evaluated_at: 9, executable: true, passed: true, checks: [{ kind: 'verdict', executable: true, passed: true }] } },
   ];
   const ints = [{ id: 'i1', seq: 20, run_id: RUN, state: 'evaluated', passed: true, into_branch: `belay/integrate/${RUN}`, head_sha: '0123456789abcdef' }];
-  for (const waitFirst of [false, true]) {
+  for (const heldFirst of [false, true]) {
     const { root, sb, core } = setup(done, []);
     try {
       core.integration = { list: async () => ({ integrations: ints }) };
       const { doneOf, wakeOf } = require('../../src/run/done-wake.cjs');
       const uid = D.wakeUid(wakeOf(RUN, doneOf({ runId: RUN, tasks: done, integrations: ints, steps: [] })));
-      if (waitFirst) assert.ok(D.claimException({ dataDir: sb.dataDir, runId: RUN, uid }), 'the run wait returned it');
+      if (heldFirst) assert.ok(D.claimException({ dataDir: sb.dataDir, runId: RUN, uid }), 'told already');
       const out = await withFake(() => runWith(core, sb));
       const written = out.wakes.filter((w) => w.event === 'policy_done');
-      if (waitFirst) {
-        assert.deepStrictEqual(written, [], 'not written to stdin: the wait has it');
-        assert.strictEqual(out.wakes_suppressed.filter((w) => w.event === 'policy_done' && w.reason === 'delivered by worker_wait').length, 1);
+      if (heldFirst) {
+        assert.deepStrictEqual(written, [], 'not written to stdin: the claim is held');
+        assert.strictEqual(out.wakes_suppressed.filter((w) => w.event === 'policy_done' && w.reason === 'already delivered (its claim is held)').length, 1);
       } else {
         assert.strictEqual(written.length, 1, `written once: ${JSON.stringify(out.wakes)}`);
-        assert.ok(D.isClaimed({ dataDir: sb.dataDir, runId: RUN, uid }), 'and claimed, so a later wait does not return it');
+        assert.ok(D.isClaimed({ dataDir: sb.dataDir, runId: RUN, uid }), 'and claimed, so no other path delivers it too');
       }
     } finally { cleanup(root); }
   }

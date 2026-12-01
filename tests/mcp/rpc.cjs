@@ -126,4 +126,18 @@ function runArgv(args, env = {}, ms = 15000) {
   });
 }
 
-module.exports = { Adapter, launch, runArgv, sandboxDir, ROOT, BIN, FAKE };
+// Waits, through the adapter's own `status`, for the real event a test needs from a worker: its `n`th turn has ended (the row shows
+// `turns` >= n and no turn in flight). The status call is the check an orchestrator has now; no timer decides it. -> the worker's status entry.
+// `ids` waits for several workers and answers the entries in the same order.
+async function waitTurn(adapter, ids, n = 1, { deadlineMs } = {}) {
+  const { waitFor } = require('../helpers/wait.cjs');
+  const list = Array.isArray(ids) ? ids : [ids];
+  const entries = await waitFor(async () => {
+    const workers = (await adapter.call('status', {})).structuredContent.workers || [];
+    const got = list.map((id) => workers.find((w) => w.id === id));
+    return got.every((w) => w && w.turns >= n && !w.mid_turn) ? got : null;
+  }, { label: `${list.join(', ')}: turn ${n} ended`, ...(deadlineMs ? { deadlineMs } : {}) });
+  return Array.isArray(ids) ? entries : entries[0];
+}
+
+module.exports = { Adapter, launch, runArgv, sandboxDir, ROOT, BIN, FAKE, waitTurn };

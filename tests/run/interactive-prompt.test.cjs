@@ -57,9 +57,9 @@ test('interactive prompt: says what the mode is', () => {
   assert.match(advice, /Stop and ask the operator which they want: keyword .*, off .*, or stay paused\. Apply their choice with: belay resume run-1 --embedder keyword\|off/);
   assert.match(TWIN, /Ending a turn does not end the run/);
   assert.match(TWIN, /the run ends when the operator quits the session/);
-  // ADR 0037 amendment 6: the wake is how the orchestrator waits; worker_wait is a short check, never a loop
-  // (wait-loop probe: the old "re-call it" text held a turn 165 s in two waits, the new text none).
-  assert.ok(!/Re-call it/.test(TWIN), 'no instruction to re-call worker_wait');
+  // ADR 0037 amendment 6: the wake is how the orchestrator waits; the retired wait tool is not named (wait-loop probe: the old
+  // "re-call it" text held a turn 165 s in two waits, the new text none).
+  assert.ok(!/Re-call it/.test(TWIN), 'no instruction to re-call a wait');
   assert.ok(!/wait on its id/.test(TWIN), 'no "wait on its id"');
   assert.ok(!/worker_wait/.test(TWIN), 'the prompt does not name the wait tool');
   assert.match(TWIN, /check with `mcp__belay__status`[^]*Never call `mcp__belay__status` in a loop\./);

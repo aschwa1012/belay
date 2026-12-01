@@ -2,7 +2,7 @@
 require('../helpers/tmp.cjs'); // every test process gets its own spawn register and tmp cleanup (tests/helpers/tmp.cjs), however it is run
 // start-fail-refusal.test.cjs — two rules meet in start-fail.cjs. A resume whose start fails for want of luck (a row write, a ready
 // window) goes back to parked; a launch the guard REFUSES (native memory: a folder, a settings.json that disagrees) is a standing
-// condition and settles dead, so worker_wait answers dead. The refusal wins whichever way the caller asked for parking.
+// condition and settles dead, so the run manager's wait answers dead. The refusal wins whichever way the caller asked for parking.
 
 const { test } = require('node:test');
 const assert = require('node:assert');

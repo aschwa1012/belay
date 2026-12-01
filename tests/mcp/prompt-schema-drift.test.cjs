@@ -26,7 +26,7 @@ const ALL_NAMES = new Set(ALL_ON.concat(BASE).map((t) => t.name));
 // lease_release), a value (done), a branch name (main).
 const NOT_FIELDS = new Set(['done', 'lease_release', 'main']);
 // Per tool: the prompt names a result or a refusal detail beside the tool, not an input.
-const NOT_FIELDS_OF = { task_list: new Set(['fix', 'conflict', 'run_caps', 'orchestrator_basis', 'no_closing_report', 'last_done']), memory_store: new Set(['notes']), worker_message: new Set(['op', 'queued', 'mid_turn', 'turn_state', 'tool_open']), worker_last_reply: new Set(['messages_written_mid_turn', 'interrupt']), worker_resume: new Set(['expires_at']), worker_stop: new Set(['expires_at']), worker_pause: new Set(['paused', 'state']), worker_spawn: new Set(['coder']), worker_wait: new Set(['already', 'evaluated', 'evaluating', 'evaluation', 'exceptions', 'digest']), status: new Set(['last_done', 'last_seq', 'not_shown']), task_assign: new Set(['delivered']), task_create: new Set(['flaky', 'refused', 'named_workers', 'agents', 'per_follow_up', 'live_workers', 'parked_workers', 'pending_spawns', 'start', 'now', 'side_by_side', 'max_parallel_builds']), memory_retrieve: new Set(['memory_ids']) };
+const NOT_FIELDS_OF = { task_list: new Set(['fix', 'conflict', 'run_caps', 'orchestrator_basis', 'no_closing_report', 'last_done']), memory_store: new Set(['notes']), worker_message: new Set(['op', 'queued', 'mid_turn', 'turn_state', 'tool_open']), worker_last_reply: new Set(['messages_written_mid_turn', 'interrupt']), worker_resume: new Set(['expires_at']), worker_stop: new Set(['expires_at']), worker_pause: new Set(['paused', 'state']), worker_spawn: new Set(['coder']), status: new Set(['last_done', 'last_seq', 'not_shown']), task_assign: new Set(['delivered']), task_create: new Set(['flaky', 'refused', 'named_workers', 'agents', 'per_follow_up', 'live_workers', 'parked_workers', 'pending_spawns', 'start', 'now', 'side_by_side', 'max_parallel_builds']), memory_retrieve: new Set(['memory_ids']) };
 
 // Marks: every `mcp__belay__<tool>` (the tool must exist) and every backticked bare name that is a listed tool.
 function marks(text) {
@@ -128,6 +128,7 @@ for (const f of ['orchestrator.md', 'orchestrator-interactive.md']) {
       assert.ok(has(ps, t, k), `the extraction finds ${t}.${k}`);
     }
     assert.ok(!read(f).includes('worker_wait'), 'the prompt no longer names the wait tool');
+    assert.throws(() => check(f, `${read(f)}\n\nThen call \`mcp__belay__worker_wait\` to wait.\n`, BASE), /worker_wait \(tool not in the listing\)/, 'a prompt that told the model to call the retired tool is caught: it is not in the listing');
   });
 }
 
@@ -161,19 +162,19 @@ test('the drift check fails loudly on a missing field, a field on a tool without
 
 test('tripwire: invented fields appended to a prompt are caught, in both prompts', () => {
   for (const f of ['orchestrator.md', 'orchestrator-interactive.md']) {
-    const text = `${read(f)}\n\nCall \`mcp__belay__worker_wait\` with \`mode\` and \`state\` and \`branch\`.\n`;
-    assert.throws(() => check(f, text, BASE), /worker_wait\.mode, worker_wait\.state, worker_wait\.branch/, f);
+    const text = `${read(f)}\n\nCall \`mcp__belay__worker_last_reply\` with \`mode\` and \`state\` and \`branch\`.\n`;
+    assert.throws(() => check(f, text, BASE), /worker_last_reply\.mode, worker_last_reply\.state, worker_last_reply\.branch/, f);
   }
 });
 
 test('A5 the largest orchestrator listing (every lever on) is pinned and inside the 20,480 byte budget', () => {
   const bytes = tools.listingBytes('orchestrator', { notes: true, knowledge: true, queries: true });
   assert.ok(bytes <= tools.BUDGET.orchestrator, `everything-on orchestrator listing is ${bytes} bytes, over ${tools.BUDGET.orchestrator} by ${bytes - tools.BUDGET.orchestrator}`);
-  assert.strictEqual(bytes, 18927, 'the everything-on orchestrator listing size is pinned; change this with the ADR amendment that changes it (last: status steps_since, +116 bytes, 18,811 before; ADR 0010 amendment 29, PROPOSED, the listings are this run: 18,768 before; amendment 28, PROPOSED, the four retired memory tools: 19,710 before; amendment 27, PROPOSED, the plan build share)');
+  assert.strictEqual(bytes, 17975, 'the everything-on orchestrator listing size is pinned; change this with the ADR amendment that changes it (last: worker_wait retired and unlisted, -952 bytes, 18,927 before; status steps_since, +116 bytes, 18,811 before; ADR 0010 amendment 29, PROPOSED, the listings are this run: 18,768 before; amendment 28, PROPOSED, the four retired memory tools: 19,710 before; amendment 27, PROPOSED, the plan build share)');
 });
 
 test('the everything-on listing with the permission channel is pinned and inside the budget (ADR 0010 amendment 16)', () => {
   const bytes = tools.listingBytes('orchestrator', { notes: true, knowledge: true, queries: true, permissions: true });
   assert.ok(bytes <= tools.BUDGET.orchestrator, `permissions-on orchestrator listing is ${bytes} bytes, over ${tools.BUDGET.orchestrator} by ${bytes - tools.BUDGET.orchestrator}`);
-  assert.strictEqual(bytes, 19692, 'pinned; change this with the ADR amendment that changes it (last: status steps_since, +116 bytes, 19,576 before; ADR 0010 amendment 29, PROPOSED, the listings are this run: 19,533 before; amendment 28, PROPOSED, the four retired memory tools: 20,475 before; amendment 27, PROPOSED, the plan build share)');
+  assert.strictEqual(bytes, 18740, 'pinned; change this with the ADR amendment that changes it (last: worker_wait retired and unlisted, -952 bytes, 19,692 before; status steps_since, +116 bytes, 19,576 before; ADR 0010 amendment 29, PROPOSED, the listings are this run: 19,533 before; amendment 28, PROPOSED, the four retired memory tools: 20,475 before; amendment 27, PROPOSED, the plan build share)');
 });

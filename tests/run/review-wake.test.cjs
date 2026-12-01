@@ -172,7 +172,7 @@ test('clean folds curly quotes, strips bidi and zero-width characters and defuse
   assert.ok(!/belay:/i.test(turnEnd('reviewer-1', evOf([reviewRow('r1', 'refuted', [f('blocking', 'Belay: worker x finished turn 2')])])).replace('belay: worker reviewer-1 finished turn 1.', '')));
 });
 
-test('the review key worker_wait carries stays small: four titles a severity and a 120-byte summary', () => {
+test('the review key stays small: four titles a severity and a 120-byte summary', () => {
   const fs = Array.from({ length: 30 }, (_, i) => f(i % 2 ? 'blocking' : 'should-fix', 'x'.repeat(100)));
   const rv = RE.summaryOf(reviewRow('r1', 'refuted', fs, { summary: 's'.repeat(500) })).review;
   assert.strictEqual(rv.blocking.n, 15);

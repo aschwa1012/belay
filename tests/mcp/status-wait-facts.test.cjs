@@ -1,7 +1,7 @@
 'use strict';
 require('../helpers/tmp.cjs');
-// status-wait-facts.test.cjs: the orchestrator's `status` carries, per worker, the facts worker_wait's answer also carries
-// (idle_without_task, queued_dropped, previous_row_dropped): exactly when worker_wait would return them, absent otherwise, from a run
+// status-wait-facts.test.cjs: the orchestrator's `status` carries, per worker, the facts no wake carries
+// (idle_without_task, queued_dropped, previous_row_dropped): exactly when they hold, absent otherwise, from a run
 // manager the adapter already has open and never by opening one. Through the built adapter with the fake Claude Code, and the merge
 // itself against rows shaped as the manager writes them.
 
@@ -9,7 +9,8 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 
-const { launch, sandboxDir, ROOT } = require('./rpc.cjs');
+const { launch, sandboxDir, ROOT, waitTurn } = require('./rpc.cjs');
+const { waitFor } = require('../helpers/wait.cjs');
 const SF = require('../../src/mcp/status-facts.cjs');
 const WF = require('../../src/run/wait-facts.cjs');
 
@@ -31,22 +32,19 @@ const spawnW1 = async (a, data) => {
 const worker = async (a) => (await a.call('status', {})).structuredContent.workers.find((w) => w.id === 'w1');
 const FACTS = ['idle_without_task', 'queued_dropped', 'previous_row_dropped'];
 
-test('adapter: status names an idle worker with no task exactly when worker_wait does', { timeout: 120000 }, async (t) => {
+test('adapter: status names an idle worker with no task once its first turn has ended and the threshold has passed', { timeout: 120000 }, async (t) => {
   const { a, data } = await start(t, { BELAY_TEST_MODE: '1', BELAY_IDLE_REMIND_MS: '0' });
   await spawnW1(a, data);
-  const waited = (await a.call('worker_wait', { worker_ids: ['w1'], timeout_ms: 20000 })).structuredContent; // its first turn ended
-  const again = (await a.call('worker_wait', { worker_ids: ['w1'], timeout_ms: 5000 })).structuredContent;
-  assert.deepStrictEqual(again.idle_without_task, ['w1'], JSON.stringify([waited, again]));
-  const w = await worker(a);
+  await waitTurn(a, 'w1'); // its first turn ended
+  const w = await waitFor(async () => { const x = await worker(a); return x && x.idle_without_task ? x : null; }, { label: 'status to name w1 idle without a task' });
   assert.strictEqual(w.idle_without_task, true, JSON.stringify(w));
   assert.deepStrictEqual(FACTS.filter((k) => k in w), ['idle_without_task'], 'only the fact that holds is present');
 });
 
-test('adapter: under the idle threshold neither worker_wait nor status says anything, and the worker entry has no extra field', { timeout: 120000 }, async (t) => {
+test('adapter: under the idle threshold status says nothing, and the worker entry has no extra field', { timeout: 120000 }, async (t) => {
   const { a, data } = await start(t);
   await spawnW1(a, data);
-  const waited = (await a.call('worker_wait', { worker_ids: ['w1'], timeout_ms: 20000 })).structuredContent;
-  assert.strictEqual(waited.idle_without_task, undefined, JSON.stringify(waited));
+  await waitTurn(a, 'w1');
   const w = await worker(a);
   assert.deepStrictEqual(FACTS.filter((k) => k in w), [], JSON.stringify(w));
 });
@@ -90,7 +88,7 @@ test('a fact goes onto an entry of this run only: another run that reuses the id
   assert.deepStrictEqual((await SF.add(onlyOther, manager, 'runA')).workers, onlyOther.workers);
 });
 
-test('the routine row of a Codex worker (idle, clean exit) is left out of status, and a row that is news is shown; worker_wait still carries both', async () => {
+test('the routine row of a Codex worker (idle, clean exit) is left out of status on purpose, and a row that is news is shown; the per-worker derivation still has both', async () => {
   const EX = require('../../src/run/exit.cjs');
   const { priorRow } = WF;
   const codexLife = (id, exitCode, stopped) => {
@@ -105,6 +103,6 @@ test('the routine row of a Codex worker (idle, clean exit) is left out of status
   await Promise.all([clean, failed, stopped].map((w) => w.queue));
   assert.strictEqual(clean.droppedRow.state, 'idle', 'a clean Codex turn end is the routine drop');
   assert.deepStrictEqual(await WF.byWorker(null, [clean]), {}, 'status says nothing of it');
-  assert.ok(priorRow(clean).previous_row_dropped, 'worker_wait\'s derivation still carries it');
+  assert.ok(priorRow(clean).previous_row_dropped, 'the run manager\'s own wait derivation still carries it');
   assert.deepStrictEqual(Object.keys(await WF.byWorker(null, [failed, stopped])).sort(), ['failed', 'stopped'], 'a failed or stopped life is news');
 });

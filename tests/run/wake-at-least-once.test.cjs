@@ -1,9 +1,9 @@
 'use strict';
 require('../helpers/tmp.cjs');
 // A claimed wake (a worker death under a plan) is delivered by the mod: it submits the wake line (and, when its submit fails, again on its own
-// clock), and the publisher replays the line to a mod that connects late. The publisher keeps its claim while it lives, so worker_wait is not
+// clock), and the publisher replays the line to a mod that connects late. The publisher keeps its claim while it lives, so no other path is
 // offered a wake the mod still owes, however long that takes: delivery is at least once through the mod (ADR 0074 amendment 1), deduped by id
-// in the delivered file, and never twice through two paths. It is never lost: a wake whose mod record write fails, whose mod is absent or
+// in the delivered file. It is never lost: a wake whose mod record write fails, whose mod is absent or
 // whose submit is refused is submitted once the mod can.
 const { test } = require('node:test');
 const assert = require('node:assert');
@@ -12,7 +12,6 @@ const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
 const { startWakePublisher, wakePipeName } = require('../../src/run/wake-pipe.cjs');
-const { createRunWait } = require('../../src/run/run-wait.cjs');
 const D = require('../../src/run/run-digest.cjs');
 
 const MOD = `file://${path.resolve(__dirname, '../../src/mod/hooks/wake/core.mjs').split('\\').join('/')}`;
@@ -42,10 +41,7 @@ async function setup(tag) {
   const pub = startWakePublisher({ core, runId, dataDir, pipeName: pipe, pollMs: 20, now, deliveredFile });
   await pub.listening;
   const uid = D.deathUid(WID, 'death', D.lifeOf(PID, CREATED));
-  const rw = createRunWait({ core, runId, dataDir, claimant: { pid: process.pid, created: tag }, watcher: { poll: async () => [] }, pollMs: 10 });
-  const workers = [{ id: WID, settled: true, state: 'dead', pid: PID, pidCreated: CREATED, exitCode: 1, turns: 1, deathEstablishedBy: 'process exit' }];
-  const wait = () => rw.wait({ ms: 60, workers });
-  return { base, dataDir, deliveredFile, clock, now, pub, pipe, uid, wait };
+  return { base, dataDir, deliveredFile, clock, now, pub, pipe, uid };
 }
 
 // The retained replay a fresh client is handed on connect, read until it names a claimed wake. A replay that never names one fails
@@ -65,7 +61,7 @@ function claimedLine(pipe, deadlineMs = 60000) {
 const polledPast = async (s) => { const p0 = s.pub.stats().polls; assert.ok(await until(() => s.pub.stats().polls >= p0 + 4), 'four polls ran past the old bound'); };
 const deliveryOf = (createDelivery, s, io) => createDelivery({ file: s.deliveredFile, now: s.now, io: { log: () => {}, ...io } });
 
-test('a claimed wake whose mod record write fails past the old bound is submitted by the mod once, and worker_wait is not offered it', async () => {
+test('a claimed wake whose mod record write fails past the old bound is submitted by the mod once, and the claim stays', async () => {
   const { createDelivery } = await import(MOD);
   const s = await setup('fail');
   try {
@@ -83,7 +79,7 @@ test('a claimed wake whose mod record write fails past the old bound is submitte
     s.clock.skew = PAST;
     await polledPast(s);
     assert.strictEqual(D.isClaimed({ dataDir: s.dataDir, runId, uid: s.uid }), true, 'the publisher keeps the claim the file has not named');
-    assert.strictEqual((await s.wait()).event, null, 'worker_wait does not return the death the mod already submitted');
+    assert.strictEqual(s.pub.stats().released.length, 0, 'and nothing was released');
     failing = false;
     await delivery.retryPending(); // the record lands at last
     assert.ok(fs.readFileSync(s.deliveredFile, 'utf8').includes(death.id));
@@ -91,7 +87,7 @@ test('a claimed wake whose mod record write fails past the old bound is submitte
   } finally { await s.pub.stop(); fs.rmSync(s.base, { recursive: true, force: true }); }
 });
 
-test('a claimed wake whose mod is absent past the old bound is replayed to the mod when it connects, and worker_wait is not offered it', async () => {
+test('a claimed wake whose mod is absent past the old bound is replayed to the mod when it connects, under its own claim', async () => {
   const { createDelivery } = await import(MOD);
   const s = await setup('absent');
   try {
@@ -99,7 +95,6 @@ test('a claimed wake whose mod is absent past the old bound is replayed to the m
     s.clock.skew = PAST; // no mod: nothing names the wake
     await polledPast(s);
     assert.strictEqual(D.isClaimed({ dataDir: s.dataDir, runId, uid: s.uid }), true, 'the publisher keeps the undelivered claim');
-    assert.strictEqual((await s.wait()).event, null, 'worker_wait does not return a wake the mod still owes');
     const death = await claimedLine(s.pipe); // the mod connects late and is replayed the line
     const submits = [];
     const delivery = deliveryOf(createDelivery, s, { write: async (f, c) => { fs.writeFileSync(f, c); }, submit: async (t) => { submits.push(t); } });
@@ -124,7 +119,7 @@ test('a claimed wake whose submit fails is not named in the delivered file, keep
     s.clock.skew = PAST;
     await polledPast(s);
     assert.strictEqual(D.isClaimed({ dataDir: s.dataDir, runId, uid: s.uid }), true, 'the publisher keeps the claim the file never named');
-    assert.strictEqual((await s.wait()).event, null, 'worker_wait does not return a death the mod is still retrying');
+    assert.strictEqual(s.pub.stats().released.length, 0, 'and nothing was released');
     assert.strictEqual(submits, 1, 'the mod submits again only when its retry runs');
     s.clock.skew = PAST + 3000; // the retry is due on the mod's own clock; the file now takes the submit
     ok = true;
@@ -149,6 +144,6 @@ test('a claimed wake whose write lands inside the bound is submitted by the mod 
     s.clock.skew = PAST + 5000;
     await polledPast(s);
     assert.strictEqual(D.isClaimed({ dataDir: s.dataDir, runId, uid: s.uid }), true, 'the delivered file named it: the claim stands');
-    assert.strictEqual((await s.wait()).event, null, 'worker_wait does not repeat it');
+    assert.strictEqual(s.pub.stats().released.length, 0, 'nothing was released');
   } finally { await s.pub.stop(); fs.rmSync(s.base, { recursive: true, force: true }); }
 });

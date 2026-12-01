@@ -52,9 +52,8 @@ const ROUTES = {
   // ADR 0053: a task's own worktree and branch (action remove routes to task.worktreeRemove, belay-mcp.cjs), and the merge step.
   task_worktree: { role: 'orchestrator', via: 'core', method: 'task.worktreeCreate' },
   integrate: { role: 'orchestrator', via: 'core', method: 'integration.merge' },
-  // ADR 0015: admitted to the surface, which is nineteen tools from that record. It is the only way
-  // to wait in the deployment ADR 0009 §1 names first — an operator's own session, which belay
-  // attaches to and therefore cannot wake, because it does not own that session's stdin.
+  // Retired: no longer listed, and a call is refused with its remedy (ORCHESTRATOR_RETIRED, belay-mcp.cjs callTool). The route stays only so the
+  // name is a known one; the refusal comes before it is used. The run manager's own per-worker wait (manager.wait) is internal.
   worker_wait: { role: 'orchestrator', via: 'run', method: 'wait' },
   lease_release: { role: 'worker', via: 'core', method: 'lease.release' },
   // ADR 0047 decision 4: listed only for a worker whose run has the notes lever on (tools-notes.cjs); the core refuses E_LEVER_OFF otherwise.
@@ -199,9 +198,10 @@ const PERMIT_TOOL = {
 // ADR 0043 decision 1: the knowledge agent reads memory it did not write, the corpus among it, so its adapter (a
 // worker adapter whose argv worker id carries the reserved prefix, which only the harness can give) lists and allows
 // the memory read tools and nothing else: no store, no delete, no lease or checkpoint.
-// Four memory tools the orchestrator is no longer offered: status carries what memory_stats gave and memory_search has order newest.
+// Tools the orchestrator is no longer offered: status carries what memory_stats gave and memory_search has order newest; the wake carries
+// what worker_wait returned, and status and task_list are the check. A call is refused with the remedy.
 // Workers and the knowledge agent keep their own lists; the core methods stay for the CLI.
-const ORCHESTRATOR_RETIRED = ['memory_timeline', 'memory_list', 'memory_delete', 'memory_stats'];
+const ORCHESTRATOR_RETIRED = ['memory_timeline', 'memory_list', 'memory_delete', 'memory_stats', 'worker_wait'];
 const KNOWLEDGE_READ_TOOLS = ['memory_retrieve', 'memory_search', 'memory_timeline', 'memory_list', 'memory_stats'];
 const isKnowledgeAgent = (role, workerId) => role === 'worker' && typeof workerId === 'string' && workerId.startsWith('knowledge-');
 const isReviewJob = (role, workerId) => role === 'worker' && typeof workerId === 'string' && isJobId(workerId); // belay's read-only jobs (the note review job, the run-close scrubber and archive reviewer): it reads files and lists no belay tool

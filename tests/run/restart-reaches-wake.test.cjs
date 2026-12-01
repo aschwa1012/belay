@@ -1,7 +1,7 @@
 ﻿'use strict';
 require('../helpers/tmp.cjs'); // a plain `node --test` of this file keeps its temp dirs out of the real temp dir
-// restart-reaches-wake.test.cjs â€” a restart that returned early (`not ready yet`) is not followed by worker_wait in every
-// run, so the orchestrator must hear how the relaunch ended from the wakes alone: a `turn_end` wake when the relaunched
+// restart-reaches-wake.test.cjs â€” a restart that returned early (`not ready yet`) is followed by no call that waits (the
+// orchestrator ends its turn), so the orchestrator must hear how the relaunch ended from the wakes alone: a `turn_end` wake when the relaunched
 // worker's first turn ends, a `death` wake when the relaunch fails and writes its dead row. Both wake paths are driven off
 // the rows a real run manager writes: the headless poll (the real orchestrator loop against the fake executable) and the
 // interactive publisher (its pipe). The slow relaunch is injected (a held row write), so nothing waits on a fixed sleep.

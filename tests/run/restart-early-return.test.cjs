@@ -2,7 +2,7 @@
 require('../helpers/temp-root.cjs').enforceSafeTemp(process.env); // scratch never lands in an indexed folder, even for a bare `node file`
 // restart-early-return.test.cjs — ADR 0048: over MCP a restart answers inside MCP_TOOL_TIMEOUT. With a budget the call is
 // not held by a slow stop or relaunch or by a first turn that does not end: it returns `not ready yet` with
-// first_turn_awaited false, and worker_wait sees the worker come up. Both slow paths are injected (a held row write, a
+// first_turn_awaited false, and the run manager's wait sees the worker come up. Both slow paths are injected (a held row write, a
 // held fake answer), so nothing waits on a fixed sleep and no machine load is needed.
 
 const test = require('node:test');
@@ -53,7 +53,7 @@ function setup(prefix) {
   return { data, worktree, core, m };
 }
 
-test('restart with a budget: a relaunch that is still being written when the budget ends returns not ready yet, and worker_wait sees the worker come up', async () => {
+test('restart with a budget: a relaunch that is still being written when the budget ends returns not ready yet, and the wait sees the worker come up', async () => {
   const { data, worktree, core, m } = setup('belay-restart-early-a-');
   let release = null;
   try {
@@ -90,7 +90,7 @@ test('restart with a budget: a relaunch that is still being written when the bud
   }
 });
 
-test('restart with a budget: a first turn that does not end inside what is left returns not ready yet, and worker_wait gets the turn when it ends', async () => {
+test('restart with a budget: a first turn that does not end inside what is left returns not ready yet, and the wait gets the turn when it ends', async () => {
   const { data, worktree, m } = setup('belay-restart-early-b-');
   const gate = fwd(path.join(data, 'answer.gate'));
   const prev = process.env.FAKE_ANSWER_GATE_FILE;
@@ -152,7 +152,7 @@ function holdOldStop(core, oldPid, fail) {
   return { release: () => release(), armed: () => armed };
 }
 
-test('restart: a budget that ends before launch() leaves a worker_wait that waits for the relaunch, never answers the old life\'s stop', async () => {
+test('restart: a budget that ends before launch() leaves a wait that waits for the relaunch, never answers the old life\'s stop', async () => {
   const { data, worktree, core, m } = setup('belay-restart-early-d-');
   let hold = null;
   try {
@@ -177,7 +177,7 @@ test('restart: a budget that ends before launch() leaves a worker_wait that wait
   }
 });
 
-test('restart: when the relaunch that outlived the budget fails, worker_wait answers that failure, not the old life\'s stop', async () => {
+test('restart: when the relaunch that outlived the budget fails, the wait answers that failure, not the old life\'s stop', async () => {
   const { data, worktree, core, m } = setup('belay-restart-early-e-');
   let hold = null;
   try {
@@ -199,7 +199,7 @@ test('restart: when the relaunch that outlived the budget fails, worker_wait ans
   }
 });
 
-test('worker_wait over several workers answers one that has already finished while another is still relaunching', async () => {
+test('a wait over several workers answers one that has already finished while another is still relaunching', async () => {
   const { data, worktree, core, m } = setup('belay-restart-early-f-');
   let hold = null;
   try {
@@ -223,7 +223,7 @@ test('worker_wait over several workers answers one that has already finished whi
   }
 });
 
-test('worker_wait names the worker whose relaunch failed, not the first one relaunching', async () => {
+test('a wait names the worker whose relaunch failed, not the first one relaunching', async () => {
   const { data, worktree, core, m } = setup('belay-restart-early-g-');
   let hold1 = null; let hold2 = null;
   try {

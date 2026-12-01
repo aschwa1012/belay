@@ -18,7 +18,7 @@ function createStartFail({ core, writeRow }) {
   // `park`: a resume whose launch failed before any row moved (the worker still reads `paused`) goes back to parked, not dead: the
   // child's exit then writes the `paused` row (exit.cjs terminalState), and a retried resume finds the worker as the pause left it.
   // A launch REFUSED by the launch guard (native memory: a folder, a settings.json that disagrees) is a standing condition, not a
-  // transient failure: it settles `dead` (native-memory.cjs refuseLaunch), so worker_wait answers dead, and never parks, whatever else
+  // transient failure: it settles `dead` (native-memory.cjs refuseLaunch), so the run manager's wait answers dead, and never parks, whatever else
   // the caller asked for. Only a start that failed for want of luck (a row write, a ready window) goes back to parked.
   async function abortStart(w, { quiet = false, exitCode = false, park = false, cause = null } = {}) {
     const step = async (fn) => { if (!quiet) return fn(); try { return await fn(); } catch { return undefined; } };

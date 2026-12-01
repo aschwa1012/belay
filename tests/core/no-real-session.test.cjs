@@ -34,7 +34,6 @@ const REVIEWED = {
   'tests/mcp/policy-tools.test.cjs': 'plan validation and a plan with no build step on a run with no project',
   'tests/mcp/protocol.test.cjs': 'its one real-core launch asks status; the file\'s other launches name a fake or a malformed BELAY_FAKE_PATHS',
   'tests/mcp/real-core.test.cjs': 'tasks and rows; no plan, no spawn tool',
-  'tests/mcp/run-wait-confirm.test.cjs': 'a fix step answered by an idle worker row of this process; no spawn',
   'tests/mcp/task-evaluate.test.cjs': 'evaluation of tasks; no spawn',
   'tests/mcp/worktree-tools.test.cjs': 'worker_spawn is refused or stops at an open dependency before anything launches',
 };

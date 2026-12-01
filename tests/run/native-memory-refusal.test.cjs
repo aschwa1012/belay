@@ -1,6 +1,6 @@
 'use strict';
 require('../helpers/temp-root.cjs').enforceSafeTemp(process.env); // scratch never lands in an indexed folder, even for a bare `node file`
-// native-memory-refusal.test.cjs — follow-ups to the native_memory lever: a refused launch settles the worker as dead (worker_wait
+// native-memory-refusal.test.cjs — follow-ups to the native_memory lever: a refused launch settles the worker as dead (the run manager's wait
 // must not answer the paused or stopped state of the life before), and a folder that is not a directory is refused before anything is
 // created, with a failed file write leaving no phantom worker. Driven over the fake executable.
 
@@ -35,7 +35,7 @@ for (const lever of [false, true]) {
   const tag = lever ? 'lever on' : 'lever off';
   const opts = (sb, id) => ({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: id, ...(lever ? { native_memory: sb.mem } : {}) });
 
-  test(`worker_wait after a refused resume of a parked worker answers dead, not paused (${tag})`, async () => {
+  test(`wait after a refused resume of a parked worker answers dead, not paused (${tag})`, async () => {
     const sb = sandbox(); const core = createFakeCore(); const m = mgr(sb, core); const id = 'w-wpark';
     if (lever) process.env.FAKE_MEMORY_AUTO = 'echo';
     try {
@@ -52,7 +52,7 @@ for (const lever of [false, true]) {
     } finally { delete process.env.FAKE_MEMORY_AUTO; await m.shutdown().catch(() => {}); cleanup(sb.d); }
   });
 
-  test(`worker_wait after a refused restart of a stopped worker answers dead, not stopped (${tag})`, async () => {
+  test(`wait after a refused restart of a stopped worker answers dead, not stopped (${tag})`, async () => {
     const sb = sandbox(); const core = createFakeCore(); const m = mgr(sb, core); const id = 'w-wstop';
     if (lever) process.env.FAKE_MEMORY_AUTO = 'echo';
     try {
@@ -127,7 +127,7 @@ test('spawn: a failed file write does not remove a worker directory that existed
 });
 
 // A refusal on the FIRST launch: the worker has no earlier settled life, so only the refusal itself can settle it.
-test('worker_wait after a refused first launch answers dead at once, not timed_out', async () => {
+test('wait after a refused first launch answers dead at once, not timed_out', async () => {
   const sb = sandbox(); const core = createFakeCore(); const id = 'w-first';
   const realWrite = core.worker.write;
   // The seam: when the `starting` row is written, the folder is replaced by a file, which prepareFolder then refuses at launch.

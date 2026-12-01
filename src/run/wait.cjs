@@ -10,34 +10,44 @@ const W = require('./worker.cjs');
 const MT = require('./midturn.cjs'); // one definition of mid-turn: belay's own flag or a turn the stream opened
 const P = require('./process.cjs');
 const { fail } = require('./errors.cjs');
-const { boundOf } = require('./run-wait.cjs');
 const EV = require('./wait-eval.cjs'); // gap 9: a later wait holds for a release evaluation in flight
 
 const now = () => Date.now();
+const DEFAULT_WAIT_MS = 110000;
+const MARGIN_MS = 10000; // ADR 0029 decision 5
+
+// ADR 0029 decision 5: the requested bound, capped at MCP_TOOL_TIMEOUT less 10,000 ms (at least 1,000 ms) when that is set.
+function boundOf(timeoutMs, env = process.env) {
+  const requested = Math.max(1, Number(timeoutMs) || DEFAULT_WAIT_MS);
+  const raw = String(env.MCP_TOOL_TIMEOUT || '').trim();
+  const envTmo = /^\d+$/.test(raw) ? Number(raw) : 0;
+  const limit = envTmo > 0 ? Math.max(1000, envTmo - MARGIN_MS) : Infinity;
+  const ms = Math.min(requested, limit);
+  const capNote = ms < requested
+    ? { timeout_capped: { requested_ms: requested, used_ms: ms, by: `MCP_TOOL_TIMEOUT ${envTmo} ms less a 10,000 ms margin` } }
+    : null;
+  return { ms, capNote };
+}
 // ADR 0058: messages queued during a compaction that a pause, park or relaunch dropped are named in every answer about the worker.
 // The previous process's terminal row a relaunch overtook (exit.cjs lifeWrite): its exit facts, on the answers about this life only.
 // Both are derived in wait-facts.cjs, which the orchestrator's `status` reads too.
 const { dropped, priorRow } = require('./wait-facts.cjs');
 
-function createWait({ workers, get, core = null, policyWait = () => null }) {
+function createWait({ workers, get, core = null }) {
   // ADR 0015 §1. Blocks until one of the named workers (or any worker this manager launched)
   // finishes a turn or dies, or the timeout passes. It is the same shape as `spawn`'s wait for the ready
-  // event, pointed at the next event instead: a tool call that has not returned holds the orchestrator's
-  // turn open, which is the one thing a headless session cannot otherwise do while a worker works.
+  // event, pointed at the next event instead. It is an internal method of the run manager: the knowledge
+  // agent and belay's own jobs call it, and no MCP tool does (the orchestrator waits by the wake).
   // Everything it returns is derived — the event, what established it, the exit code or the checkpoint —
-  // never a row's claim. A timeout is a result (`timed_out: true`), not an error, because the caller's
-  // harness has its own tool timeout and this one has to come back under it.
-  return async function wait({ worker_ids = null, timeout_ms = 110000 } = {}) {
+  // never a row's claim. A timeout is a result (`timed_out: true`), not an error.
+  return async function wait({ worker_ids = null, timeout_ms = DEFAULT_WAIT_MS } = {}) {
     const t0 = now();
-    // ADR 0029 decision 5: the adapter inherits the client's tool timeout (MCP_TOOL_TIMEOUT, read at call
-    // time); a wait longer than that fails at the client, so it is capped at that value less 10,000 ms (at
-    // least 1,000 ms) and the answer says so (run-wait.cjs boundOf). Absent, empty, non-numeric or non-positive: unchanged.
+    // ADR 0029 decision 5: the process inherits the client's tool timeout (MCP_TOOL_TIMEOUT, read at call
+    // time); a wait longer than that would fail at the client, so it is capped at that value less 10,000 ms (at
+    // least 1,000 ms) and the answer says so (boundOf). Absent, empty, non-numeric or non-positive: unchanged.
     const { ms, capNote } = boundOf(timeout_ms);
-    // ADR 0074 decision 2: in a run with a policy, a wait that names no worker waits for the run (run-wait.cjs). Naming workers is as before.
-    // ADR 0058, the idle-workers amendment (proposed): every answer names the workers this manager launched that sit idle with no task.
+    // Every answer names the workers this manager launched that sit idle with no task.
     const idleOf = async () => { const v = await require('./idle-remind.cjs').idleRecords(core, workers.values()); return v.length ? { idle_without_task: v } : {}; };
-    const runWait = policyWait();
-    if (runWait && !(Array.isArray(worker_ids) && worker_ids.length) && await runWait.active()) return runWait.wait({ ms, capNote, t0, workers: [...workers.values()], idleOf });
     const ids = Array.isArray(worker_ids) && worker_ids.length ? worker_ids : [...workers.keys()];
     if (!ids.length) fail('E_ARGS', 'wait needs a worker, and this run manager has launched none');
     const ws = ids.map(get);
@@ -187,4 +197,4 @@ function createWait({ workers, get, core = null, policyWait = () => null }) {
   };
 }
 
-module.exports = { createWait };
+module.exports = { createWait, boundOf, DEFAULT_WAIT_MS };

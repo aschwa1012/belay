@@ -1,6 +1,6 @@
 'use strict';
 // planned.cjs — ADR 0074: whether the run is under a plan, decided ONE way on every path that delivers a wake (the headless run, the interactive
-// pipe, the adapter's worker_wait): from the store. A run is planned when its row carries a default plan or any of its tasks carries one. A
+// pipe, the adapter): from the store. A run is planned when its row carries a default plan or any of its tasks carries one. A
 // plan is never taken back (an amend to `policy: null` hands one task back, it does not unplan the run), so a yes is kept. A no is read again
 // at the next `check()`; callers ask only when a wake that has a second delivery path (a worker death, a stale record) is about to be sent,
 // so a run with no plan pays nothing and one with a plan pays one indexed read per such wake. `value()` is the last answer, for the callers that

@@ -139,7 +139,7 @@ test('an unreadable or half-written delivered file replays the wake once per con
 });
 
 // The claim is kept while the publisher lives, so a line past the cap is replayed to a client that connects long after the old delivery bound,
-// and the claim is still held, so worker_wait cannot have returned the same wake.
+// and the claim is still held, so no other path can have delivered the same wake.
 test('a claimed wake pushed past the cap, long undelivered, is still replayed once to a client that connects, under its own claim', async () => {
   const s = await setup('long');
   try {

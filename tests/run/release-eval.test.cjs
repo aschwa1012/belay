@@ -1,7 +1,7 @@
 'use strict';
 require('../helpers/temp-root.cjs').enforceSafeTemp(process.env); // scratch never lands in an indexed folder, even for a bare `node file`
 // release-eval.test.cjs — ADR 0058 decision 5: a worker that releases its task with a hand-back has it evaluated by the run
-// manager once its turn's row is written, detached from the worker's queue; worker_wait and the wakes carry the result as facts,
+// manager once its turn's row is written, detached from the worker's queue; the run manager's wait and the wakes carry the result as facts,
 // and a lifecycle operation cancels an evaluation in flight without waiting on its commands. Real core, real run manager, the fake
 // Claude Code substrate held mid-turn by a gate file while the test releases the lease as the worker would.
 
@@ -85,9 +85,9 @@ async function releasedTurn(acceptance, result, { stopIdleOnDone = false, during
   }
 }
 
-test('a hand-back whose checks pass is evaluated after the turn, off its queue: done, and worker_wait and one wake say so', { timeout: 90000 }, async () => {
+test('a hand-back whose checks pass is evaluated after the turn, off its queue: done, and the run manager\'s wait and one wake say so', { timeout: 90000 }, async () => {
   const r = await releasedTurn(PASS, { branch: 'b', head: 'h' });
-  assert.deepStrictEqual([r.atTurnEnd.evaluating, r.atTurnEnd.evaluated], [undefined, [{ task_id: r.row.id, state: 'done', passed: true, executable: true, checks: 1, failing: [] }]], 'worker_wait holds the turn end for its evaluation and answers both at once');
+  assert.deepStrictEqual([r.atTurnEnd.evaluating, r.atTurnEnd.evaluated], [undefined, [{ task_id: r.row.id, state: 'done', passed: true, executable: true, checks: 1, failing: [] }]], 'the wait holds the turn end for its evaluation and answers both at once');
   assert.deepStrictEqual([r.row.state, r.row.results.trigger], ['done', 'release']);
   assert.deepStrictEqual(r.waited.evaluated, [{ task_id: r.row.id, state: 'done', passed: true, executable: true, checks: 1, failing: [] }]);
   const all = [r.wakeAtTurnEnd, ...r.followUp.map((e) => e.text)].join('\n');
@@ -130,7 +130,7 @@ test('a stop during the evaluation does not wait for its command: the command is
   assert.deepStrictEqual([r.row.state, r.row.results], ['released', null], 'a cancelled evaluation writes nothing');
 });
 
-test('a stop while worker_wait holds the turn end for the evaluation answers the turn as cancelled, naming the stop', { timeout: 120000 }, async () => {
+test('a stop while the run manager\'s wait holds the turn end for the evaluation answers the turn as cancelled, naming the stop', { timeout: 120000 }, async () => {
   const slow = (dir) => {
     const pidFile = path.join(dir, 'cmd.pid').split(path.sep).join('/');
     return { commands: [{ argv: [process.execPath, '-e', `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 45000)`], timeout_ms: 300000 }] };

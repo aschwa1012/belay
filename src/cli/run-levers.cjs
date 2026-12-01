@@ -42,8 +42,8 @@ const MEMORY_QUERIES_LINE = ' Also give `memory_queries`: 2 to 4 short search li
 
 // The time-bound condition is observable only if the orchestrator is told the bound and can read elapsed time. `belay run` renders the run's
 // start and deadline into it as absolute UTC times (`opts.startedAt`), so the rule carries them through a compaction and needs no call the
-// model must remember; it reads the time now from a shell (`date -u`). An orchestrator that waits by the wake has no worker_wait answer to
-// read waited_ms from (ADR 0037 amendment 7). A pause stops the run's clock (ADR 0023 amendment 3), so the deadline moves later by it.
+// model must remember; it reads the time now from a shell (`date -u`). An orchestrator that waits by the wake has no wait answer to
+// read elapsed time from (ADR 0037 amendment 7). A pause stops the run's clock (ADR 0023 amendment 3), so the deadline moves later by it.
 // Without a start (a prompt check, not a launch) the times are left out. Written in from timeout_ms and dropped when that is 0.
 // `mode` is 'headless' (the default, byte-identical to before) or 'interactive' (ADR 0037 decision 4: the run
 // does not end, so stop-and-surface is stop, store, tell the operator, then wait).

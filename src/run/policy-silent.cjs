@@ -143,7 +143,7 @@ async function holdSilent({ core, runId, events, seen, tasks, polOf, rootOf, wor
   const ctx = { runId, tasks, steps, workers, polOf, rootOf };
   const drop = (ev) => {
     (seen.silentHandled || (seen.silentHandled = [])).push({ worker_id: ev.worker_id, silent_since: ev.silent_since });
-    if (dataDir) { const D = require('./run-digest.cjs'); try { D.claimException({ dataDir, runId, uid: D.wakeUid(ev) }); } catch { /* the wait may return it once more */ } }
+    if (dataDir) { const D = require('./run-digest.cjs'); try { D.claimException({ dataDir, runId, uid: D.wakeUid(ev) }); } catch { /* told once more at worst */ } }
   };
   const send = (ev, r) => (r.restart ? { ...ev, restart: r.restart } : ev);
   const gone = (ev) => { const w = (workers || []).find((r) => r.id === ev.worker_id); return !!w && sinceOf(w.silent_since) !== sinceOf(ev.silent_since); }; // the row no longer shows this silence, a worker the plan drives or not

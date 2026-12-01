@@ -3,7 +3,7 @@
 // one ran on until someone asked. A worker is `idle_without_task` when its process is live, it is between turns, it has been so
 // for at least the reminder threshold, and it holds no unreleased worker lease. All four are derived (invariant 4): the record's
 // or the row's own state, a pid check, the last turn's or event's age, and the task rows' leases. belay's own jobs are never named.
-// worker_wait's answer carries the ids. A wake does not: a coder kept idle for its review's fix round is not a worker to stop.
+// `status` carries the ids (status-facts.cjs). A wake does not: a coder kept idle for its review's fix round is not a worker to stop.
 
 const { isJobId } = require('./job-prefixes.cjs');
 const MT = require('./midturn.cjs'); // one definition of mid-turn: belay's own flag or a turn the stream opened
@@ -22,7 +22,7 @@ async function holders(core) {
   } catch { return null; }
 }
 
-// worker_wait: this run manager's own records. The tasks are read only when some record is idle long enough.
+// From this run manager's own records. The tasks are read only when some record is idle long enough.
 async function idleRecords(core, records, now = Date.now(), ms = thresholdMs()) {
   const idle = [...records].filter((w) => w.child && !w.settled && !MT.isMid(w) && !w.stopRequested && !w.parkRequested && !w.op && !isJobId(String(w.id))
     && now - (w.lastTurnEndAt || w.lastEventAt || now) >= ms);

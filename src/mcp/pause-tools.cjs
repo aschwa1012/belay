@@ -32,7 +32,7 @@ const dropped = (w) => ((w && w.queuedDropped) || []).reduce((n, d) => n + (d.co
 const { isOrchestratorsPause: mayResume } = require('../run/pause-owner.cjs'); // the ruling lives there, with the stop guard
 
 function createPauseTools({ manager, caller, callCore = null, budgetMs = 100000, pendMs = 2000, env = process.env }) {
-  // The tools' own bound stays under the client's tool timeout (MCP_TOOL_TIMEOUT), as worker_wait does (ADR 0029 decision 5).
+  // The tools' own bound stays under the client's tool timeout (MCP_TOOL_TIMEOUT), as the run manager's wait does (ADR 0029 decision 5).
   const bound = () => { const lim = CB.clientLimitMs(env); return lim > 0 ? Math.max(1000, Math.min(budgetMs, lim - CB.MARGIN_MS)) : budgetMs; };
   const by = () => `${caller.role}:${caller.pid}`; // the adapter's own identity, as the pipe builds it (control.cjs)
 
