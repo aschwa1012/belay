@@ -194,11 +194,14 @@ gtest('a hook that rejects the add with git\'s collision text on its stderr is a
   assert.strictEqual(adds, 1, 'one attempt');
   assert.match(e.message, /your post-checkout hook rejected the hooked tree/);
   assert.strictEqual(e.detail.attempts, undefined);
-  assert.strictEqual(e.detail.rollback.worktree_removed, true, 'the existing undo ran');
-  assert.strictEqual(fs.existsSync(wtPath), false);
-  assert.strictEqual(hasBranch(r.repo, 'q/hookmsg'), false);
+  // What the undo reports is not asserted as a flag: a git that removes a tree itself when a hook fails leaves the undo nothing to do.
+  // What must hold on any git is the effect, so a failure prints what the undo said and what git lists.
+  const seenBy = `undo: ${JSON.stringify(e.detail.rollback)}; ${git(r.repo, '--version')}; worktrees: ${git(r.repo, 'worktree', 'list', '--porcelain').replace(/\n/g, ' | ')}`;
+  assert.ok(e.detail.rollback && typeof e.detail.rollback === 'object', `the undo ran (${seenBy})`);
+  assert.strictEqual(fs.existsSync(wtPath), false, `no folder left (${seenBy})`);
+  assert.strictEqual(hasBranch(r.repo, 'q/hookmsg'), false, `no branch left (${seenBy})`);
   const admin = path.join(r.repo, '.git', 'worktrees');
-  assert.deepStrictEqual(fs.readdirSync(admin).filter((n) => n.startsWith('t-')), []);
+  assert.deepStrictEqual(fs.readdirSync(admin).filter((n) => n.startsWith('t-')), [], `no admin directory left (${seenBy})`);
 });
 
 gtest('the queue is not held while a retry waits: an add already in line goes first', async () => {
