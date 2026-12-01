@@ -111,6 +111,13 @@ function createWriteRow(ctx, flags) {
   };
 }
 
+// A restatement never says a terminal state that no row has said yet. A failed resume that a fresh conversation replaces is settled
+// dead but deliberately written as no row (exit.cjs, resume-fallback.cjs); restating its settled state would make it the first and
+// only writer of `dead`, and the orchestrator would be woken for a worker that carries on. Whoever owes the terminal row writes it.
+function heldTerminal(w) {
+  return !!(w.settled && w.settledState && w.state !== w.settledState);
+}
+
 // A base_sha that answered after the record's last row was built: the next row would carry it, but a settled
 // worker may write none, so restate the current state once with it (guarded, so a row someone else wrote since
 // is never written over). Called by worker.cjs when its base lookup resolves.
@@ -121,6 +128,7 @@ function restateBase(w, ctx) {
     if (w.launches !== launches || w.lastRowHadBase || w.exitUndecided) return null; // undecided exit: no terminal row before the decision (exit.cjs)
     // As restatePidCreated: a process gone before its exit was processed is not restated (a `starting` row opens a new life for dead-pids.cjs).
     if (!w.settled && w.pid != null && !P.pidAlive(w.pid)) return null;
+    if (heldTerminal(w)) return null;
     return ctx.writeRow(w, w.settledState || w.state, { guard: true, refresh: true });
   }).catch((e) => {
     w.lastError = { where: 'worker.write/base-sha', code: e && e.code, message: e && e.message };
@@ -138,6 +146,7 @@ function restatePidCreated(w, ctx, force = false) {
     // A process that is gone before its exit was processed is not restated as it was: the settle writes its terminal row, and a
     // `starting` restatement here would open a new life for the run's dead-pid memory (dead-pids.cjs) while the number may be reused.
     if (!w.settled && w.pid != null && !P.pidAlive(w.pid)) return null;
+    if (heldTerminal(w)) return null;
     return ctx.writeRow(w, w.settledState || w.state, { guard: true, refresh: true });
   }).catch((e) => {
     w.lastError = { where: 'worker.write/pid-created', code: e && e.code, message: e && e.message };
