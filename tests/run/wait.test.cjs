@@ -4,6 +4,7 @@ require('../helpers/tmp.cjs'); // a plain `node --test` of this file keeps its t
 // process that exited, a timeout that came back as a result. Nothing here is a worker's claim.
 
 const test = require('node:test');
+const { after } = test;
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -198,13 +199,15 @@ test('wait with no worker ids watches every worker; refuses when none was launch
 // The pid poll holds a death for the exit event (worker.cjs POLL_EXIT_HOLD_MS); these tests need the poll to settle
 // first, so the hold is off for them (the hold itself is tested in manager-exit-hold.test.cjs).
 process.env.BELAY_POLL_EXIT_HOLD_MS = '0';
+const heldExits = []; // the delayed exit timers, cleared when the tests end so a long one does not keep the process alive
 function delayExit(child, ms) {
   const emit = child.emit;
   child.emit = function (ev, ...a) {
-    if (ev === 'exit') { setTimeout(() => emit.call(this, ev, ...a), ms); return true; }
+    if (ev === 'exit') { heldExits.push(setTimeout(() => emit.call(this, ev, ...a), ms)); return true; }
     return emit.call(this, ev, ...a);
   };
 }
+after(() => { for (const t of heldExits) clearTimeout(t); });
 
 test('forced lag: a wait running when the pid poll settles a death still answers with the exit code', async () => {
   const sb = sandbox();
