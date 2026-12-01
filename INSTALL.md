@@ -225,6 +225,13 @@ A headless run has no chat. The orchestrator works from a brief in a file.
      - In a run with a plan, the orchestrator is told once when 80% of the bound has passed.
      - At the bound, belay closes the orchestrator's input and ends the run.
      - A paused run's clock stops.
+   - **`silent_after_ms`** (optional, 180000 to 3600000, default 300000) is how long a headless orchestrator's turn may produce no output at all before belay stops holding the run open for it.
+     - The count starts at the orchestrator's own last output (text, a tool call, a tool's progress heartbeat, a thinking line). Claude Code's acknowledgement of a message belay wrote to it does not count, so belay's own notices cannot keep a dead turn open. Time the machine spent asleep is not counted.
+     - A turn that thinks or runs a tool is not silent: those produce output about every second and every 30 seconds. A long text answer, or a very large file written in one tool call, produces none until it is whole (about 2 seconds per KB), so a limit that is too low can end a healthy turn.
+     - After that long the run closes as soon as nothing else holds it. A worker mid-turn is waited for. Each notice belay still owes the orchestrator before a close (open tasks, uncommitted trees, unread steps) is written once and holds the close until it is answered or `mcp_tool_timeout_ms` (default 120000) passes. Then the orchestrator's input is closed, and `close_grace_ms` (default 10000) is allowed before it is killed.
+     - So with the defaults a hung turn ends about 5 minutes after its last output when nothing is owed, and at most about 11 minutes after it when all three notices are owed (300 s, three timeouts of 120 s, 10 s). A planned run's stall reminders are writes of the same kind and can add one more timeout after the last of them. Raising `mcp_tool_timeout_ms` lengthens each of those waits.
+     - The run exits 1, and `ended_by` says the orchestrator's turn went silent, where its stream is (`stream.jsonl` in the run's `orchestrator_dir`) and that `silent_after_ms` can be raised.
+     - The same number decides when a worker is called silent.
    - **`budget_usd`** is a spend limit in dollars at API rates.
      - At 90% of the limit, belay pauses the run: its workers are parked and the plan starts no new step. The run is not stopped.
      - Resume it with `belay resume <run-id> --budget <usd>` or `--over-budget`.

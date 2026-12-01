@@ -62,7 +62,7 @@ const { DEATH_GRACE_MS, ORPHAN_GRACE_MS } = require('./exit-hold.cjs');
 const HOLDS_FILE = process.env.BELAY_TEST_MODE === '1' ? (process.env.BELAY_TEST_HOLDS_FILE || null) : null;
 
 // spec: { worktree, promptText, orchestratorDir, model, allowedTools, startupTimeoutMs, timeoutMs,
-//         mcpToolTimeoutMs, pollMs, closeGraceMs }. onAttached({ pid }) performs run.attach as the
+//         mcpToolTimeoutMs, pollMs, closeGraceMs, silentAfterMs }. onAttached({ pid }) performs run.attach as the
 // CLI's operator identity, in-process: by the time this function is called the CLI has already
 // elected itself the store owner (5a-2, `core.becomeOwner()`), so the write can no longer land on
 // another owner. It is called once, between the spawn and the prompt going onto stdin, exactly as
@@ -121,6 +121,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
   const streamFiles = require('./stream-files.cjs').openStreamFiles(written.dir); // stream.jsonl and stderr.txt; output read after the settle is appended by path
   const parser = createParser('claude-code');
   const usage = createUsage();
+  const silence = require('./orchestrator-silence.cjs').createOrchestratorSilence({ thresholdMs: spec.silentAfterMs, ticking: true }); // an open turn with no output for silent_after_ms no longer holds the run open
   let pollHandle = null;
   let pollInFlight = false; // 5a-2: at most one store read at a time, guard not a queue
   let pollByTurnEnd = false; // whether the read in flight was started by a turn end
@@ -155,7 +156,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
     if (pollHandle) { clearTimeout(pollHandle); pollHandle = null; }
     if (readyTimer) { clearTimeout(readyTimer); readyTimer = null; }
     if (state.stallTicker) { state.stallTicker.stop(); state.stallTicker = null; } // the stall watcher's awake clock (stall-wake.cjs of)
-    hold.clearTimeoutClock();
+    hold.clearTimeoutClock(); silence.stop();
     if (sigintHandler) { process.off('SIGINT', sigintHandler); sigintHandler = null; }
   }
 
@@ -222,7 +223,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
     if (child.stdin && child.stdin.destroyed || state.stdinError) return false; // the pipe is broken: nothing was written, so nothing is recorded
     try {
       // The uuid is what the substrate's `command_lifecycle` events name this write by (pending-writes.cjs).
-      const uuid = crypto.randomUUID();
+      const uuid = crypto.randomUUID(); silence.wrote(uuid); // before the write: Claude Code's acknowledgement of it is not output (orchestrator-silence.cjs)
       const line = JSON.stringify({ type: 'user', uuid, message: { role: 'user', content: [{ type: 'text', text }] } }) + '\n';
       child.stdin.write(line);
       const index = parser.noteStdinWrite(uuid);
@@ -309,7 +310,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
     outage.read(policyWatcher.snapshot()); if (state.finishing) return; // a wake's own write may have found the child already gone
 
     if (pollAgain) { pollHandle = setTimeout(pollOnce, pollMs); return; } // a turn ended after the read: decide on the re-poll's rows
-    if (state.idle && await require('./orchestrator-idle-close.cjs').idleClose({ state, rows, runId, pending_deaths, turnAtCall, hold, awaitingWakeIds, callWatcher, recordHold, preClose, writeWake, closeThenKillOnDeadline, policyWatcher, stall: require('./stall-wake.cjs').of(state, { core, runId, planned: () => planned.value() }), flushDigest: require('./digest-wake.cjs').closer({ core, dataDir, runId, state, writeWake, armed: () => !!policyWatcher.snapshot() || planned.value() }) })) return;
+    if ((state.idle || silence.check()) && await require('./orchestrator-idle-close.cjs').idleClose({ silence, state, rows, runId, pending_deaths, turnAtCall, hold, awaitingWakeIds, callWatcher, recordHold, preClose, writeWake, closeThenKillOnDeadline, policyWatcher, stall: require('./stall-wake.cjs').of(state, { core, runId, planned: () => planned.value() }), flushDigest: require('./digest-wake.cjs').closer({ core, dataDir, runId, state, writeWake, armed: () => !!policyWatcher.snapshot() || planned.value() }) })) return;
     pollHandle = setTimeout(pollOnce, pollMs);
   }
 
@@ -394,6 +395,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
   }
 
   child.stdout.on('data', (chunk) => {
+    silence.noteChunk(chunk); // the run's own clock for the stream: output unless the chunk only acknowledges belay's own writes
     const { lines, events } = parser.pushChunk(chunk);
     for (const l of lines) { streamFiles.stream(l + '\n'); if (spec.budgetWake) spec.budgetWake.noteOrchestratorLine(l); } // the turn in flight, priced as it arrives (budget-guard.cjs)
     for (const ev of events) handleEvent(ev);
@@ -415,7 +417,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
       const out = {
         orchestrator: orchestratorBlock(), ended_by: state.endedBy, holds: state.holds, polls: state.polls,
         wakes: state.wakes, wakes_suppressed: state.wakesSuppressed, wakes_expired: state.wakesExpired,
-        wakes_held: hold.wakesHeld, pauses: hold.pauses, stall: state.stallWatch ? state.stallWatch.record() : null, // 6f design item 2; ADR 0074 amendment 3
+        wakes_held: hold.wakesHeld, pauses: hold.pauses, silence: silence.record(), stall: state.stallWatch ? state.stallWatch.record() : null, // 6f design item 2; ADR 0074 amendment 3
       };
       // ADR 0054 amendment 2: the caller ends what the shell left running once the run's own close is done (not part of the receipt).
       Object.defineProperty(out, 'endLeftovers', { value: () => leftovers.end() });

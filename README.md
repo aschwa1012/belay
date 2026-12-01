@@ -86,7 +86,7 @@ If that refuses because your branch has moved, `git merge belay/integrate/<run-i
 
 ## Running headless
 
-A headless run has no chat. The orchestrator works from a brief you write in a file, and the run ends when the orchestrator ends it, or when a time bound you set runs out.
+A headless run has no chat. The orchestrator works from a brief you write in a file, and the run ends when the orchestrator ends it, when a time bound you set runs out, or when an orchestrator turn that never ends has produced no output for `silent_after_ms` (default 5 minutes of awake time) and nothing else holds the run (a worker mid-turn, or a notice belay is still waiting on, up to `mcp_tool_timeout_ms` each, default 2 minutes). That ends the run with exit 1.
 
 1. Run `belay init --spec`. It writes `belay-spec.json` with `"worktree": "."` and `"mode": "interactive"`.
 2. Make it headless:
