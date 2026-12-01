@@ -1,7 +1,7 @@
 'use strict';
 require('../helpers/temp-root.cjs').enforceSafeTemp(process.env); // scratch never lands in an indexed folder, even for a bare `node file`
-// idle-remind.test.cjs — ADR 0058, the idle-workers amendment (proposed): worker_wait's answer names the workers left idle with no task;
-// a wake does not (an idle coder may be kept for a fix round). The real core and run manager with the fake substrate.
+// idle-remind.test.cjs — ADR 0058, the idle-workers amendment (proposed): the run manager's wait answer and `status` name the workers left idle with
+// no task; a wake does not (an idle coder may be kept for a fix round). The real core and run manager with the fake substrate.
 // The threshold is a parameter here, and BELAY_IDLE_REMIND_MS (test mode only) for the run manager: nothing waits it out.
 
 const test = require('node:test');
@@ -22,7 +22,7 @@ const row = (id, over = {}) => ({ id, run_id: RUN, state: 'running', mid_turn: 0
 const coreWith = (tasks) => ({ task: { list: async () => ({ tasks }) } });
 const leaseOf = (holder) => ({ id: `t-${holder}`, state: 'assigned', lease: { holder, holder_role: 'worker' } });
 
-test('worker_wait names the idle worker that holds no lease, and not the one that does', { timeout: 90000 }, async () => {
+test('the run manager\'s wait names the idle worker that holds no lease, and not the one that does', { timeout: 90000 }, async () => {
   const dir = sandbox();
   const core = await openCore({ dataDir: dir, caller: callerFor('orchestrator', { run_id: RUN }), embed: false });
   const wt = path.join(dir, 'wt');
@@ -124,7 +124,7 @@ test('the headless orchestrator writes the plain wake to its stdin, with no idle
   }
 });
 
-test('a worker_wait that times out still names the idle worker with no task', { timeout: 90000 }, async () => {
+test('a wait that times out still names the idle worker with no task', { timeout: 90000 }, async () => {
   const dir = sandbox();
   const core = await openCore({ dataDir: dir, caller: callerFor('orchestrator', { run_id: RUN }), embed: false });
   const wt = path.join(dir, 'wt');

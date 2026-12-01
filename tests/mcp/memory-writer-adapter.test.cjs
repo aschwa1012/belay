@@ -8,7 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 
-const { launch, sandboxDir, ROOT } = require('./rpc.cjs');
+const { launch, sandboxDir, ROOT, waitTurn } = require('./rpc.cjs');
 
 const FAKE_CLAUDE = `${ROOT}/tests/run/fakes/fake-claude.cjs`;
 const USER_SETTINGS = `${ROOT}/tests/run/fixtures/user-settings.json`;
@@ -42,10 +42,10 @@ test('legacy: a tool write is the orchestrator and the run manager turn row is t
 
   const w = (await a.call('worker_spawn', { substrate: 'claude-code', worktree, prompt: 'do the thing', worker_id: 'w1' })).structuredContent;
   assert.ok(w.pid, 'a real worker');
-  // The real events, not a sleep: worker_wait returns when the turn ends, and the adapter's shutdown drains the
+  // The real events, not a sleep: status shows the turn ended, and the adapter's shutdown drains the
   // manager's memory queue before it exits, so the turn row is in the store once the adapter has exited.
-  const waited = (await a.call('worker_wait', { worker_ids: ['w1'], timeout_ms: 30000 })).structuredContent;
-  assert.notStrictEqual(waited.timed_out, true, 'the turn ended');
+  const ended = await waitTurn(a, 'w1');
+  assert.ok(ended.turns >= 1, 'the turn ended');
   await a.close();
   const reader = await openCore({ dataDir: data, caller: { role: 'operator', run_id: 'run-1', pid: process.pid }, embed: false });
   try {

@@ -55,7 +55,7 @@ function fixRoundsOf(row, byId) {
   return { work: root.id, used: rv.fix_rounds_used, max: rv.max_fix_rounds, hard: rv.fix_hard_cap == null ? null : rv.fix_hard_cap };
 }
 
-// The work a refuted review judged, read for the turn's own summary (worker_wait): a Map of that task and the fixes it repairs back to the original work, or null.
+// The work a refuted review judged, read for the turn's own summary: a Map of that task and the fixes it repairs back to the original work, or null.
 async function workOf(core, row) {
   const r = row.results || {};
   if (r.passed || !r.executable || !Array.isArray(row.depends_on) || row.depends_on.length !== 1 || typeof core.task.get !== 'function') return null;
@@ -229,7 +229,7 @@ function cancelEvaluation(w, by) {
   return { cancelled: ev.task_ids.slice(ev.next || 0), by: ev.cancelled }; // the hand-backs not yet evaluated
 }
 
-// worker_wait's view of the last turn: what its release evaluation found, or the tasks it is still evaluating.
+// The run manager's wait's view of the last turn: what its release evaluation found, or the tasks it is still evaluating.
 function evalOf(w) {
   if (w.evaluation && !w.evaluation.done && w.evaluation.turn === w.turns) return { evaluating: w.evaluation.task_ids.slice(w.evaluation.next || 0) };
   if (w.releaseIds && w.releaseIds.turn === w.turns) return { evaluating: w.releaseIds.ids }; // about to start

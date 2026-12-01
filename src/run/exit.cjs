@@ -136,7 +136,7 @@ function settle(w, code, signal, establishedBy, ctx) {
 // announce a death that did not happen. It is dropped and named on the record instead. The restart drains the queue before it
 // launches (manager.cjs doRestart), so the previous life's row normally lands first and this is the backstop. A Codex turn's
 // message launches the next process without draining (one process per turn, message.cjs), so there the drop is the rule: its exit
-// facts are kept as `w.droppedRow` and the next turn's worker_wait answer carries them (wait.cjs).
+// facts are kept as `w.droppedRow` and `status` carries them unless they are the routine row (wait-facts.cjs).
 function lifeWrite(w, ctx, state, where, opts) {
   const launches = w.launches;
   const facts = { state, exit_code: w.exitCode, exit_signal: w.exitSignal, established_by: w.deathEstablishedBy };

@@ -5,7 +5,7 @@
 // ADR 0015 section 2 (a wake carries no worker output) has this one exception.
 
 const TITLE_MAX = 48; // bytes of one finding title
-const TITLES_KEPT = 4; // titles kept per severity on the summary (worker_wait carries it too); the counts stay whole
+const TITLES_KEPT = 4; // titles kept per severity on the summary; the counts stay whole
 const SUMMARY_MIN = 24; // the reviewer's summary rides only when at least this many bytes of it fit
 const WHAT = ['note', 'what', 'text', 'description', 'detail', 'message', 'summary', 'issue', 'finding'];
 

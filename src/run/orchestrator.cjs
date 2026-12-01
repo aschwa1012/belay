@@ -239,14 +239,14 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
       state.wakesSuppressed.push({ ...ev, reason: 'stdin already closed when this event was found' });
       return;
     }
-    // ADR 0074: a policy exception is delivered once, by the wake or by worker_wait, whichever claims it first (run-digest.cjs). A claim that
+    // ADR 0074: a policy exception is delivered once: the wake claims it (run-digest.cjs), and a claim already held means it was told. A claim that
     // cannot be made delivers the wake: an exception is never lost for want of a file.
-    // A worker death or stale record has the same second path and the same key, and is claimed only once a plan is in force.
+    // A worker death or stale record has the same key, and is claimed only once a plan is in force (the plan's relaunch and silence steps read the claim).
     const uid = require('./run-digest.cjs').wakeUid(ev);
     if (uid && (ev.exception || ev.event === 'policy_done' || planned.value())) {
       let won = true;
       try { won = require('./run-digest.cjs').claimException({ dataDir, runId, uid }); } catch { won = true; }
-      if (!won) { state.wakesSuppressed.push({ ...ev, reason: 'delivered by worker_wait' }); (state.lostClaims || (state.lostClaims = new Map())).set(uid, ev); return; } // kept: a wait's claim given back is offered again (digest-wake.cjs writeAll)
+      if (!won) { state.wakesSuppressed.push({ ...ev, reason: 'already delivered (its claim is held)' }); return; }
     }
     const text = wakeText(ev);
     const rec = require('./wake-record.cjs').wakeRecord(ev, text, Date.now() - t0, state.idle);

@@ -2,8 +2,8 @@
 require('../helpers/tmp.cjs');
 // The wake publisher claims a wake when it publishes it and keeps the claim while it lives. The mod retries a refused submit on its own
 // clock and the publisher replays the line to a client that connects, so a wake the delivered file does not name yet is still owed, not lost:
-// giving the claim back after a bound let worker_wait return the same wake the mod then submitted, and let the plan's relaunch step read a
-// death the orchestrator was still to be told of as "not told". Only a publisher that stops releases what the file never named.
+// giving the claim back after a bound would let a second delivery path offer the same wake the mod then submitted, and let the plan's
+// relaunch step read a death the orchestrator was still to be told of as "not told". Only a publisher that stops releases what the file never named.
 const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -11,7 +11,6 @@ const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
 const { startWakePublisher, wakePipeName } = require('../../src/run/wake-pipe.cjs');
-const { createRunWait } = require('../../src/run/run-wait.cjs');
 const PR = require('../../src/run/policy-relaunch.cjs');
 const D = require('../../src/run/run-digest.cjs');
 
@@ -43,12 +42,9 @@ async function setup(tag) {
   await pub.listening;
   assert.ok(await until(() => pub.stats().published >= 1), 'the death was published');
   const uid = D.deathUid(WID, 'death', D.lifeOf(PID, CREATED));
-  const rw = createRunWait({ core, runId, dataDir, claimant: { pid: process.pid, created: tag }, watcher: { poll: async () => [] }, pollMs: 10 });
-  const workers = [{ id: WID, settled: true, state: 'dead', pid: PID, pidCreated: CREATED, exitCode: 1, turns: 1, deathEstablishedBy: 'process exit' }];
-  const wait = () => rw.wait({ ms: 60, workers });
   const claimed = () => D.isClaimed({ dataDir, runId, uid });
   const pollsAfter = async (n) => { const p0 = pub.stats().polls; assert.ok(await until(() => pub.stats().polls >= p0 + n), `${n} polls ran`); };
-  return { base, dataDir, deliveredFile, clock, now, pub, pipe, uid, wait, claimed, pollsAfter, core };
+  return { base, dataDir, deliveredFile, clock, now, pub, pipe, uid, claimed, pollsAfter, core };
 }
 
 function deathLine(pipe) {
@@ -74,11 +70,10 @@ test('a claimed wake nothing has recorded as delivered stays claimed long past 3
     await s.pollsAfter(4);
     assert.strictEqual(s.claimed(), true, 'and long after it');
     assert.strictEqual(s.pub.stats().released.length, 0, 'nothing was given back');
-    assert.strictEqual((await s.wait()).event, null, 'worker_wait is not offered a wake the mod still owes');
   } finally { await s.pub.stop(); fs.rmSync(s.base, { recursive: true, force: true }); }
 });
 
-test('a submit refused past the old bound and a worker_wait in between: the orchestrator sees the wake once', async () => {
+test('a submit refused past the old bound and retried later: the orchestrator sees the wake once, through the mod that owed it', async () => {
   const { createDelivery } = await import(MOD);
   const s = await setup('once');
   try {
@@ -89,13 +84,12 @@ test('a submit refused past the old bound and a worker_wait in between: the orch
     assert.strictEqual(await delivery.deliver(death.id, death.text), 'retrying');
     s.clock.skew = PAST;
     await s.pollsAfter(4);
-    const r = await s.wait(); // the orchestrator checks, as worker_wait does
+    assert.strictEqual(s.claimed(), true, 'still claimed: no other path is offered the wake');
     ok = true;
     s.clock.skew = PAST + 3000; // the mod's retry falls due on its own clock and now succeeds
     assert.strictEqual(await delivery.retryPending(), 0, 'the retry settles');
-    const seen = submits.length + (r.event === 'exception' ? r.exceptions.length : 0);
-    assert.strictEqual(seen, 1, `the orchestrator saw the wake ${seen} times (wait: ${r.event}, mod submits: ${submits.length})`);
-    assert.strictEqual(submits.length, 1, 'through the mod, the path that owed it');
+    assert.strictEqual(submits.length, 1, 'the orchestrator saw the wake once, through the mod, the path that owed it');
+    assert.strictEqual(s.pub.stats().released.length, 0, 'and nothing was released');
     assert.ok(fs.readFileSync(s.deliveredFile, 'utf8').includes(death.id), 'recorded as delivered');
   } finally { await s.pub.stop(); fs.rmSync(s.base, { recursive: true, force: true }); }
 });
@@ -129,7 +123,7 @@ test('stopping the publisher releases the claims the delivered file never named,
     assert.strictEqual(rel.length, 1);
     assert.strictEqual(rel[0].uid, s.uid);
     assert.strictEqual(rel[0].wake_id, death.id);
-    assert.strictEqual((await s.wait()).event, 'exception', 'worker_wait offers it once nothing else can');
+    assert.ok(s.pub.droppedWakes().every((d) => d.id !== death.id), 'a published wake is not recorded as dropped');
   } finally { await s.pub.stop(); fs.rmSync(s.base, { recursive: true, force: true }); }
 });
 

@@ -1,12 +1,12 @@
 'use strict';
 // run-digest.cjs — ADR 0074 decisions 2 and 4. The digest: belay's own policy steps since the last one, one line each, facts only,
-// capped, oldest dropped first with a count. Two processes can ask for it (the adapter's worker_wait, the interactive launcher's wake
+// capped, oldest dropped first with a count. Two processes can ask for it (the headless run, the interactive launcher's wake
 // publisher), so a digest is a CLAIM: a file <data>/run-wait/<run>/d<n>.json created by link, which fails when the number exists. The
 // claim records the steps it shows and the ones the cap dropped, so a step is in exactly one digest (shown or counted) whoever asks, in
 // whatever order, and a step that finishes late (outcome `started` at one read) is taken by the next. Nothing here retries a claim
 // that lost: it reads the winner's coverage and builds again from what is left. A delivered exception wake is a marker file
-// x-<hash>, created the same way, so the wait and the wake pipe never both deliver one fact. The run receipt's digests[] is the
-// claim files read back (`readDigests`), which is what the orchestrator was actually shown.
+// x-<hash>, created the same way, so a fact is delivered once. The run receipt's digests[] is the claim files read back (`readDigests`),
+// which is what the orchestrator was actually shown. (The folder keeps its name, run-wait, so a run an earlier version started resumes with its claims.)
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -26,8 +26,8 @@ const markerFile = (dir, uid) => `${dir}/x-${crypto.createHash('sha1').update(St
 // A skip the executor reopens (E_PAUSED, E_NOT_NOW) is not finished for the digest: the retake reuses its seq, and a covered seq would hide the retake's outcome.
 const finished = (r) => !!r && Number.isInteger(Number(r.seq)) && !!r.outcome && r.outcome !== 'started' && !(r.outcome === 'skipped' && /^E_(PAUSED|NOT_NOW)/.test(r.error || ''));
 
-// A step waiting for a busy named worker (policy-steps-run.cjs busyOutcome): not finished, but the orchestrator should see it once per wait, on a digest that a real wake
-// or a wait carries (never one of its own: a digest with only waits claims nothing). A wait is the row's seq and its start, so a later outcome of the same row is not hidden by it.
+// A step waiting for a busy named worker (policy-steps-run.cjs busyOutcome): not finished, but the orchestrator should see it once, on a digest that a real wake
+// carries (never one of its own: a digest with only waits claims nothing). A wait is the row's seq and its start, so a later outcome of the same row is not hidden by it.
 const waitOf = (r) => { const m = r && r.outcome === 'skipped' ? require('./policy-steps-run.cjs').parseWait(r.error) : null; return m ? { ...m, key: `w${Number(r.seq)}@${m.since}` } : null; };
 
 // One step as one line: ids, states and counts. The error is belay's own text (an E_ code and its message), cut short.
@@ -87,7 +87,7 @@ function createOnce(file, content) {
 
 // Claim the digest of `rows` (policy.list rows): the finished ones no digest has taken. -> the claim record, or null when there is nothing new.
 // `hooks.beforeCreate(rec)` is a test seam: it runs between building the claim and creating its file, where a second asker can take the number.
-function claimDigest({ dataDir, runId, rows, cap = CAP_BYTES, form = {}, via = 'wait', now = Date.now, claimant = null, hooks = {}, minShown = 0 }) {
+function claimDigest({ dataDir, runId, rows, cap = CAP_BYTES, form = {}, via = 'wake', now = Date.now, claimant = null, hooks = {}, minShown = 0 }) {
   const dir = dirOf(dataDir, runId);
   fs.mkdirSync(dir, { recursive: true });
   for (let attempt = 0; attempt < 100; attempt += 1) {
@@ -109,75 +109,36 @@ function claimDigest({ dataDir, runId, rows, cap = CAP_BYTES, form = {}, via = '
 }
 
 
-// Claim the delivery of one wake (by its dedupe uid). true: this caller delivers it; false: another path already has. The marker records the
-// claimant (adapter pid and creation time) and, for a wait's delivery, the receipt record of the wake (readDeliveries).
-function claimException({ dataDir, runId, uid, record = null, claimant = null }) {
+// Claim the delivery of one wake (by its dedupe uid). true: this caller delivers it; false: it was already claimed. A marker also means "the
+// orchestrator was told" to the plan steps that decide on a death or a silence (policy-relaunch.cjs, policy-silent.cjs).
+function claimException({ dataDir, runId, uid }) {
   const dir = dirOf(dataDir, runId);
   fs.mkdirSync(dir, { recursive: true });
-  return createOnce(markerFile(dir, uid), `${JSON.stringify({ uid, at: Date.now(), claimant, record })}\n`);
+  return createOnce(markerFile(dir, uid), `${JSON.stringify({ uid, at: Date.now() })}\n`);
 }
 const isClaimed = ({ dataDir, runId, uid }) => fs.existsSync(markerFile(dirOf(dataDir, runId), uid));
 
 // A worker life: the process a row records, never the turn count (a relaunched worker can die again at the same turn).
 const lifeOf = (pid, created) => `${Number.isInteger(pid) ? pid : 0}:${created == null ? 0 : created}`;
-// The delivery key of a wake, the same on every path that can deliver it: a policy exception by its fact, a worker death or stale record by
-// (worker, kind, life). Null for a wake that has no second path (budget, notes, routine turn ends).
+// The delivery key of a wake, the same whichever process delivers it: a policy exception by its fact, a worker death or stale record by
+// (worker, kind, life). Null for a wake that is not claimed (budget, notes, routine turn ends).
 const deathUid = (workerId, kind, life) => `${workerId}:${kind}:${life}`;
 function wakeUid(ev) {
   if (!ev || !ev.worker_id) return null;
   if (ev.event === 'silent') return deathUid(ev.worker_id, 'silent', ev.silent_since); // one wake a silence: the row's own start time names it
-  if ((ev.exception || ev.event === 'policy_done') && ev.key) return `${ev.worker_id}:${ev.key}`; // the done wake too: the run wait or the wake, not both
+  if ((ev.exception || ev.event === 'policy_done') && ev.key) return `${ev.worker_id}:${ev.key}`; // the done wake too
   if (ev.event === 'death' || ev.event === 'stale') return deathUid(ev.worker_id, ev.event, ev.life || lifeOf(null, null));
   return null;
 }
 
 const rm = (f) => { try { fs.unlinkSync(f); } catch { /* already gone */ } };
-// Undo a claim whose reply was never sent (a worker_wait cancelled after it claimed, call-signal.cjs): the digest's number and the
-// exception markers are removed, so the next asker is offered the same steps and exceptions. Nothing else records a delivery.
+// Undo a claim whose wake or digest was never delivered (a write the run suppressed, a line the publisher never sent, the publisher stopping with a
+// wake the mod never named): the digest's number and the exception markers are removed, so the next asker is offered the same steps and
+// exceptions. Nothing else records a delivery.
 function release({ dataDir, runId, digestN = null, uids = [] }) {
   const dir = dirOf(dataDir, runId);
-  if (digestN != null) { rm(ownFile(dir, digestN)); rm(`${ownFile(dir, digestN)}.ok`); }
-  for (const uid of uids) { rm(markerFile(dir, uid)); rm(`${markerFile(dir, uid)}.ok`); }
-}
-// The reply was written: the claim stands for good (releaseUnconfirmed leaves it alone).
-function confirm({ dataDir, runId, digestN = null, uids = [] }) {
-  const dir = dirOf(dataDir, runId);
-  const ok = (f) => { try { fs.writeFileSync(`${f}.ok`, ''); } catch { /* best effort: an unconfirmed claim is only released if its claimant is gone */ } };
-  if (digestN != null) ok(ownFile(dir, digestN));
-  for (const uid of uids) ok(markerFile(dir, uid));
-}
-// A wait's claim whose reply was never confirmed and whose claimant `orphan(claimant)` calls gone (an adapter that crashed with the reply
-// in flight): released, so the next wait offers it. `orphan` is the seam for any other "release on X" (a timeout, an Esc). -> { digests, uids }
-async function releaseUnconfirmed({ dataDir, runId, orphan }) {
-  const dir = dirOf(dataDir, runId);
-  let names = [];
-  try { names = fs.readdirSync(dir); } catch { return { digests: [], uids: [] }; }
-  const has = new Set(names);
-  const out = { digests: [], uids: [] };
-  for (const f of names) {
-    const isDigest = /^d\d+\.json$/.test(f); const isMarker = /^x-[0-9a-f]+$/.test(f);
-    if ((!isDigest && !isMarker) || has.has(`${f}.ok`)) continue;
-    let d; try { d = JSON.parse(fs.readFileSync(`${dir}/${f}`, 'utf8')); } catch { continue; }
-    if (isDigest ? d.via !== 'wait' : !(d.record && d.record.via === 'wait')) continue;
-    if (!d.claimant || !(await orphan(d.claimant))) continue;
-    if (isDigest) { rm(`${dir}/${f}`); out.digests.push(d.n); } else { rm(`${dir}/${f}`); out.uids.push(d.uid); }
-  }
-  return out;
-}
-// The wakes a worker_wait delivered, as run-receipt wakes[] entries (at_ms counted from `t0`).
-function readDeliveries(dataDir, runId, t0 = 0) {
-  const dir = dirOf(dataDir, runId);
-  let names = [];
-  try { names = fs.readdirSync(dir); } catch { return []; }
-  const out = [];
-  for (const f of names) {
-    if (!/^x-[0-9a-f]+$/.test(f)) continue;
-    try {
-      const d = JSON.parse(fs.readFileSync(`${dir}/${f}`, 'utf8'));
-      if (d.record && d.record.via === 'wait') out.push({ ...d.record, at_ms: Number(d.at) - t0 });
-    } catch { /* skipped */ }
-  }
-  return out.sort((a, b) => a.at_ms - b.at_ms);
+  if (digestN != null) rm(ownFile(dir, digestN));
+  for (const uid of uids) rm(markerFile(dir, uid));
 }
 
 // The run receipt's digests[]: every claim, in order. A run that never claimed one has no directory, and this makes none.
@@ -245,4 +206,4 @@ async function receiptField(core, dataDir, runId) {
   return digests.length || steps ? { digests } : {};
 }
 
-module.exports = { waitOf, finished, wakeUid, deathUid, lifeOf, release, confirm, releaseUnconfirmed, readDeliveries, isClaimed, listSteps, listFresh, foldDigest, FOLD_MIN_CAP, receiptField, claimDigest, claimException, readDigests, build, lineOf, CAP_BYTES };
+module.exports = { waitOf, finished, wakeUid, deathUid, lifeOf, release, isClaimed, listSteps, listFresh, foldDigest, FOLD_MIN_CAP, receiptField, claimDigest, claimException, readDigests, build, lineOf, CAP_BYTES };

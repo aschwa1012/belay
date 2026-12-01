@@ -50,21 +50,13 @@ function start({ core, manager, opts, run = null, log = () => {} }) {
   const assignFor = (stepCore) => createCompose({ callCore: (d, a) => viaPath(stepCore, d, a), manager: () => manager, openManager: async () => manager, dataDir: opts.dataDir, runId: opts.runId }).assign;
   const exec = createPolicyExecutor({ core: h, ownerInfo: typeof core.ownerInfo === 'function' ? () => core.ownerInfo() : null, runId: opts.runId, assignFor, spawnFor: spawnFor(manager), dataDir: opts.dataDir, restartWorker: typeof manager.restart === 'function' ? (id) => manager.restart({ worker_id: id, first_turn_timeout_ms: 60000, mcp_budget_ms: 30000 }) : null, stopWorker: typeof manager.stop === 'function' ? async (id, { retire = false } = {}) => { await require('../run/pause-owner.cjs').refuseStopOfOthersPause((x) => h.worker.get({ worker_id: x }), id, 'a plan step', typeof manager._worker === 'function' ? manager._worker(id) : null); return manager.stop({ worker_id: id, mode: 'graceful', by: 'retire', ...(retire ? { unless: () => retireGuard(h, typeof manager._worker === 'function' ? manager._worker(id) : null, id, opts.runId) } : {}) }); } : null, recordOf: (id) => (typeof manager._worker === 'function' ? manager._worker(id) : null), turnOf: (id) => { const w = typeof manager._worker === 'function' ? manager._worker(id) : null; return w && Number.isInteger(w.turns) ? w.turns + 1 : null; }, closing: () => manager._closing(), ...(typeof manager.startsRefused === 'function' ? { startsRefused: () => manager.startsRefused() } : {}), log });
   current = exec;
-  const waitEnd = new AbortController(); // aborted at the manager's shutdown: a wait in flight takes no step and returns cancelled
   // One task.list at start (an indexed read of the run's task rows, once per adapter life) arms the executor when any task already carries a plan, so a restart mid-run loses nothing. A run with no plan pays only this read.
-  // A worker_wait that arrives before it has finished waits for it (`settled`), so a first wait is never answered as if the run had no plan.
-  let settled = Promise.resolve();
   if (armEarly || (run && run.policy_default)) exec.arm();
-  else settled = h.task.list({}).then((r) => { if (((r && r.tasks) || []).some((t) => t.run_id === opts.runId && t.policy)) exec.arm(); }, () => {});
-  // ADR 0074: a worker_wait that names no worker waits for the run once a plan is in force (the run manager asks `active()` at each call).
-  if (typeof manager.setPolicyWait === 'function') {
-    const rw = require('../run/run-wait.cjs').createRunWait({ core: h, runId: opts.runId, dataDir: opts.dataDir, armed: () => exec.isArmed(), settled, signal: waitEnd.signal });
-    manager.setPolicyWait(rw);
-  }
+  else h.task.list({}).then((r) => { if (((r && r.tasks) || []).some((t) => t.run_id === opts.runId && t.policy)) exec.arm(); }, () => {});
   const timer = setInterval(() => { exec.tick().catch((e) => log(`policy tick: ${e && e.code}: ${e && e.message}`)); }, TICK_MS);
   if (timer.unref) timer.unref();
   const shutdown = manager.shutdown;
-  manager.shutdown = async (...a) => { waitEnd.abort(); clearInterval(timer); await exec.close(); current = null; return shutdown.apply(manager, a); };
+  manager.shutdown = async (...a) => { clearInterval(timer); await exec.close(); current = null; return shutdown.apply(manager, a); };
   return exec;
 }
 

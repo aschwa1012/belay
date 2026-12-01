@@ -1,7 +1,8 @@
 'use strict';
 require('../helpers/tmp.cjs');
-// run-wait-wake.test.cjs — ADR 0074 decision 4, the interactive path: the wake is the path, the digest rides it as one more wake line within
-// the wake cap, and an exception is delivered by the wake pipe or by worker_wait, never both. Real named pipe, the poll is the publisher's own.
+// wake-pipe-claims.test.cjs — ADR 0074 decision 4, the interactive path: the wake is the path, the digest rides it as one more wake line within
+// the wake cap, and an exception, a death or the done wake is claimed at the instant it is published, so it is delivered once and the plan's
+// relaunch and silence steps read the claim as "the orchestrator was told". Real named pipe, the poll is the publisher's own.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -12,8 +13,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const { startWakePublisher } = require('../../src/run/wake-pipe.cjs');
-const { createRunWait } = require('../../src/run/run-wait.cjs');
 const D = require('../../src/run/run-digest.cjs');
+const { doneOf, wakeOf } = require('../../src/run/done-wake.cjs');
 
 const RUN = 'r1';
 const B = (s) => Buffer.byteLength(s, 'utf8');
@@ -21,6 +22,7 @@ const W = { id: 'W', seq: 5, run_id: RUN, state: 'done', policy: { fix: 'builder
 const DIGEST_LINE = /(^belay: policy steps since the last wake: | \| belay did: )/; // its own line, or the tail of a wake's line when the wake leaves room (amendment 5)
 let seqN = 100;
 const step = (over = {}) => ({ seq: ++seqN, run_id: RUN, step: 'fix', task_id: 'W', outcome: 'done', row_ref: `task:fix${seqN}`, error: null, worker_id: 'coder', ...over });
+const sandbox = () => fs.mkdtempSync(path.join(os.tmpdir(), 'belay-wp-claims-')).split(path.sep).join('/');
 
 function coreOf(steps) {
   const rows = [{ id: 'w1', run_id: RUN, state: 'running', turns: 0, seq: 1, pid_alive: true, mid_turn: 0 }];
@@ -35,7 +37,7 @@ function coreOf(steps) {
 }
 
 async function publisher(core, dataDir, opts = {}) {
-  const pipe = process.platform === 'win32' ? `\\\\.\\pipe\\belay-test-rw-${crypto.randomBytes(5).toString('hex')}` : path.join(os.tmpdir(), `belay-test-rw-${crypto.randomBytes(5).toString('hex')}.sock`);
+  const pipe = process.platform === 'win32' ? `\\\\.\\pipe\\belay-test-wpc-${crypto.randomBytes(5).toString('hex')}` : path.join(os.tmpdir(), `belay-test-wpc-${crypto.randomBytes(5).toString('hex')}.sock`);
   const pub = startWakePublisher({ core, runId: RUN, dataDir, pipeName: pipe, pollMs: 20, ...opts });
   await pub.listening;
   const lines = [];
@@ -47,8 +49,11 @@ async function publisher(core, dataDir, opts = {}) {
   return { pub, lines, until, done: async () => { sock.destroy(); await pub.stop(); } };
 }
 
-test('the digest rides the wake as one more wake line inside the wake cap, and worker_wait does not show those steps again', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-rw-wake-')).replace(/\\/g, '/');
+// What the next asker of the digest gets: nothing the wake already took, and a step written since.
+const nextDigest = async (core, dataDir) => D.claimDigest({ dataDir, runId: RUN, rows: await D.listFresh(core, dataDir, RUN) });
+
+test('the digest rides the wake as one more wake line inside the wake cap, and no later asker shows those steps again', async () => {
+  const dataDir = sandbox();
   const steps = Array.from({ length: 12 }, (_, i) => step({ task_id: `task-${i}` }));
   const core = coreOf(steps);
   const p = await publisher(core, dataDir);
@@ -67,20 +72,16 @@ test('the digest rides the wake as one more wake line inside the wake cap, and w
     assert.strictEqual(field.digests[0].via, 'wake');
     assert.strictEqual(field.digests[0].lines.length + field.digests[0].dropped.count, 12, 'every step is shown or counted');
   } finally { await p.done(); }
-  // The wait now has nothing of those steps to show, and a new one is shown once. The publisher is stopped first: at a quiet moment it
-  // would publish the new step on its own (ADR 0074 amendment 2), which the next test covers.
-  const clock = { t: 0, now: () => clock.t, sleep: async (ms) => { clock.t += ms; } };
-  const rw = createRunWait({ core, runId: RUN, dataDir, pollMs: 50, clock });
-  const quiet = await rw.wait({ ms: 100, t0: 0, workers: [] });
-  assert.strictEqual(quiet.digest, undefined);
+  // The publisher is stopped first: at a quiet moment it would publish nothing of a new step on its own (the next test covers that).
+  assert.strictEqual(await nextDigest(core, dataDir), null, 'nothing of those steps is left to show');
   steps.push(step({ task_id: 'later' }));
-  const later = await rw.wait({ ms: 100, t0: clock.t, workers: [] });
-  assert.strictEqual(later.digest.steps, 1);
-  assert.match(later.digest.text, /later: handed to coder/);
+  const later = await nextDigest(core, dataDir);
+  assert.strictEqual(later.lines.length, 1);
+  assert.match(later.text, /later: handed to coder/);
 });
 
-test('a step after the last wake never starts a turn on its own: nothing is published for it, and the wait shows it once', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-rw-wake-')).replace(/\\/g, '/');
+test('a step after the last wake never starts a turn on its own: nothing is published for it, and it stays owed to the next asker, once', async () => {
+  const dataDir = sandbox();
   const steps = [step({ task_id: 'first' })];
   const core = coreOf(steps);
   const p = await publisher(core, dataDir);
@@ -90,49 +91,58 @@ test('a step after the last wake never starts a turn on its own: nothing is publ
     assert.ok(await p.until(() => digests().length === 1), JSON.stringify(p.lines));
     assert.match(digests()[0].text, /first: handed to coder/);
     const wakes = p.lines.filter((l) => l.text).length;
-    // No worker is mid-turn and no wake follows: a trailing step (here a merge) used to be published on its own at this quiet moment, one orchestrator turn for a record.
+    // No worker is mid-turn and no wake follows: a trailing step (here a merge) is not published on its own at this quiet moment.
     steps.push(step({ task_id: 'last', step: 'integrate', row_ref: 'integration:i1' }));
     const polls = p.pub.stats().polls;
     assert.ok(await p.until(() => p.pub.stats().polls >= polls + 12));
     assert.strictEqual(p.lines.filter((l) => l.text).length, wakes, 'nothing is published for the routine step');
-    assert.strictEqual(D.readDigests(dataDir, RUN).length, 1, 'and nothing is claimed: the step is still owed to the next wake or the wait');
+    assert.strictEqual(D.readDigests(dataDir, RUN).length, 1, 'and nothing is claimed: the step is still owed to the next wake or to a status read');
   } finally { await p.done(); }
-  const clock = { t: 0, now: () => clock.t, sleep: async (ms) => { clock.t += ms; } };
-  const rw = createRunWait({ core, runId: RUN, dataDir, pollMs: 50, clock });
-  const r = await rw.wait({ ms: 100, t0: 0, workers: [] });
-  assert.match(r.digest.text, /integrate last/, 'the wait shows it');
-  assert.strictEqual((await rw.wait({ ms: 100, t0: clock.t, workers: [] })).digest, undefined, 'once');
+  const r = await nextDigest(core, dataDir);
+  assert.match(r.text, /integrate last/, 'the next asker shows it');
+  assert.strictEqual(await nextDigest(core, dataDir), null, 'once');
 });
 
-test('an exception the run wait already returned is not published on the pipe, and the reverse', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-rw-wake-')).replace(/\\/g, '/');
+test('an exception whose claim is already held is not published on the pipe; one the pipe published is claimed', async () => {
+  const dataDir = sandbox();
   const core = coreOf([]);
   const policyWakes = require('../../src/run/policy-wakes.cjs');
   const probe = (await policyWakes.createPolicyWatcher({ core, runId: RUN, enabled: true }).poll({ policyTasks: [W], policyArmed: true }))[0];
   assert.strictEqual(probe.exception, 'E1');
-  // The wait delivered it first.
-  assert.ok(D.claimException({ dataDir, runId: RUN, uid: `${probe.worker_id}:${probe.key}` }));
+  const uid = `${probe.worker_id}:${probe.key}`;
+  assert.ok(D.claimException({ dataDir, runId: RUN, uid }), 'told already');
   const p = await publisher(core, dataDir);
   try {
     core.rows[0] = { ...core.rows[0], turns: 1, seq: 2 };
     const polls = p.pub.stats().polls;
     assert.ok(await p.until(() => p.pub.stats().polls >= polls + 4));
-    assert.deepStrictEqual(p.lines.filter((l) => l.text && /exception E1/.test(l.text)), [], 'not published: the wait has it');
+    assert.deepStrictEqual(p.lines.filter((l) => l.text && /exception E1/.test(l.text)), [], 'not published: the claim is held');
     assert.deepStrictEqual(p.pub.receipt().filter((r) => r.exception), [], 'and not in the interactive receipt');
   } finally { await p.done(); }
-  // The pipe delivered it first: the wait does not return it.
-  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-rw-wake-')).replace(/\\/g, '/');
+  // The pipe publishes it first: the claim is taken at that instant, and a second claim loses.
+  const dir2 = sandbox();
   const core2 = coreOf([]);
   const q = await publisher(core2, dir2);
   try {
     core2.rows[0] = { ...core2.rows[0], turns: 1, seq: 2 };
     assert.ok(await q.until(() => q.lines.some((l) => l.text && /exception E1,/.test(l.text))));
-    core2.task.list = async () => ({ tasks: [W] });
-    const clock = { t: 0, now: () => clock.t, sleep: async (ms) => { clock.t += ms; } };
-    const r = await createRunWait({ core: core2, runId: RUN, dataDir: dir2, pollMs: 50, clock }).wait({ ms: 100, t0: 0, workers: [] });
-    assert.strictEqual(r.exceptions, undefined, 'the pipe has it');
-    assert.strictEqual(r.timed_out, true);
+    assert.ok(D.isClaimed({ dataDir: dir2, runId: RUN, uid }), 'claimed when published');
+    assert.strictEqual(D.claimException({ dataDir: dir2, runId: RUN, uid }), false, 'so no other path delivers it too');
+    const line = q.lines.find((l) => l.text && /exception E1,/.test(l.text));
+    assert.match(line.text, /\(ref [0-9a-f]{8}\)$/, 'the claimed wake carries its short delivery ref');
   } finally { await q.done(); }
+});
+
+test('a claim that cannot be made delivers the wake: an exception is never lost for want of a file', async () => {
+  const dataDir = sandbox();
+  const core = coreOf([]);
+  const real = D.claimException;
+  D.claimException = () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); };
+  const p = await publisher(core, dataDir);
+  try {
+    core.rows[0] = { ...core.rows[0], turns: 1, seq: 2 };
+    assert.ok(await p.until(() => p.lines.some((l) => l.text && /exception E1,/.test(l.text))), JSON.stringify(p.lines));
+  } finally { D.claimException = real; await p.done(); }
 });
 
 test('a publisher with no data dir behaves as before: no claim, no digest line', async () => {
@@ -147,17 +157,15 @@ test('a publisher with no data dir behaves as before: no claim, no digest line',
   } finally { await p.done(); }
 });
 
-// A worker death is delivered once too: by the pipe or by worker_wait, whichever claims it first (the key is worker, kind, turn).
+// A worker death is delivered once too, under a plan: the key is worker, kind and life.
 const w2 = (extra = {}) => ({ id: 'w2', run_id: RUN, state: 'running', turns: 3, seq: 1, pid: 4242, pid_created: 99, pid_alive: true, mid_turn: 0, ...extra });
 const LIFE = D.lifeOf(4242, 99);
-const deadRecord = { id: 'w2', pid: 4242, pidCreated: 99, launches: 1, settled: true, settledState: 'dead', state: 'dead', deathEstablishedBy: 'pid check', exitCode: 1, exitSignal: null, turns: 3 };
-const clockOf = () => { const c = { t: 0, now: () => c.t, sleep: async (ms) => { c.t += ms; } }; return c; };
 
-test('a death the run wait already returned is not published on the pipe', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-rw-wake-')).split(path.sep).join('/');
+test('a death whose claim is already held is not published on the pipe', async () => {
+  const dataDir = sandbox();
   const core = coreOf([]);
   core.rows.push(w2());
-  assert.ok(D.claimException({ dataDir, runId: RUN, uid: D.deathUid('w2', 'death', LIFE) }), 'worker_wait named it');
+  assert.ok(D.claimException({ dataDir, runId: RUN, uid: D.deathUid('w2', 'death', LIFE) }), 'told already');
   const p = await publisher(core, dataDir);
   try {
     core.rows[0] = { ...core.rows[0], turns: 1, seq: 2 }; // arms the plan
@@ -169,32 +177,26 @@ test('a death the run wait already returned is not published on the pipe', async
   } finally { await p.done(); }
 });
 
-test('a death the pipe published is not returned by the run wait', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-rw-wake-')).split(path.sep).join('/');
+test('a death the pipe published is claimed, so no other path delivers it', async () => {
+  const dataDir = sandbox();
   const core = coreOf([]);
   core.rows.push(w2());
   const p = await publisher(core, dataDir);
   try {
     core.rows[0] = { ...core.rows[0], turns: 1, seq: 2 };
     core.rows[1] = w2({ state: 'dead', seq: 2, exit_code: 1 });
-    assert.ok(await p.until(() => p.lines.some((l) => l.text && /w2/.test(l.text))), JSON.stringify(p.lines));
-    const c = clockOf();
-    const r = await createRunWait({ core, runId: RUN, dataDir, pollMs: 50, clock: c }).wait({ ms: 100, t0: 0, workers: [deadRecord] });
-    assert.ok(!r.exceptions || !r.exceptions.some((e) => e.exception === 'E4'), 'the pipe delivered it');
+    assert.ok(await p.until(() => p.lines.some((l) => l.text && /w2/.test(l.text) && !/finished turn/.test(l.text))), JSON.stringify(p.lines));
+    const uid = D.deathUid('w2', 'death', LIFE);
+    assert.ok(D.isClaimed({ dataDir, runId: RUN, uid }), 'claimed when published: the relaunch step reads it as told');
+    assert.strictEqual(D.claimException({ dataDir, runId: RUN, uid }), false);
   } finally { await p.done(); }
-  // And with nothing on the pipe the wait does name it, once.
-  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-rw-wake-')).split(path.sep).join('/');
-  const rw = createRunWait({ core: coreOf([]), runId: RUN, dataDir: dir2, pollMs: 50, clock: clockOf() });
-  const first = await rw.wait({ ms: 100, t0: 0, workers: [deadRecord] });
-  assert.deepStrictEqual(first.exceptions.filter((e) => e.exception === 'E4').map((e) => [e.exception, e.worker_id]), [['E4', 'w2']]);
-  assert.strictEqual(D.claimException({ dataDir: dir2, runId: RUN, uid: D.deathUid('w2', 'death', LIFE) }), false, 'so the pipe would not');
 });
 
 test('a death is claimed on the pipe when the store shows a plan, with no turn end before it', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-rw-wake-')).split(path.sep).join('/');
+  const dataDir = sandbox();
   const core = coreOf([]);
   core.rows.push(w2());
-  assert.ok(D.claimException({ dataDir, runId: RUN, uid: D.deathUid('w2', 'death', LIFE) }), 'worker_wait named it');
+  assert.ok(D.claimException({ dataDir, runId: RUN, uid: D.deathUid('w2', 'death', LIFE) }), 'told already');
   const p = await publisher(core, dataDir);
   try {
     core.rows[1] = w2({ state: 'dead', seq: 2, exit_code: 1 }); // only the death: nothing armed the plan but the store's own task
@@ -204,27 +206,30 @@ test('a death is claimed on the pipe when the store shows a plan, with no turn e
   } finally { await p.done(); }
 });
 
-test('an exception the wait claimed and then released is published on the pipe after all', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-rw-wake-')).split(path.sep).join('/');
+test('the done wake reaches the orchestrator by the pipe, claimed, and a second claim loses', async () => {
+  const dataDir = sandbox();
+  const PLAN = { review: { worker: 'rv' }, integrate: 'on_hold' };
+  const tasks = [
+    { id: 'A', seq: 10, run_id: RUN, state: 'done', policy: PLAN, policy_rev: 1, depends_on: [], repairs: null, lease: null, acceptance: { commands: [] }, review: { review_id: 'R', state: 'holds' }, integration: { state: 'merged' }, results: { trigger: 'release', executable: true, passed: true, checks: [] } },
+    { id: 'R', seq: 11, run_id: RUN, state: 'done', policy: null, depends_on: ['A'], repairs: null, lease: null, acceptance: { verdict: true }, results: { trigger: 'release', evaluated_at: 9, executable: true, passed: true, checks: [{ kind: 'verdict', executable: true, passed: true }] } },
+  ];
+  const ints = [{ id: 'i1', seq: 20, run_id: RUN, state: 'evaluated', passed: true, into_branch: `belay/integrate/${RUN}`, head_sha: '0123456789abcdef' }];
   const core = coreOf([]);
-  const policyWakes = require('../../src/run/policy-wakes.cjs');
-  const probe = (await policyWakes.createPolicyWatcher({ core, runId: RUN, enabled: true }).poll({ policyTasks: [W], policyArmed: true }))[0];
-  const uid = `${probe.worker_id}:${probe.key}`;
-  assert.ok(D.claimException({ dataDir, runId: RUN, uid }), 'the wait holds it');
+  core.task.list = async () => ({ tasks });
+  core.integration.list = async () => ({ integrations: ints });
   const p = await publisher(core, dataDir);
   try {
     core.rows[0] = { ...core.rows[0], turns: 1, seq: 2 };
-    const polls = p.pub.stats().polls;
-    assert.ok(await p.until(() => p.pub.stats().polls >= polls + 4));
-    assert.deepStrictEqual(p.lines.filter((l) => l.text && /exception E1/.test(l.text)), [], 'held back while the wait has it');
-    D.release({ dataDir, runId: RUN, uids: [uid] }); // the wait's reply was lost: its claim is released
-    assert.ok(await p.until(() => p.lines.some((l) => l.text && /exception E1,/.test(l.text))), JSON.stringify(p.lines));
-    assert.strictEqual(p.lines.filter((l) => l.text && /exception E1,/.test(l.text)).length, 1, 'once');
+    assert.ok(await p.until(() => p.lines.some((l) => l.text && /^belay: implementation done: 1 work merged \(1 planned\)/.test(l.text))), JSON.stringify(p.lines));
+    const d = wakeOf(RUN, doneOf({ runId: RUN, tasks, integrations: ints, steps: [] }));
+    assert.ok(D.isClaimed({ dataDir, runId: RUN, uid: D.wakeUid(d) }), 'claimed when published');
+    assert.strictEqual(D.claimException({ dataDir, runId: RUN, uid: D.wakeUid(d) }), false);
+    assert.strictEqual(p.lines.filter((l) => l.text && /implementation done/.test(l.text)).length, 1, 'once');
   } finally { await p.done(); }
 });
 
 test('a plan in the store with a finished step and nothing to wake for publishes nothing', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-rw-wake-')).replace(/\\/g, '/');
+  const dataDir = sandbox();
   const quietW = { ...W, state: 'assigned', results: null, policy: { review: { worker: 'rv' }, fix: 'builder', re_review: 'refuter', integrate: 'on_hold' } }; // planned and still being worked: no step due, no exception
   const core = coreOf([step({ task_id: 'only' })]);
   core.task.list = async () => ({ tasks: [quietW] });

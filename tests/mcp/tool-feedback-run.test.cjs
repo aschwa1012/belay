@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 
-const { launch, sandboxDir, ROOT } = require('./rpc.cjs');
+const { launch, sandboxDir, ROOT, waitTurn } = require('./rpc.cjs');
 
 const FAKE_CLAUDE = `${ROOT}/tests/run/fakes/fake-claude.cjs`;
 const USER_SETTINGS = `${ROOT}/tests/run/fixtures/user-settings.json`;
@@ -40,7 +40,7 @@ test('task_assign sends the running worker its task, lease id and hand-back rule
   assert.deepStrictEqual(Object.keys(w).filter((k) => ['surface', 'instructions', 'argv_hash', 'pid_created'].includes(k)), []);
   assert.deepStrictEqual([w.id, w.state, w.worktree, typeof w.pid], ['wk-a', 'running', worktree, 'number']);
   assert.ok('model' in w && 'effort' in w && 'tools' in w);
-  ok(await a.call('worker_wait', { worker_ids: [w.id], timeout_ms: 20000 }), 'worker_wait');
+  await waitTurn(a, w.id, 1);
 
   const task = ok(await a.call('task_create', { spec: 'rename the frobnicator', acceptance: { files_within_owned: true }, files_owned: [] }), 'task_create');
   assert.strictEqual(task.warning, undefined, 'a task with a check carries no warning');
@@ -52,8 +52,8 @@ test('task_assign sends the running worker its task, lease id and hand-back rule
   const asg = ok(await a.call('task_assign', { task_id: task.id, worker_id: w.id }), 'task_assign');
   assert.strictEqual(asg.delivered.sent, true, JSON.stringify(asg.delivered));
   assert.strictEqual(asg.delivered.channel, 'stdin');
-  const turn = ok(await a.call('worker_wait', { worker_ids: [w.id], timeout_ms: 20000 }), 'worker_wait');
-  assert.strictEqual(turn.event, 'turn_end');
+  const turn = await waitTurn(a, w.id, 2); // the task's turn ended: status shows a second turn and none in flight
+  assert.strictEqual(turn.turns, 2);
   const said = userTexts(data, w.id).find((x) => x.includes('rename the frobnicator'));
   assert.ok(said, 'the worker received the task spec');
   assert.ok(said.includes(`lease=${asg.new_lease.id}`) && said.includes(`lease_release with lease_id ${asg.new_lease.id}`), `the worker was told its lease: ${said}`);
@@ -64,7 +64,7 @@ test('task_assign sends the running worker its task, lease id and hand-back rule
   assert.deepStrictEqual([quiet.delivered.sent, quiet.task.state], [false, 'assigned']);
   const loud = ok(await a.call('task_assign', { task_id: t2.id, worker_id: w.id, prompt: 'do the second thing now' }), 'task_assign');
   assert.strictEqual(loud.delivered.sent, true);
-  ok(await a.call('worker_wait', { worker_ids: [w.id], timeout_ms: 20000 }), 'worker_wait');
+  await waitTurn(a, w.id, 3);
   assert.ok(userTexts(data, w.id).some((x) => x.includes('Task: second\n\ndo the second thing now')), 'the prompt is added after the spec');
 
   // B11: the last reply, read from the recorded stream, marked as data.

@@ -15,7 +15,7 @@
 // core.continuity.resumeLine read per turn end of a worker that holds a task, no write, no embedder).
 //
 // The harness's own /compact turn is invisible as a worker turn (swallow): it adds no turn, answers no waiter, writes no
-// turn count, so neither the wake nor worker_wait reports it as work. A message sent while it is in flight is queued
+// turn count, so neither the wake nor the run manager's wait reports it as work. A message sent while it is in flight is queued
 // (ADR 0058 decision 4, queueIfCompacting) and written as one turn when the compaction's turn ends; a pause, park or
 // relaunch first drops the queue, recorded on the worker (queued_dropped) and in queued-messages.jsonl, never silently.
 // The queue is bounded (QUEUE_MAX messages, QUEUE_MAX_BYTES); past it the message is refused E_BUSY. The inflight flag
@@ -185,7 +185,7 @@ function logQueue(w, rec) {
   try { fs.appendFileSync(path.join(w.dir, QUEUE_LOG), JSON.stringify({ at: Date.now(), worker_id: w.id, ...rec }) + '\n'); } catch (e) { w.lastError = { where: 'compaction.queueLog', message: e && e.message }; }
 }
 
-// A queue that can no longer be delivered is dropped with its reason, on the record (worker_wait reports queued_dropped).
+// A queue that can no longer be delivered is dropped with its reason, on the record (`status` reports queued_dropped).
 function dropQueued(w, reason) {
   const s = w.cp;
   if (!s || !s.queue || !s.queue.length) return;

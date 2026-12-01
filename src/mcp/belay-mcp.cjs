@@ -278,7 +278,8 @@ async function callTool(name, args) {
     throw fail('E_ROLE', 'memory_verify is not available in a notes run: dispute a note with memory_report (it holds the note for the archive review)', { tool: name, role: opts.role });
   }
   if (opts.role === 'orchestrator' && ORCHESTRATOR_RETIRED.includes(name)) {
-    const instead = name === 'memory_delete' ? 'nothing the orchestrator has deletes a memory row; in a notes run dispute a note with memory_report' : name === 'memory_stats' ? 'status carries the store\'s state' : 'memory_search with order newest lists entries';
+    const instead = name === 'worker_wait' ? 'end your turn; a wake carries each result, death, exception and digest; status (with steps_since for plan steps) and task_list are the check'
+      : name === 'memory_delete' ? 'nothing the orchestrator has deletes a memory row; in a notes run dispute a note with memory_report' : name === 'memory_stats' ? 'status carries the store\'s state' : 'memory_search with order newest lists entries';
     throw fail('E_ROLE', `${name} is no longer offered to the orchestrator: ${instead}`, { tool: name, role: opts.role });
   }
   if (!allows(opts.role, name, opts.workerId, { notes: notesOn })) {
@@ -303,7 +304,7 @@ async function callTool(name, args) {
     // its result reaches no tool of its own, and a reattach that declared workers dead would
     // otherwise be invisible to the session that caused it. Absent until the adapter has attached,
     // so its presence is itself the fact that an attach happened.
-    // The same call adds, from a run manager that is already open (it never opens one), the per-worker facts worker_wait also carries.
+    // The same call adds, from a run manager that is already open (it never opens one), the per-worker facts (idle without a task, dropped queued messages, a prior row a relaunch overtook).
     if (name === 'status' && row && typeof row === 'object' && !Array.isArray(row)) {
       return require('./status-facts.cjs').add(ATTACH ? { ...row, attach: { reattached: ATTACH.reattached, workers_marked_dead: ATTACH.workers_marked_dead } } : row, runManager, opts.runId);
     }
@@ -323,7 +324,7 @@ async function callTool(name, args) {
     // ADR 0048: a restart must answer inside MCP_TOOL_TIMEOUT (120 s); it may spend 100 s, then returns early (manager.restart).
     if (name === 'worker_restart') return r[route.method]({ ...args, mcp_budget_ms: RESTART_MCP_BUDGET_MS });
     if (name === 'worker_stop') return r.stop({ ...args, by: 'orchestrator' }); // the stopper is the tool, never an argument
-    return r[route.method](name === 'worker_wait' ? require('./tools-orchestrator.cjs').waitArgs(args) : args); // ADR 0037 amendment 7: a short check by default
+    return r[route.method](args);
   }
   throw fail('E_INTERNAL', `tool ${name} has no route`, { tool: name });
 }
@@ -356,7 +357,6 @@ async function handle(msg) {
     return undefined;
   }
   if (method === 'notifications/initialized') { ownCreatedNow(); return undefined; }
-  if (method === 'notifications/cancelled') { require('../run/call-signal.cjs').cancel(params && params.requestId); return undefined; } // a worker_wait in flight under that id (call-signal.cjs)
   if (typeof method === 'string' && method.startsWith('notifications/')) return undefined;
   if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} });
   if (method === 'tools/list') {
@@ -376,12 +376,8 @@ async function handle(msg) {
       return send({ jsonrpc: '2.0', id, result });
     }
     try {
-      const tracked = await require('../run/call-signal.cjs').run(id, name, () => require('./call-budget.cjs').withinBudget(name, args, (async () => opts.role === 'orchestrator' && require('./views.cjs').isViewed(name) ? await require('./views.cjs').viewed(name, args, (a) => callTool(name, a), { call: callCore, dataDir: opts.dataDir, runId: opts.runId }) : (opts.role === 'worker' && name === 'lease_release' ? require('./views.cjs').leaseRelease(await callTool(name, args), args) : await callTool(name, args)))(), process.env, opts.role === 'orchestrator' ? require('./call-hooks.cjs').callHooks(callCore) : null)); // a cancelled worker_wait claims nothing and is not answered (call-signal.cjs) // ADR 0058 amendment 3: compact unless view debug; a worker's lease_release answer is compact too // call-budget.cjs: integrate and task_evaluate answer before the client's tool timeout
-      if (tracked.cancelled) return undefined;
-      const row = tracked.value;
-      const sent = send({ jsonrpc: '2.0', id, result: okResult(row) });
-      tracked.confirm(); // the reply is written: a worker_wait's claim stands (call-signal.cjs)
-      return sent;
+      const row = await require('./call-budget.cjs').withinBudget(name, args, (async () => opts.role === 'orchestrator' && require('./views.cjs').isViewed(name) ? await require('./views.cjs').viewed(name, args, (a) => callTool(name, a), { call: callCore, dataDir: opts.dataDir, runId: opts.runId }) : (opts.role === 'worker' && name === 'lease_release' ? require('./views.cjs').leaseRelease(await callTool(name, args), args) : await callTool(name, args)))(), process.env, opts.role === 'orchestrator' ? require('./call-hooks.cjs').callHooks(callCore) : null); // ADR 0058 amendment 3: compact unless view debug; a worker's lease_release answer is compact too // call-budget.cjs: integrate and task_evaluate answer before the client's tool timeout
+      return send({ jsonrpc: '2.0', id, result: okResult(row) });
     } catch (e) {
       return send({ jsonrpc: '2.0', id, result: errResult(e) });
     }

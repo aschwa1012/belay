@@ -1,5 +1,5 @@
 'use strict';
-// wait-eval.cjs — worker_wait's view of a release evaluation in flight (ADR 0058 decision 5). A turn that ended with a hand-back is
+// wait-eval.cjs — the run manager's wait's view of a release evaluation in flight (ADR 0058 decision 5). A turn that ended with a hand-back is
 // answered at once with `evaluating`; a later wait on the same worker, its turn already over, holds until that evaluation ends and
 // answers with its result (gap 9 of the second 0.3.1 try: before, every later wait answered `already` at once, and the only way to
 // learn the result was to poll task_list). The wake path is not touched: it carries the result as it did (release-eval.cjs).

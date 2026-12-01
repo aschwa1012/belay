@@ -145,7 +145,7 @@ function deathText(event) {
 
 // No worker output, ever, except a review hand-back's verdict, counts, finding titles and a cut summary (review-wake.cjs); otherwise ids and facts (pre_close: see pre-close-wake.cjs).
 // Both shapes stay comfortably under 400 bytes for any id this codebase generates.
-// A wake never names idle workers: worker_wait's answer does (idle-remind.cjs).
+// A wake never names idle workers: `status` does (idle-remind.cjs, status-facts.cjs).
 // A digest folded into this wake (digest-wake.cjs) follows the wake's own text on the next line, never cutting it.
 function wakeText(event) {
   const text = wakeBody(event);

@@ -11,7 +11,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 
-const { launch, sandboxDir, ROOT } = require('./rpc.cjs');
+const { launch, sandboxDir, ROOT, waitTurn } = require('./rpc.cjs');
 const { refuseStopOfOthersPause } = require('../../src/run/pause-owner.cjs');
 const { createPauseTools } = require('../../src/mcp/pause-tools.cjs');
 
@@ -39,7 +39,7 @@ const until = async (fn, ms = 20000) => { const t0 = Date.now(); for (;;) { cons
 
 test('adapter: after the operator\'s CLI pause, worker_stop is refused and worker_restart cannot bring the worker back', { timeout: 120000 }, async (t) => {
   const { a, data } = await start(t);
-  await a.call('worker_wait', { worker_ids: ['w1'], timeout_ms: 20000 });
+  await waitTurn(a, 'w1');
   const p = await cli(['pause', 'w1'], data);
   assert.deepStrictEqual([p.status, p.j.paused], [0, true]);
   const stop = await a.call('worker_stop', { worker_id: 'w1', mode: 'graceful' });
@@ -91,7 +91,7 @@ test('the plan\'s stopWorker (policy-wire.cjs) is guarded the same way', async (
   try {
     const wire = require('../../src/mcp/policy-wire.cjs');
     const stopped = [];
-    const manager = { stop: async (a) => { stopped.push(a.worker_id); return { ok: true }; }, restart: async () => ({}), _worker: () => null, _closing: () => false, shutdown: async () => {}, setPolicyWait() {} };
+    const manager = { stop: async (a) => { stopped.push(a.worker_id); return { ok: true }; }, restart: async () => ({}), _worker: () => null, _closing: () => false, shutdown: async () => {} };
     const h = { policyAs: () => ({}), task: { list: async () => ({ tasks: [] }) }, worker: { get: async ({ worker_id }) => ({ id: worker_id, state: 'paused', paused_by: worker_id === 'op' ? 'operator:5' : 'orchestrator:5' }) } };
     const ex = wire.start({ core: { harness: () => h }, manager, opts: { runId: 'r', dataDir: sandboxDir('pw') }, run: null });
     assert.ok(ex && opts, 'the executor was created with the wiring');

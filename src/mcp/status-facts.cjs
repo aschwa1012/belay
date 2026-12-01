@@ -1,5 +1,5 @@
 'use strict';
-// status-facts.cjs: adds, to the orchestrator's `status` answer, the per-worker facts worker_wait's answer also carries
+// status-facts.cjs: adds, to the orchestrator's `status` answer, the per-worker facts no wake carries
 // (run/wait-facts.cjs: idle_without_task, queued_dropped, previous_row_dropped). It reads only a run manager that is already open (a
 // status call never opens one) and adds a field only where there is something to say, so an answer with nothing to report is unchanged.
 

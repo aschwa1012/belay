@@ -6,7 +6,7 @@
 // process wakes the orchestrator with it (call-wake.cjs). The adapter tells it two things, as run-ledger events written by
 // the hooks below: that the call went past its budget (`call_detached`), and how it ended (`call_ended`).
 
-const MARGIN_MS = 10000; // the same margin worker_wait keeps under the client's limit (ADR 0029 decision 5)
+const MARGIN_MS = 10000; // the same margin the run manager's wait keeps under the client's limit (wait.cjs, ADR 0029 decision 5)
 const DETACHED_WRITE_MS = 2000; // how long the receipt waits for the call_detached ledger write before it stops promising a wake
 const LONG_TOOLS = new Set(['integrate', 'task_evaluate']);
 

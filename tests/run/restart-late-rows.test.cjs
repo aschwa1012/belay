@@ -90,7 +90,7 @@ test('a restart of a worker whose dead row is still queued records that death fi
   }
 });
 
-test('a terminal row a relaunch overtook keeps its exit facts, and the next life\'s worker_wait answer carries them', async () => {
+test('a terminal row a relaunch overtook keeps its exit facts, and the next life\'s wait answer carries them', async () => {
   let open;
   const gate = new Promise((r) => { open = r; });
   const w = { ...record(gate), turns: 1, turnEnded: true, lastCheckpointId: null };

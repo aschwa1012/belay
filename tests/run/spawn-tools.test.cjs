@@ -85,7 +85,7 @@ test('allowed_tools with no built-in (only mcp__belay, or empty) is refused E_AR
 }));
 
 test('checkSurface enforces the narrowed list exactly: a ready event with more or fewer built-ins fails', () => {
-  const ready = (t) => ({ tools: [...t, 'mcp__belay__worker_wait'], plugins: [], memory_paths: null });
+  const ready = (t) => ({ tools: [...t, 'mcp__belay__status'], plugins: [], memory_paths: null });
   const want = ['Read', 'Glob', 'Grep'];
   assert.ok(S.checkSurface(ready(want), { tools: want }).ok);
   const more = S.checkSurface(ready([...want, 'Bash']), { tools: want });

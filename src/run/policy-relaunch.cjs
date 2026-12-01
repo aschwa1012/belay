@@ -15,8 +15,8 @@
 // (a fresh reviewer is spawned from the plan's `review.spawn`).
 // Never taken for a task the plan did not give a worker (no such step) or a worker still alive.
 // The wake side judges each death from the rows alone (`verdict`): wait while a relaunch is due or in flight, ok once it is done, no when
-// it cannot or did not work. `holdDeaths` (release-eval.cjs enrichWakes) keeps a waiting death back for HOLD_MAX_MS; the run wait skips it
-// too. A death a relaunch handled is claimed, so no path returns it later.
+// it cannot or did not work. `holdDeaths` (release-eval.cjs enrichWakes) keeps a waiting death back for HOLD_MAX_MS.
+// A death a relaunch handled is claimed, so no path returns it later.
 
 const KM = require('../core/kill-mark.cjs');
 const SG = require('./shutdown-gate.cjs');
@@ -151,7 +151,7 @@ function verdict(wid, ctx) {
 }
 
 // The wake side. Called with a poll's events and the task rows (release-eval.cjs enrichWakes). A `death` that waits on a relaunch is kept in
-// seen.deathHeld; a death a relaunch handled is dropped and claimed (`dataDir`), so the run wait does not return it later. -> the events to carry on
+// seen.deathHeld; a death a relaunch handled is dropped and claimed (`dataDir`), so no path returns it later. -> the events to carry on
 // with. One policy.list read, only while a death is held or new.
 async function holdDeaths({ core, runId, events, seen, tasks, byId, polOf, rootOf, workers = [], dataDir = null, now = Date.now }) {
   const held = seen.deathHeld || (seen.deathHeld = new Map());
@@ -164,7 +164,7 @@ async function holdDeaths({ core, runId, events, seen, tasks, byId, polOf, rootO
   const ctx = { runId, tasks, steps, polOf, rootOf, workers, isKilled: (id) => { const w = (workers || []).find((r) => r.id === id); return !!w && KM.isKilled(dataDir, id, w.pid, w.pid_created); } };
   const drop = (ev) => {
     (seen.relaunched || (seen.relaunched = [])).push({ worker_id: ev.worker_id });
-    if (dataDir) { const D = require('./run-digest.cjs'); try { D.claimException({ dataDir, runId, uid: D.wakeUid(ev) }); } catch { /* the wait may return it once more */ } }
+    if (dataDir) { const D = require('./run-digest.cjs'); try { D.claimException({ dataDir, runId, uid: D.wakeUid(ev) }); } catch { /* told once more at worst */ } }
   };
   for (const ev of fresh) {
     const v = verdict(ev.worker_id, ctx);

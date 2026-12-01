@@ -30,8 +30,8 @@ test('the grammar accepts belay ids and refuses separators, drive paths, dot-lea
 
 test('layer 1, the MCP boundary: every tool naming a worker refuses a bad id', () => {
   for (const b of BAD.filter((x) => x !== '')) {
-    for (const tool of ['worker_spawn', 'worker_restart', 'worker_stop', 'worker_message', 'worker_wait', 'resume_prepare']) {
-      const args = tool === 'worker_wait' ? { worker_ids: [b] } : tool === 'worker_message' ? { worker_id: b, text: 't' } : tool === 'worker_stop' ? { worker_id: b, mode: 'graceful' } : tool === 'worker_spawn' ? { substrate: 'claude-code', worktree: '/w', prompt: 'p', worker_id: b } : { worker_id: b };
+    for (const tool of ['worker_spawn', 'worker_restart', 'worker_stop', 'worker_message', 'resume_prepare']) {
+      const args = tool === 'worker_message' ? { worker_id: b, text: 't' } : tool === 'worker_stop' ? { worker_id: b, mode: 'graceful' } : tool === 'worker_spawn' ? { substrate: 'claude-code', worktree: '/w', prompt: 'p', worker_id: b } : { worker_id: b };
       if (!tools.schemaOf(tool)) continue;
       assert.throws(() => tools.validateArgs(tool, args, { role: 'orchestrator' }), (e) => e.code === 'E_ARGS' && e.detail && e.detail.reason === 'bad_id', `${tool} ${JSON.stringify(b)}`);
     }

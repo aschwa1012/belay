@@ -2,8 +2,8 @@
 // wake-ref.cjs — the short delivery reference a claimed wake carries.
 //
 // A claimed wake is named by its delivery key (the uid, `<worker id>:<key>`), which can run past 100 bytes. The wake line the mod submits
-// is capped at WAKE_TEXT_MAX, so the key cannot ride it whole. Both paths (the wake line and worker_wait's exception entry) name the same
-// 8 hex characters of sha1(uid), so an orchestrator can match a repeat. The ref is never cut: the body gives way, then the notice.
+// is capped at WAKE_TEXT_MAX, so the key cannot ride it whole. The wake line names 8 hex characters of sha1(uid), the same on every
+// repeat of that wake, so an orchestrator can match a repeat. The ref is never cut: the body gives way, then the notice.
 
 const crypto = require('node:crypto');
 

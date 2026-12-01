@@ -18,7 +18,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 
-const { launch, sandboxDir, ROOT } = require('./rpc.cjs');
+const { launch, sandboxDir, ROOT, waitTurn } = require('./rpc.cjs');
 
 const FAKE = `${ROOT}/tests/run/fakes/fake-claude.cjs`;
 const USER_SETTINGS = `${ROOT}/tests/run/fixtures/user-settings.json`;
@@ -54,7 +54,7 @@ test('adapter: a resume made over the control pipe while its close waits on anot
     const s = await a.call('worker_spawn', { substrate: 'claude-code', worktree: `${dir}/${id}-wt`, prompt: 'go', worker_id: id }, 60000);
     assert.strictEqual(s.isError, false, JSON.stringify(s.structuredContent));
   }
-  await a.call('worker_wait', { worker_ids: ['w1', 'w2'], timeout_ms: 30000 });
+  await waitTurn(a, ['w1', 'w2']);
   for (const id of ['w1', 'w2']) { const p = await cli(['pause', id], data); assert.strictEqual(p.j && p.j.paused, true, p.out + p.err); }
   const before = lines(recv).length;
   fs.rmSync(gate); // from here a newly started worker is written its first message and is not ready

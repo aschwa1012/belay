@@ -115,20 +115,23 @@ test('cache: subagent lines and synthetic messages are not the agent\'s own and 
   } finally { cleanup(dir); }
 });
 
-test('display state (orchestrator): result idle, an unanswered tool call waiting, a fresh text line running, an old one stalled; ended, dead and paused by the run row', () => {
+test('display state (orchestrator): result idle, a fresh text line or call running, an old one stalled; ended, dead and paused by the run row', () => {
   const dir = sandbox();
   try {
     const scanOf = (text, mtime) => { const f = `${dir}/o.jsonl`; fs.writeFileSync(f, text); return { ...scanTail(f), mtime_ms: mtime }; };
     const run = { alive: true, ended_at: null, paused_at: null };
-    const tool = [{ type: 'tool_use', id: 't1', name: 'mcp__belay__worker_wait', input: {} }];
+    const tool = [{ type: 'tool_use', id: 't1', name: 'mcp__belay__status', input: {} }];
     const idle = D.orchestratorDisplay(run, scanOf(asst(T0, h1) + L({ type: 'result', total_cost_usd: 1 }), T0), T0 + 1000);
     assert.strictEqual(idle.display_state, 'idle');
     assert.match(idle.display_state_established_by, /result line/);
-    const wait = D.orchestratorDisplay(run, scanOf(asst(T0, h1, {}, tool), T0), T0 + 3600000); // a long wait is not a stall
-    assert.strictEqual(wait.display_state, 'waiting');
-    assert.match(wait.display_state_established_by, /worker_wait/);
+    // There is no call that holds an orchestrator's turn open: worker_wait is retired (a call to it is refused at once), so an old
+    // call to it ages like any other and a long one is a stall, never a 'waiting' state.
+    const retired = [{ type: 'tool_use', id: 't0', name: 'mcp__belay__worker_wait', input: {} }];
+    const old = D.orchestratorDisplay(run, scanOf(asst(T0, h1, {}, retired), T0), T0 + 3600000);
+    assert.strictEqual(old.display_state, 'stalled');
+    assert.match(old.display_state_established_by, /unanswered call to mcp__belay__worker_wait/);
     const subLater = scanOf(asst(T0, h1, {}, tool) + asst(T0 + 1, h1, { parent_tool_use_id: 'toolu_x' }), T0);
-    assert.strictEqual(D.orchestratorDisplay(run, subLater, T0).display_state, 'waiting'); // a subagent's line does not end the call
+    assert.strictEqual(D.orchestratorDisplay(run, subLater, T0).display_state, 'running'); // a subagent's line does not end the call
     const text = scanOf(asst(T0, h1), T0);
     assert.strictEqual(D.orchestratorDisplay(run, text, T0 + 60000).display_state, 'running');
     assert.strictEqual(D.orchestratorDisplay(run, text, T0 + 400000).display_state, 'stalled');
@@ -141,15 +144,15 @@ test('display state (orchestrator): result idle, an unanswered tool call waiting
     const stalledCall = D.orchestratorDisplay(run, hung, T0 + 400000);
     assert.strictEqual(stalledCall.display_state, 'stalled');
     assert.match(stalledCall.display_state_established_by, /unanswered call to Bash, most overdue call \(Bash\) line timestamp 400000 ms ago \(bound 300000 ms\)/);
-    // N2: parallel calls are all named, an answered one is not, and one worker_wait among them is a wait
+    // N2: parallel calls are all named, and an answered one is not
     const call = (id, name, ts) => asst(ts, h1, {}, [{ type: 'tool_use', id, name, input: {} }]);
     const result1 = L({ type: 'user', timestamp: iso(T0 + 2000), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'p1', content: 'ok' }] }, parent_tool_use_id: null });
-    const parallel = scanOf(call('p1', 'Read', T0 + 1000) + call('p2', 'Bash', T0 + 1001) + call('p3', 'mcp__belay__worker_wait', T0 + 1002) + result1, T0);
-    assert.deepStrictEqual(parallel.tail_event.calls.map((c) => c.name), ['Bash', 'mcp__belay__worker_wait']);
+    const parallel = scanOf(call('p1', 'Read', T0 + 1000) + call('p2', 'Bash', T0 + 1001) + call('p3', 'mcp__belay__status', T0 + 1002) + result1, T0);
+    assert.deepStrictEqual(parallel.tail_event.calls.map((c) => c.name), ['Bash', 'mcp__belay__status']);
     assert.strictEqual(parallel.tail_event.kind, 'user');
     const pw = D.orchestratorDisplay(run, parallel, T0 + 3600000);
-    assert.strictEqual(pw.display_state, 'waiting');
-    assert.match(pw.display_state_established_by, /Bash, mcp__belay__worker_wait/);
+    assert.strictEqual(pw.display_state, 'stalled');
+    assert.match(pw.display_state_established_by, /Bash, mcp__belay__status/);
     assert.strictEqual(D.orchestratorDisplay({ ...run, ended_at: 1 }, text, T0).display_state, 'done');
     assert.strictEqual(D.orchestratorDisplay({ ...run, alive: false }, text, T0).display_state, 'dead');
     const paused = D.orchestratorDisplay({ ...run, paused_at: 1 }, text, T0);

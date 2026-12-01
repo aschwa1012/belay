@@ -160,7 +160,7 @@ test('a turn the substrate starts by itself holds the idle close, and the close 
   assert.equal(after.closed.length, 1, 'with nothing running the close goes ahead');
 });
 
-test('worker_wait during the queued turn waits for it: it does not answer "already" with the turn before', async (t) => {
+test('a wait during the queued turn waits for it: it does not answer "already" with the turn before', async (t) => {
   const { m, core, w, open } = await handOver(t);
   const r = await m.wait({ worker_ids: ['rv'], timeout_ms: 400 });
   assert.equal(r.timed_out, true, `answered ${JSON.stringify(r)} while turn 2 runs`);
