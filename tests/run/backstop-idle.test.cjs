@@ -30,7 +30,7 @@ function drive(c, w, snapAt, workersAt, { total = 20 * THRESHOLD, step = 10000 }
   while (c.t - t0 <= total) { out.push(...w.poll(seen, typeof snapAt === 'function' ? snapAt(c) : snapAt, typeof workersAt === 'function' ? workersAt(c) : workersAt)); c.tick(step); }
   // The watcher runs with reminders on, so a rightly idle case must stay silent at every reminder time too; the reminders of a stall that did wake are
   // pinned in stall-remind.test.cjs, and the cases here count the time wakes only.
-  return out.filter((w) => !/^belay: reminder/.test(w.text));
+  return out.filter((w, i) => i === 0 || !/^belay: reminder/.test(w.text)); // a stall's first wake is a reminder when its rows are older than the threshold: it still counts
 }
 const quiet = (snap, workers = [worker('bx')], opts = {}) => { const c = clock(); return drive(c, mk(c, opts), snap, workers); };
 

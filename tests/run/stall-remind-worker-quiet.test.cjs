@@ -104,7 +104,8 @@ test('a lease holder stopped, or its process gone, with no row write: the time w
   // a holder stopped long ago cannot postpone the first wake: it comes the threshold after the watcher first sees the quiet
   const old = drive(clock(W + 60 * MIN), { total: 3 * MIN, snapAt: assigned, workersAt: () => [worker('b1', { state: 'stopped', pid_alive: false, last_event_at: W + 10 * MIN, written_at: W + 10 * MIN })] });
   assert.strictEqual(old[0].min, 62);
-  assert.strictEqual(old[0].id, '');
+  assert.strictEqual(old[0].id, 'r4', 'the first wake is the slot the 52 minutes of quiet have reached, and the only one');
+  assert.strictEqual(old.length, 1, JSON.stringify(old));
 });
 
 test('a Codex worker that ends its turn with no hand-back (its row reads idle, its turn\'s process gone): no reminder on the poll after the time wake', () => {
