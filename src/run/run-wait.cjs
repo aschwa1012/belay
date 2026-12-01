@@ -48,7 +48,7 @@ const realClock = {
 function createRunWait({ core, runId, dataDir, armed = () => true, settled = null, signal: lifeSignal = null, clock = realClock, pollMs = POLL_MS, watcher = null, claimant = undefined, alive = null, hooks = {} }) {
   const exceptions = watcher || PW.createPolicyWatcher({ core, runId, enabled: true, dataDir });
   const pending = []; // exception wakes polled and not yet delivered, oldest first
-  const held = []; // exception wakes another path has claimed: kept, and re-offered if that claim is given back (the wake pipe's, undelivered)
+  const held = []; // exception wakes another path has claimed: kept, and re-offered if that claim is given back (a wait's, whose reply was lost; the wake pipe's only when it stops with the wake undelivered)
   const reported = new Set(); // worker lives already named in a return
   // The adapter that claims: pid and creation time. A claim made by an adapter that is gone is released at the next one's start (releaseOrphans).
   let me = claimant === undefined ? null : claimant;
@@ -75,10 +75,10 @@ function createRunWait({ core, runId, dataDir, armed = () => true, settled = nul
 
   // Whatever another path already delivered is not waited on: only an item no one has claimed ends the wait.
   const unclaimed = (workers) => {
-    for (let i = held.length - 1; i >= 0; i -= 1) if (!D.isClaimed({ dataDir, runId, uid: uidOf(held[i]) })) pending.push(...held.splice(i, 1)); // a claim given back
+    for (let i = held.length - 1; i >= 0; i -= 1) if (!D.isClaimed({ dataDir, runId, uid: uidOf(held[i]) })) pending.push(...held.splice(i, 1)); // a claim given back (a lost reply, or the wake pipe stopped)
     for (let i = pending.length - 1; i >= 0; i -= 1) if (D.isClaimed({ dataDir, runId, uid: uidOf(pending[i]) })) held.push(...pending.splice(i, 1));
     const out = [];
-    for (const d of deathsOf(workers)) if (!D.isClaimed({ dataDir, runId, uid: d.uid })) out.push(d); // a claimed death is not marked reported: the claim may be given back
+    for (const d of deathsOf(workers)) if (!D.isClaimed({ dataDir, runId, uid: d.uid })) out.push(d); // a claimed death is not marked reported: the claim may be given back (a lost reply, or the wake pipe stopped)
     return out;
   };
 

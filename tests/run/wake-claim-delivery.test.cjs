@@ -1,8 +1,9 @@
 'use strict';
 require('../helpers/tmp.cjs');
 // A policy exception or a worker death under a plan is claimed when the wake publisher publishes it. The claim must not outlive a delivery
-// that never happened: if the mod's delivered-wakes file does not name the wake within a bound, the claim is released and worker_wait
-// returns it. A wake the file does name stays claimed.
+// that never happened, but it is kept while the publisher lives (the mod retries, the publisher replays): worker_wait is not offered a wake the
+// mod's delivered-wakes file has not named, however long that takes. Stopping the publisher releases what the file never named. A wake the
+// file does name stays claimed.
 const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -17,7 +18,7 @@ const runId = 'run-claim';
 const WID = 'coder-1';
 const PID = 999991;
 const CREATED = '133000000000000000';
-const BOUND = 1000;
+const PAST = 31000; // beyond the 30 s a publisher once waited before giving a claim back
 const NL = String.fromCharCode(10);
 
 const fakeCore = (t0) => ({
@@ -27,7 +28,7 @@ const fakeCore = (t0) => ({
   policy: { list: async () => ({ rows: [] }) },
 });
 const workersRec = [{ id: WID, settled: true, state: 'dead', pid: PID, pidCreated: CREATED, exitCode: 1, turns: 1, deathEstablishedBy: 'process exit' }];
-const until = async (f) => { for (let i = 0; i < 400; i += 1) { if (f()) return true; await new Promise((r) => setTimeout(r, 25)); } return false; };
+const until = async (f) => { for (let i = 0; i < 2400; i += 1) { if (f()) return true; await new Promise((r) => setTimeout(r, 25)); } return !!f(); }; // a bounded wait of 60 s on a real event, checked once more after it
 
 async function setup() {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'wclaim-'));
@@ -37,7 +38,7 @@ async function setup() {
   const now = () => Date.now() + clock.skew;
   const t0 = now();
   const core = fakeCore(t0);
-  const pub = startWakePublisher({ core, runId, dataDir, pipeName: wakePipeName(dataDir, runId, 'n-claim'), pollMs: 20, now, deliveredFile, deliveryBoundMs: BOUND });
+  const pub = startWakePublisher({ core, runId, dataDir, pipeName: wakePipeName(dataDir, runId, 'n-claim'), pollMs: 20, now, deliveredFile });
   await pub.listening;
   assert.ok(await until(() => pub.stats().published >= 1), 'the death was published');
   const uid = D.deathUid(WID, 'death', D.lifeOf(PID, CREATED));
@@ -47,25 +48,25 @@ async function setup() {
   return { base, dataDir, deliveredFile, clock, pub, uid, wait };
 }
 
-test('a claimed wake the mod never delivered is released after the bound, and worker_wait returns it', async () => {
+test('a claimed wake the mod never delivered stays claimed past the old bound, and worker_wait is not offered it', async () => {
   const s = await setup();
   try {
     assert.strictEqual(D.isClaimed({ dataDir: s.dataDir, runId, uid: s.uid }), true, 'claimed at publish');
     assert.strictEqual((await s.wait()).event, null, 'inside the bound the wake is held for the mod');
-    s.clock.skew = BOUND + 500;
-    assert.ok(await until(() => !D.isClaimed({ dataDir: s.dataDir, runId, uid: s.uid })), 'the claim is released once the bound passes undelivered');
-    const r = await s.wait();
-    assert.strictEqual(r.event, 'exception');
-    assert.strictEqual(r.exceptions[0].worker_id, WID);
-    assert.strictEqual(r.exceptions[0].ref, shortRef(s.uid), 'the entry names the short delivery key, so a repeat is recognisable');
-    assert.strictEqual(s.pub.stats().released.length, 1, 'the release is recorded for the receipt');
-    assert.strictEqual(s.pub.stats().released[0].uid, s.uid);
+    s.clock.skew = PAST;
+    const p0 = s.pub.stats().polls;
+    assert.ok(await until(() => s.pub.stats().polls >= p0 + 3), 'three polls ran past the old bound');
+    assert.strictEqual(D.isClaimed({ dataDir: s.dataDir, runId, uid: s.uid }), true, 'the claim is not given back while the publisher lives');
+    assert.strictEqual((await s.wait()).event, null, 'worker_wait does not return a wake the mod still owes');
+    assert.strictEqual(s.pub.stats().released.length, 0, 'nothing was released');
     const net = require('node:net');
-    const line = await new Promise((resolve) => {
+    const line = await new Promise((resolve, reject) => {
       const c = net.connect(wakePipeName(s.dataDir, runId, 'n-claim')); let buf = '';
-      c.on('data', (d) => { buf += d; const l = buf.split(NL).find((x) => x.includes('(ref ')); if (l) { c.destroy(); resolve(l); } });
+      const timer = setTimeout(() => { c.destroy(); reject(new Error('no wake line carrying a ref within 60 s')); }, 60000);
+      c.on('error', (e) => { clearTimeout(timer); reject(e); });
+      c.on('data', (d) => { buf += d; const l = buf.split(NL).find((x) => x.includes('(ref ')); if (l) { clearTimeout(timer); c.destroy(); resolve(l); } });
     });
-    assert.ok(JSON.parse(line).text.endsWith(`(ref ${r.exceptions[0].ref})`), 'the wake line carries the same key');
+    assert.ok(JSON.parse(line).text.endsWith(`(ref ${shortRef(s.uid)})`), 'the wake line carries the delivery key');
   } finally { await s.pub.stop(); fs.rmSync(s.base, { recursive: true, force: true }); }
 });
 
@@ -75,18 +76,20 @@ test('a wake the delivered file names stays claimed past the bound', async () =>
     // every id the publisher put on the pipe (a turn end and the death), as the mod would have recorded them
     const net = require('node:net');
     const want = s.pub.stats().published;
-    const ids = await new Promise((resolve) => {
+    const ids = await new Promise((resolve, reject) => {
       const c = net.connect(wakePipeName(s.dataDir, runId, 'n-claim')); let buf = '';
+      const timer = setTimeout(() => { c.destroy(); reject(new Error(`fewer than ${want} wake ids within 60 s`)); }, 60000);
+      c.on('error', (e) => { clearTimeout(timer); reject(e); });
       c.on('data', (d) => {
         buf += d;
         const got = buf.split(NL).filter((x) => x.includes('"id"')).map((x) => JSON.parse(x).id);
-        if (got.length >= want) { c.destroy(); resolve(got); }
+        if (got.length >= want) { clearTimeout(timer); c.destroy(); resolve(got); }
       });
     });
     fs.writeFileSync(s.deliveredFile, ids.map((id) => `${JSON.stringify({ id, at: 1 })}${NL}`).join(''));
-    s.clock.skew = BOUND + 500;
+    s.clock.skew = PAST;
     const p0 = s.pub.stats().polls;
-    assert.ok(await until(() => s.pub.stats().polls >= p0 + 3), 'three polls ran past the bound');
+    assert.ok(await until(() => s.pub.stats().polls >= p0 + 3), 'three polls ran past the old bound');
     assert.strictEqual(D.isClaimed({ dataDir: s.dataDir, runId, uid: s.uid }), true);
     assert.strictEqual((await s.wait()).event, null, 'delivered by the wake: worker_wait does not repeat it');
   } finally { await s.pub.stop(); fs.rmSync(s.base, { recursive: true, force: true }); }
