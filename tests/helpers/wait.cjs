@@ -15,18 +15,27 @@ const upTo = (boundMs) => boundMs + GRACE;
 const CLOCK_SLACK_MS = 2;
 const GONE_DEADLINE = CLOSE_GRACE_MS + KILL_WAIT_MS + GRACE + 2000; // a close's worst case (grace, then the kill wait) plus slack
 
+const STALL_GAP_MS = 2000; // a poll timer this much later than asked means the process itself did not run
+const MAX_CREDIT_MS = 300000; // the most a waitFor gives back for such gaps, in all
 const tick = (ms) => new Promise(r => setTimeout(r, ms));
 
 // waitFor(pred, { deadlineMs, label }) polls a predicate until it returns something truthy and resolves with it.
 // waitFor({ emitter, event, match }, { deadlineMs }) resolves with the arguments of the first matching event as an array.
 async function waitFor(what, { deadlineMs = UP_DEADLINE, label = 'the condition', pollMs = 10 } = {}) {
   if (typeof what === 'function') {
-    const t0 = Date.now();
+    let t0 = Date.now();
+    let credited = 0;
     for (;;) {
       const v = await what();
       if (v) return v;
       if (Date.now() - t0 >= deadlineMs) throw new Error(`timed out after ${deadlineMs} ms waiting for ${label}`);
+      // A poll timer that fires seconds late means this process did not run (a stalled host, a suspended laptop), not that the
+      // event is late: the time it did not run is credited back, so the event still gets its deadline of running time. The credit
+      // is capped so a process that never runs again still ends in the error.
+      const before = Date.now();
       await tick(pollMs);
+      const slept = Date.now() - before;
+      if (slept > pollMs + STALL_GAP_MS) { const give = Math.min(slept - pollMs, MAX_CREDIT_MS - credited); t0 += give; credited += give; }
     }
   }
   const { emitter, event, match } = what;
