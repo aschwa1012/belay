@@ -177,7 +177,6 @@ Codex support has had far less use than Claude Code support.
 The full list is in the release notes. The ones most likely to matter:
 
 - **Keep the machine awake.** A host sleep is not detected. After a sleep, workers can be marked silent and restarted, and leases can run out.
-- **A headless run can close inside a long orchestrator turn.** This happens when the turn has shown no text or tool call for longer than `mcp_tool_timeout_ms` (default 2 minutes).
 - **A worker waiting on its own background command looks idle** to the stall check and the idle close.
 - **A worker's writes are not fenced to its tree.** That covers Edit, Write and shell commands.
 - **Merges run one at a time.** All the check commands of one merge share a 540-second budget, so keep checks short.
