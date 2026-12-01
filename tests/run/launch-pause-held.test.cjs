@@ -137,6 +137,9 @@ test('a run pause landing during a restart of a live worker: the pause is held, 
     const receipt = await pausePromise;
     assert.ok(out.err && out.err.code === 'E_PAUSED', `${out.err && out.err.code}`);
     assert.match(out.err.message, /stopped, not parked/);
+    assert.match(out.err.message, /the worker row is now dead/); // the refusal leaves a terminal row: no process will start, and `stopped` would keep the lease to its TTL
+    assert.strictEqual(r.core.currentWorker('w1').release_leases, true);
+    assert.strictEqual(stateOf(r, 'w1'), 'dead');
     assert.strictEqual(out.err.detail.old_pid, pidBefore);
     assert.notStrictEqual(r.m._worker('w1').pid, undefined);
     const kept = r.m._worker('w1').child; // no handle, or the old one (its process stopped); any other pid is a new process
