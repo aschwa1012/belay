@@ -73,7 +73,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
 
   // 6i-2 fix round (item 3, should-fix): `shutdownFlags` carried on ctx itself, so worker.cjs's onTurnEnd
   // (through turn-record.cjs) can gate its own checkpoint/memory write on it exactly as writeRow does.
-  const ctx = { core, runId, dataDir: root, adapterPid: paths.adapterPid || process.pid, writeRow: null, shutdownFlags, compactAt: compactAtTokens, memoryLevers, worktree, stopIdleOnDone: stopIdleOnDone === true, permissionPrompt: permissionPrompt === true, silentAfterMs }; // silentAfterMs: a test's own threshold, else the run row's lever (silent-worker.cjs); stopIdleOnDone: ADR 0058; permissionPrompt: the run lever, the default of a Claude Code spawn's permission_prompt
+  const ctx = { core, runId, dataDir: root, adapterPid: paths.adapterPid || process.pid, writeRow: null, shutdownFlags, compactAt: compactAtTokens, memoryLevers, worktree, stopIdleOnDone: stopIdleOnDone === true, permissionPrompt: permissionPrompt === true, silentAfterMs, awake: require('./awake-clock.cjs').createAwakeClock() }; // silentAfterMs: a test's own threshold, else the run row's lever (silent-worker.cjs); stopIdleOnDone: ADR 0058; permissionPrompt: the run lever, the default of a Claude Code spawn's permission_prompt
   const writeRow = createWriteRow(ctx, shutdownFlags);
   ctx.writeRow = writeRow;
   ctx.message = (args) => message(args); // the memory jobs' reflection turn (ADR 0047); `message` is declared below
@@ -91,6 +91,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
   function startPoll() {
     if (poll) return;
     poll = setInterval(() => {
+      ctx.awake.tick(); // a gap far beyond POLL_MS is the host sleeping: the silent check counts awake time (awake-clock.cjs); the pid check below still runs
       for (const w of workers.values()) {
         // The exit event has not fired but the pid is gone: settle it on this poll (contract §5; 6i item 7b/C11).
         if (w.child && ['starting', 'running', 'stopping'].includes(w.state) && w.pid && !P.pidAlive(w.pid) && !W.holdForExitEvent(w)) {
