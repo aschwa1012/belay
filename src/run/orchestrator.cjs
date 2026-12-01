@@ -322,13 +322,13 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
     // `.then`, at least one microtask after this synchronous event dispatch. Gating on the verified
     // flag alone left a window: a second init in the SAME chunk, carrying a DIFFERENT session id (so
     // not a mere repeat), could re-run the gate before the first check had a chance to land, and kill
-    // an already-ready run on the second init's own mcp_servers. Every ready event past the first —
-    // repeat or not — is counted rather than acted on.
+    // an already-ready run on the second init's own mcp_servers. A later init is counted and opens a turn.
     if (ev.kind === 'ready') usage.onInit(ev);
     if (ev.kind === 'model_fallback') { usage.onModelFallback(ev); require('./model-fallback-note.cjs').noteOrchestratorFallback(core, ev, (m) => streamFiles.stderr(`belay: ${m}\n`)); } // live on the run row; a failed write only logs
     if (ev.kind === 'ready' && !state.finishing) {
       if (ev.repeat || state.readyGateStarted) {
         state.laterInits += 1;
+        state.idle = false; // each init opens a turn (parsers.cjs openTurns) and its turn_end sets idle again: never idle while thinking
         return;
       }
       state.readyGateStarted = true;

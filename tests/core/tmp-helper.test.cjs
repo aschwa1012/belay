@@ -9,7 +9,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { leaked, snapshotResidue } = require('../../scripts/test.cjs');
+const { leaked, leakFacts, snapshotResidue } = require('../../scripts/test.cjs');
+
+const { deadPid } = require('../helpers/dead-pid.cjs');
 
 const HELPER = path.join(__dirname, '..', 'helpers', 'tmp.cjs');
 
@@ -62,6 +64,40 @@ test('guard: probe files in belay-snapshot are counted apart, anything else in i
     assert.strictEqual(snapshotResidue(tmp), 2);
     fs.writeFileSync(path.join(tmp, 'belay-snapshot', 'stray.txt'), '');
     assert.deepStrictEqual(leaked(tmp), ['belay-snapshot/stray.txt']);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('guard facts: a leftover read copy is reported with its age, its pid, whether the pid is alive and its files', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-guardfacts-'));
+  try {
+    const ro = path.join(tmp, 'belay-ro');
+    const dead = deadPid(); // a pid no process holds and none will be handed; an exited child's pid is reused on Windows
+    const liveDir = path.join(ro, `${process.pid}-x`);
+    const deadDir = path.join(ro, `${dead}-y`);
+    fs.mkdirSync(liveDir, { recursive: true });
+    fs.mkdirSync(deadDir, { recursive: true });
+    fs.writeFileSync(path.join(liveDir, 'memory.db'), 'x'.repeat(10));
+    fs.writeFileSync(path.join(deadDir, 'memory.db'), 'abc');
+    fs.writeFileSync(path.join(deadDir, 'memory.db-wal'), '');
+    for (let i = 0; i < 22; i++) fs.writeFileSync(path.join(deadDir, `more-${String(i).padStart(2, '0')}`), '');
+    fs.writeFileSync(path.join(tmp, 'stray.txt'), '12345');
+    const names = leaked(tmp);
+    const mtime = fs.statSync(liveDir).mtimeMs;
+    const snapshot = () => new Map([[process.pid, { ppid: 1, created: 1700000000000, image: 'node.exe' }]]);
+    const alive = (pid) => pid === process.pid;
+    const lines = leakFacts(tmp, names, { now: mtime + 42000, alive, snapshot });
+    assert.strictEqual(lines.length, names.length);
+    const forLive = lines.find((l) => l.includes(`${process.pid}-x:`));
+    const born = new Date(fs.statSync(liveDir).birthtimeMs).toISOString();
+    assert.ok(forLive.includes(`created ${born}, modified `), forLive);
+    assert.match(forLive, new RegExp(`\\(age 42 s\\); pid ${process.pid} alive true \\(image node\\.exe, created 2023-11-14T22:13:20\\.000Z\\); files: memory\\.db \\(10 bytes\\)$`));
+    const forDead = lines.find((l) => l.includes(`${dead}-y:`));
+    assert.match(forDead, new RegExp(`created \\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z, modified \\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z \\(age \\d+ s\\); pid ${dead} alive false; files: memory\\.db \\(3 bytes\\), memory\\.db-wal \\(0 bytes\\), more-00 \\(0 bytes\\), more-01`));
+    assert.match(forDead, /, and 4 more$/, 'the file list is bounded at 20 names and then counted');
+    assert.ok(!/image/.test(forDead));
+    assert.match(lines.find((l) => l.includes('stray.txt')), /a file of 5 bytes$/);
+    assert.match(leakFacts(tmp, ['belay-ro/9-gone'], { alive })[0], /^tmp guard:   belay-ro\/9-gone: could not be read \(ENOENT\)$/, 'a failed stat is printed as such');
+    assert.deepStrictEqual(leakFacts(path.join(tmp, 'nowhere'), []), []);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 

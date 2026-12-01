@@ -17,6 +17,7 @@ const { spawn, spawnSync } = require('node:child_process');
 const { openCore } = require('../../src/core/index.cjs');
 const P = require('../../src/run/process.cjs');
 const { SNAPSHOT_TIMEOUT_MS } = require('../../src/core/proc-identity.cjs');
+const { readCreated } = require('../helpers/created.cjs');
 
 const ROOT = path.resolve(__dirname, '..', '..').split(path.sep).join('/');
 const CLI = `${ROOT}/src/cli/belay.cjs`;
@@ -163,8 +164,9 @@ test('run: two turn ends in one chunk start one poll chain, holds are moments, a
     fakeWorker = spawn(process.execPath, [FAKE_CLAUDE], {
       cwd: wt, env: { ...process.env, FAKE_HANG: '1' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
     });
+    const made = await readCreated(fakeWorker.pid); // as the product records it for a process it spawned: a pid alone can be handed to another process once this one is gone
     await testCore.worker.write({
-      id: 'w-hold', run_id: runId, substrate: 'claude-code', pid: fakeWorker.pid, pid_image: 'node.exe',
+      id: 'w-hold', run_id: runId, substrate: 'claude-code', pid: fakeWorker.pid, pid_created: made.created, pid_image: 'node.exe',
       state: 'running', turns: 0, started_at: Date.now(),
     });
 
@@ -371,8 +373,9 @@ async function plantHungWorker(testCore, wt, runId, workerId, adapterPid) {
     cwd: wt, env: { ...process.env, FAKE_HANG: '1' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
   });
   await new Promise((res) => proc.once('spawn', res));
+  const made = await readCreated(proc.pid); // the creation time the product records at spawn: without it the run's closing kill knows only the pid and the image, and a later process of the same image at a reused pid would be hit
   await testCore.worker.write({
-    id: workerId, run_id: runId, substrate: 'claude-code', pid: proc.pid, pid_image: 'node.exe',
+    id: workerId, run_id: runId, substrate: 'claude-code', pid: proc.pid, pid_created: made.created, pid_image: 'node.exe',
     state: 'starting', mid_turn: 1, turns: 0, started_at: Date.now(), adapter_pid: adapterPid, // a live adapter pid: the death grace is the detector's, not the orphan grace of a planted row
   });
   return proc;

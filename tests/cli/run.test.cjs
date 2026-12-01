@@ -168,8 +168,9 @@ test('run: the orchestrator is a child of the CLI, the run row is written, stdin
     fakeWorker = spawn(process.execPath, [FAKE_CLAUDE], {
       cwd: wt, env: { ...process.env, FAKE_HANG: '1' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
     });
+    const made = await require('../helpers/created.cjs').readCreated(fakeWorker.pid); // as the product records it at spawn: the closing kill must not match a later process at a reused pid
     const written = await testCore.worker.write({
-      id: 'w-hold', run_id: runId, substrate: 'claude-code', pid: fakeWorker.pid, pid_image: 'node.exe',
+      id: 'w-hold', run_id: runId, substrate: 'claude-code', pid: fakeWorker.pid, pid_created: made.created, pid_image: 'node.exe',
       state: 'running', turns: 0, started_at: Date.now(),
     });
     assert.strictEqual(written.state, 'running', 'the worker row must have been written as running');

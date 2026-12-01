@@ -46,7 +46,7 @@ const LG = require('./launch-gate.cjs'); const RG = require('./relaunch-guard.cj
 const { waitTurnOrLanded } = require('./turn-wait.cjs'); // a turn that ended before the wait began is answered
 
 const { POLL_MS } = require('./exit-hold.cjs');
-const AL = require('./argv-limit.cjs'); const LS = require('./launch-spec.cjs'); const now = () => Date.now(); // AL: the Windows command-line limit, and a spawn that throws
+const RR = require('./relaunch-refused.cjs'); const AL = require('./argv-limit.cjs'); const LS = require('./launch-spec.cjs'); const now = () => Date.now(); // AL: the Windows command-line limit, and a spawn that throws
 
 // `memoryLevers`: the run's levers when the caller holds the run row (ADR 0041); `worktree`: the run's (ADR 0043).
 function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = null, memoryLevers = null, worktree = null, agentDefaults = null, stopIdleOnDone = false, permissionPrompt = false, silentAfterMs = null }) {
@@ -316,7 +316,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
   const doRestart = require('./resume-fallback.cjs').withFallback((w, o) => restartBranch(w, o), (w) => writeRow(w, 'dead'), (w) => require('../core/kill-mark.cjs').isKilledLoose(root, w.id, w.pid, w.pidCreated));
   async function restartBranch(w, { forceReplace = null, firstTextOverride = null, appendMessage = null, awaitFirstTurn = true, first_turn_timeout_ms = 180000, onFirstText = null, skipDeadPidKill = false } = {}) {
     const worker_id = w.id;
-    const old_pid = w.pid;
+    const old_pid = w.pid; let past = false; // past: the stop and the lease hold are behind this restart (relaunch-refused.cjs)
     RG.refuseIfRelaunching(w, 'restart'); // a Codex message's relaunch owns the window; this one waits its turn
     if (w.substrate === 'codex' && appendMessage) { // before anything is stopped or written: the caller's text alone (a floor of the line) over the cap is refused with the worker untouched
       // the branch is not known yet, so measure both shapes (resume and fresh) and take the smaller: the real line is never shorter than it
@@ -335,7 +335,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
       else if (!skipDeadPidKill && !w.child && PI.pidLive(w)) { // a record with no process by construction is never killed by its pid number
         const kr = await PI.killWorker(w); w.adoptedKill = kr.tree; await PI.settleAdoptedKill(w, kr, 'restart', hold);
       }
-      w.stopRequested = false;
+      w.stopRequested = false; past = true;
 
       const overridden = firstTextOverride ? await firstTextOverride(d.branch) : undefined;
       let firstText = overridden !== undefined ? overridden : await restartFirstText(w, d.branch, { core, ctx, hold });
@@ -348,17 +348,9 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
       if (onFirstText) onFirstText(firstText); if (!skipDeadPidKill) await LG.refuseIfPaused(ctx.core, ctx.runId, w, { restart: true }); // a run pause landing during the awaits above; a resume (skipDeadPidKill) runs while the run is still paused
 
       const resume = d.branch === 'resume' ? w.sessionId : null;
-      try { await launch(w, w.substrate === 'claude-code' ? { resume } : { resume, prompt: firstText, path: 'restart-stopped' }); } catch (e) {
-        if (e && e.detail && e.detail.reason === 'argv_too_long' && e.detail.path === 'restart-stopped') { // the old process is stopped and none will start: a `stopped` row would keep the lease to its TTL
-          w.deathEstablishedBy = 'relaunch refused: the command line was too long, so no process was started';
-          let row = null, threw = false;
-          try { row = await writeRow(w, 'dead', { releaseLeases: true }); } catch { threw = true; /* the refusal stays the error */ }
-          AL.noteDeadWrite(e, row, threw); // what the message and detail say comes from the row the write returned, never from the attempt
-        }
-        throw e;
-      }
+      await launch(w, w.substrate === 'claude-code' ? { resume } : { resume, prompt: firstText, path: 'restart-stopped' });
       return { d, hold, firstText, carried };
-    });
+    }, (e) => RR.settle(w, e, writeRow, skipDeadPidKill, past)); // a refusal after the stop that no process follows ends in a dead row, its leases released (relaunch-refused.cjs)
     let init;
     await guarded(w, async () => {
       await writeRow(w, 'starting'); if (!skipDeadPidKill) await LG.holdIfPaused(ctx.core, ctx.runId, w);

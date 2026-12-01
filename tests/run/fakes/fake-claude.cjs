@@ -46,6 +46,7 @@ const HANG_AFTER = process.env.FAKE_HANG_AFTER === undefined ? null : Number(pro
 let msgsSeen = 0;
 // belay run (step 5a): hold every answer this many ms, so a test can observe a turn end mid-orchestrator-turn.
 const ANSWER_DELAY_MS = Number(process.env.FAKE_ANSWER_DELAY_MS || 0);
+const DELAY_FROM_MSG = Number(process.env.FAKE_ANSWER_DELAY_FROM_MSG || 0); // the delay applies only from this message on (1-based)
 // Hold every answer until this file exists, so a test decides when a turn ends instead of guessing a delay.
 const ANSWER_GATE_FILE = process.env.FAKE_ANSWER_GATE_FILE || null;
 // FAKE_ANSWER_GATE_ONCE=1: turn k is held until the file `<gate>.<k>` exists (`.1`, `.2`, ...), so each turn (a queued text's own included) has its own gate and none is deleted.
@@ -351,7 +352,7 @@ function answer(text, uuid) {
     const hb = HEARTBEAT_MS > 0 ? setInterval(() => say({ type: 'tool_progress', session_id: SESSION }), HEARTBEAT_MS) : null; // FAKE_HEARTBEAT_MS: the stream moves while the gate holds the turn
     const timer = setInterval(() => { if (require('node:fs').existsSync(gateFile)) { clearInterval(timer); if (hb) clearInterval(hb); finish(); } }, 20);
     pendingFinish = { uuid, timer, finish }; // an interrupt's clearTimeout clears this interval too
-  } else if (ANSWER_DELAY_MS > 0) {
+  } else if (ANSWER_DELAY_MS > 0 && msgsSeen >= DELAY_FROM_MSG) {
     // FAKE_HEARTBEAT_MS: a tool_progress line this often until the turn ends, as the real binary does mid-tool.
     const hb = HEARTBEAT_MS > 0 ? setInterval(() => say({ type: 'tool_progress', session_id: SESSION }), HEARTBEAT_MS) : null;
     const timer = setTimeout(() => { if (hb) clearInterval(hb); finish(); }, ANSWER_DELAY_MS);
