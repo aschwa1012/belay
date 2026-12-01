@@ -67,7 +67,11 @@ test('a resume that does not come up falls back to a fresh conversation once, wi
   process.env.FAKE_FAIL_RESUME = '1';
   const states = []; const write = core.worker.write.bind(core.worker);
   core.worker.write = async (row) => { if (row.id === 'w1') states.push(row.state); return write(row); };
+  // The replacement waits for the failed life's creation-time read and its restatement, so the check below does not depend on which is faster.
+  const resumeDoc = core.continuity.resumeDoc.bind(core.continuity);
+  core.continuity.resumeDoc = async (a) => { await w.pidCreatedPromise; await w.queue; await w.queue; return resumeDoc(a); };
   const r = await m.restart({ worker_id: 'w1', first_turn_timeout_ms: 20000 });
+  await w.queue;
   assert.strictEqual(states.includes('dead'), false, 'no dead row between the attempts: no death wake for a relaunch');
   assert.strictEqual(r.cache_cold, false, 'the receipt carries cache_cold');
   assert.strictEqual(r.branch, 'replace');
