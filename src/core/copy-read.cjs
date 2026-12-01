@@ -201,8 +201,22 @@ async function withCopy(dataDir, fn) {
     if (!settled) throw err('E_BUSY', `the store ${src} changed during each of ${copies} copies over ${Date.now() - began} ms: a writer is checkpointing or committing; nothing was read, try again`, { db: src, reason: 'copy-changed', attempts: copies });
     return await fn(dst, present ? 'copy' : 'none');
   } finally {
-    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* temp dir, next boot clears it */ }
+    await removeCopy(tmpDir);
   }
 }
 
-module.exports = { withCopy, makeTmpDir, copyWithRetry, copyShared, hooks, SUFFIXES };
+// Remove a read's copy. A fresh copy can be held for a moment by a scanner or indexer, and on Windows that makes the removal fail with
+// EPERM (or EBUSY, EACCES, ENOTEMPTY), an error fs.rmSync's own retry option never acts on. So: three more tries after the first, after
+// waits of 20, 40 and 60 ms (120 ms at worst, awaited, so the event loop is not blocked). Then give up silently and leave the copy to
+// the sweep; any other error gives up at once. Never throws. Costs nothing when the removal works.
+const REMOVE_RETRY_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY']);
+async function removeCopy(dir, wait = sleep) {
+  for (let attempt = 0; ; attempt++) {
+    try { fs.rmSync(dir, { recursive: true, force: true }); return; } catch (e) {
+      if (attempt >= 3 || !e || !REMOVE_RETRY_CODES.has(e.code)) return; // temp dir, a later read's sweep clears it
+    }
+    await wait(20 * (attempt + 1));
+  }
+}
+
+module.exports = { withCopy, makeTmpDir, copyWithRetry, copyShared, removeCopy, hooks, SUFFIXES };
