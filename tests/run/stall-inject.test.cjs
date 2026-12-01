@@ -174,8 +174,40 @@ console.log(JSON.stringify({out:r.stdout.trim(),status:r.status}));`;
   assert.strictEqual(stalls.length, 1);
   assert.strictEqual(stalls[0].file, 'probe.cjs');
   const trace = readLog(traceDir);
-  assert.deepStrictEqual(trace.map((o) => o.ev), ['start', 'end']);
-  assert.ok(trace[1].ms >= stalls[0].ms - 5, `the trace (outer) includes the stall: ${trace[1].ms} vs ${stalls[0].ms}`);
+  assert.deepStrictEqual(trace.map((o) => o.ev), ['process', 'start', 'end']);
+  assert.ok(trace[2].ms >= stalls[0].ms - 5, `the trace (outer) includes the stall: ${trace[2].ms} vs ${stalls[0].ms}`);
+});
+
+test('spawn-trace: a process line names the process, and each start line carries the child pid', () => {
+  const traceDir = path.join(tmp(), 'trace');
+  const body = `const cp=require('node:child_process');
+const out={};
+const c=cp.spawn(process.execPath,['-e','0']);
+out.asyncPid=c.pid;
+cp.spawn('belay-no-such-program-xyz').on('error',()=>{});
+c.once('exit',()=>{
+  const s=cp.spawnSync(process.execPath,['-e','0']);
+  out.syncPid=s.pid;
+  out.me=process.pid; out.parent=process.ppid;
+  console.log(JSON.stringify(out));
+});`;
+  const { r } = runChild({ __req: ['--require', path.join(HELPERS, 'spawn-trace.cjs')], vars: { BELAY_TEST_SPAWN_TRACE: traceDir } }, body);
+  assert.strictEqual(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  const trace = readLog(traceDir);
+  const procs = trace.filter((o) => o.ev === 'process');
+  assert.strictEqual(procs.length, 1);
+  assert.strictEqual(procs[0].pid, out.me);
+  assert.strictEqual(procs[0].ppid, out.parent);
+  assert.match(procs[0].argv1, /probe\.cjs$/);
+  assert.ok(Number.isFinite(Date.parse(procs[0].t)), procs[0].t);
+  const starts = trace.filter((o) => o.ev === 'start');
+  assert.strictEqual(starts.length, 3);
+  assert.ok(Number.isInteger(out.asyncPid) && out.asyncPid > 0);
+  assert.strictEqual(starts.find((o) => o.fn === 'spawn' && /^node(\.exe)?$/i.test(o.prog)).child, out.asyncPid, 'an async start line carries the child pid');
+  assert.strictEqual(starts.find((o) => o.prog === 'belay-no-such-program-xyz').child, null, 'a spawn that started nothing records null');
+  const sync = trace.find((o) => o.ev === 'end' && o.child === out.syncPid);
+  assert.ok(sync, 'the spawnSync end line carries the child pid');
 });
 
 test('test-stall: spec from the environment, failing files from the output, stalls from the log', () => {

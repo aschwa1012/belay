@@ -2,6 +2,7 @@
 // tests/helpers/spawn-trace.cjs: loaded into every test-file process by scripts/test.cjs (`node --test --require`)
 // ONLY when BELAY_TEST_SPAWN_TRACE names a directory. Every child process the process starts is written, as one JSON line
 // at its start and one at its end, to <dir>/<pid>-<start ms>.jsonl, one file per process life (synchronous appends, so a killed process loses nothing).
+// The first line of a file is a `process` line (this process's pid, parent pid, script and start time); a start line carries the child's pid as `child`.
 // A child with a start line and no end line is one that never ended. Measurement only: arguments, options, return values
 // and errors pass through untouched, and nothing here ever throws into the code under test. The environment is never recorded.
 // Unset, this module does nothing at all.
@@ -34,6 +35,10 @@ function install(traceDir) {
     } catch { /* never into the code under test */ }
   };
 
+  // One `process` line when the trace installs, so every process in a run can be named from its own file: its pid (on every line),
+  // its parent's pid, the script it runs (the test file) and when it started.
+  try { emit({ ev: 'process', ppid: process.ppid, argv1: String(process.argv[1] || '').slice(0, 300), t: new Date(Date.now() - Math.round(process.uptime() * 1000)).toISOString() }); } catch { /* */ }
+
   // Program base name and the leading arguments of one call.
   const describe = (fn, first, second) => {
     if (fn === 'exec' || fn === 'execSync') {
@@ -54,13 +59,19 @@ function install(traceDir) {
       const id = ++seq;
       const t0 = Date.now();
       let timeout = 0;
+      let startLine = null;
       try {
         const opts = a.find((x, i) => i > 0 && x && typeof x === 'object' && !Array.isArray(x));
         timeout = (opts && Number(opts.timeout)) || 0;
-        emit({ ev: 'start', id, t: new Date(t0).toISOString(), fn, ...describe(fn, a[0], a[1]) });
+        startLine = { ev: 'start', id, t: new Date(t0).toISOString(), fn, ...describe(fn, a[0], a[1]) };
       } catch { /* */ }
-      const end = (code, signal, error) => emit({ ev: 'end', id, ms: Date.now() - t0, code: code ?? null, signal: signal || null, timedOut: error === 'ETIMEDOUT' || !!(timeout && signal && Date.now() - t0 >= timeout), ...(error ? { error: String(error) } : {}) });
+      // `child` is the started process's pid (null when there is none). An asynchronous spawn knows it as soon as the call returns, so its
+      // start line is written then. A synchronous call may never return (the process can be killed inside it), so its start line is
+      // written before the call, with child null, and the end line carries the pid spawnSync reports.
+      const start = (childPid) => { if (startLine) { const l = startLine; startLine = null; emit({ ...l, child: childPid ?? null }); } };
+      const end = (code, signal, error, childPid) => { start(null); emit({ ev: 'end', id, ms: Date.now() - t0, code: code ?? null, signal: signal || null, timedOut: error === 'ETIMEDOUT' || !!(timeout && signal && Date.now() - t0 >= timeout), ...(childPid != null ? { child: childPid } : {}), ...(error ? { error: String(error) } : {}) }); };
       if (sync) {
+        try { start(null); } catch { /* */ }
         let res;
         try { inside = outer; res = real.apply(this, a); inside = false; } catch (e) {
           inside = false;
@@ -68,7 +79,7 @@ function install(traceDir) {
           throw e;
         }
         try {
-          if (fn === 'spawnSync') end(res && res.status, res && res.signal, res && res.error && errorText(res.error));
+          if (fn === 'spawnSync') end(res && res.status, res && res.signal, res && res.error && errorText(res.error), res && res.pid);
           else end(0, null, null);
         } catch { /* */ }
         return res;
@@ -79,6 +90,7 @@ function install(traceDir) {
         try { end(null, null, errorText(e)); } catch { /* */ }
         throw e;
       }
+      try { start(child && child.pid); } catch { /* */ }
       try {
         if (child && typeof child.once === 'function') {
           let done = false;
