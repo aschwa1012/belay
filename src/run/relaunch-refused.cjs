@@ -29,13 +29,14 @@ function owed(w, e, resume, past) {
   if (isArgv(e)) return true;
   if (!past || resume || e.code === 'E_SHUTDOWN') return false;
   if (e.detail && (e.detail.old_process_may_be_live || e.detail.reason === 'stopped_during_launch')) return false;
-  return w.state === 'stopped' && !w.child && !w.stopRequested; // stopRequested: an operator's stop in progress or finished before this restart keeps its row
+  return w.state === 'stopped' && !w.child && !w.stopRequested; // stopRequested: cleared by this restart once past its stop (manager.cjs); set again only by a stop that ran inside it, whose row stands
 }
 
 // -> true when a dead row was written (the caller then restates nothing), else false.
 async function settle(w, e, writeRow, resume, past) {
   if (!owed(w, e, resume, past)) return false;
   w.deathEstablishedBy = isArgv(e) ? ARGV_BY : `relaunch refused: ${e.code || 'error'}: ${e.message}`;
+  w.settledState = 'dead'; // a head lookup still running from the stop restates the settled state: it must say dead, not stopped
   let row = null, threw = false;
   try { row = await writeRow(w, 'dead', { releaseLeases: true }); } catch { threw = true; /* the refusal stays the error */ }
   AL.noteDeadWrite(e, row, threw); // what the message and detail say comes from the row the write returned, never from the attempt

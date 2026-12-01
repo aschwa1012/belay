@@ -25,8 +25,19 @@ RB.createBudget = (ms, now) => {
 };
 test.after(() => { RB.createBudget = realCreateBudget; });
 
+// The head seam: while armed, a head lookup waits for the test to release it, then answers a sha (a worktree here is no repository).
+const GF = require('../../src/run/git-facts.cjs');
+const headGate = { armed: false, held: [] };
+const realRevParse = GF.revParseHeadResult;
+GF.revParseHeadResult = async (cwd, o) => {
+  if (!headGate.armed) return realRevParse(cwd, o);
+  await new Promise((r) => headGate.held.push(r));
+  return { sha: 'b'.repeat(40) };
+};
+test.after(() => { GF.revParseHeadResult = realRevParse; });
+
 const { createRunManager } = require('../../src/run/index.cjs');
-const P = require('../../src/run/process.cjs');
+const P =require('../../src/run/process.cjs');
 const PI = require('../../src/run/pid-identity.cjs');
 const W = require('../../src/run/worker.cjs');
 const RR = require('../../src/run/relaunch-refused.cjs');
@@ -164,6 +175,28 @@ for (const [kind, code, what] of CASES) {
     });
   }
 }
+
+// The stop's own terminal row asked for the worker's head; the answer is restated as the settled state once git replies. A refusal that
+// lands first must leave `dead` as that state, or the late answer writes `stopped` back over the death (and no wake follows).
+test('a head lookup still pending from the stop does not write stopped back over the refused relaunch\'s dead row', async () => {
+  const r = rig();
+  try {
+    await started(r);
+    await r.m._worker('w1').queue;
+    r.flags.refuse = 'bind';
+    headGate.armed = true;
+    const out = await refusedRestart(r, false);
+    assert.strictEqual(out.err.detail.row_dead, true);
+    assert.ok(headGate.held.length > 0, 'the head lookup of the stop is still waiting');
+    headGate.armed = false; for (const f of headGate.held.splice(0)) f();
+    assert.ok(await until(() => r.core.rowsFor('w1').some((x) => x.head_sha), 10000), 'the head follow-up row landed');
+    await r.m._worker('w1').queue;
+    const rows = r.core.rowsFor('w1');
+    assert.strictEqual(rows[rows.length - 1].state, 'dead', JSON.stringify(rows.map((x) => x.state)));
+    assert.strictEqual(r.m._worker('w1').settledState, 'dead');
+    assert.strictEqual(deaths(r.core).length, 1);
+  } finally { headGate.armed = false; for (const f of headGate.held.splice(0)) f(); await r.done(); }
+});
 
 test('a restart whose old process did not end writes no dead row: the worker is still running, and no death wake follows (early return or not)', async () => {
   for (const early of [true, false]) {
