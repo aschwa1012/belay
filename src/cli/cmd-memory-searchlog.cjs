@@ -9,7 +9,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { withCopy } = require('../core/copy-read.cjs');
+const { withCopy, closeAtExit } = require('../core/copy-read.cjs');
 const { pidAlive } = require('../core/lock.cjs');
 
 const FLUSH_BYTES = 64 * 1024;
@@ -59,6 +59,7 @@ function readInto(dataDir, opts, emit) {
   const { Store } = require('../core/store.cjs');
   return withCopy(dataDir, async (dbPath) => {
     const store = new Store(dbPath);
+    closeAtExit(dbPath, () => store.close());
     try {
       const where = ["kind IN ('search', 'index')"], params = [];
       if (opts.run) { where.push('run_id = ?'); params.push(opts.run); }

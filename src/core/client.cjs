@@ -141,11 +141,12 @@ class Client {
     if (!caller || !LAUNCHED_FOR_RUN.has(caller.role) || !caller.run_id) return null;
     if (!fs.existsSync(path.join(this.dataDir, 'memory.db'))) return null;
     try {
-      const { withCopy } = require('./copy-read.cjs');
+      const { withCopy, closeAtExit } = require('./copy-read.cjs');
       return await withCopy(this.dataDir, async (dbPath, how) => {
         if (how !== 'copy') return null;
         const { Store } = require('./store.cjs');
         const store = new Store(dbPath);
+        closeAtExit(dbPath, () => store.close());
         try { return this._endedRun({ store }); } finally { try { store.close(); } catch { /* throwaway copy */ } }
       });
     } catch { return null; }

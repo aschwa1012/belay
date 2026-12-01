@@ -129,10 +129,11 @@ async function memoryIndexCheck(dataDir) {
   const dbPath = `${dataDir}/memory.db`;
   if (!statOf(dbPath)) return row('memory-index', MISSING, `${ABSENT}; there is no memory.db at ${dbPath} yet`, { path: dbPath, state: 'absent' });
   try {
-    const { withCopy } = require('../core/copy-read.cjs');
+    const { withCopy, closeAtExit } = require('../core/copy-read.cjs');
     const { DatabaseSync } = require('node:sqlite');
     const marker = await withCopy(dataDir, async (copy) => {
       const db = new DatabaseSync(copy);
+      closeAtExit(copy, () => db.close());
       try {
         if (!db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get()) return null;
         const r = db.prepare("SELECT value FROM meta WHERE key = 'memory_fts_version'").get();
