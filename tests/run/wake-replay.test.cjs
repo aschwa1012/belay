@@ -15,9 +15,9 @@ const runId = 'run-replay';
 const WID = 'coder-1';
 const NL = String.fromCharCode(10);
 const REF = / \(ref ([0-9a-f]{8})\)$/;
-const BOUND = 30000; // wake-pipe.cjs DELIVERY_BOUND_MS
+const PAST = 31000; // beyond the 30 s a publisher once waited before giving a claim back
 const RETAIN = 200; // wake-pipe.cjs RETAIN_MAX
-const until = async (f) => { for (let i = 0; i < 400; i += 1) { if (await f()) return true; await new Promise((r) => setTimeout(r, 25)); } return false; };
+const until = async (f) => { for (let i = 0; i < 2400; i += 1) { if (await f()) return true; await new Promise((r) => setTimeout(r, 25)); } return !!(await f()); }; // a bounded wait of 60 s on a real event, checked once more after it
 
 async function setup(tag) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), `wrep-${tag}-`));
@@ -98,16 +98,17 @@ test('a claimed wake the delivered file names is not replayed once it has left t
   } finally { await cleanup(s); }
 });
 
-test('the replay happens on connect only: polls past the delivery bound do not send it again', async () => {
+test('the replay happens on connect only: polls past the old delivery bound do not send it again, and the claim stands', async () => {
   const s = await setup('once');
   try {
     await publishedDeath(s);
     await s.push(RETAIN + 5);
     const r = await replay(s.pipe, { until: true });
     assert.strictEqual(death(r.lines).length, 1);
-    s.clock.skew = BOUND + 5000; // the claim is released at the bound; the line must still not be sent to a connected client again
+    s.clock.skew = PAST; // the line must not be sent to a connected client again, and its claim is not given back
     const p0 = s.pub.stats().polls;
-    assert.ok(await until(() => s.pub.stats().polls >= p0 + 5), 'five polls ran past the bound');
+    assert.ok(await until(() => s.pub.stats().polls >= p0 + 5), 'five polls ran past the old bound');
+    assert.strictEqual(s.pub.stats().released.length, 0, 'the claim was not released');
     await s.push(1, 'late');
     assert.ok(await until(() => r.lines.some((o) => o.text === 'late 0')), 'a later wake reached the connected client, so every poll before it has been sent');
     assert.strictEqual(death(r.lines).length, 1, 'the connected client was sent the death once, not on every poll');
@@ -137,37 +138,21 @@ test('an unreadable or half-written delivered file replays the wake once per con
   } finally { await cleanup(s); }
 });
 
-// A claim this publisher gave back at the bound and worker_wait took again was returned to the orchestrator: a past-cap line is not replayed
-// while that claim stands, and is replayed if it is given back.
-async function releasedPastCap(tag) {
-  const s = await setup(tag);
-  await publishedDeath(s);
-  s.clock.skew = BOUND + 5000;
-  assert.ok(await until(() => s.pub.stats().released.length >= 1), 'the claim was released at the bound');
-  const uid = s.pub.stats().released[0].uid;
-  await s.push(RETAIN + 5);
-  return { s, uid };
-}
-
-test('a released claim that worker_wait took again is not replayed past the cap, and is once that claim is given back', async () => {
-  const { s, uid } = await releasedPastCap('waited');
+// The claim is kept while the publisher lives, so a line past the cap is replayed to a client that connects long after the old delivery bound,
+// and the claim is still held, so worker_wait cannot have returned the same wake.
+test('a claimed wake pushed past the cap, long undelivered, is still replayed once to a client that connects, under its own claim', async () => {
+  const s = await setup('long');
   try {
-    assert.strictEqual(D.claimException({ dataDir: s.dataDir, runId, uid, record: { via: 'wait' }, claimant: { pid: 1 } }), true, 'worker_wait takes the released claim');
-    const a = await replay(s.pipe);
-    assert.strictEqual(death(a.lines).length, 0, 'the orchestrator already has it: no second delivery');
-    assert.strictEqual(s.pub.stats().replayed, 0);
-    D.release({ dataDir: s.dataDir, runId, uids: [uid] }); // the wait's claim is given back
-    const b = await replay(s.pipe);
-    assert.strictEqual(death(b.lines).length, 1, 'kept, not dropped: replayed once nobody holds it');
-    assert.strictEqual(s.pub.stats().replayed, 1);
-  } finally { await cleanup(s); }
-});
-
-test('a released claim nobody took again is still replayed past the cap', async () => {
-  const { s } = await releasedPastCap('untaken');
-  try {
+    await publishedDeath(s);
+    s.clock.skew = PAST;
+    const p0 = s.pub.stats().polls;
+    assert.ok(await until(() => s.pub.stats().polls >= p0 + 5), 'five polls ran past the old bound');
+    await s.push(RETAIN + 5);
+    const uid = D.deathUid(WID, 'death', D.lifeOf(999991, '133000000000000002'));
+    assert.strictEqual(D.isClaimed({ dataDir: s.dataDir, runId, uid }), true, 'the claim stands');
     const a = await replay(s.pipe);
     assert.strictEqual(death(a.lines).length, 1, 'no loss: the mod may still submit it');
     assert.strictEqual(s.pub.stats().replayed, 1);
+    assert.strictEqual(s.pub.stats().released.length, 0);
   } finally { await cleanup(s); }
 });

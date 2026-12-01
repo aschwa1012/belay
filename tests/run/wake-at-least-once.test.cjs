@@ -1,10 +1,10 @@
 'use strict';
 require('../helpers/tmp.cjs');
-// A claimed wake (a worker death under a plan) has two delivery paths: the mod submits the wake line (and, when its submit fails, again on its own clock), or, when the mod's delivered-wakes
-// file has not named it within the publisher's delivery bound, the claim is released and worker_wait returns it. Delivery across the two
-// is at least once, with ids (ADR 0074 amendment 1): a wake whose mod record write fails past the bound is submitted by the mod and
-// returned by worker_wait as well, and one whose mod is absent past it is returned by worker_wait and later submitted by the mod, both
-// naming the same ref. It is never lost.
+// A claimed wake (a worker death under a plan) is delivered by the mod: it submits the wake line (and, when its submit fails, again on its own
+// clock), and the publisher replays the line to a mod that connects late. The publisher keeps its claim while it lives, so worker_wait is not
+// offered a wake the mod still owes, however long that takes: delivery is at least once through the mod (ADR 0074 amendment 1), deduped by id
+// in the delivered file, and never twice through two paths. It is never lost: a wake whose mod record write fails, whose mod is absent or
+// whose submit is refused is submitted once the mod can.
 const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -20,10 +20,10 @@ const runId = 'run-one-path';
 const WID = 'coder-1';
 const PID = 999992;
 const CREATED = '133000000000000001';
-const BOUND = 30000; // wake-pipe.cjs DELIVERY_BOUND_MS
+const PAST = 31000; // beyond the 30 s a publisher once waited before giving a claim back
 const NL = String.fromCharCode(10);
 const REF = / \(ref ([0-9a-f]{8})\)$/;
-const until = async (f) => { for (let i = 0; i < 400; i += 1) { if (await f()) return true; await new Promise((r) => setTimeout(r, 25)); } return false; };
+const until = async (f) => { for (let i = 0; i < 2400; i += 1) { if (await f()) return true; await new Promise((r) => setTimeout(r, 25)); } return !!(await f()); }; // a bounded wait of 60 s on a real event, checked once more after it
 
 async function setup(tag) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), `wone-${tag}-`));
@@ -50,7 +50,7 @@ async function setup(tag) {
 
 // The retained replay a fresh client is handed on connect, read until it names a claimed wake. A replay that never names one fails
 // at the deadline (the publisher sends a heartbeat on connect, so a missing line is not mistaken for a slow pipe).
-function claimedLine(pipe, deadlineMs = 10000) {
+function claimedLine(pipe, deadlineMs = 60000) {
   return new Promise((resolve, reject) => {
     const c = net.connect(pipe); let buf = '';
     const timer = setTimeout(() => { c.destroy(); reject(new Error(`no claimed wake line was replayed within ${deadlineMs} ms`)); }, deadlineMs);
@@ -62,9 +62,10 @@ function claimedLine(pipe, deadlineMs = 10000) {
   });
 }
 
+const polledPast = async (s) => { const p0 = s.pub.stats().polls; assert.ok(await until(() => s.pub.stats().polls >= p0 + 4), 'four polls ran past the old bound'); };
 const deliveryOf = (createDelivery, s, io) => createDelivery({ file: s.deliveredFile, now: s.now, io: { log: () => {}, ...io } });
 
-test('a claimed wake whose mod record write fails past the bound is submitted by the mod and returned by worker_wait, both with the same ref', async () => {
+test('a claimed wake whose mod record write fails past the old bound is submitted by the mod once, and worker_wait is not offered it', async () => {
   const { createDelivery } = await import(MOD);
   const s = await setup('fail');
   try {
@@ -79,11 +80,10 @@ test('a claimed wake whose mod record write fails past the bound is submitted by
     assert.deepStrictEqual(submits, [death.text]);
     for (const t of [1000, 3000, 7000, 15000]) { s.clock.skew = t; await delivery.retryPending(); } // the mod's record retries, all failing
     assert.deepStrictEqual(submits, [death.text], 'a failed record is written again, never submitted again');
-    s.clock.skew = BOUND + 1000;
-    assert.ok(await until(() => !D.isClaimed({ dataDir: s.dataDir, runId, uid: s.uid })), 'the publisher released the claim the file never named');
-    const r = await s.wait();
-    assert.strictEqual(r.event, 'exception', 'worker_wait returns the death too: at least once, never lost');
-    assert.strictEqual(REF.exec(submits[0])[1], r.exceptions[0].ref, 'both paths name the same ref, so the repeat is recognisable');
+    s.clock.skew = PAST;
+    await polledPast(s);
+    assert.strictEqual(D.isClaimed({ dataDir: s.dataDir, runId, uid: s.uid }), true, 'the publisher keeps the claim the file has not named');
+    assert.strictEqual((await s.wait()).event, null, 'worker_wait does not return the death the mod already submitted');
     failing = false;
     await delivery.retryPending(); // the record lands at last
     assert.ok(fs.readFileSync(s.deliveredFile, 'utf8').includes(death.id));
@@ -91,24 +91,24 @@ test('a claimed wake whose mod record write fails past the bound is submitted by
   } finally { await s.pub.stop(); fs.rmSync(s.base, { recursive: true, force: true }); }
 });
 
-test('a claimed wake whose mod is absent past the bound is returned by worker_wait and replayed to the mod when it connects, with the same ref', async () => {
+test('a claimed wake whose mod is absent past the old bound is replayed to the mod when it connects, and worker_wait is not offered it', async () => {
   const { createDelivery } = await import(MOD);
   const s = await setup('absent');
   try {
     assert.ok(await until(() => s.pub.stats().published >= 1), 'the death was published');
-    s.clock.skew = BOUND + 1000; // no mod: nothing names the wake
-    assert.ok(await until(() => !D.isClaimed({ dataDir: s.dataDir, runId, uid: s.uid })), 'the publisher released the undelivered claim');
-    const r = await s.wait();
-    assert.strictEqual(r.event, 'exception', 'worker_wait returns the death');
+    s.clock.skew = PAST; // no mod: nothing names the wake
+    await polledPast(s);
+    assert.strictEqual(D.isClaimed({ dataDir: s.dataDir, runId, uid: s.uid }), true, 'the publisher keeps the undelivered claim');
+    assert.strictEqual((await s.wait()).event, null, 'worker_wait does not return a wake the mod still owes');
     const death = await claimedLine(s.pipe); // the mod connects late and is replayed the line
     const submits = [];
     const delivery = deliveryOf(createDelivery, s, { write: async (f, c) => { fs.writeFileSync(f, c); }, submit: async (t) => { submits.push(t); } });
     assert.strictEqual(await delivery.deliver(death.id, death.text), 'submitted');
-    assert.strictEqual(REF.exec(submits[0])[1], r.exceptions[0].ref, 'both paths name the same ref');
+    assert.strictEqual(submits.length, 1, 'the orchestrator is told once, through the mod');
   } finally { await s.pub.stop(); fs.rmSync(s.base, { recursive: true, force: true }); }
 });
 
-test('a claimed wake whose submit fails is not named in the delivered file, so its claim is released and worker_wait returns it', async () => {
+test('a claimed wake whose submit fails is not named in the delivered file, keeps its claim, and is submitted by the mod on retry', async () => {
   const { createDelivery } = await import(MOD);
   const s = await setup('abort');
   try {
@@ -121,13 +121,12 @@ test('a claimed wake whose submit fails is not named in the delivered file, so i
     });
     assert.strictEqual(await delivery.deliver(death.id, death.text), 'retrying');
     assert.ok(!fs.existsSync(s.deliveredFile) || !fs.readFileSync(s.deliveredFile, 'utf8').includes(death.id), 'a wake that reached no session is not recorded as delivered');
-    s.clock.skew = BOUND + 1000;
-    assert.ok(await until(() => !D.isClaimed({ dataDir: s.dataDir, runId, uid: s.uid })), 'the publisher released the claim the file never named');
-    const r = await s.wait();
-    assert.strictEqual(r.event, 'exception', 'worker_wait returns the death the wake channel failed to deliver');
-    assert.strictEqual(REF.exec(death.text)[1], r.exceptions[0].ref, 'with the ref the wake carried');
+    s.clock.skew = PAST;
+    await polledPast(s);
+    assert.strictEqual(D.isClaimed({ dataDir: s.dataDir, runId, uid: s.uid }), true, 'the publisher keeps the claim the file never named');
+    assert.strictEqual((await s.wait()).event, null, 'worker_wait does not return a death the mod is still retrying');
     assert.strictEqual(submits, 1, 'the mod submits again only when its retry runs');
-    s.clock.skew = BOUND + 3000; // the retry is due on the mod's own clock; the file now takes the submit
+    s.clock.skew = PAST + 3000; // the retry is due on the mod's own clock; the file now takes the submit
     ok = true;
     assert.strictEqual(await delivery.retryPending(), 0, 'the retry succeeds and settles');
     assert.strictEqual(submits, 2, 'the mod submitted it again on retry, once it succeeds');
@@ -147,9 +146,8 @@ test('a claimed wake whose write lands inside the bound is submitted by the mod 
     s.clock.skew = 7000; await delivery.retryPending();
     s.clock.skew = 15000; failing = false; await delivery.retryPending();
     assert.deepStrictEqual(submits, [death.text], 'the mod submitted it once; its record landed later');
-    s.clock.skew = BOUND + 5000;
-    const p0 = s.pub.stats().polls;
-    assert.ok(await until(() => s.pub.stats().polls >= p0 + 3), 'three polls ran past the bound');
+    s.clock.skew = PAST + 5000;
+    await polledPast(s);
     assert.strictEqual(D.isClaimed({ dataDir: s.dataDir, runId, uid: s.uid }), true, 'the delivered file named it: the claim stands');
     assert.strictEqual((await s.wait()).event, null, 'worker_wait does not repeat it');
   } finally { await s.pub.stop(); fs.rmSync(s.base, { recursive: true, force: true }); }
