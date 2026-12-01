@@ -505,7 +505,7 @@ test('C3: an E8 lifts only on a merge-side step, and only by a merge that put th
   const PW = require('../../src/run/policy-wakes.cjs');
   const X = T('X', { seq: 5, state: 'done', policy: PLAN, policy_rev: 1, handoff: { by: 'bx', at: 1 }, results: { trigger: 'release', evaluated_at: 2, executable: true, passed: true, checks: [] } });
   const e8 = (step) => ({ seq: 9, run_id: 'r1', task_id: 'X', step, trigger_table: 'task', trigger_id: 'X', trigger_seq: 5, outcome: 'exception', error: 'E_X: it failed', at: 40, finished_at: 41 });
-  const merge = (merged) => ({ id: 'I2', run_id: 'r1', seq: 60, written_at: 100, state: 'evaluated', passed: true, task_ids: ['X'], merged });
+  const merge = (merged) => ({ id: 'I2', run_id: 'r1', seq: 60, written_at: 100, state: 'evaluated', into_branch: 'belay/integrate/r1', passed: true, task_ids: ['X'], merged }); // a row the core writes names the branch it merged into
   const lifted = (step, merged) => PW.derive({ runId: 'r1', tasks: [X], integrations: [merge(merged)], steps: [e8(step)], failures: [] }).filter((x) => x.exception === 'E8').map((x) => !!x.lifted);
   assert.deepStrictEqual(lifted('integrate', [{ task_id: 'X', already: false }]), [true], 'merged by that call');
   assert.deepStrictEqual(lifted('integrate', [{ task_id: 'X', already: true }]), [false], 'only carried: it says nothing about X');
