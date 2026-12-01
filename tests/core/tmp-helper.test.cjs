@@ -94,11 +94,51 @@ test('guard facts: a leftover read copy is reported with its age, its pid, wheth
     const forDead = lines.find((l) => l.includes(`${dead}-y:`));
     assert.match(forDead, new RegExp(`created \\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z, modified \\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z \\(age \\d+ s\\); pid ${dead} alive false; files: memory\\.db \\(3 bytes\\), memory\\.db-wal \\(0 bytes\\), more-00 \\(0 bytes\\), more-01`));
     assert.match(forDead, /, and 4 more$/, 'the file list is bounded at 20 names and then counted');
+    assert.strictEqual(forDead.split(' bytes)').length - 1, 20, 'exactly 20 names are listed, the other 4 only counted');
+    assert.ok(!/more-1[89]|more-2/.test(forDead), 'a name past the 20th is not listed');
+    assert.ok(/more-17 \(0 bytes\)/.test(forDead), 'the 20th name is listed');
     assert.ok(!/image/.test(forDead));
     assert.match(lines.find((l) => l.includes('stray.txt')), /a file of 5 bytes$/);
     assert.match(leakFacts(tmp, ['belay-ro/9-gone'], { alive })[0], /^tmp guard:   belay-ro\/9-gone: could not be read \(ENOENT\)$/, 'a failed stat is printed as such');
     assert.deepStrictEqual(leakFacts(path.join(tmp, 'nowhere'), []), []);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('guard facts: the real pid check reads this process alive and a never-issued pid dead', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-guardalive-'));
+  try {
+    const dead = deadPid();
+    fs.mkdirSync(path.join(tmp, `${process.pid}-live`));
+    fs.mkdirSync(path.join(tmp, `${dead}-dead`));
+    const snapshot = () => new Map(); // no alive entry has a row: the line says so, and no real snapshot is read
+    const lines = leakFacts(tmp, [`${process.pid}-live`, `${dead}-dead`], { snapshot }); // no `alive` seam: the real check
+    assert.match(lines[0], new RegExp(`; pid ${process.pid} alive true \\(image and creation time not read\\); files: none$`), lines[0]);
+    assert.match(lines[1], new RegExp(`; pid ${dead} alive false; files: none$`), lines[1]);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('guard facts: the guard prints them under its first line for a leftover the phase left', async () => {
+  const { runPhases } = require('../../scripts/test.cjs');
+  const { EventEmitter } = require('node:events');
+  const dead = deadPid();
+  const planted = `${dead}-planted`;
+  const spawnImpl = (_exe, _argv, o) => { // a phase that leaves one entry with one file in the suite's temp dir
+    const dir = path.join(o.env.TEMP, planted);
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'left.db'), 'abcd');
+    const c = new EventEmitter(); c.pid = 0; c.exitCode = null; c.signalCode = null;
+    setImmediate(() => { c.exitCode = 0; c.emit('exit', 0, null); c.emit('close', 0); });
+    return c;
+  };
+  const lines = [];
+  const realLog = console.log;
+  console.log = (...a) => { lines.push(a.join(' ')); };
+  let r;
+  try { r = await runPhases({ shard: null, phases: '1', globs1: ['a'], glob2: 'b', concurrency: null, spawnImpl, retry: false }); } finally { console.log = realLog; }
+  assert.strictEqual(r.code, 1, 'a leftover still fails the guard');
+  const at = lines.findIndex((l) => l.startsWith('tmp guard: 1 top-level entries left'));
+  assert.ok(at >= 0, lines.join('\n'));
+  assert.match(lines[at + 1], new RegExp(`^tmp guard:   ${planted}/\\{left\\.db\\}: created .*; pid ${dead} alive false; files: left\\.db \\(4 bytes\\)$`), lines.join('\n'));
 });
 
 test('a targeted run of a temp-making test file leaves the temp dir it was given empty', () => {
