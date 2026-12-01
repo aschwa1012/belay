@@ -13,6 +13,7 @@
 // Every published wake is retained (bounded) and replayed to a client that connects later: the mod
 // dedupes by id in a file, so a replay after a mod reload costs nothing and a gap loses nothing. A claimed wake whose claim was
 // released (sweepOwed) is still replayed, so the mod may submit it after worker_wait returned it: at least once, both naming its ref.
+// A claimed wake the delivered file does not name is replayed on connect even after the retained cap has pushed its line out.
 
 const net = require('node:net');
 const fs = require('node:fs');
@@ -58,7 +59,7 @@ function startWakePublisher({
   const receipt = []; // wakeRecord entries of every published wake, in order
   const queue = []; // derived while held
   const dropped = []; // wakes found but never published because the publisher stopped first; stop() and a pass that ends after it record them
-  const stats = { polls: 0, errors: 0, published: 0, held_max: 0, last_error: null, released: [] }; // released: claims given back undelivered, for the receipt
+  const stats = { polls: 0, errors: 0, published: 0, held_max: 0, last_error: null, released: [], replayed: 0 }; // released: claims given back undelivered; replayed: claimed lines sent past the retained cap, for the receipt
   let baseline = {};
   const deadPids = require('./dead-pids.cjs').createDeadPids({ graceMs: DEATH_GRACE_MS, adapterAlive: (pid) => !!pid && require('../core/lock.cjs').pidAlive(pid) });
   const evalSeen = new Map(); // ADR 0058: release evaluations already carried by a wake
@@ -95,22 +96,33 @@ function startWakePublisher({
   // and worker_wait (ADR 0074 decision 4, the second read path) offers it. `all` is the final sweep at stop: nothing more can arrive.
   function sweepOwed(all = false) {
     if (!owed.size) return;
-    const named = new Set();
-    try {
-      for (const l of fs.readFileSync(deliveredFile, 'utf8').split('\n')) {
-        try { const o = JSON.parse(l); if (o && typeof o.id === 'string') named.add(o.id); } catch { /* torn or foreign line */ }
-      }
-    } catch { /* no file yet: nothing is named */ }
+    const named = namedIds() || new Set(); // no file yet: nothing is named
+    for (const id of unnamed.keys()) if (named.has(id)) unnamed.delete(id);
     const D = require('./run-digest.cjs');
     for (const [uid, o] of owed) {
       if (named.has(o.id)) { owed.delete(uid); continue; } // delivered: the claim stands for good
       if (!all && now() - o.at < deliveryBoundMs) continue;
       owed.delete(uid);
       stats.released.push({ uid, wake_id: o.id, after_ms: now() - o.at, at_stop: all });
+      releasedUid.set(o.id, uid);
       try { D.release({ dataDir, runId, uids: [uid] }); } catch { stats.errors += 1; stats.last_error = 'release'; }
     }
   }
   const lost = new Map(); // uid -> the wake another path's claim kept this one from publishing
+  // Claimed wakes the delivered file has not named: id -> line. Kept past RETAIN_MAX and past the claim's release, so a client that
+  // connects later is still replayed a claimed wake it never submitted. Dropped once the file names it; a client that already submitted it
+  // dedupes the replay by id, so the worst case of an unreadable file is a repeat the mod ignores, never a loss.
+  const unnamed = new Map();
+  const releasedUid = new Map(); // wake id -> uid, for the claims this publisher gave back: a past-cap line is not replayed while another path holds that claim again
+  function namedIds() {
+    const named = new Set();
+    try {
+      for (const l of fs.readFileSync(deliveredFile, 'utf8').split('\n')) {
+        try { const o = JSON.parse(l); if (o && typeof o.id === 'string') named.add(o.id); } catch { /* torn or foreign line */ }
+      }
+    } catch { return null; } // unreadable or absent: nothing can be said to be named, so nothing is pruned
+    return named;
+  }
 
   // `rider`: a digest folded into this wake's own line ({ text, n }), after the wake's text and its ref, which are never cut. -> true when published.
   function publish(w, rider = null) {
@@ -121,6 +133,7 @@ function startWakePublisher({
     const line = `${JSON.stringify({ id: w.id, text })}\n`;
     retained.push(line);
     if (retained.length > RETAIN_MAX) retained.shift();
+    if (ref && deliveredFile) unnamed.set(w.id, line);
     stats.published += 1;
     for (const c of clients) send(c, line);
     return true;
@@ -130,6 +143,18 @@ function startWakePublisher({
     sock.on('error', () => { clients.delete(sock); });
     sock.on('close', () => { clients.delete(sock); });
     sock.on('data', () => { sock.destroy(); }); // no input is accepted, ever
+    if (unnamed.size) { // claimed wakes the retained set no longer holds and the delivered file does not name: older than every retained line, so first
+      const named = namedIds();
+      if (named) for (const id of unnamed.keys()) if (named.has(id)) unnamed.delete(id);
+      for (const [id, line] of unnamed) {
+        if (retained.includes(line)) continue;
+        const uid = releasedUid.get(id);
+        let elsewhere = false; // released here and claimed again (worker_wait returned it): the orchestrator has it, as dropQueued reads it
+        try { elsewhere = !!uid && require('./run-digest.cjs').isClaimed({ dataDir, runId, uid }); } catch { elsewhere = false; }
+        if (elsewhere) continue; // kept in unnamed: replayed later if that claim is given back
+        send(sock, line); stats.replayed += 1;
+      }
+    }
     for (const line of retained) send(sock, line);
     clients.add(sock);
     send(sock, `${JSON.stringify({ hb: now() })}\n`);
