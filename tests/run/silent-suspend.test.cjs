@@ -1,6 +1,6 @@
-﻿'use strict';
+'use strict';
 require('../helpers/tmp.cjs');
-// silent-suspend.test.cjs â€” a host that slept is not a model that hung. The run manager's poll feeds an awake clock; the silent check counts awake time
+// silent-suspend.test.cjs — a host that slept is not a model that hung. The run manager's poll feeds an awake clock; the silent check counts awake time
 // only. Every clock and every poll tick is injected: nothing here sleeps. Each case is also its opposite: a worker that really is silent is marked at
 // exactly the same time as without the clock, a worker that died during a sleep is still the death detector's, and repeated sleeps cannot postpone a
 // real silence for ever.
