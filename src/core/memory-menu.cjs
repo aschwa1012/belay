@@ -85,10 +85,11 @@ function modelsInUse(levers, live = {}) {
 // ONE copy of the store per read, shared by the live-run read and the backlog count. fn(null) when there is no store file yet.
 async function withStore(dataDir, fn) {
   if (!fs.existsSync(path.join(dataDir, 'memory.db'))) return fn(null);
-  const { withCopy } = require('./copy-read.cjs');
+  const { withCopy, closeAtExit } = require('./copy-read.cjs');
   const { Store } = require('./store.cjs');
   return withCopy(dataDir, async (dbPath) => {
     const store = new Store(dbPath);
+    closeAtExit(dbPath, () => store.close());
     try { return await fn(store); } finally { try { store.close(); } catch { /* a throwaway copy */ } }
   });
 }

@@ -171,6 +171,33 @@ function copyLocked(from, to, optional, db) {
   }
 }
 
+// The copy directories this process has made and not yet removed. A process can exit while one exists: the adapter's shutdown does not wait
+// for a read in flight, an exit can land inside removeCopy's retry wait, and a command that abandons a slow part exits at once. A copy left
+// that way holds the whole store, private notes included, and waits for a later read's sweep. So the first copy registers one `exit` handler
+// that removes what is still listed here, once, synchronously, each in its own try: no retry, no wait, never throws. A directory removeCopy
+// gave up on stays listed so the exit tries it once more. A killed process runs no handler: the sweep still covers that case.
+// On Windows a file a database still has open cannot be deleted, and a read in flight nearly always has one open on its copy. So the code
+// that opens a database on a copy also lists a function that closes it (`closeAtExit`), and the handler calls each, in its own try, before
+// it removes the directory. The functions live with the copy's entry and go when the copy is removed, so nothing accumulates; closing a
+// handle that is already closed fails inside its try and does nothing. Listing costs one Map lookup and one Set add, and no fs call.
+const ownCopies = new Map(); // directory -> Set of functions that close a database open on it
+let exitHandlerSet = false;
+function removeOwnCopies() {
+  for (const [dir, closers] of ownCopies) {
+    for (const close of closers) { try { close(); } catch { /* already closed */ } }
+    try { fs.rmSync(dir, { recursive: true, force: true }); ownCopies.delete(dir); } catch { /* held: left to the sweep */ }
+  }
+}
+function trackCopy(dir) {
+  ownCopies.set(dir, new Set());
+  if (!exitHandlerSet) { exitHandlerSet = true; process.on('exit', removeOwnCopies); }
+}
+// Called by whatever opens a database on the copy at `dbPath` (the path withCopy handed it): `close` must close that handle synchronously.
+function closeAtExit(dbPath, close) {
+  const closers = ownCopies.get(path.dirname(dbPath));
+  if (closers) closers.add(close);
+}
+
 async function withCopy(dataDir, fn) {
   const src = path.join(dataDir, 'memory.db');
   // BELAY_RO_TMP_ROOT is a test-only override of the temp root.
@@ -178,6 +205,7 @@ async function withCopy(dataDir, fn) {
   sweep(root); // reclaim dead readers' leftovers (copy-sweep.cjs); never throws
   const parent = path.join(root, PARENT);
   const tmpDir = makeTmpDir(parent);
+  trackCopy(tmpDir);
   const dst = path.join(tmpDir, 'memory.db');
   try {
     let present = false, settled = false, attempt = 0, copies = 0;
@@ -212,11 +240,11 @@ async function withCopy(dataDir, fn) {
 const REMOVE_RETRY_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY']);
 async function removeCopy(dir, wait = sleep) {
   for (let attempt = 0; ; attempt++) {
-    try { fs.rmSync(dir, { recursive: true, force: true }); return; } catch (e) {
+    try { fs.rmSync(dir, { recursive: true, force: true }); ownCopies.delete(dir); return; } catch (e) {
       if (attempt >= 3 || !e || !REMOVE_RETRY_CODES.has(e.code)) return; // temp dir, a later read's sweep clears it
     }
     await wait(20 * (attempt + 1));
   }
 }
 
-module.exports = { withCopy, makeTmpDir, copyWithRetry, copyShared, removeCopy, hooks, SUFFIXES };
+module.exports = { withCopy, closeAtExit, makeTmpDir, copyWithRetry, copyShared, removeCopy, hooks, SUFFIXES };

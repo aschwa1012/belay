@@ -16,7 +16,7 @@ const { pipeName, pidAlive, readOwnerLock, resolveDataDir, lockPath } = require(
 const fs = require('node:fs');
 const { METHODS, METHOD_NAMES, Engine, validateCaller } = require('./engine.cjs');
 const { Client } = require('./client.cjs');
-const { withCopy } = require('./copy-read.cjs');
+const { withCopy, closeAtExit } = require('./copy-read.cjs');
 const { ping } = require('./ping.cjs');
 const unresponsive = require('./unresponsive.cjs');
 const { withSemanticFailure, onSemanticFailure } = require('./memory-search.cjs');
@@ -149,6 +149,7 @@ class Core {
       if (!batch.store) batch.store = new Promise((resolve, reject) => {
         batch.copy = withCopy(this.dataDir, async (dbPath, establishedBy) => {
           const store = new Store(dbPath);
+          closeAtExit(dbPath, () => store.close());
           try { resolve({ store, establishedBy }); await batch.done; } finally { try { store.close(); } catch { /* throwaway copy */ } }
         }).catch(reject);
       });
@@ -157,6 +158,7 @@ class Core {
     }
     return withCopy(this.dataDir, async (dbPath, establishedBy) => {
       const store = new Store(dbPath);
+      closeAtExit(dbPath, () => store.close());
       try {
         return await build(dbPath, establishedBy, store).handle(method, params);
       } finally { try { store.close(); } catch { /* throwaway copy */ } }

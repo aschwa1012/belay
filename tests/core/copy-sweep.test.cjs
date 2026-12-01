@@ -100,7 +100,7 @@ test('a read killed mid-read leaves an entry; the next read in another process r
   const script = path.join(root, 'reader.cjs').replace(/\\/g, '/');
   fs.writeFileSync(script, `
 const { withCopy } = require(${JSON.stringify(path.join(SRC, 'copy-read.cjs').replace(/\\/g, '/'))});
-withCopy(process.argv[2], async () => { if (process.argv[3] === 'hang') { console.log('ready'); await new Promise(() => {}); } });
+withCopy(process.argv[2], async () => { if (process.argv[3] === 'hang') { console.log('ready'); setInterval(() => {}, 1000); await new Promise(() => {}); } });
 `);
   const env = { ...process.env, BELAY_RO_TMP_ROOT: root };
   try {
