@@ -34,12 +34,13 @@ const num = (v) => (v == null || v === '' ? NaN : Number(v));
 // no task row. A row whose process is gone is not mid-turn (wake.cjs isMidTurn), so it counts from its last event with no bound added; and since
 // a process that has ended emits nothing, a `stopped` row or a `running` one with its process gone counts that event only up to the row's own
 // `written_at` (never past it, and not at all without one): a last event that keeps advancing on such a row cannot hold the reminders back.
-function quietSince(snap, workers) {
+function quietSince(snap, workers, awake = null) {
   const runId = snap.runId, at = [];
   const holders = new Set((snap.tasks || []).filter((t) => t.run_id === runId && t.state === 'assigned' && t.lease && t.lease.holder_role === 'worker').map((t) => t.lease.holder));
   const silentMs = SM.ctxOf(snap).silentMs;
   const gone = (w) => w.state === 'stopped' || (w.state === 'running' && w.pid_alive === false);
-  const stopped = (w) => (isMidTurn(w) ? num(w.silent_since != null ? w.silent_since : w.last_event_at) + SM.silentBound(w, silentMs) : gone(w) ? Math.min(num(w.last_event_at), num(w.written_at)) : num(w.last_event_at));
+  const plus = (from, ms) => (awake ? awake.afterAwake(from, ms) : from + ms); // the bound is awake time: a sleep inside it does not count toward it (awake-clock.cjs)
+  const stopped = (w) => (isMidTurn(w) ? plus(num(w.silent_since != null ? w.silent_since : w.last_event_at), SM.silentBound(w, silentMs)) : gone(w) ? Math.min(num(w.last_event_at), num(w.written_at)) : num(w.last_event_at));
   const live = (w) => w.state === 'running' || w.state === 'idle' || w.state === 'stopped';
   for (const w of workers || []) if (w.run_id === runId && live(w) && holders.has(w.id)) at.push(stopped(w));
   for (const t of snap.tasks || []) if (t.run_id === runId) at.push(num(t.written_at));

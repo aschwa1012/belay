@@ -54,7 +54,10 @@ const stateOf = (tasks, runId) => mine(tasks, runId).map((t) => `${t.id}:${t.seq
 const isPlanned = (tasks, runId) => { const byId = new Map(tasks.map((t) => [t.id, t])); return mine(tasks, runId).some((t) => PW.policyOf(t, byId)); };
 
 // `planned()`: whether the store shows a plan for the run (planned.cjs), for an idle close with no policy snapshot.
-function createStallWatcher({ core, runId, planned = () => false, now = Date.now, dataDir = null, activity = null, pidAlive = null, reminders = true }) {
+function createStallWatcher({ core, runId, planned = () => false, now = Date.now, dataDir = null, activity = null, pidAlive = null, reminders = true, awake = null }) {
+  // `awake`: this process's awake clock (awake-clock.cjs), made by `of` for the two places that run the watcher for a real run and ticked by a 1 s timer of its own,
+  // never by a pass. The run manager's own lives in the MCP adapter, a different process: the same module, its own instance. Absent (a direct call), every age is wall time, as before.
+  const age = (from, t) => (awake ? awake.awakeMs(from, t) : t - from);
   const armed = []; // hand-backs the plan took, not yet settled: { worker_id, task_ids }
   let closeState = null; // the run's task rows (id:seq) when the last close wake was written
   const rec = { raised: [], closed_open: null };
@@ -121,12 +124,12 @@ function createStallWatcher({ core, runId, planned = () => false, now = Date.now
     const { st, halts } = read;
     if (tm.since === null) tm.since = t;
     // The reminder slot from store facts and the clock (stall-remind.cjs); the first wake stays on this process's own sight of the quiet (tm.since), so a restart only delays it.
-    const q = RM.quietSince(snap, workers), span = q === null ? null : t - Math.max(q, tm.paused, tm.moved), slot = span === null ? -1 : RM.indexOf(span);
+    const q = RM.quietSince(snap, workers, awake), span = q === null ? null : age(Math.max(q, tm.paused, tm.moved), t), slot = span === null ? -1 : RM.indexOf(span);
     const remind = reminders && SQ.thresholdMs() === SQ.STALL_WAKE_MS && slot >= 1 && slot > tm.idx; // a stall whose span the store shows past the first slot is told once, as that slot's reminder: its first wake is not the time wake followed by a reminder on the next poll
-    if (t - tm.since < SQ.thresholdMs() || (!remind && tm.fired !== null)) return []; // a reminder waits the threshold of this process's own sight too: none on the first quiet poll after a hand-back wake
+    if (age(tm.since, t) < SQ.thresholdMs() || (!remind && tm.fired !== null)) return []; // a reminder waits the threshold of this process's own sight too: none on the first quiet poll after a hand-back wake
     tm.fired = fp; tm.idx = remind ? slot : Math.max(tm.idx, 0);
     const ids = ST.idsOf(st, halts);
-    const secs = Math.round((t - tm.since) / 1000), lead = remind ? RM.head(span) : `belay: stalled ${secs}s`;
+    const secs = Math.round(age(tm.since, t) / 1000), lead = remind ? RM.head(span) : `belay: stalled ${secs}s`;
     const stale = workers.some((w) => w.run_id === runId && require('./wake.cjs').isMidTurn(w)); // mid-turn on a stream gone quiet
     const text = ST.compose({ st, halts, lead, stale });
     rec.raised.push({ via: 'time', task_ids: ids });
@@ -137,7 +140,7 @@ function createStallWatcher({ core, runId, planned = () => false, now = Date.now
   function readings(snap, workers, seen = null) {
     const t = now();
     let act = null; // the owner's recorded checks: read once a poll, and only when an evaluation older than its start grace asks (stall-moving.cjs)
-    const ctx = { now: t, ...(pidAlive ? { pidAlive } : {}), activity: () => act || (act = activity ? activity() : dataDir ? require('../core/activity.cjs').read(dataDir, t).items : []) };
+    const ctx = { now: t, awake, ...(pidAlive ? { pidAlive } : {}), activity: () => act || (act = activity ? activity() : dataDir ? require('../core/activity.cjs').read(dataDir, t).items : []) };
     const owed = SQ.stallOf(snap, workers, seen, ctx), halts = SQ.haltedOf(snap, workers, seen, ctx); // a halted task hides from stallOf (its wake has gone): named beside
     return !owed && !halts.length ? null : { st: { ...ST.NONE, ...(owed || {}), runTasks: mine(snap.tasks, runId).map((x) => x.id) }, halts }; // runTasks: a held step's holder task is named only when it is a task row of the run
   }
@@ -188,6 +191,16 @@ function createStallWatcher({ core, runId, planned = () => false, now = Date.now
 }
 
 // The run's one watcher, kept on its state, so the poll and the idle close share what each has named.
-const of = (state, ctx) => state.stallWatch || (state.stallWatch = createStallWatcher(ctx));
+// With `ctx.awakeTime` the watcher gets an awake clock kept by a timer of its own (awake-clock.cjs keepTicking); `state.stallTicker.stop()` ends it.
+function of(state, ctx) {
+  if (state.stallWatch) return state.stallWatch;
+  if (ctx && ctx.awakeTime) {
+    const AC = require('./awake-clock.cjs');
+    const now = ctx.now || (() => Date.now()), awake = AC.createAwakeClock({ now });
+    state.stallTicker = AC.keepTicking(awake, { now, ...(ctx.awakeTimer || {}) });
+    ctx = { ...ctx, awake };
+  }
+  return (state.stallWatch = createStallWatcher(ctx));
+}
 
 module.exports = { createStallWatcher, untaken, of, IDS };

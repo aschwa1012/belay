@@ -45,7 +45,7 @@ function wakePipeName(dataDir, runId, nonce) {
 const wakeId = (runId, ev) => `${runId}:${ev.worker_id}:${ev.event}:${ev.turn}:${ev.seq == null && ev.key != null ? ev.key : ev.seq}`;
 
 function startWakePublisher({
-  core, runId, notes = false, budgetWake = null, dataDir = null, pipeName, pollMs = 1000, isHeld = () => false, onRelease = null, heartbeatMs = HEARTBEAT_MS, now = () => Date.now(), deliveredFile = null, readBound = null,
+  core, runId, notes = false, budgetWake = null, dataDir = null, pipeName, pollMs = 1000, isHeld = () => false, onRelease = null, heartbeatMs = HEARTBEAT_MS, now = () => Date.now(), deliveredFile = null, readBound = null, awakeTimer = null,
 }) {
   if (!core || !core.worker || typeof core.worker.list !== 'function') throw new Error('startWakePublisher: core.worker.list is required');
   if (!runId) throw new Error('startWakePublisher: runId is required');
@@ -69,6 +69,7 @@ function startWakePublisher({
   const callWatcher = require('./call-wake.cjs').createCallWatcher({ core, runId }); // a still_running integrate or task_evaluate
   const policyWatcher = require('./policy-wakes.cjs').createPolicyWatcher({ core, runId, dataDir }); // ADR 0073: the exceptions of a run under a plan
   let stallWatch = null; // stall-wake.cjs, made on the first poll
+  const stallState = {}; // where `of` keeps its awake clock's ticker, stopped with the publisher
   let wasHeld = false;
   let stopped = false;
   let inFlight = false;
@@ -187,7 +188,7 @@ function startWakePublisher({
         if (dataDir && !planned.value() && stats.polls % PLAN_CHECK_POLLS === 1) await planned.check(); // amendment 2: the store's plan arms the watcher without waiting for a turn end; read-only, one check every PLAN_CHECK_POLLS polls until a yes
         if (planned.value()) evalSeen.policyArmed = true;
         for (const pw of await policyWatcher.poll(evalSeen)) queue.push({ id: wakeId(runId, pw), text: pw.text, worker_id: pw.worker_id, event: pw.event, paused_at: null, paused_by: null, ev: pw }); // after enrichWakes, which hands it this poll's task rows
-        for (const sw of await (stallWatch || (stallWatch = require('./stall-wake.cjs').createStallWatcher({ core, runId, now, dataDir }))).pollSettled(evalSeen, policyWatcher.snapshot(), list.workers || [])) queue.push({ id: wakeId(runId, sw), text: sw.text, worker_id: sw.worker_id, event: sw.event, paused_at: null, paused_by: null, ev: sw }); // ADR 0074 amendment 3: open work after a hand-back the plan took
+        if (!stopped) for (const sw of await (stallWatch || (stallWatch = require('./stall-wake.cjs').of(stallState, { core, runId, now, dataDir, awakeTime: true, awakeTimer }))).pollSettled(evalSeen, policyWatcher.snapshot(), list.workers || [])) queue.push({ id: wakeId(runId, sw), text: sw.text, worker_id: sw.worker_id, event: sw.event, paused_at: null, paused_by: null, ev: sw }); // ADR 0074 amendment 3: open work after a hand-back the plan took
         for (const ev of enriched) {
           const r = byId.get(ev.worker_id) || {};
           // paused_at and paused_by are the row's own pair at derivation: what a resume matches a park against (equality, no clocks)
@@ -269,6 +270,7 @@ function startWakePublisher({
     stopped = true;
     sweepOwed(true);
     clearTimeout(pollTimer); clearInterval(hbTimer);
+    if (stallState.stallTicker) stallState.stallTicker.stop();
     dropQueued();
     for (const c of clients) { try { c.end(); c.destroy(); } catch { /* gone */ } }
     clients.clear();
