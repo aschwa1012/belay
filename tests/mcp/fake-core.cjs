@@ -180,6 +180,7 @@ async function openCore({ dataDir, caller, embed = true }) {
 function createRunManager({ core, dataDir, runId, paths }) {
   const workers = new Map();
   return {
+    refuseStarts() { /* the real manager's refusal of worker starts, called as the adapter's shutdown begins; this fake starts no process */ },
     spawn: gate(async (a) => {
       const id = a.worker_id || ID('wk');
       const row = {

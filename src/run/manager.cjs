@@ -487,6 +487,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     _waitTurn: (id, ms) => waitTurnOrLanded(get(id), ms),
     _waitExit: (id, ms) => W.waitExit(get(id), ms),
     _killSurvivor: (id) => (workers.has(id) ? LC.killSurvivor(workers.get(id), null) : null), // a child by its live handle and exact pid (lifecycle.cjs)
+    refuseStarts: () => require('./shutdown-gate.cjs').begin(shutdownFlags), startsRefused: () => require('./shutdown-gate.cjs').begun(shutdownFlags), // from now every spawn, restart, resume and relaunch is refused E_SHUTDOWN (shutdown does the same at its entry); startsRefused asks whether it has begun
     _closing: () => shutdownFlags.closing, _closed: () => shutdownFlags.closed, // flipped by shutdown once every worker is stopped (lifecycle.cjs)
     _flags: () => shutdownFlags, idleStop: (row) => require('./idle-stop.cjs').stopIfIdleDone(manager, ctx, row), // ADR 0058: the stop_idle_on_done lever
   };

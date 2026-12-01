@@ -224,7 +224,7 @@ function due(snap) {
 // `spawnFor(stepCore)`: the run manager's spawn made over a step's view (policy-steps-run.cjs spawnFor); null when the run has none. `turnOf(id)`:
 // the turn a message to that live worker starts (the claim records it, so the step log can join the turn's cost); null when unknown.
 // `stopWorker(id)`: the run manager's graceful stop, for a worker a step spawned once its work needs it no more (null: never stopped).
-function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restartWorker = null, dataDir = null, turnOf = null, closing = () => false, closeWaitMs = 2000, log = () => {}, identity = null, aliveBy = null, stopWorker = null, ownerInfo = null, recordOf = null }) {
+function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restartWorker = null, dataDir = null, turnOf = null, closing = () => false, closeWaitMs = 2000, log = () => {}, identity = null, aliveBy = null, stopWorker = null, ownerInfo = null, recordOf = null, startsRefused = () => false }) {
   const spawnedFor = new Map(); // worker id -> the work task a build or review step spawned it for (this adapter's life)
   const retired = new Set();
   const gate = { aborted: false };
@@ -338,6 +338,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   // the first caller; false for every later one, across reopened claims and adapter lives; 'recent' for a later one while the first claim is younger than
   // RESTART_GRACE_MS (a slow restart may still be coming up: no other worker is started for the step yet).
   async function restartOnce(step, seq) {
+    require('./shutdown-gate.cjs').refuse({ begun: startsRefused() }, 'restart', { worker_id: step.worker }); // a restart the manager would refuse spends nothing: no claim is written, so the next session restarts once
     const me = await ownId();
     const t = step.trigger;
     retired.delete(step.worker); // a builder brought back for a round is closed again once that work is merged, not left running to the run's end
@@ -395,9 +396,10 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
         return `E_NOT_NOW: the facts could not be read after the claim (${errText(e)}); the claim is reopened and the step retaken`;
       });
       const over = why ? null : await budgetRefusal(c, seen);
-      res = why ? { outcome: 'skipped', error: why } : over ? { outcome: c.step === 'relaunch' || c.step === 'restart_silent' ? 'skipped' : 'exception', error: over } : await STEPS.run(c, { core: stepCore, runId, recheckTasks: seen.tasks, assign: assignFor(stepCore), spawn: spawnFor ? spawnFor(stepCore) : null, restart: restartWorker, restartOnce: (step) => restartOnce(step, row.seq), restartTried, stop: stopWorker, dataDir });
+      res = why ? { outcome: 'skipped', error: why } : over ? { outcome: c.step === 'relaunch' || c.step === 'restart_silent' ? 'skipped' : 'exception', error: over } : await STEPS.run(c, { core: stepCore, runId, recheckTasks: seen.tasks, assign: assignFor(stepCore), spawn: spawnFor ? spawnFor(stepCore) : null, restart: restartWorker, restartOnce: (step) => restartOnce(step, row.seq), restartTried, startsRefused, stop: stopWorker, dataDir });
     } catch (e) { res = { outcome: 'exception', error: errText(e) }; }
     if (res && res.outcome === 'exception' && !res.row_ref && /^E_PAUSED/.test(res.error || '')) res = { outcome: 'skipped', error: res.error }; // the core refused it for the pause: nothing was written
+    if (res && res.outcome === 'exception' && !res.row_ref && require('./shutdown-gate.cjs').REFUSED_TEXT.test(res.error || '')) res = require('./shutdown-gate.cjs').skipped(String(res.error).slice(0, 200)); // a start refused for the shutdown that no step caught: nothing was written, and the next session retakes it
     if (!res || !res.outcome) res = { outcome: 'exception', error: 'the step returned no outcome' };
     const spawnedId = res.spawned; delete res.spawned; // a coder a relaunch spawned: retired like the builder a build step spawns
     try { await g.policy.finish({ seq: row.seq, ...res }); } catch (e) {

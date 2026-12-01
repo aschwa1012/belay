@@ -6,6 +6,7 @@
 
 const RF = require('./policy-rounds.cjs');
 const KM = require('../core/kill-mark.cjs');
+const SG = require('./shutdown-gate.cjs');
 const BELAY_STOPS = new Set(['retire', 'idle_stop']); // the stopped_by values that are belay's own close of a worker whose work is done
 const SW = require('./step-wait.cjs');
 const steps = () => require('./policy-steps-run.cjs'); // required when a step runs: policy-steps-run.cjs requires this file back
@@ -108,7 +109,7 @@ async function readyWorker(c, env, treeTask, role = 'builder', label = role) { /
     const unsettledKin = await settleKin(env, idleKin, dir); // the work's other idle workers there are stopped first, as before a fresh worker
     if (unsettledKin) return { res: unsettledKin };
   }
-  const once = env.restart && env.restartOnce ? await env.restartOnce(c) : true;
+  let once; try { once = env.restart && env.restartOnce ? await env.restartOnce(c) : true; } catch (e) { if (SG.isRefusal(e)) return { res: SG.skipped(`the adapter is shutting down; ${c.worker} was not restarted and no restart was spent`) }; throw e; } // refused before any claim was written: the next session restarts it once
   if (once === 'recent') return { res: { outcome: 'skipped', error: `E_NOT_NOW: ${c.worker} was restarted a moment ago and may not be up yet; the step is taken again shortly` } };
   const again = !once;
   if (again) tried.push(`${c.worker} was already restarted once for this step`);
@@ -123,6 +124,7 @@ async function readyWorker(c, env, treeTask, role = 'builder', label = role) { /
       tried.push(`restarted, but ${back.text}`);
     } catch (e) {
       if (e && e.code === 'E_PAUSED') return { res: { outcome: 'skipped', error: 'E_PAUSED: the run was paused as the builder was restarted; the claim is reopened and the step retaken after the resume' } };
+      if (SG.isRefusal(e)) return { res: SG.skipped(`the adapter is shutting down as ${c.worker} was restarted`) };
       // A restart the manager refused because the old process may still be running carries its remedy in `detail.manual` (the full message is longer than errText keeps).
       tried.push(`restart: ${e && e.detail && e.detail.old_process_may_be_live && e.detail.manual ? `${e.code}: refused, nothing was launched; ${String(e.detail.manual).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 200)}` : errText(e)}`);
     }
@@ -156,6 +158,7 @@ async function giveTask(c, env, b, { taskId, ref, prompt = null, pausedOk = fals
   try {
     row = await env.spawn({ substrate: b.fresh.substrate || 'claude-code', worktree: b.fresh.tree, task_id: taskId, agent_type: b.fresh.agent_type, worker_id: b.fresh.id, ...(prompt ? { prompt } : {}) });
   } catch (e) {
+    if (SG.isRefusal(e)) return SG.skipped(`the adapter is shutting down as the replacement was started; ${taskId} stands unassigned and the retake gives it out`); // written or not, a skip: the fix and re-review steps take a task left unassigned back in hand
     if (e && e.code === 'E_PAUSED') return written ? S.exception(`the run was paused as the replacement was started; ${taskId} stands unassigned`, ref) : { outcome: 'skipped', error: 'E_PAUSED: the run was paused as the replacement was started; the claim is reopened and the step retaken after the resume' };
     return S.exception(`the replacement could not be started: ${errText(e)}`, ref);
   }
