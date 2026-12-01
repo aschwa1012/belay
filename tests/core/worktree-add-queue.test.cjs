@@ -30,7 +30,9 @@ const until = (pred, what) => new Promise((resolve, reject) => {
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 
 let dir, realRun, events, onAdd;
-before(() => { dir = sandbox(); });
+// The undo of a failed add finds its tree in `git worktree list` by comparing paths as text, and git prints the long,
+// link-resolved spelling: a temp folder reached by an 8.3 short name or a junction must be spelled the way git spells it.
+before(() => { dir = fs.realpathSync.native(sandbox()).replace(/\\/g, '/'); });
 after(() => { cleanup(dir); });
 
 // Every `worktree add` goes to onAdd(real, cwd, args, opts, n) with n the count of adds so far; the rest goes through.
@@ -194,10 +196,9 @@ gtest('a hook that rejects the add with git\'s collision text on its stderr is a
   assert.strictEqual(adds, 1, 'one attempt');
   assert.match(e.message, /your post-checkout hook rejected the hooked tree/);
   assert.strictEqual(e.detail.attempts, undefined);
-  // What the undo reports is not asserted as a flag: a git that removes a tree itself when a hook fails leaves the undo nothing to do.
-  // What must hold on any git is the effect, so a failure prints what the undo said and what git lists.
+  // A failure prints what the undo said and what git lists (a path the undo cannot match with git's listing is `kept`).
   const seenBy = `undo: ${JSON.stringify(e.detail.rollback)}; ${git(r.repo, '--version')}; worktrees: ${git(r.repo, 'worktree', 'list', '--porcelain').replace(/\n/g, ' | ')}`;
-  assert.ok(e.detail.rollback && typeof e.detail.rollback === 'object', `the undo ran (${seenBy})`);
+  assert.strictEqual(e.detail.rollback && e.detail.rollback.worktree_removed, true, `the existing undo removed the tree (${seenBy})`);
   assert.strictEqual(fs.existsSync(wtPath), false, `no folder left (${seenBy})`);
   assert.strictEqual(hasBranch(r.repo, 'q/hookmsg'), false, `no branch left (${seenBy})`);
   const admin = path.join(r.repo, '.git', 'worktrees');
