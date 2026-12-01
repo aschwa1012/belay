@@ -69,16 +69,18 @@ async function thresholdOf(ctx, t) {
 }
 
 // The record's silence facts at `t`, or null when it is not silent: { since, kind, quiet_ms }. Pure but for `ms`.
-function silentFact(w, t, ms, pidAlive) {
+function silentFact(w, t, ms, pidAlive, awake = null) {
   if (w.substrate !== 'claude-code' || !w.child || w.settled || w.state !== 'running' || !w.readyAt || !w.pid) return null;
   if (w.stopRequested || w.parkRequested || w.op || w.restartInFlight || w.relaunching != null) return null; // someone is stopping, parking or restarting it
   if (w.cp && w.cp.inflight) return null; // a harness /compact is a long call of its own
   const s = w.sil;
   if (!s || !s.owes || s.open !== 0) return null;
   const from = Math.max(w.lastEventAt || 0, s.since || 0, w.readyAt || 0);
-  if (!from || t - from < ms) return null;
+  if (!from) return null;
+  const quiet = awake ? awake.awakeMs(from, t) : t - from; // awake time only: a host that slept is not a model that hung (awake-clock.cjs)
+  if (quiet < ms) return null;
   if (pidAlive && !pidAlive(w.pid)) return null; // a dead pid is the death detector's, not a silence
-  return { since: from, kind: s.last ? s.last.kind : (w.lastEventAt ? 'event' : 'ready'), quiet_ms: t - from };
+  return { since: from, kind: s.last ? s.last.kind : (w.lastEventAt ? 'event' : 'ready'), quiet_ms: quiet };
 }
 
 // The manager's pid poll calls this for each record. At most one row write a silence; `t` is the clock, injected by a test.
@@ -87,7 +89,7 @@ function check(w, ctx, t = Date.now(), pidAlive = require('./process.cjs').pidAl
   if (!s || s.marked || s.checking || !s.owes || s.open !== 0) return null; // the cheap facts first: the run row is read only for a worker that could be silent
   s.checking = true;
   return thresholdOf(ctx, t).then(async (ms) => {
-    const f = silentFact(w, t, ms, pidAlive);
+    const f = silentFact(w, t, ms, pidAlive, ctx.awake);
     if (!f || s.marked || w.sil !== s) return null;
     s.marked = { since: f.since, kind: f.kind, at: t, threshold_ms: ms };
     const p = w.queue.then(() => (w.settled || w.state !== 'running' || !s.marked ? null : ctx.writeRow(w, 'running'))).catch((e) => { w.lastError = { where: 'worker.write/silent', code: e && e.code, message: e && e.message }; });
