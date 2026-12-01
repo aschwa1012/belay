@@ -115,6 +115,7 @@ test('BL1, ADR 0058: a pause during a harness /compact drops the queued message 
       assert.deepStrictEqual(dropped.map((d) => [d.event, d.count, d.bytes]), [['dropped', 1, 1]]);
       assert.match(dropped[0].reason, /pause|relaunched|could not take/);
       assert.deepStrictEqual((await m.wait({ worker_ids: ['wp'], timeout_ms: 5000 })).queued_dropped, dropped, 'worker_wait names the dropped message');
+      assert.deepStrictEqual((await m.waitFacts()).wp.queued_dropped, dropped, 'and so does the orchestrator\'s status, from the same derivation');
       await assert.rejects(m.message({ worker_id: 'wp', text: 'A' }), (e) => e.code === 'E_PAUSED');
       await m.resume({ worker_id: 'wp', by: 'operator:1' });
       // The resumed turn's context is still over the threshold, so the harness may start a new /compact as that turn

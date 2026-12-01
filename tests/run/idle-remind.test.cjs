@@ -40,8 +40,10 @@ test('worker_wait names the idle worker that holds no lease, and not the one tha
     process.env.BELAY_TEST_MODE = '1'; process.env.BELAY_IDLE_REMIND_MS = '0';
     const ans = await m.wait({ worker_ids: ['held'], timeout_ms: 5000 });
     assert.deepStrictEqual(ans.idle_without_task, ['free'], JSON.stringify(ans));
+    assert.deepStrictEqual(await m.waitFacts(), { free: { idle_without_task: true } }, 'status names the same worker, and not the one that holds a lease');
     process.env.BELAY_IDLE_REMIND_MS = '3600000';
     assert.strictEqual((await m.wait({ worker_ids: ['held'], timeout_ms: 5000 })).idle_without_task, undefined, 'under the threshold nothing is named');
+    assert.deepStrictEqual(await m.waitFacts(), {}, 'and status says nothing then either');
   } finally {
     for (const [k, v] of [['BELAY_TEST_MODE', saved.mode], ['BELAY_IDLE_REMIND_MS', saved.ms]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
     if (m) { try { await m.shutdown(); } catch { /* best effort */ } }

@@ -103,6 +103,9 @@ test('a terminal row a relaunch overtook keeps its exit facts, and the next life
   const { createWait } = require('../../src/run/wait.cjs');
   const ans = await createWait({ workers: new Map([['x', w]]), get: () => w })({ worker_ids: ['x'], timeout_ms: 1000 });
   assert.deepStrictEqual([ans.event, ans.previous_row_dropped && ans.previous_row_dropped.exit_code], ['turn_end', 3]);
+  const { byWorker } = require('../../src/run/wait-facts.cjs');
+  assert.deepStrictEqual(await byWorker(null, [w]), { x: { previous_row_dropped: w.droppedRow } }, 'status carries the same row');
   w.launches += 1;
+  assert.deepStrictEqual(await byWorker(null, [w]), {}, 'and only about the life right after it');
   assert.strictEqual((await createWait({ workers: new Map([['x', w]]), get: () => w })({ worker_ids: ['x'], timeout_ms: 1000 })).previous_row_dropped, undefined, 'only about the life right after it');
 });
