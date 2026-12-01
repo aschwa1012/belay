@@ -77,7 +77,7 @@ function createKeepalive({
         return [emit({ at: t, lease_id: null, action: 'skip', reason: `task.list failed ${(e && e.code) || 'error'}`, expires_at: null })];
       }
       const held = tasks.map((x) => x.lease).filter((l) => l && l.holder === workerId && l.holder_role === 'worker'
-        && l.released_at == null && l.expires_at != null && Number(l.expires_at) > t);
+        && l.released_at == null && l.expires_at != null); // an expired lease still current is a candidate: the host may have slept past it, and core refuses one that is not the worker's any more
       if (held.length === 0) return [emit({ at: t, lease_id: null, action: 'skip', reason: 'no-lease', expires_at: null })];
       let worker = null;
       try { worker = await call('worker.get', { worker_id: workerId }); } catch { worker = null; }

@@ -51,14 +51,14 @@ function createPauseTools({ manager, caller, callCore = null, budgetMs = 100000,
 
   // What the worker's task is doing while it is parked: the lease is not renewed (its renewal runs in the worker's own process), and the plan does not
   // treat a park as a death (pause-plan-step.test.cjs).
-  // What is known about the lease after a resume, and nothing more: held and live, held but expired (not re-granted), released (a hand-back
+  // What is known about the lease after a resume, and nothing more: held and live, held but expired (still the task's lease), released (a hand-back
   // may have landed), someone else's, none, or unreadable.
   function resumeNote(id, l, read) {
     if (!read) return 'the task\'s lease could not be read; task_list shows it';
     if (!l) return 'the task has no lease now; task_list shows its state';
     if (l.holder !== id) return `the task's lease is held by ${l.holder_role || 'another'} ${l.holder}, not this worker: a hand-back from it would be refused`;
     if (l.released_at) return 'the worker\'s lease on the task is released (a hand-back may already have landed); task_list shows the task\'s state';
-    if (l.expires_at != null && Number(l.expires_at) < Date.now()) return `the worker's lease expired at ${l.expires_at} and was not re-granted (the task is not assigned to it); a hand-back would be refused`;
+    if (l.expires_at != null && Number(l.expires_at) < Date.now()) return `the worker's lease expired at ${l.expires_at}; it is still the task's lease and is renewed on the worker's next keepalive tick once the worker's stream is fresh, and a hand-back is accepted`;
     return 'the worker holds the task\'s lease (it renews it while it runs)';
   }
 

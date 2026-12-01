@@ -102,7 +102,6 @@ test('keepalive: a released, superseded or other worker\'s lease is never renewe
     'another worker': [{ id: 'l1', holder: 'w2', holder_role: 'worker', ...base }],
     'the operator': [{ id: 'l1', holder: W, holder_role: 'operator', ...base }],
     'released': [{ id: 'l1', holder: W, holder_role: 'worker', released_at: 999999, ...base }],
-    'expired': [{ id: 'l1', holder: W, holder_role: 'worker', granted_at: 1000000 - 700000, ttl_ms: 600000, expires_at: 1000000 - 100000 }],
     'no lease at all (task.list shows a released or superseded lease as null)': [null],
     'no task': [],
   };
@@ -120,6 +119,33 @@ test('keepalive: a released, superseded or other worker\'s lease is never renewe
   ] });
   await w.make().tick();
   assert.deepStrictEqual(w.renews().map((c) => c.args.lease_id), ['l1']);
+});
+
+test('keepalive: a lease that ran out under a host sleep is renewed on the next tick when its worker is running, alive and fresh', async () => {
+  const gone = { id: 'l1', holder: W, holder_role: 'worker', granted_at: 1000000 - 2000000, ttl_ms: 600000, expires_at: 1000000 - 1800000 };
+  const w = world({ leases: [{ ...gone }] });
+  const [r] = await w.make().tick();
+  assert.strictEqual(r.action, 'renewed');
+  assert.deepStrictEqual(w.renews().map((c) => c.args), [{ lease_id: 'l1', ttl_ms: L }]);
+  assert.strictEqual(w.leases[0].expires_at, w.t + L);
+  // The worker's own conditions still hold for an expired lease: not running, a dead pid, a silent stream and a stopped keep-alive are each no renewal.
+  for (const [name, over, reason] of [
+    ['paused', { worker: { state: 'paused', pid: 4242, last_event_age_ms: 10 } }, 'not-running'],
+    ['dead', { alive: false }, 'pid-dead'],
+    ['silent', { worker: { state: 'running', pid: 4242, last_event_age_ms: L } }, 'silent'],
+  ]) {
+    const v = world({ leases: [{ ...gone }], ...over });
+    assert.strictEqual((await v.make().tick())[0].reason, reason, name);
+    assert.strictEqual(v.renews().length, 0, name);
+  }
+  const halted = world({ leases: [{ ...gone }] });
+  const k = halted.make(); k.stop();
+  assert.strictEqual((await k.tick())[0].reason, 'stopped');
+  assert.strictEqual(halted.renews().length, 0);
+  // A lease the core no longer shows (superseded, released or cancelled reads null) is never asked for.
+  const none = world({ leases: [null] });
+  assert.strictEqual((await none.make().tick())[0].reason, 'no-lease');
+  assert.strictEqual(none.renews().length, 0);
 });
 
 test('keepalive: a refused renew is logged and the next tick carries on', async () => {
