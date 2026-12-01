@@ -23,7 +23,7 @@ const base = (steps) => ({ runId: RUN, tasks: [A, B], integrations: [], steps, f
 const stopped = [{ id: 'b1', run_id: RUN, state: 'stopped', turns: 1, mid_turn: 0, pid: 1, pid_alive: false }];
 
 test('control: without the stale wait row, a task assigned to a stopped holder wakes once, cause unknown', () => {
-  const out = drive(base([]), stopped).filter((w) => !/^belay: reminder/.test(w.text));
+  const out = drive(base([]), stopped).filter((w, i) => i === 0 || !/^belay: reminder/.test(w.text));
   assert.strictEqual(out.length, 1, JSON.stringify(out.map((o) => o.text)));
   assert.match(out[0].text, /cause unknown: A \(assigned to b1, stopped\)/);
 });
