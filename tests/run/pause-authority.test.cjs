@@ -157,7 +157,7 @@ test('the resumed task note states only what is known about the lease', async ()
     return (await createPauseTools({ manager, caller: CALLER, callCore }).resume({ worker_id: 'w1' })).task.note;
   };
   assert.match(await say(lease({})), /holds the task's lease \(it renews it while it runs\)/);
-  assert.match(await say(lease({ expires_at: 1 })), /expired at 1 and was not re-granted.*would be refused/);
+  assert.match(await say(lease({ expires_at: 1 })), /expired at 1; it is still the task's lease.*renewed on the worker's next keepalive tick.*hand-back is accepted/);
   assert.match(await say(lease({ released_at: 5 })), /released \(a hand-back may already have landed\)/);
   assert.match(await say(lease({ holder: 'w2' })), /held by worker w2, not this worker/);
   assert.match(await say(null), /has no lease now/);

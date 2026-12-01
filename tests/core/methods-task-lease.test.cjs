@@ -227,12 +227,14 @@ test('lease.renew extends the lease for its holder and refuses everyone else', a
   await rejects(worker.lease.renew({ lease_id: 'no-such-lease' }), 'E_NOT_FOUND');
 });
 
-test('an expired lease cannot be renewed and blocks a worker checkpoint', async () => {
+test('an expired lease blocks a worker checkpoint until its holder renews it, and a renew is refused once the task has moved', async () => {
   const t = await orch.task.create({ spec: 'short lease' });
   const a = await orch.task.assign({ task_id: t.id, worker_id: wid, ttl_ms: 1 });
   await sleep(15);
-  await rejects(worker.lease.renew({ lease_id: a.new_lease.id }), 'E_LEASE_EXPIRED');
   await rejects(worker.continuity.checkpoint({ task_id: t.id, summary: 'still here' }), 'E_NO_LEASE');
+  await orch.worker.write({ id: 'w-moved', substrate: 'claude-code', pid: process.pid, state: 'running' });
+  await orch.task.assign({ task_id: t.id, worker_id: 'w-moved' }); // the orchestrator moved the task while the lease was out
+  await rejects(worker.lease.renew({ lease_id: a.new_lease.id }), 'E_LEASE_EXPIRED');
 });
 
 test('a worker checkpoint on a task it does not hold is E_NO_LEASE', async () => {

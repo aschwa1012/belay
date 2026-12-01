@@ -68,8 +68,8 @@ test('belay agents: a silent worker is shown as stalled with how long and why, e
   assert.match(text, /state running {2}display stalled {2}silent 13 min/);
 });
 
-// What api.md says of a lease at expiry, on the real core: nothing sweeps it, renew and checkpoint are refused, and the hand-back still lands.
-test('an expired lease stays unreleased and the task assigned; renew is refused and a hand-back still lands', async () => {
+// What api.md says of a lease at expiry, on the real core: nothing sweeps it, its holder may renew it while nobody else was given the task, and the hand-back lands.
+test('an expired lease stays unreleased and the task assigned; its holder may renew it and a hand-back lands', async () => {
   const e = await env('silent-expired-lease');
   try {
     const { PASS } = require('./policy-review-env.cjs');
@@ -83,9 +83,11 @@ test('an expired lease stays unreleased and the task assigned; renew is refused 
     assert.strictEqual(view.lease.id, a.new_lease.id);
     assert.strictEqual(view.state, 'assigned', 'nothing moved the task at expiry');
     assert.strictEqual(e.raw('SELECT released_at FROM lease WHERE id = ? ORDER BY seq DESC LIMIT 1', a.new_lease.id)[0].released_at, null, 'nothing released it');
-    await assert.rejects(() => w.lease.renew({ lease_id: a.new_lease.id }), (err) => err.code === 'E_LEASE_EXPIRED');
+    const renewed = await w.lease.renew({ lease_id: a.new_lease.id });
+    assert.strictEqual(renewed.id, a.new_lease.id, 'the holder\'s renew restates the same lease');
+    assert.strictEqual((await e.orch.task.get({ task_id: t.id })).lease.expired, false);
     const out = await w.lease.release({ lease_id: a.new_lease.id, reason: 'done', result: { branch: 'b', head: 'h' } });
-    assert.strictEqual(out.state, 'released', 'the hand-back landed under the expired lease');
+    assert.strictEqual(out.state, 'released', 'the hand-back landed under the renewed lease');
     assert.strictEqual((await e.orch.task.get({ task_id: t.id })).handoff.by, 'w1');
   } finally { await e.close(); }
 });
