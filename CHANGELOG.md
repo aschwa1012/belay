@@ -1,5 +1,151 @@
 # Changelog
 
+## 0.5.1
+
+A stability release. Most of it is one organised effort to make the test
+suite and CI trustworthy: tests wait on the event they need instead of
+assuming a fast machine, the heaviest tests have their own time limits,
+CI runs the suite in seven parallel shards, a test file that fails in CI
+is run once more and, if it then passes, recorded as a flake, a nightly
+run injects random stalls to find tests that depend on timing, a trace
+of child processes is uploaded when a test fails, and a Windows service
+that stalled the hosted runner is stopped before the tests. That work
+found the product defects listed first below. The rest are smaller fixes
+and changes that were ready.
+
+Upgrade note (from 0.5.0)
+- nothing to do: the store, the spec keys and the orchestrator prompt
+  templates are unchanged (they still carry <!-- belay-prompt 0.5.0 -->,
+  so a copied prompt is not reported stale)
+
+Fixed, found by that work
+- a check command whose time limit fired just as it exited by itself was
+  recorded as timed out with exit code 0. A hand-back read that as a
+  failed check and could open a fix round for work that passed. The
+  command's own exit now wins when the kill found it already gone; if the
+  kill ended any process in the command's tree, the check is timed out
+- a merge that met an earlier merge's row still "merging", with a
+  recorded pid that answered alive, was refused as busy when a process
+  snapshot read correctly but did not list that pid. On Windows a dead
+  owner's pid is quickly reused by short-lived processes, among them the
+  merge's own git. Such an owner is now read as gone. A snapshot that
+  failed, timed out, or came back empty or partial still refuses, and
+  --take-over remains the remedy
+- a Codex worker whose turn ended very soon after it started could fail
+  its spawn with E_NO_READY and be written dead, releasing its lease,
+  before it was recorded idle. The spawn now waits until the exit is
+  decided. A restart takes another path and is not covered
+- a worker could be started while a run was shutting down and be left
+  running, with no row at all if the spawn came after the manager had
+  closed. Once shutdown has begun, no worker can be started: spawn,
+  restart, resume and the relaunch a message to a Codex worker makes
+  fail with E_SHUTDOWN. Shutdown waits out a resume in flight, then
+  leaves the worker parked or stopped. It ends with a last sweep that
+  ends any worker process it started that is still alive, including one
+  whose stop failed, and the adapter's close line lists those as
+  swept_workers
+
+Fixed
+- a follow-up the plan made stayed halted after an escalation until a
+  second plan amend, though the halt said an amend lifts it; the first
+  amend now lifts it, as for a task the orchestrator made
+- a review given by task_assign to a live Codex worker named a scratch
+  folder that the worker's sandbox then refused; the folder is now
+  writable on the worker's next turn
+- when a Codex worker's hand-back could not be committed, the wake told
+  the orchestrator to call task_evaluate, which judges work that
+  integrate then refuses because it is not committed. The wake now says
+  the task was not committed, gives the reason, and names a remedy that
+  works: fix the cause, then task_assign the task back to the worker,
+  whose next release commits. For a worker that runs outside the task's
+  tree it says the operator has to fix it
+- belay agents' combined cost left out the orchestrator, so it could
+  read below the reported total
+- the close wake cut its closing sentence when the ids in it were long;
+  it now drops ids first, then gives counts only. The stall wake and the
+  close call done work that has not landed "done, not landed" instead of
+  "not merged", since that list also holds work merged with failed or
+  unfinished checks
+
+Changed
+- an exception wake (a halt or an escalation) and, in a run with a plan,
+  the wake for a worker's death, for a worker gone silent, and the done
+  wake: when its submit to the interactive session failed (for a reason
+  other than no session being open), it was not tried again while the
+  wake plugin stayed loaded. The plugin now keeps it and submits it
+  again on its own clock (1 s, doubling, up to 30 s) for as long as the
+  plugin is loaded, while later wakes keep going out. The status line
+  says how many wakes are not delivered and why, and the delivery notice
+  counts the wakes that went out after a retry. See Known limits
+- belay notices groups a work merged together with its fix into one
+  merge notice, naming the fix in merged_with, instead of one notice per
+  task
+- a builder's task message says that belay runs the run's merge checks
+  on the merged integration head at every integrate, that the builder
+  can run them in its own tree first, and to report a failure that comes
+  from work not yet merged into its tree rather than change what its
+  task does not own
+- in task_list, a task a build step took that no worker holds no longer
+  reads "the orchestrator was woken and decides": it says the step is
+  giving it to its builder now, or that a build step took it and no
+  worker holds it, with a note when the run has ended or is paused
+- belay run's closing text no longer prints holds and polls; they stay
+  in the receipt and --json
+- belay run's levers line names only the memory levers that differ from
+  the run's defaults, so a default run prints none; the whole block
+  stays in the receipt
+- the policy step log says why a step shows no cost: "no cost ledger in
+  this run" when the run keeps none (memory.cost_ledger is off by
+  default unless a budget is set), "cost not yet recorded" while a run
+  with a ledger is live, "cost not recorded; the run has ended" after it
+- the held-notes line in status, the panel and the done report reads
+  "N notes held for review" with the grounds in brackets, instead of
+  "N held: N reported wrong"
+
+Tests and CI
+- tests wait on the event they need (a file's complete content, a
+  child's own pid, a wake line, a gate the test opens) instead of a fixed
+  sleep or a short bound that assumed a fast machine. No product budget
+  changed
+- tests over real git repositories or real child processes have their
+  own 240 s hang limit, so a slow but healthy test no longer meets the
+  runner's 60 s limit
+- npm test reads BELAY_TEST_SHARD and BELAY_TEST_PHASES. CI runs the main
+  phase in seven parallel shards and the timing budgets alone on a
+  runner of their own, behind one aggregate check
+- in CI a failed test file is run once more, alone. It counts as passed
+  only if every test that failed passes again, and each such pass is
+  recorded as a flake in the job summary, an annotation and an artifact.
+  A phase that hit its time bound, the timing budgets, and more than
+  five failed files are never retried. npm test on your own machine
+  runs every file and fails on any failure; nothing is retried
+- npm run test:stall runs the suite with seeded random stalls on child
+  process starts and on file writes, renames and removals, and prints
+  the command that repeats a failing file with the same stalls. A nightly
+  workflow runs it; it is never a required check
+- with BELAY_TEST_SPAWN_TRACE set, every test process records when each
+  child process starts and ends. CI uploads that trace when a test job
+  fails, and scripts/spawn-trace-top.cjs lists the slowest children and
+  those that never ended
+- CI stops the Windows Storage Service before the tests: on the hosted
+  runner it slowed process starts and git calls for most of a minute in
+  every job measured
+- the test helper that lists a process's children bounds its query as a
+  process snapshot does, and lists a process only if it was created at
+  or after its parent, so a reused pid no longer makes an unrelated
+  process look like part of a subtree (only tests use it)
+
+Known limits
+- if handing a wake to the orchestrator's session keeps failing for 30
+  seconds and the orchestrator then calls worker_wait, the same wake can
+  be delivered twice; nothing is lost. A fix is planned for 0.5.2
+- a merge with evaluate: false and one passing check of its own still
+  lifts a red-head halt and the done wake says "checks passed", while the
+  earlier task's check still fails on that head: the fix that the 0.5.0
+  notes named for the next release is not in 0.5.1 and moves to a later
+  release
+- the other known limits of 0.5.0 still apply
+
 ## 0.5.0
 
 Plans that carry a run to the end. The plan carries fix rounds,
