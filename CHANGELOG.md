@@ -1,5 +1,223 @@
 # Changelog
 
+## 0.5.2
+
+Wakes and stalls. The orchestrator learns what it needs from a wake and
+from status, so the worker_wait tool is gone. A run no longer stalls
+silently: a death, a relaunch refused after its stop and a headless
+orchestrator turn that has gone silent each end in a fact someone is
+told. A host that sleeps no longer makes healthy workers look silent,
+stalled or free. Creating several worktrees at once no longer fails, and
+a process removes its own copies of the store when it exits.
+
+Upgrade note (from 0.5.1)
+- the orchestrator no longer has the worker_wait tool. Claude Code no
+  longer lists it, so a model told to call it finds no such tool: update
+  a custom or copied orchestrator prompt that tells the model to call
+  it. belay run warns when a run's prompt_file is a copy older than this
+  release's templates (they now carry <!-- belay-prompt 0.5.2 -->, so a
+  copy made from 0.5.0 or 0.5.1 is reported); make a fresh copy with
+  belay prompt --interactive (or --headless) --out <file> --force and
+  re-add your own text
+- an MCP client that calls worker_wait directly in the orchestrator
+  role is refused with E_ROLE and the remedy below
+- a headless run whose orchestrator turn stays silent past
+  silent_after_ms (default 300 s) now ends and exits 1; a script that
+  reads the exit code sees it
+- a run resumed after the upgrade keeps the wake claims the old tool
+  made; nothing else in the store changes, and the spec keys are
+  unchanged
+
+Changed
+- worker_wait is retired. It is no longer listed to the orchestrator,
+  whose tool listing is 952 bytes smaller (22 tools). A call is refused
+  with E_ROLE and the remedy: end your turn; a wake carries each result,
+  death, exception and digest; status (with steps_since for plan steps)
+  and task_list are the check. The run manager's own per-worker wait
+  stays for belay's internal jobs
+- the orchestrator's status tool takes steps_since, the last #seq the
+  caller saw (0 for the whole log), and adds steps: one digest line per
+  finished step, paged forward up to the digest's 2,048 bytes, with
+  last_seq, not_shown and the seqs of steps not yet finished. Call again
+  with last_seq while not_shown is above 0. It is a read: it claims
+  nothing and writes nothing. A wake whose plan steps did not fit now
+  ends "+<n> steps: status steps_since"
+- the orchestrator's status answer carries, on a worker's entry, the
+  facts only worker_wait returned before: idle_without_task (live,
+  between turns past the reminder threshold, holding no lease),
+  queued_dropped (messages a pause, park or relaunch dropped during a
+  compaction) and previous_row_dropped (the last row of a process that a
+  relaunch overtook). A field is present only when it holds. The routine
+  case of a Codex worker, whose clean idle row is overtaken by the next
+  message's relaunch after every turn, is left out on purpose; a dropped
+  row that says dead or stopped, or has a non-zero exit, is shown
+- both orchestrator prompts say to end the turn and wait for the wake,
+  to check with status and task_list when no wake came, and never to
+  poll. The interactive prompt reads the plan steps a wake had no room
+  for with status steps_since. The template marker moves to 0.5.2
+- a headless run whose orchestrator has an open turn and produces no
+  output for silent_after_ms (default 300000, the lever a worker uses)
+  counts the turn as silent, in awake time. Acknowledgements of belay's
+  own writes to its stdin are not output, so belay's notices cannot keep
+  a dead turn open. Silence releases the open turn's hold on the idle
+  close, and the close's own holds then decide: with the defaults a hung
+  turn ends about 300 s after its last output, at most about 670 s when
+  notices are owed; a planned run's stall reminders can add one more
+  120 s wait. The run exits 1, ended_by says the turn went silent
+  and that silent_after_ms can be raised, and the receipt gains
+  orchestrator_silence. Interactive runs are unchanged
+
+Fixed
+- a restart whose relaunch was refused after the old process had been
+  stopped (a pause of that worker, or in a headless run a run pause,
+  landed meanwhile; the bind or the spawn failed; a step threw) left the
+  worker stopped with no process, holding its lease until it lapsed, and
+  told nobody. It now ends in a dead row with its leases released and
+  death_established_by naming the refusal, and the death wake carries
+  it. The refusal during a pause says the worker is not parked and to
+  restart it after the resume. An interactive run's pause does not
+  refuse the relaunch: see Known limits
+- a worker that died right after a restart's resume became ready could
+  be left without a dead row. A death after ready is now written at
+  once; a resume that fails before ready is still replaced by a fresh
+  conversation
+- a worker that carried on after a failed resume could be written dead
+  by a later restatement of its row, and the orchestrator was woken for
+  a death that did not happen. A restatement no longer writes a terminal
+  row that no one has written yet
+- a headless orchestrator's turn read as idle while the model thought or
+  the API retried before its first text or tool call, so the idle close
+  could fire inside the open turn and the orchestrator was killed
+  mid-turn. A turn now counts as open from its start until its end, or
+  until it has been silent for silent_after_ms
+- after a host sleep: a worker waiting on a model reply was marked
+  silent and, under a plan, restarted; the stall check sent a false
+  stalled wake about two minutes after the resume; and every lease read
+  expired, so the plan handed reviews into running turns and started
+  builds past the cap. The silent and stall checks now count awake time,
+  an expired lease of a worker still running mid-turn reads as held, and
+  the keep-alive renews a lease that ran out while its holder kept
+  working
+- two worktree creations in one repository at the same moment (two
+  tasks in one turn, or one beside a build step, an integration tree or
+  a merge) could fail with E_GIT, "failed to read ... commondir", and
+  leave a branch behind. Adds now run one at a time per repository, and
+  the same collision with another process is tried again, up to three
+  attempts, removing only a branch the failed attempt made
+- a worktree path given through a junction or a short name was not
+  matched when a hook rejected the add, so the undo left the folder and
+  the branch. The path is now spelled as git spells it before the add
+- a read with no store owner left its copy of the store, private notes
+  included, in the temp folder when the removal met a file an indexer
+  or scanner still held, or when the process exited while the copy
+  existed. The removal now retries briefly, and each process removes its
+  own remaining copies when it exits
+- a claimed wake (a death or an exception under a plan) was given back
+  30 seconds after it was published if the wake plugin had not recorded
+  it, so worker_wait could return it a second time and the relaunch step
+  could read a reported death as unreported. The claim now stands until
+  the wake is delivered or the publisher stops. A claimed wake that
+  later wakes pushed out of the publisher's retained lines is replayed
+  when the plugin connects
+- a stall first seen long after its rows were last written (a rebuilt
+  watcher, a host that slept) was told twice: the time wake, then at
+  once the reminder. Its first wake is now the reminder it has reached
+- a failed merge step's halt was lifted by a passing merge into another
+  branch of the run, or an approved merge into a user's branch, though
+  the run's head was still red. Only a merge into the run's own
+  integration branch lifts it now
+- a worker start made while the adapter was closing its control pipe
+  could still launch, and a parked worker resumed there lost its park.
+  Starts are refused from the beginning of the shutdown, and a plan step
+  that meets the refusal is skipped and taken again by the plan's next
+  pass instead of halting its work
+
+Tests and CI
+- every commit on main gets its own CI run; merging a second pull
+  request no longer cancels the run for the first
+- the CI retry reruns the test file that failed, not a helper module
+  that registered its tests
+- tests that planted worker rows over real processes give them a
+  creation time, three more tests wait on their event instead of a
+  fixed time, and the temp guard says what a leftover entry is and which
+  process made it
+- new tests show that a restart's relaunch reaches the orchestrator as a
+  wake, whether it succeeds or fails
+
+Known limits
+- a restart recorded just as shutdown begins is refused after it was
+  recorded: the plan's next pass waits out the 150 s restart grace,
+  then, if the plan can start no fresh worker, halts the task with
+  "already restarted once". A Codex assignment made in the same moment
+  keeps its lease and is halted as "assigned, but the worker was not
+  told" until the halt is lifted
+- restarting an idle Codex worker writes a dead row and a death wake,
+  but a Codex worker that was idle and whose relaunch is refused after
+  the stop keeps its idle row and gets no wake
+- after a restart has answered "not ready yet", a relaunch refused
+  because the old process may still be running tells nobody
+- a relaunch whose process exits during a stalled start fails with an
+  internal error and skips the fresh-conversation fallback; the dead row
+  and the wake are still written
+- a dead row whose write fails is not written again, and if the stop
+  inside a restart throws, no row is written
+- a failed git worktree add other than the collision that is retried
+  can leave a branch behind, and a collision together with a rejecting
+  hook is not retried. Each add that makes a new branch takes about
+  46 ms longer. A worktree path on a subst or mapped drive is untested
+- status with steps_since names a skipped step that never finishes in
+  unfinished on every page; a page already past a step does not show it
+  when it finishes later (read again from its seq minus one), and a
+  later wake may repeat a line a page showed
+- idle_without_task appears only after 120 s, and it and
+  queued_dropped exist only while the run's adapter is open. Dropped
+  queued messages get no wake of their own
+- a lease shorter than twice the keep-alive's interval can still lapse
+  before its first renewal, and one shorter than the interval can lapse
+  between renewals
+- silent_after_ms has a minimum of 180 s, and healthy orchestrator gaps
+  of up to 195 s have been seen, so a setting near the minimum can end a
+  healthy run; the default of 300 s is above every gap seen. The silent
+  turn bound and the open-turn change apply to headless runs only and
+  were tested against a stand-in for Claude Code, not a live session
+- belay status can read "degraded" after a single slow answer from the
+  store owner on a loaded machine
+- a process that is killed still leaves its store copy in the temp
+  folder until a later read clears it, at least a minute later, and so
+  does a copy held for longer than about 120 ms. At exit a very large
+  write-ahead log held the exit for about 1.4 s in one measurement
+- a claimed wake the session never accepts stays with the plugin's own
+  retry and its status-line notice, and one pushed out of the
+  publisher's retained lines is replayed only when the plugin connects
+- a wake claimed through the old worker_wait by an earlier version, in
+  a run that is resumed after the upgrade, stays claimed
+- a worker turn that ended in an error is reported to the orchestrator
+  as an ordinary turn end; nothing tells it the turn failed (only the
+  retired worker_wait said so)
+- when two wake publishers serve one run, a wake whose claim the other
+  publisher holds is not offered again by this one
+- in an interactive run, a run pause given while belay worker restart is
+  still stopping the old process does not stop the relaunch: the worker
+  comes back running in the paused run, and neither the pause nor the
+  restart says so. To park it, run belay pause <worker-id> once belay
+  workers shows it running; a later belay resume <run-id> leaves it
+  parked, so resume it with belay resume <worker-id>
+- carried from 0.5.0: a headless run that ends with a red head exits 0
+  with no console line; a merge with evaluate: false and one passing
+  check of its own still lifts a red-head halt and the done wake says
+  "checks passed"; a worker stopped with belay worker stop is not
+  reported to the orchestrator; a message sent in the instant after a
+  Codex worker's process exits can start the next process before the
+  exit is settled
+- 0.5.2 closes these limits of earlier releases: the same wake delivered
+  twice after 30 seconds of failed hand-offs (0.5.1); a headless run
+  closing inside a long orchestrator turn, a host sleep read as silence,
+  as a stall or as free workers (a lease's own length and the merge
+  checks' 540 s budget still run on wall time), and a merge into another
+  branch of the run lifting a halt (0.5.0). The 0.5.0 limit about
+  worker_wait answering "dead, exit 0" went with the tool. The other
+  known limits of 0.5.0 still apply
+
 ## 0.5.1
 
 A stability release. Most of it is one organised effort to make the test
