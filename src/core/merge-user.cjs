@@ -62,9 +62,11 @@ async function mergeIntoUser(E, caller, args, c) {
   const out = { ...base, state: 'evaluated' };
   const entries = [];
   let trying = null;
+  const MRS = require('./merge-review-state.cjs'); // each landed task's review state, read just before its own merge, kept on its entry
   try {
     for (const t of tasks) {
       trying = t;
+      const reviewAt = MRS.at(E, t.id);
       const m = await mergeOne(tree.path, t, targets.get(t.id));
       if (!m.ok) {
         const { ok, conflict, stderr, ...rest } = m;
@@ -74,7 +76,7 @@ async function mergeIntoUser(E, caller, args, c) {
         }
         break;
       }
-      entries.push({ task_id: m.task_id, branch: m.branch, sha: m.sha, already: m.already, by_this_call: !m.already, empty: !!m.empty, judged_by: m.judged_by, covers: m.covers, head_sha: m.head_sha || null, ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.hook_changed_tree ? { hook_changed_tree: m.hook_changed_tree } : {}) });
+      entries.push(MRS.withReview({ task_id: m.task_id, branch: m.branch, sha: m.sha, already: m.already, by_this_call: !m.already, empty: !!m.empty, judged_by: m.judged_by, covers: m.covers, head_sha: m.head_sha || null, ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.hook_changed_tree ? { hook_changed_tree: m.hook_changed_tree } : {}) }, m.already ? undefined : reviewAt));
       trying = null;
       const left = m.hook_changed_tree && m.hook_changed_tree.uncommitted_files;
       if (left) {
