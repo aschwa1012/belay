@@ -1,7 +1,7 @@
 'use strict';
 // follow-up.test.cjs — a held review's should-fix findings as a follow-up task: made by fix_from_review with follow_up, carrying
 // `follows_up` and neither `repairs` nor `answers`, so it is never a fix round and never answers a refutation; capped by the
-// run's max_follow_ups per root work, cancelled ones counted; and it never gates the work it follows. Real core, sandbox
+// run's max_follow_ups per root work, cancelled ones not counted; and it never gates the work it follows. Real core, sandbox
 // stores and a throwaway repository (worktree-helpers.cjs), never this checkout.
 
 const { test, after } = require('node:test');
@@ -254,17 +254,37 @@ test('a repeat call returns the open follow-up with existing: true and writes no
   assert.deepStrictEqual([again.id, again.existing, again.follow_ups_left, await c.count()], [f.id, true, 0, n]);
 });
 
-test('E_FOLLOW_UPS at the cap: a cancelled follow-up counts, and a follow-up of a follow-up counts against the same root', async () => {
+test('a cancelled follow-up does not count against the cap: cancel and make it again is accepted, and the figure agrees', async () => {
   const c = await ctx({ max_fix_rounds: 2, max_follow_ups: 1 });
-  const w = await c.done('cap work');
+  const w = await c.done('cancel work');
   const r = await c.review(w, 'holds', [SHOULD]);
   const f = await c.orch.task.fixFromReview({ review_id: r.id, follow_up: true });
+  assert.strictEqual(f.follow_ups_left, 0, 'the one follow-up is the cap');
   await c.orch.task.cancel({ task_id: f.id });
-  const n = await c.count();
-  const e = await rejectsCode(c.orch.task.fixFromReview({ review_id: r.id, follow_up: true }), 'E_FOLLOW_UPS');
-  assert.deepStrictEqual([e.detail.root, e.detail.used, e.detail.max_follow_ups, await c.count()], [w.id, 1, 1, n]);
-  assert.deepStrictEqual((await c.reviewOf(w.id)).follow_ups_left, 0);
+  assert.strictEqual((await c.reviewOf(w.id)).follow_ups_left, 1, 'cancelled: the cap is not spent');
+  const again = await c.orch.task.fixFromReview({ review_id: r.id, follow_up: true });
+  assert.ok(again.id !== f.id && !again.existing, 'a new follow-up, not the cancelled one');
+  assert.deepStrictEqual([again.follow_ups_left, (await c.reviewOf(w.id)).follow_ups_left], [0, 0]);
+});
 
+test('an open or released follow-up still counts; one cancelled after a worker handed it back does not', async () => {
+  const c = await ctx({ max_fix_rounds: 2, max_follow_ups: 1 });
+  const w = await c.done('count work');
+  const r = await c.review(w, 'holds', [SHOULD]);
+  const f = await c.orch.task.fixFromReview({ review_id: r.id, follow_up: true });
+  const r2 = await c.review(w, 'holds', [{ ...SHOULD, note: 'later gap' }]);
+  const n = await c.count();
+  const e = await rejectsCode(c.orch.task.fixFromReview({ review_id: r2.id, follow_up: true }), 'E_FOLLOW_UPS'); // open: counts
+  assert.deepStrictEqual([e.detail.root, e.detail.used, e.detail.max_follow_ups], [w.id, 1, 1]);
+  await c.handBack(f.id, { branch: 'b' });
+  await rejectsCode(c.orch.task.fixFromReview({ review_id: r2.id, follow_up: true }), 'E_FOLLOW_UPS'); // released: counts
+  assert.strictEqual(await c.count(), n, 'refusals write nothing');
+  await c.orch.task.cancel({ task_id: f.id });
+  const made = await c.orch.task.fixFromReview({ review_id: r2.id, follow_up: true });
+  assert.ok(made.id !== f.id, 'cancelled after the hand-back: the cap is free');
+});
+
+test('E_FOLLOW_UPS at the cap: a follow-up of a follow-up counts against the same root', async () => {
   const d = await ctx({ max_fix_rounds: 2, max_follow_ups: 2 });
   const w2 = await d.done('chain work');
   const f1 = await d.orch.task.fixFromReview({ review_id: (await d.review(w2, 'holds', [SHOULD])).id, follow_up: true });

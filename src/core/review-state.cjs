@@ -129,6 +129,10 @@ function capRoot(task, ix) {
   return t.follows_up && t.follows_up.root ? t.follows_up.root : t.id;
 }
 
+// Whether a follow-up counts against max_follow_ups: every one but a cancelled one. A cancelled follow-up is not done and is never merged as itself afterwards: it was withdrawn,
+// and the cap bounds the follow-ups that stand. The one definition: the refusal (methods-follow-up.cjs usedFor) and `follow_ups_left` here both read it.
+const followCounts = (f) => f.state !== 'cancelled';
+
 const DEFAULT_MAX_FIX_ROUNDS = 2; // as policy-rounds.cjs: a run that states neither lever is bounded at 2
 
 // Where the reviews that count stand, when some does not hold and there are two or more: { of, holds, pending?, refuted? }, the ids of the ones that do not
@@ -203,7 +207,7 @@ function ofTask(task, ix) {
   const fRun = follows.length ? follows[follows.length - 1].run_id : runId;
   const fCap = ix.followCaps && ix.followCaps.has(fRun) ? ix.followCaps.get(fRun) : null;
   if (follows.length) out.follow_ups = follows.map((f) => ({ id: f.id, state: f.state }));
-  if (follows.length || (fCap != null && out.state === 'holds')) out.follow_ups_left = fCap == null ? null : Math.max(0, fCap - follows.filter((f) => f.run_id === fRun).length);
+  if (follows.length || (fCap != null && out.state === 'holds')) out.follow_ups_left = fCap == null ? null : Math.max(0, fCap - follows.filter((f) => f.run_id === fRun && followCounts(f)).length);
   if (fRoot !== root) out.follow_ups_count_against = fRoot;
 
   return out;
@@ -220,4 +224,4 @@ function pastDefault(task, ix) {
   return dflt != null && used > dflt ? { fix_default_cap: dflt, fix_past_default_cap: used - dflt } : {};
 }
 
-module.exports = { index, ofTask, pastDefault, verdictOf, answersOf, isReview };
+module.exports = { index, ofTask, pastDefault, verdictOf, answersOf, isReview, followCounts };
