@@ -80,6 +80,10 @@ test('ask, headless: the first call writes a merge request and no ref; the opera
   const before = branch(repo, 'feature/h');
   const first = await s.orch.integration.merge({ task_ids: [t.id], into: 'feature/h' });
   assert.strictEqual(first.state, 'awaiting_approval');
+  assert.match(first.message, /do not wait for it/);
+  assert.ok(t.run_id && first.message.includes(`belay/integrate/${t.run_id}`), 'the answer names the real integration branch of this run');
+  assert.match(first.message, /integrate without into/);
+  assert.doesNotMatch(first.message, /; then call integrate again/, 'the answer no longer says to call integrate again unconditionally');
   assert.strictEqual(head(repo, 'feature/h'), before, 'no ref was touched');
   assert.strictEqual((await s.orch.integration.list({})).integrations.length, 0, 'no integration row yet');
   const again = await s.orch.integration.merge({ task_ids: [t.id], into: 'feature/h' });

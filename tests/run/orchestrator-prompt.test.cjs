@@ -225,6 +225,17 @@ test('the headless prompt does not send the orchestrator to a user who never ans
   assert.match(flat('orchestrator-interactive.md'), /design the run with the user/);
 });
 
+test('a merge approval: the headless prompt says not to wait and names the branch and the landing command; the interactive one still waits for the user', () => {
+  const headless = flat('orchestrator.md'), interactive = flat('orchestrator-interactive.md');
+  assert.ok(headless.includes('nothing wakes you on an approval: the run closes when you end your turn, so do not wait for one and do not ask.'));
+  assert.ok(headless.includes('Merge it into `belay/integrate/<run>` instead (`integrate` without `into`) if it is not there yet, leave it there and, in your closing report, name that branch and give the command that lands it'));
+  assert.ok(headless.includes('makes a merge belay has not checked'));
+  assert.ok(headless.includes('`git merge --ff-only belay/integrate/<run>`'));
+  assert.doesNotMatch(headless, /once the operator has approved it|call `integrate` again/);
+  assert.match(interactive, /ask them in the chat and pass `approved_in_chat: true`/);
+  assert.match(interactive, /once the operator has approved it \(`belay approve`\) you call `integrate` again/);
+});
+
 test('both orchestrator prompts say what an undelivered assignment needs: worker_message only after deliver: false, never for a Claude Code worker this session did not launch', () => {
   for (const f of PROMPT_FILES) {
     const t = flat(f);
