@@ -95,7 +95,7 @@ async function removeOne(E, caller, g, base) {
 
 // Is a done task's work on a branch the run merged into? From rows: an integration row names the task in `merged`. From git: the
 // tree's branch head is an ancestor of one of the run's integration branches, or is the task's own base (it added nothing).
-async function workMerged(group, ctx) {
+async function workMerged(group, ctx, E = null) {
   const done = group.tasks.filter((t) => t.state === 'done');
   if (!done.length) return { merged: true };
   const rec = group.rec;
@@ -110,14 +110,51 @@ async function workMerged(group, ctx) {
   const into = [...new Set(ctx.allIntegrations.filter((r) => r.run_id === ctx.runId && r.into_branch).map((r) => r.into_branch))];
   if (!into.includes(`belay/integrate/${ctx.runId}`)) into.push(`belay/integrate/${ctx.runId}`);
   let checkError = null;
+  const existing = [];
   for (const b of into) {
     if (!(await G.branchExists(rec.repo, b))) continue;
+    existing.push(b);
     const r = await G.run(rec.repo, ['merge-base', '--is-ancestor', sha, `refs/heads/${b}`]);
     if (r.ok) return { merged: true };
     if (r.exit_code !== 1 && !checkError) checkError = `git merge-base against ${b} failed (exit ${r.exit_code}): ${String(r.stderr || '').trim().slice(0, 200)}`;
   }
   if (checkError) return { merged: false, detail: `done task ${done.map((t) => t.id).join(', ')} could not be checked: ${checkError}` };
-  return { merged: false, detail: `done task ${done.map((t) => t.id).join(', ')} is not merged: the branch ${rec.branch} holds commits that are not on the run's integration branch` };
+  const own = `belay/integrate/${ctx.runId}`;
+  return { merged: false, ...(await unmergedDetail(E, rec, done, sha, existing.includes(own) ? own : existing[0] || null, ctx)) };
+}
+
+// Which done tasks of the tree no integration row names (as merged, or inside another task's merge, at any head), and how many commits of the branch are not on `target`
+// (the run's own integration branch when it exists, else the first branch the run merged into). A task a row names was merged at the head it was judged at, so commits
+// beyond it are named as commits, not as tasks. For each unmerged task the core's own held-work rule (sharer-held.cjs, the one task.get's review state feeds) says whether its work is
+// held or why not, in a few words, and no merge command is named: whether the operator's merge should run the run's own merge checks is not settled here.
+async function unmergedDetail(E, rec, done, sha, target, ctx) {
+  const named = (t) => ctx.allIntegrations.some((r) => (r.merged || []).some((m) => m && (m.task_id === t.id || (Array.isArray(m.covers) && m.covers.includes(t.id)))));
+  const unmerged = done.filter((t) => !named(t)), landed = done.filter(named);
+  const whys = new Map();
+  if (E && unmerged.length) {
+    const SH = require('./sharer-held.cjs'), TD = require('./task-derived.cjs');
+    try {
+      const tdc = TD.context(E);
+      for (const t of unmerged) {
+        const row = tdc.all.find((x) => x.id === t.id) || t;
+        const why = SH.whyNot(E, row, tdc); // null: held (the core's rule)
+        const rv = why ? null : TD.of(row, tdc).review;
+        const cancelled = tdc.all.filter((x) => x.state === 'cancelled' && x.acceptance && x.acceptance.verdict === true && (x.depends_on || []).includes(t.id)).map((x) => x.id);
+        whys.set(t.id, why || (rv && rv.state === 'holds' ? `its review ${rv.review_id} holds` : cancelled.length ? `its review ${cancelled.join(', ')} was cancelled` : 'no review is planned or made'));
+      }
+    } catch { whys.clear(); }
+  }
+  const ids = (l) => l.map((t) => `${t.id}${whys.get(t.id) ? ` (${whys.get(t.id)})` : ''}`).join(', ');
+  const own = target === `belay/integrate/${ctx.runId}`;
+  let left = null;
+  if (target) {
+    const c = await G.run(rec.repo, ['rev-list', '--reverse', '--abbrev-commit', `refs/heads/${target}..${sha}`]);
+    const list = c.ok ? c.stdout.split('\n').map((x) => x.trim()).filter(Boolean) : [];
+    if (list.length) left = { n: list.length, first: list[0] };
+  }
+  const who = unmerged.length ? `done task ${ids(unmerged)} ${unmerged.length === 1 ? 'is' : 'are'} not merged${landed.length ? ` (${ids(landed)} ${landed.length === 1 ? 'is' : 'are'})` : ''}` : `done task ${ids(done)} merged at an earlier head`;
+  const tail = left ? `; ${left.n} commit${left.n === 1 ? '' : 's'} not on ${own ? "the run's integration branch " : ''}${target}: ${left.first}` : `: the branch ${rec.branch} holds commits that are not on the run's integration branch`;
+  return { detail: `${who}${tail}` };
 }
 
 module.exports = { groups, keepReason, removeOne, workMerged };
