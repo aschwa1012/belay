@@ -13,7 +13,7 @@ You watch the run and can step in at any point.
 
 The name is the climbing sense: belay does not do the climbing. It holds the rope, keeps the record and catches the fall.
 
-Status: **0.5.2, early.** belay is built and used by one developer. Spec keys, defaults and the store layout can still change between releases. Read [CHANGELOG.md](CHANGELOG.md) before you upgrade.
+Status: **0.5.3, early.** belay is built and used by one developer. Spec keys, defaults and the store layout can still change between releases. Read [CHANGELOG.md](CHANGELOG.md) before you upgrade.
 
 ## What belay is not
 
@@ -40,7 +40,7 @@ belay also downloads one embedding model, about 252 MB, once per machine. A run 
 ## First run, in about five minutes
 
 ```powershell
-npm install -g github:aschwa1012/belay#v0.5.2   # see INSTALL.md
+npm install -g github:aschwa1012/belay#v0.5.3   # see INSTALL.md
 cd C:\path\to\your-project                      # a git repository with a commit
 belay init --gitignore                          # writes belay.config.json, creates .belay\, offers the model download
 belay doctor                                    # should say "ready to run"
@@ -180,7 +180,7 @@ The full list is in the release notes. The ones most likely to matter:
 - **A worker waiting on its own background command looks idle** to the stall check and the idle close.
 - **A worker's writes are not fenced to its tree.** That covers Edit, Write and shell commands.
 - **Merges run one at a time.** All the check commands of one merge share a 540-second budget, so keep checks short.
-- **A merge made by hand is accepted for unreviewed or refuted work, and records no review state.** `belay worktree merge` also skips the run's merge checks.
+- **A merge made by hand is accepted for unreviewed or refuted work, and does not say so.** belay records the review state at the merge (`review_at_merge`, in `belay worktree merge --json`), but `belay worktree merge` does not print it and skips the run's merge checks.
 - **Read the last merge's result before you land.** A headless run that ends with failing merged code exits 0 and prints nothing about it. A merge made with `evaluate: false` can lift a red-head halt and report "checks passed" while an earlier task's check still fails.
 - **The rule that a worker is refused the review of work it wrote has holes:**
   - two reviewers in one tree;

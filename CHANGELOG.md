@@ -1,5 +1,311 @@
 # Changelog
 
+## 0.5.3
+
+Follow-ups, merges and restarts that say and do what they claim. A
+follow-up handed back to the orchestrator stays its own, a cancelled
+follow-up no longer uses up the run's follow-up limit, and a held
+review's findings can be asked for past that limit. A restart is refused
+in any paused run, an interactive one too. A merge by hand records the
+review state it landed, a kept tree says which of its tasks did not
+merge, and a reviewer no longer works inside the tree it judges.
+Refusals, wakes and prompts name only calls that work, and a headless
+orchestrator is told not to wait for a merge approval. A Claude Code
+worker turn that ended in an error is now said so in the wake.
+
+Upgrade note (from 0.5.2)
+- the store gains one nullable column, worker.turn_error, which a store
+  written by 0.5.2 gets when 0.5.3 opens it for writing; the schema
+  version stays 3 and the spec keys are unchanged. The two other new
+  records (review_at_merge on a merged entry, a follow-up request on a
+  review) live in columns that already exist, and rows written before
+  them read as before. In one run, an older store owner with a newer
+  adapter drops the turn_error field and the wake keeps the old wording;
+  end open runs before you upgrade. Moving a store back to 0.5.2 after
+  0.5.3 has opened it is untested; by reading 0.5.2's code, 0.5.2 opens
+  it (the schema version is the same), writes the column as empty and
+  shows it as plain text in a raw worker row
+- the orchestrator prompt templates changed and now carry
+  <!-- belay-prompt 0.5.3 -->, so belay run reports a prompt_file copied
+  from 0.5.2 or earlier as older. Make a fresh copy with belay prompt
+  --interactive (or --headless) --out <file> --force and re-add your own
+  text. Four sentences changed: in the headless template, the one on
+  designing the run (it no longer tells the orchestrator to ask the
+  user), the one on a task_assign that told the worker nothing, and the
+  one on a merge that needs approval (do not wait for it); in the
+  interactive template, the task_assign sentence only
+- the orchestrator sees different wording in the fix_from_review tool
+  description and in several refusals and wakes (see Changed): a custom
+  prompt that quotes them may be out of date
+- belay worker restart and the orchestrator's worker_restart are now
+  refused with E_PAUSED while the run is paused, in an interactive run
+  too; a script that restarts workers during a pause sees the refusal
+- upgrade with no run open: a run started under 0.5.2 keeps the 0.5.2
+  restart behaviour until it ends, because the refusal needs the new
+  adapter and the new store owner together
+- a Claude Code reviewer of work that has its own tree now starts in a
+  home folder, not in that tree; a reviewer started before the upgrade
+  keeps its folder and resumes there
+
+Changed
+- fix_from_review with follow_up: true, called after the work has used
+  the run's max_follow_ups, is a request where the work's plan makes
+  follow-ups. It writes no task and changes no limit: it records the
+  request on the review and answers that the plan will make the
+  follow-up. The plan then makes that one follow-up under its usual
+  conditions (the work merged with its head checked, its tree clear),
+  and the limit is lifted for that one follow-up in that run. There is
+  one request per review and work, only the orchestrator may ask, and it
+  must ask again for a follow-up's own review. The follow-up that answers
+  a request uses it up, even if that follow-up is later cancelled. A
+  request nothing answered is named in the done summary and the closing
+  report, with the unmerged task that holds it back. Where the plan does
+  not make follow-ups (no plan, a follow-up amended to policy null, or
+  one made by hand with no plan) the call is still refused with
+  E_FOLLOW_UPS and a remedy that works in that state
+- a worktree kept at a run's end as not_merged says why. The detail now
+  names each done task that no merge landed, with its state in a few
+  words (its review holds, was cancelled, refuted it and no fix of it
+  has been reviewed since, or has not answered; its fix has no review;
+  its plan asks for a review, or merges only held work, and none has
+  been made; or no review is planned or made), says which tasks of the
+  tree did merge, and, when the run has an integration branch, counts the
+  commits not on it with the oldest short sha. The
+  states come from the rule the merge refusal and the task view use. It
+  names no command to run. A failure while reading the states drops the
+  words and keeps the tree. belay worktree prune lists it
+- every merged entry a merge lands carries review_at_merge ({ state,
+  review_id, unreviewed_fix? }): where the task's review stood, read just
+  before that task's merge, on belay's own branch and on a branch of
+  yours (belay worktree merge --json shows it). A review answered later
+  does not change it. The closing report adds "merged while refuted by
+  <review>", "merged while no review", "merged while a review pending"
+  or "merged while its fix <id> had no review" when the review did not
+  hold at the merge and reads differently now, and no longer counts that
+  work as clean. Nothing new is refused or run, a read that fails records
+  nothing and cannot fail the merge, and rows written before the field
+  have none and read as before
+- a Claude Code reviewer of a task whose work has a belay tree starts in
+  a home folder with that tree's parent folder added, as a builder does,
+  so a stray write relative to its folder no longer lands in the work it
+  judges and a live reviewer no longer blocks the tree by its folder. Its
+  review text names the tree on every launch: the first, a restart, a
+  resume after a pause and an adoption by another run manager. While its
+  review is open it still counts as in the tree it reviews, for tree
+  assignment, removal, the sweep and merges; once the review is handed
+  back it occupies nothing. A work assignment into a tree under such a
+  review is refused as occupied, naming the review task, and the plan's
+  fix step waits and tries again. Removing the tree says the worker is
+  reviewing the work there. Codex workers, builders and reviews spawned
+  in any other folder start where they did
+- refusals, wakes and prompts name only calls that work in that state.
+  A second release on a done task says its hand-back stands and that a
+  done task cannot be assigned again (with notes reflection on, how to
+  add the notes); the advice to assign again stays for tasks that are
+  not done. The refusal for a done task's gone tree no longer suggests a
+  new tree: it says to repeat the call, that the fix is made with no
+  tree and that tree_of is refused. A task_assign to a worker this
+  session did not launch says that worker_message gives it no task and to
+  assign the task to a worker the session launched; a task assigned but
+  not delivered says to assign it again. A worker's refusal no longer
+  names task_get, and a lease-move refusal no longer names worker_list
+  (it names status and task_list, belay workers and belay tasks). A
+  halted merge conflict names the conflict fix, the plan amend when the
+  fix limit is spent, or says its tree is removed and the fix is refused.
+  The hand-back rule of a review over several tasks says that leaving a
+  task out, or naming one not under review, leaves the whole review
+  unjudged. belay worktree prune says that belay worktree remove
+  --integration finishes an integration tree. The headless prompt no
+  longer tells the orchestrator to ask the user: nobody answers, and a
+  turn ended on a question lets the run close. Both prompts say to read
+  delivered.reason when a task_assign told the worker nothing. The
+  fix_from_review tool description is reworded
+- a pause that refuses a launch says which pause it was. A held run
+  pause keeps its wording ("run <id> is paused ... a paused run starts no
+  new work"). When only the worker was paused, the refusal says the
+  worker was paused and by whom, that no new process was started, that
+  the run is not paused, and that the pause was not kept; a restart is
+  told to restart again, not to wait for a resume that will not come.
+  The error detail gains pause_scope, run or worker, and the pausing
+  caller's own refusal names the same cause. A refusal that cannot read
+  the run row keeps the run wording
+- a worker turn that ended in an error is said so in the wake. Claude
+  Code's result line says whether a turn failed, and belay counted it
+  like any other turn, so the orchestrator read "worker X finished turn
+  N". The wake now reads "belay: worker <id> ended turn <N> in an error
+  (<subtype>)." in a headless and an interactive run; the subtype is
+  Claude Code's own word, for example error_max_turns, and a clean turn
+  reads as before. It is the same turn-end wake: none is added or
+  removed, and wake ids, holds and what a plan absorbs are unchanged.
+  The worker row has a new nullable turn_error { turn, subtype }, written
+  on every row and cleared at each launch, and status shows it on the
+  worker (belay status --json). A turn belay cut itself (a pause or
+  park, a worker_message interrupt, a stand-down) is not recorded as an
+  error. A plan takes no step on a failed turn, and Codex workers are
+  unchanged
+- a headless run whose merge_into is ask no longer tells the
+  orchestrator to wait for belay approve and call integrate again.
+  Nothing holds a headless run open for the approval and an approval
+  wakes nothing, so that text ended the run with the merge undone. The
+  prompt and the awaiting_approval answer now say the run closes when
+  the orchestrator ends its turn: merge the work into belay/integrate/
+  <run> if it is not there yet (integrate without into needs no
+  approval), leave it there, and name that branch and the command that
+  lands it in the closing report: git merge --ff-only
+  belay/integrate/<run>, run in the checkout of the target branch (a
+  plain git merge is a merge belay has not checked). The retry with the
+  approval stays for a run that is still open
+
+Fixed
+- a plan-made follow-up amended to policy: null kept taking its work's
+  plan, so the plan still reviewed and merged it although the
+  orchestrator prompt says policy: null hands a task back. Such a
+  follow-up now takes no plan and the plan takes no further step on it;
+  amended back to a plan it gets steps again, and a follow-up nobody
+  amended still inherits its work's plan. A fix that took its work's
+  plan now follows the same rule, but no test covers a fix.
+  A step the plan had already claimed cannot be undone: the amend's
+  answer then lists it in plan_steps_in_flight with a plan_note
+- a cancelled follow-up counted against max_follow_ups, so cancelling
+  one to rebuild it by hand was refused with E_FOLLOW_UPS and the
+  review's follow_ups_left stayed spent. A cancelled follow-up was
+  withdrawn and no longer counts; open, released, done and refuted
+  follow-ups still do. The refusal and both follow_ups_left figures read
+  one definition. The plan still treats a cancelled follow-up as having
+  answered its review, so it makes no second one for it
+- a restart in a paused interactive run was not refused, and a run pause
+  that landed while a restart was stopping the old process neither
+  refused the relaunch nor parked the worker: it came back running
+  inside the pause and both commands reported success. A restart now
+  reads the run row before it stops anything and again before the
+  relaunch, and is refused with E_PAUSED while the run is paused, in an
+  interactive run too ("a paused run restarts no worker"). A pause that
+  lands after the last check parks the new process at ready, as in a
+  headless run. This covers worker_restart, belay worker restart and a
+  plan's restart; a plan's refused restart is a skipped step taken again
+  after the resume. A plain spawn in a paused interactive run is still
+  not refused, and a resume of a parked worker is never refused
+
+Tests and CI
+- two tests that failed once on a slow hosted runner no longer depend on
+  timing they did not control: the merge-budget tests start the budget
+  of the integration checks at the checks, through a test-only
+  variable that can shorten the call's own limit and never lengthen it
+  (nothing changes without it), and the Codex ready test waits, bounded,
+  for the idle row instead of for the process to settle
+- the restart refusal is now also driven through a real run pause in a
+  headless run
+- new tests cover the failed-turn rule and the three cut cases, the wake
+  text at its longest within the size limit, the migration and status,
+  and one failed turn end to end through belay run with the stand-in
+  Claude Code executable
+- new tests cover each other change above, most against the real core
+
+Known limits
+- a failed turn: with several turns between two polls only the latest
+  turn's error is said, and an error the orchestrator was not yet woken
+  on is lost if the worker is restarted first. An execution error that
+  coincides with belay's own interrupt reads as a cut, and a cut whose
+  result arrives after the interrupt's own time bound reads as an error.
+  An error turn that also hands back a planned task is absorbed by the
+  plan as before, and the plain-text belay status does not show the
+  field (belay status --json does)
+- a message or task assignment sent to a Claude Code worker while
+  belay's own compaction turn is running is held and reported to the
+  sender as queued. If a pause or restart of that worker comes before the
+  compaction ends, the held text is dropped; if the worker is stopped or
+  dies, it is not written. The worker never reads it, and an assignment's
+  lease stands. Every drop is recorded as
+  queued_dropped on the worker's entry in status and gets no wake. This
+  needs the run lever compact_at_tokens, which is off by default. Not
+  fixed in this release
+- a pause of one worker that lands while that worker is still launching
+  is not kept: the launch is refused, the worker ends dead with its
+  leases released, and the orchestrator's worker_pause usually gets only
+  "pending" back. The refusal text now says so
+- a spawn by the operator, or in an interactive run, that is refused
+  by a worker pause while the run is also paused gets the run wording
+- belay worktree merge records the review state at the merge but does
+  not print it, does not run the run's merge checks and does not say what
+  it skipped: it still accepts work whose review was refuted or never
+  made. It re-runs the merged tasks' own checks unless you pass
+  --no-evaluate
+- the review state is recorded only on the work's own merged entry: work
+  that landed through a fix's merge, and a follow-up, get no "merged
+  while" note in the closing report. For a merge into a branch of yours
+  the state is read before the merge's checks run, so a review answered
+  during the checks is not reflected. Whether the run's merge checks ran
+  is not recorded, and the orchestrator's integration view does not show
+  review_at_merge
+- a kept tree can describe a task that landed through another task's
+  merge as merged at an earlier head, after the run's integration branch
+  was deleted or rewound by hand. The list of tasks in the detail has no
+  cap
+- a review task amended to policy: null still gets its reviewer's
+  relaunch and silent restart from the plan of the work it judges.
+  plan_steps_in_flight lists only steps claimed on the amended task's own
+  row; steps already claimed on its review or fix rows may also still
+  finish. A step in flight that ends in an exception after the amend is
+  raised on the task and holds its done wake until the task is
+  cancelled, re-assigned or fixed
+- the follow-up limit no longer bounds the effort spent on follow-ups
+  that were later cancelled: the orchestrator can cancel one and make
+  another as often as it chooses. A follow-up merged by force before it
+  was done and then cancelled has landed work and does not count
+- a request for a follow-up on a review from an earlier run is accepted,
+  never carried out and not named at the run's end; a request on a held
+  review the plan does not read for follow-ups is accepted, not carried
+  out, and named at the end. The refusal for extra arguments on a
+  request does not mention repairs, which a review over several tasks
+  needs
+- with the notes lever on (off by default), a reviewer started in a home
+  folder records its notes with no tree and without absolute evidence
+  paths
+- a reused reviewer has only the first tree's parent folder added; with
+  the default layout every tree of a repository shares one parent, so
+  this needs a custom tree path or a second repository
+- a fix made from a review after the work's tree is gone is accepted but
+  has no tree to build in
+- a relaunch parked because a pause landed after the restart's last check
+  can be missed by both listing passes of that pause: a later resume
+  leaves it parked and says so in its result and in the resume wake, and
+  belay resume <worker-id> brings it back. A headless run behaves the
+  same. Asking the knowledge agent while an interactive run is paused is
+  refused when the agent has ended, though starting it for the first time
+  is not
+- the pending merge request of a headless run outlives the run: belay
+  approve after the run has ended answers that no run is live, or, while
+  another run of the project is open, is recorded and used by nothing.
+  "The run
+  closes when you end your turn" is not true while workers are still in
+  a turn or a plan holds the run, and following the text there does no
+  harm. Holding a headless run open for a merge approval, and waking the
+  orchestrator on it, is not built. In the one live headless run made
+  with the new text, the work was already on the integration branch, so
+  the merge into it that the text asks for was not exercised, and the
+  closing report still offered belay approve, which after the run
+  answers that no run is live
+- carried from 0.5.2: the limits listed under 0.5.2 still apply, except
+  the one about a run pause during a restart in an interactive run. The
+  one about a worker turn that ended in an error now holds only for
+  Codex workers and in the cases listed under "a failed turn" above
+- carried from 0.5.0: a headless run that ends with a red head exits 0
+  with no console line; a merge with evaluate: false and one passing
+  check of its own still lifts a red-head halt and the done wake says
+  "checks passed"; a worker stopped with belay worker stop is not
+  reported to the orchestrator; a message sent in the instant after a
+  Codex worker's process exits can start the next process before the
+  exit is settled
+- 0.5.3 closes these limits of earlier releases: a plan-made follow-up
+  amended to policy: null still handed its review out, and a cancelled
+  follow-up still counted toward max_follow_ups (0.5.0); a merge made by
+  hand recording no review state (0.5.0; the checks it skips are still
+  not said); and a run pause given while a restart was stopping the
+  old process in an interactive run, and, for a Claude Code worker, a
+  turn that ended in an error reported as an ordinary turn end (0.5.2;
+  see "a failed turn" above). The other known limits of 0.5.0 and 0.5.2
+  still apply
+
 ## 0.5.2
 
 Wakes and stalls. The orchestrator learns what it needs from a wake and
