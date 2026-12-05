@@ -32,11 +32,11 @@ async function runIsPaused(core) {
 
 async function refuseIfPaused(core, runId, w, { restart = false } = {}) {
   let refusal = null;
-  try { await require('./paused-gate.cjs').refuseSpawnIfPaused(core, runId); } catch (e) { refusal = e; }
+  try { await require('./paused-gate.cjs').refuseSpawnIfPaused(core, runId, { restart }); } catch (e) { refusal = e; }
   let scope = 'run';
   if (!refusal && w && w.pauseOnLaunch) {
     const by = w.pauseOnLaunch.by;
-    if (await runIsPaused(core)) refusal = new CoreError('E_PAUSED', `run ${runId} is paused (${by}), and a paused run starts no new work`, { run_id: runId });
+    if (await runIsPaused(core)) refusal = new CoreError('E_PAUSED', `run ${runId} is paused (${by}), and a paused run ${restart ? 'restarts no worker' : 'starts no new work'}`, { run_id: runId });
     else {
       scope = 'worker';
       refusal = new CoreError('E_PAUSED', `worker ${w.id} was paused (${by}) while its ${restart ? 'restart' : 'launch'} was in flight, and no new process was started; the run is not paused, and that pause was not kept`, { run_id: runId, worker_id: w.id, paused_by: by });
@@ -56,9 +56,9 @@ async function refuseIfPaused(core, runId, w, { restart = false } = {}) {
 // The gate once more, with the process launched and its pid row written (so a pause that lands after this is held, above): a run pause
 // that set the run row before that row existed listed nothing, so the launch holds it itself and is parked at ready, by the pause's own
 // `by`. This closes the window a restart of a stopped worker has between its last check and its pid row, where no row is listable.
-async function holdIfPaused(core, runId, w) {
+async function holdIfPaused(core, runId, w, { restart = false } = {}) {
   if (w.pauseOnLaunch) return;
-  try { await require('./paused-gate.cjs').refuseSpawnIfPaused(core, runId); } catch (e) {
+  try { await require('./paused-gate.cjs').refuseSpawnIfPaused(core, runId, { restart }); } catch (e) {
     if (!e || e.code !== 'E_PAUSED') throw e;
     pendPark(w, (e.detail && e.detail.paused_by) || 'run pause (launch in flight)', {});
   }
