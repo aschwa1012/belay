@@ -321,8 +321,10 @@ function answer(text, uuid) {
       },
     });
     if (CTX_START !== null) { lastCtx = ctxNow; ctxNow += CTX_STEP; }
+    // FAKE_ERROR_TURNS=2,4: those answers (1-based) end in an error result, subtype FAKE_ERROR_SUBTYPE, as a turn that failed on its own does.
+    const failed = String(process.env.FAKE_ERROR_TURNS || '').split(',').includes(String(turn));
     say({
-      type: 'result', subtype: 'success', is_error: false, session_id: SESSION, num_turns: turn,
+      type: 'result', subtype: failed ? (process.env.FAKE_ERROR_SUBTYPE || 'error_during_execution') : 'success', is_error: failed, session_id: SESSION, num_turns: turn,
       duration_ms: 5, total_cost_usd: cumCost, result: 'echo: ' + text,
       usage: { input_tokens: TURN_IN, output_tokens: TURN_OUT, cache_read_input_tokens: TURN_CACHE_READ, cache_creation_input_tokens: TURN_CACHE_CREATION },
       modelUsage: { [MODEL]: { inputTokens: cumIn, outputTokens: cumOut, cacheReadInputTokens: turn * TURN_CACHE_READ, cacheCreationInputTokens: turn * TURN_CACHE_CREATION, costUSD: cumCost, contextWindow: 200000 } },
