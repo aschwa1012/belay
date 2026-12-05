@@ -382,7 +382,7 @@ async function removeTree(E, rec, args, what) {
   if (w) {
     let label = null; // the first task's tree is the home of a shared reviewer: say so, since stopping it ends that label's reviews
     try { for (const [l, s] of require('./review-share.cjs').serving(E.store, w.run_id)) if (s.worker === w.id) label = l; } catch { /* the plain refusal */ }
-    throw err('E_WORKER_LIVE', `worker ${w.id} (${w.state}) works in ${rec.path}; stop it before removing ${what}'s worktree${label ? `. It is the reviewer for share label ${label}: stopping it ends that label's reviews, so amend the tasks still to be reviewed to a review of their own first` : ''}`, { worker_id: w.id, state: w.state, path: rec.path, ...(label ? { share: label } : {}) });
+    throw err('E_WORKER_LIVE', `worker ${w.id} (${w.state}) ${w.via === 'review_lease' ? 'is reviewing the work in' : 'works in'} ${rec.path}; stop it (or wait for its review to be handed back) before removing ${what}'s worktree${label ? `. It is the reviewer for share label ${label}: stopping it ends that label's reviews, so amend the tasks still to be reviewed to a review of their own first` : ''}`, { worker_id: w.id, state: w.state, path: rec.path, ...(label ? { share: label } : {}) });
   }
   checkJunctions(rec.junctions);
   const out = { junctions_unlinked: [], links_unlinked: [], forced: args.force === true, already_gone: false, leftover: false, branch_deleted: false };

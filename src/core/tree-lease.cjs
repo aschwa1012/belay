@@ -40,6 +40,11 @@ function assertTree(E, task, taker, { SPAWN_THERE }) {
       { task_id: task.id, tree: tree.path, holder: held.holder, lease_id: held.lease.id, holder_task_id: held.task.id, tree_leased: true });
   }
   if (!own) {
+    const reading = TH.reviewHolders(E, tree.path).find((x) => x.holder !== taker.id); // a reviewer in a home folder is in no tree by its folder, but while its review of this tree is open it is where a folder reviewer was
+    if (reading) {
+      throw err('E_PRECONDITION', `task ${task.id}'s tree ${tree.path} is under review: worker ${reading.holder} (${reading.worker.state}) holds review ${reading.task.id} of the work there, so it is occupied; wait until that review is handed back, or stop ${reading.holder}, then assign ${task.id}`,
+        { task_id: task.id, tree: tree.path, holder: reading.holder, review_task_id: reading.task.id, tree_occupied: true });
+    }
     const there = TH.folderWorkers(E, tree.path, { except: taker.id }).find((w) => !TH.onlyReviews(E, w.id, tree.path) && !(w.handed_back_in && holdsTask(E, w.id, task.id))); // a reviewer kept for the re-review only reads: it does not occupy
     if (there) {
       throw err('E_PRECONDITION', `task ${task.id}'s tree ${tree.path} is ${there.handed_back_in ? `where worker ${there.id} (${there.state}, in a home folder) last handed work back and still runs` : `worker ${there.id}'s folder (${there.state})`}, so it is occupied; stop ${there.id} or wait until it ends, then assign ${task.id}`,

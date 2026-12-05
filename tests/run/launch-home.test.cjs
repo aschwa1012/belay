@@ -3,7 +3,8 @@ require('../helpers/tmp.cjs'); // a plain `node --test` of this file keeps its t
 // launch-home.test.cjs — proposed ADR 0089 piece 1 over the fakes (no real session has been launched this way: see the proposed amendment):
 // a Claude Code worker with a task in its own tree starts in a home folder belay made (<data>/workers/<id>/home), with the folder that holds
 // the trees added through --add-dir; a restart, a resume and an adoption start in the same home; the worker's row says so; the gate refuses a session
-// whose system/init names another cwd; a Codex worker, a taskless spawn and a review task's worker start exactly where they always did.
+// whose system/init names another cwd; a Codex worker, a taskless spawn and a review whose spawn names no reviewed tree start exactly where they always did.
+// A Claude Code reviewer of a work in its own tree starts in a home folder too.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -105,12 +106,12 @@ test('a worker adopted by another manager is relaunched in its home with the tre
 
 test('what is not a Claude Code worker with a task in its own tree starts in the folder it was given', async () => {
   const sb = sandbox();
-  const review = { acceptance: { verdict: true }, worktree: { path: sb.t1 } };
+  const review = { acceptance: { verdict: true }, worktree: { path: sb.t1 } }; // a review row that names no task it judges: nothing says which tree is the reviewed one
   const core = coreFor(sb, { T1: work(sb.t1), R1: review });
   const m = mgr(sb, core);
   try {
     await m.spawn({ substrate: 'claude-code', worktree: sb.t2, prompt: 'no task', worker_id: 'w-none' }); // an explicit worktree and no task: the folder it was told
-    await m.spawn({ substrate: 'claude-code', worktree: sb.t1, task_id: 'R1', prompt: 'review', worker_id: 'w-rev' }); // a reviewer starts in the tree it judges
+    await m.spawn({ substrate: 'claude-code', worktree: sb.t1, task_id: 'R1', prompt: 'review', worker_id: 'w-rev' });
     await m.spawn({ substrate: 'codex', worktree: sb.t1, task_id: 'T1', prompt: 'codex build', worker_id: 'cx-1' });
     for (const [id, tree] of [['w-none', sb.t2], ['w-rev', sb.t1], ['cx-1', sb.t1]]) {
       const spec = receipt(sb, id);
@@ -125,6 +126,44 @@ test('what is not a Claude Code worker with a task in its own tree starts in the
     const check = core.callsTo('task.assign').find((c) => c.args.check_only && c.args.task_id === 'T1');
     assert.strictEqual(check.args.substrate, undefined, 'a Codex spawn asks no substrate: today\'s folder rule');
     assert.ok(same(check.args.worktree, sb.t1));
+  } finally { await m.shutdown(); cleanup(sb); }
+});
+
+// A review task as the core writes it: no tree of its own, `depends_on` the work it judges. The spawn names the reviewed work's tree as its folder.
+const reviewOf = (...deps) => ({ acceptance: { verdict: true }, depends_on: deps });
+
+test('a Claude Code reviewer of a work in its own tree starts in its home folder with the trees folder added', async () => {
+  const sb = sandbox();
+  const core = coreFor(sb, { T1: work(sb.t1), R1: reviewOf('T1') });
+  const m = mgr(sb, core);
+  try {
+    await m.spawn({ substrate: 'claude-code', worktree: sb.t1, task_id: 'R1', prompt: 'review it', worker_id: 'w-rv' });
+    const spec = receipt(sb, 'w-rv');
+    assert.ok(same(spec.cwd, home(sb, 'w-rv')), `the reviewer's cwd is its home, not the tree: ${spec.cwd}`);
+    assert.ok(same(after(spec.args, '--add-dir'), sb.trees), 'the folder that holds the trees is added');
+    assert.ok(same(rowOf(core, 'w-rv').worktree, home(sb, 'w-rv')), 'its row names the home as its folder');
+    const check = core.callsTo('task.assign').find((c) => c.args.check_only && c.args.task_id === 'R1');
+    assert.ok(check && same(check.args.worktree, home(sb, 'w-rv')) && check.args.substrate === 'claude-code', 'the spawn-time check asks for the folder it starts in');
+    const settings = JSON.parse(fs.readFileSync(`${sb.data}/workers/w-rv/settings.json`, 'utf8'));
+    assert.ok(settings.claudeMdExcludes.includes(`${sb.t1}/CLAUDE.md`), "the reviewed tree's own instruction file is excluded");
+    await m.restart({ worker_id: 'w-rv' });
+    const again = receipt(sb, 'w-rv');
+    assert.ok(again.args.includes('--resume') && same(again.cwd, home(sb, 'w-rv')) && same(after(again.args, '--add-dir'), sb.trees), 'a restart starts in the same home with the same added folder');
+  } finally { await m.shutdown(); cleanup(sb); }
+});
+
+test('a reviewer spawned in a folder that is not a reviewed work\'s tree starts where it was told', async () => {
+  const sb = sandbox();
+  const gone = { ...work(sb.t2), worktree: { path: sb.t2, branch: 'b', repo: 'r', removed_at: 1 } };
+  const core = coreFor(sb, { T1: work(sb.t1), T2: gone, R1: reviewOf('T1'), R2: reviewOf('T2') });
+  const m = mgr(sb, core);
+  try {
+    await m.spawn({ substrate: 'claude-code', worktree: sb.t2, task_id: 'R1', prompt: 'review', worker_id: 'w-else' }); // not the tree of the work it judges
+    await m.spawn({ substrate: 'claude-code', worktree: sb.t2, task_id: 'R2', prompt: 'review', worker_id: 'w-gone' }); // the judged work's tree was removed
+    for (const id of ['w-else', 'w-gone']) {
+      const spec = receipt(sb, id);
+      assert.ok(same(spec.cwd, sb.t2) && !spec.args.includes('--add-dir') && !fs.existsSync(home(sb, id)), `${id} starts in the folder it was given: ${spec.cwd}`);
+    }
   } finally { await m.shutdown(); cleanup(sb); }
 });
 

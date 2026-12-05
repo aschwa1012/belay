@@ -119,6 +119,15 @@ for (const [what, extra, workers] of [
   });
 }
 
+test('fix_conflict for a Codex builder: a reviewer started in a home folder, with its review lease open on the tree, is a worker in it', async () => {
+  const rv = { id: 'rv', substrate: 'claude-code', state: 'running', pid_alive: true, worktree: 'C:/data/workers/rv/home' };
+  const e = mergeEnv([heldIn({ acceptance: { verdict: true }, depends_on: ['W'], lease: { id: 'L2', holder: 'rv', holder_role: 'worker' } })], [rv]);
+  const res = await run(e);
+  assert.strictEqual(res.outcome, 'exception', JSON.stringify(res));
+  assert.match(res.error, /rv is working in C:\/wt\/W, so no Claude Code coder is started there/);
+  assert.ok(!e.calls.length, 'nothing was written, started or sent');
+});
+
 test('fix_conflict: an idle home worker that handed the work back is kin in the tree (as a folder builder is), so the plan must stop it before a fresh coder starts there', async () => {
   const idleHome = { id: 'bh', substrate: 'claude-code', state: 'idle', pid_alive: true, worktree: 'C:/data/workers/bh/home' };
   const e = mergeEnv([], [idleHome]);

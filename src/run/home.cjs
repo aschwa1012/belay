@@ -4,8 +4,9 @@
 // that holds the run's trees is added to the session with `--add-dir`, so the worker reads and writes in whichever tree its task names,
 // by absolute path (the task text says which: tree-line.cjs). The worker row's `worktree` is that folder. A resume, restart, relaunch
 // or adoption starts in it again, with the add-dirs recorded in <worker dir>/home.json (a fact belay wrote, never read from the worker).
-// A spawn with no task, a task with no tree of its own, a review task (the reviewer starts in the tree it judges) and every Codex worker keep
-// starting in the folder they were given.
+// A review task's worker goes the same way: its tree is the reviewed work's (the spawn names it as its folder), so the reviewer occupies no tree
+// by its folder and its review line tells it where the work is. A spawn with no task, a task with no tree of its own, a review whose spawn names
+// no reviewed tree, and every Codex worker keep starting in the folder they were given.
 const fs = require('node:fs');
 const path = require('node:path');
 const H = require('../core/home-folder.cjs');
@@ -15,7 +16,7 @@ const fwd = (p) => String(p).replace(/\\/g, '/');
 const FILE = 'home.json';
 const isHome = (w) => !!w && H.isHome(w.worktree, w.id);
 
-// The task's own live tree path, or null (none, removed, or a review task, whose reviewer goes into the reviewed tree).
+// The task's own live tree path, or null (none, removed, or a review task, which has none of its own: plan() finds the reviewed tree).
 function ownTree(task) {
   const wt = task && task.worktree;
   if (!wt || typeof wt.path !== 'string' || !wt.path || wt.removed_at) return null;
@@ -23,6 +24,18 @@ function ownTree(task) {
 }
 
 const parentOf = (tree) => path.posix.dirname(fwd(path.resolve(tree)));
+const same = (a, b) => fwd(path.resolve(a)).toLowerCase() === fwd(path.resolve(b)).toLowerCase();
+
+// The tree of a task a review judges (its `depends_on`, live and not removed) that is `worktree`, or null: a reviewer spawned in some other folder is not placed.
+async function reviewedTreeAt(core, task, worktree) {
+  for (const id of Array.isArray(task.depends_on) ? task.depends_on : []) {
+    let d = null;
+    try { d = await core.task.get({ task_id: id }); } catch { d = null; }
+    const wt = d && d.worktree;
+    if (wt && typeof wt.path === 'string' && wt.path && !wt.removed_at && same(wt.path, worktree)) return fwd(path.resolve(wt.path));
+  }
+  return null;
+}
 
 // A spawn's plan: { plan, task }: `plan` is { home, tree, addDir } when the worker goes to its task's tree, else null (it starts where it was told); `task` is the
 // task row read to decide (null when none was read), which the spawn's holder check reuses instead of reading the task again.
@@ -30,8 +43,9 @@ async function plan({ core, dataDir, workerId, substrate, taskId, worktree }) {
   if (substrate !== 'claude-code' || !taskId || typeof worktree !== 'string' || !worktree) return { plan: null, task: null };
   let task = null;
   try { task = await core.task.get({ task_id: taskId }); } catch { return { plan: null, task: null }; }
-  const tree = ownTree(task);
-  if (!tree || fwd(path.resolve(worktree)).toLowerCase() !== fwd(path.resolve(tree)).toLowerCase()) return { plan: null, task };
+  const review = !!(task && task.acceptance && task.acceptance.verdict === true);
+  const tree = review ? await reviewedTreeAt(core, task, worktree) : ownTree(task);
+  if (!tree || !same(worktree, tree)) return { plan: null, task };
   const dir = require('./launch.cjs').workerDir(dataDir, workerId);
   return { plan: { home: H.homeOf(dir), tree: fwd(path.resolve(tree)), addDir: parentOf(tree) }, task };
 }
