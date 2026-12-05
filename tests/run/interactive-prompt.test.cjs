@@ -99,7 +99,7 @@ test('interactive prompt: both lever placeholders are present and substituteLeve
   assert.match(r.text, /after 3 fix rounds the plan makes no more and wakes you \(E2\)\. The limit bounds the plan, not you: past it, make another round with fix_from_review whenever a round is likely to fix it, and stop only when a round is unlikely to fix it or for a reason below\. A fix you create yourself past it is still made/);
 });
 
-test('interactive prompt: apart from five named ranges the twin equals orchestrator.md section for section', () => {
+test('interactive prompt: apart from six named ranges the twin equals orchestrator.md section for section', () => {
   // Allowed differences (the fifth, the design bullet of "Your role", is named below): (1) the blank line and marker after the title; (2) the "When the run ends" section; (3) the fix-round
   // cutoff sentence, the last three lines of "Review tasks"; (4) the digest sentence of the plans section (the interactive wake line is 221 bytes); and (amendment 6) the wake phrases below (none now). The sections are matched by
   // heading, not by line number, so a line added to both prompts needs no edit here.
@@ -116,7 +116,14 @@ test('interactive prompt: apart from five named ranges the twin equals orchestra
     .replace('and name in your last message any that is not.', 'and tell the user when one is not.'));
   assert.notDeepStrictEqual(role, hs.get('## Your role'), 'the design bullet substitution applied');
   assert.deepStrictEqual(ts.get('## Your role'), role);
-  for (const k of ['## Tasks', '## Handing a task to a worker', '## Rules of thumb']) assert.deepStrictEqual(ts.get(k), hs.get(k), k);
+  for (const k of ['## Tasks', '## Handing a task to a worker']) assert.deepStrictEqual(ts.get(k), hs.get(k), k);
+  // A sixth named difference: the merge-approval sentence of "Rules of thumb". The headless orchestrator is not woken by an approval and its run closes when it ends its turn,
+  // so it merges onto the run's branch and names the landing command; the interactive prompt keeps its older sentence about a headless run, which its orchestrator never meets (an interactive run never gets awaiting_approval, merge-user-gate.cjs:155-157).
+  const HEADLESS_APPROVAL = 'in a headless run `integrate` answers awaiting_approval and writes nothing, and nothing wakes you on an approval: the run closes when you end your turn, so do not wait for one and do not ask. Merge it into `belay/integrate/<run>` instead (`integrate` without `into`) if it is not there yet, leave it there and, in your closing report, name that branch and give the command that lands it, run in the checkout of the branch `into` names: `git merge --ff-only belay/integrate/<run>` (if git refuses, because that branch moved or the work was not cut from it, a plain `git merge belay/integrate/<run>` makes a merge belay has not checked).';
+  const INTERACTIVE_APPROVAL = 'in a headless run `integrate` answers that approval is awaited and writes nothing, and once the operator has approved it (`belay approve`) you call `integrate` again with the same arguments and `approval` set to the permission id it gave.';
+  const rules = hs.get('## Rules of thumb').map((l) => l.replace(HEADLESS_APPROVAL, INTERACTIVE_APPROVAL));
+  assert.notDeepStrictEqual(rules, hs.get('## Rules of thumb'), 'the approval substitution applied');
+  assert.deepStrictEqual(ts.get('## Rules of thumb'), rules, 'Rules of thumb');
   // The fourth named difference: the digest sentence of the plans section. The interactive wake line is 221 bytes, so the digest rides it only when it fits;
   // the headless wake carries it whole.
   const HEADLESS_DIGEST = "The digest of steps no wake showed rides the last exception or done wake of a poll.";

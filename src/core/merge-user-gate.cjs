@@ -140,7 +140,7 @@ function ask(E, caller, input) {
   const parsed = JSON.parse(input);
   return {
     state: 'awaiting_approval', target: 'user', into_branch: parsed.into, permission_id: row.id, permission_state: row.state, request: parsed,
-    message: `merging into ${parsed.into} needs the operator's approval; nothing was written to git. The operator answers with belay approve ${row.id} (or belay deny); then call integrate again with approval: "${row.id}" and the same arguments`,
+    message: `merging into ${parsed.into} needs the operator's approval; nothing was written to git. Nothing wakes you on an approval, and a headless run closes when you end your turn: do not wait for it. Merge the work into belay/integrate/${caller.run_id} (integrate without into) if it is not there yet, leave it there, and name that branch and the command that lands it in your closing report. Only if the run is still open and the operator has run belay approve ${row.id}, call integrate again with approval: "${row.id}" and the same arguments`,
   };
 }
 
