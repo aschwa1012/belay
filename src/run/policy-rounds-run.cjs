@@ -40,7 +40,9 @@ async function writersIn(env, dir, except = null, workId = null, idleKin = null,
   const ws = ((await env.core.worker.list({})) || {}).workers || [];
   const tasks = ((await env.core.task.list({})) || {}).tasks || [];
   // Who is in a tree is also the holder of its unreleased work lease (core/tree-holder.cjs, the one definition), wherever its folder is.
-  const leased = new Set(require('../core/tree-holder.cjs').workLeases(tasks, dir, { around: true }).map((x) => x.holder));
+  const TH = require('../core/tree-holder.cjs');
+  const homed = new Set(ws.filter(TH.homeWorker).map((x) => x.id)); // the one rule of core's reviewHolders: a reviewer started in a home folder was in the tree it reviews, as a folder reviewer is, while its review lease is open; a worker elsewhere with a review lease is not
+  const leased = new Set([...TH.workLeases(tasks, dir, { around: true }), ...TH.reviewLeases(tasks, dir, { around: true }).filter((x) => homed.has(x.holder))].map((x) => x.holder));
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const elsewhere = (t) => !!(t.acceptance && t.acceptance.verdict === true) && Array.isArray(t.depends_on) && t.depends_on.length > 0
     && t.depends_on.every((d) => { const j = byId.get(d); return !!(j && j.worktree && j.worktree.path && !j.worktree.removed_at && !related(j.worktree.path)); });

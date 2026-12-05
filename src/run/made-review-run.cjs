@@ -20,7 +20,7 @@ async function run(c, env) {
   if (spawn) {
     if (!env.spawn) return exception('the review task names a spawned reviewer and this run has no spawn path');
     tree = await reviewTree(env, { task_id: c.tree_task });
-    if (!tree) return exception(`none of the tasks ${c.task_id} judges has a belay worktree to start a reviewer in (${c.cover.join(', ')}), so nothing was spawned: name a worker with review: { worker } instead`);
+    if (!tree) return exception(`none of the tasks ${c.task_id} judges has a belay worktree for a reviewer to review (${c.cover.join(', ')}), so nothing was spawned: name a worker with review: { worker } instead`);
   } else {
     const out = c.review && c.review.share ? await require('./review-share-run.cjs').ready(c, env, c.worker, c.tree_task) : await namedReady(c, env, c.worker, c.tree_task, 'refuter', 'reviewer');
     if (out) return out;

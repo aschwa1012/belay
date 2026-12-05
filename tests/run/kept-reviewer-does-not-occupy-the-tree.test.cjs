@@ -9,7 +9,7 @@ const HOME = require('../../src/run/home.cjs');
 const SHIPPED = { build: { spawn: { agent_type: 'coder' } }, review: { spawn: { agent_type: 'reviewer' } }, fix: 'builder', re_review: 'refuter', integrate: 'on_hold', follow_up: 'plan' };
 const gtest = guarded(nodeTest);
 
-// The run manager's spawn as it decides the folder: home.plan (the real code) says home for a builder of a tree task, the tree for a review.
+// The run manager's spawn as it decides the folder: home.plan (the real code) says home for a builder of a tree task and for a reviewer of one.
 const spawner = (e, spawned, { plantBuilderInTree = false } = {}) => (stepCore) => async (a) => {
   const id = a.worker_id || `${a.agent_type === 'reviewer' ? 'rev' : 'bld'}-${spawned.length + 1}`;
   const pl = (await HOME.plan({ core: e.orch, dataDir: `${e.dir}/data`, workerId: id, substrate: 'claude-code', taskId: a.task_id, worktree: a.worktree })).plan;
@@ -88,12 +88,80 @@ gtest('control: a builder planted in the tree gets the fix', async () => {
 const home = (e, n) => `${e.dir}/data/workers/${n}/home`;
 const askFrom = (e, taskId, n) => e.orch.task.assign({ task_id: taskId, check_only: true, worker_id: n, worktree: home(e, n), substrate: 'claude-code' });
 
-gtest('a reviewer with an OPEN review lease in the tree still occupies it', async () => {
-  const s = await setup('occ-open');
+const retireBuilder = async (e, B) => { // so only the reviewer could be in the tree
+  const bw = (await e.orch.worker.list({})).workers.find((w) => w.id === B);
+  await e.orch.worker.write({ id: B, substrate: 'claude-code', pid: process.pid, state: 'stopped', session_id: 's-b', last_event_at: Date.now(), worktree: bw.worktree });
+};
+
+gtest('a reviewer started in a home folder, with its review lease OPEN, occupies the tree it reviews: a task in the tree is refused as at a folder reviewer', async () => {
+  const s = await setup('occ-open-home');
   const { e } = s;
   try {
-    const bw = (await e.orch.worker.list({})).workers.find((w) => w.id === s.B); // retire the builder, so only the reviewer is in the tree
-    await e.orch.worker.write({ id: s.B, substrate: 'claude-code', pid: process.pid, state: 'stopped', session_id: 's-b', last_event_at: Date.now(), worktree: bw.worktree });
+    const R = s.spawned.find((x) => x.id === s.R);
+    assert.ok(R.folder !== s.tree && !R.folder.startsWith(`${s.tree}/`) && /\/home$/.test(R.folder), `the reviewer was started in a home folder: ${R.folder}`);
+    assert.strictEqual(leaseOf(e, s.rvTask.id).holder, s.R, 'its review lease is open');
+    await retireBuilder(e, s.B);
+    const x = await e.orch.task.create({ spec: 'more work', tree_of: s.W.id, files_owned: ['b.txt'], acceptance: { files_within_owned: true } });
+    await assert.rejects(askFrom(e, x.id, 'taker-1'), (err) => err.code === 'E_PRECONDITION' && err.detail.tree_occupied === true && err.detail.holder === s.R && err.detail.review_task_id === s.rvTask.id);
+  } finally { await e.close(); }
+});
+
+gtest('a reviewer in some other folder (not a home), with its review lease OPEN, occupies nothing: a task in the tree is assignable as at the base', async () => {
+  const s = await setup('occ-neutral');
+  const { e } = s;
+  try {
+    await retireBuilder(e, s.B);
+    await e.orch.worker.write({ id: s.R, substrate: 'claude-code', pid: process.pid, state: 'running', session_id: 's-r', last_event_at: Date.now(), worktree: `${e.dir}/elsewhere` }); // the reviewer's folder is no home and no tree
+    assert.strictEqual(leaseOf(e, s.rvTask.id).holder, s.R, 'its review lease is open');
+    const x = await e.orch.task.create({ spec: 'more work', tree_of: s.W.id, files_owned: ['b.txt'], acceptance: { files_within_owned: true } });
+    assert.strictEqual((await askFrom(e, x.id, 'taker-1')).assignable, true);
+  } finally { await e.close(); }
+});
+
+gtest('a tree cannot be removed under a home reviewer\'s OPEN review, and can once the review is handed back', async () => {
+  const s = await setup('occ-remove');
+  const { e } = s;
+  try {
+    await retireBuilder(e, s.B);
+    await assert.rejects(e.orch.task.worktreeRemove({ task_id: s.W.id }), (err) => err.code === 'E_WORKER_LIVE' && err.detail.worker_id === s.R);
+    await e.workers.get(s.R).lease.release({ lease_id: s.rl.id, reason: 'done', result: held });
+    const out = await e.orch.task.worktreeRemove({ task_id: s.W.id, force: true });
+    assert.ok(out, 'with the review handed back, the live reviewer no longer holds the tree');
+  } finally { await e.close(); }
+});
+
+gtest('a shared reviewer that is alive with NO open review of the tree does not block that tree\'s follow-up', async () => {
+  const s = await setup('occ-shared');
+  const { e } = s;
+  try {
+    await e.workers.get(s.R).lease.release({ lease_id: s.rl.id, reason: 'done', result: held }); // its review of W is handed back; it stays alive in its home
+    await retireBuilder(e, s.B);
+    const x = await e.orch.task.create({ spec: 'more work', tree_of: s.W.id, files_owned: ['b.txt'], acceptance: { files_within_owned: true } });
+    assert.strictEqual((await askFrom(e, x.id, 'taker-1')).assignable, true);
+  } finally { await e.close(); }
+});
+
+nodeTest('review leases are read by the trees the reviews judge: a review of another tree holds nothing here', () => {
+  const TH = require('../../src/core/tree-holder.cjs');
+  const lease = (holder) => ({ holder, holder_role: 'worker', id: `L-${holder}` });
+  const tasks = [
+    { id: 'X', worktree: { path: 'C:/p/trees/x' }, acceptance: {} },
+    { id: 'Y', worktree: { path: 'C:/p/trees/y' }, acceptance: {} },
+    { id: 'RX', state: 'assigned', acceptance: { verdict: true }, depends_on: ['X'], lease: lease('v1') },
+    { id: 'RY', state: 'assigned', acceptance: { verdict: true }, depends_on: ['Y'], lease: lease('v2') },
+    { id: 'RY0', state: 'done', acceptance: { verdict: true }, depends_on: ['X'], lease: lease('v3') },
+  ];
+  assert.deepStrictEqual(TH.reviewLeases(tasks, 'C:/p/trees/x').map((r) => r.holder), ['v1']);
+  assert.deepStrictEqual(TH.reviewLeases(tasks, 'C:/p/trees/y').map((r) => r.holder), ['v2']);
+  assert.deepStrictEqual(TH.reviewLeases(tasks, 'C:/p/trees/z').map((r) => r.holder), []);
+});
+
+gtest('a reviewer started in the tree itself (a folder worker), with its review lease OPEN, still occupies it', async () => {
+  const s = await setup('occ-open', { plantBuilderInTree: true });
+  const { e } = s;
+  try {
+    assert.strictEqual(s.spawned.find((x) => x.id === s.R).folder, s.tree, 'the reviewer sits in the tree by its folder');
+    await retireBuilder(e, s.B);
     const x = await e.orch.task.create({ spec: 'more work', tree_of: s.W.id, files_owned: ['b.txt'], acceptance: { files_within_owned: true } });
     await assert.rejects(askFrom(e, x.id, 'taker-1'), (err) => err.code === 'E_PRECONDITION' && err.detail.tree_occupied === true && err.detail.holder === s.R);
   } finally { await e.close(); }

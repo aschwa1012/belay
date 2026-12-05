@@ -110,7 +110,7 @@ async function run(c, env) {
   } else why.push('this run has no restart path');
   const spawn = c.cfg && c.cfg.spawn && !(c.role !== 'review' && c.cfg.share) ? c.cfg.spawn : null; // a shared builder is not replaced by a fresh one: it would be a second builder for the label (the wake goes to the orchestrator)
   if (spawn && env.spawn) {
-    const wt = (await env.core.task.get({ task_id: c.tree_task || c.task_id })).worktree; // a reviewer starts in the tree of the work it judges
+    const wt = (await env.core.task.get({ task_id: c.tree_task || c.task_id })).worktree; // a reviewer is spawned naming the tree of the work it judges (a Claude Code one then starts in a home folder)
     if (!wt || !wt.path || wt.removed_at) return skipped(`relaunch refused: ${why.join('; ')}; and ${c.task_id} has no belay worktree to start a coder in`);
     try {
       const prompt = c.role === 'review' ? await require('./fresh-reviewer.cjs').promptFor(env.core, t) : null; // a fresh re-reviewer is told the findings it is to judge

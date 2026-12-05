@@ -2,8 +2,10 @@
 // tree-holder.cjs — who is in a tree, defined once (proposed ADR 0089, pieces 2 and 4).
 // A worker is IN a tree when (1) its folder is the tree or under it, or (2) it holds the tree's unreleased WORK lease.
 // A work lease is a worker's lease on a task that is not a review (acceptance.verdict !== true) and whose tree, its own or
-// the one it inherited with tree_of (both are the task's recorded, un-removed `worktree`), is that tree. A review lease never
-// counts: a reviewer reads a tree, it does not own it. A lease that is not released counts whether or not its expiry has
+// the one it inherited with tree_of (both are the task's recorded, un-removed `worktree`), is that tree. A review lease is never a
+// work lease: a reviewer reads a tree, it does not own it. One exception: a reviewer started in a home folder is in no tree by its
+// folder, so while its review lease is open it counts as in the trees the review judges (reviewLeases, reviewHolders), as a reviewer
+// started in the tree would be by its folder. A lease that is not released counts whether or not its expiry has
 // passed: the run's manager keeps a live worker's lease alive, and a worker in a long tool call is still in the tree.
 // The pure functions work on task views (task.get / task.list shapes), so the run's policy code, which only has the stamped
 // core view, uses the same definition as the core's own sites, which read rows.
@@ -48,6 +50,31 @@ function leaseHolders(E, dir, { exceptTask = null, around = false, strict = fals
     .filter((x) => x.worker && !TERMINAL_WORKER.has(x.worker.state) && (!strict ? lenientLive(x.worker) : (x.worker.state === 'paused' || (x.worker.pid != null && pidAlive(x.worker.pid)))));
 }
 
+// The unreleased review leases of workers on a review whose reviewed task has a live tree at or under `dir` (or, with `around`, one `dir` is inside), as { task, lease, holder, tree }.
+// A reviewer in a home folder is in no tree by its folder; while its review is open it is in the trees it reviews, by this lease.
+function reviewLeases(tasks, dir, { around = false } = {}) {
+  const { under } = W();
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const out = [];
+  for (const t of tasks) {
+    const l = t.lease;
+    if (!isReview(t) || !l || !l.holder || l.holder_role !== 'worker' || t.state === 'done' || t.state === 'cancelled') continue;
+    const tree = (Array.isArray(t.depends_on) ? t.depends_on : []).map((id) => treePath(byId.get(id))).find((p) => p && (under(p, dir) || (around && under(dir, p))));
+    if (tree) out.push({ task: t, lease: l, holder: l.holder, tree });
+  }
+  return out;
+}
+
+// A worker started in its own home folder: only such a reviewer is in the trees it reviews by its lease. A reviewer in any other folder is where that folder is, as it always was.
+const homeWorker = (w) => !!(w && w.worktree && HF.isHome(w.worktree, w.id));
+
+// The home-folder workers holding an open review lease on a review of a tree at or under `dir`, live as leaseHolders counts them. `exceptTask`: a review being granted (its own old lease is replaced).
+function reviewHolders(E, dir, { exceptTask = null, strict = false } = {}) {
+  return reviewLeases(taskViews(E.store), dir).filter((x) => x.task.id !== exceptTask)
+    .map((x) => ({ ...x, worker: rows.current(E.store, 'worker', x.holder) }))
+    .filter((x) => homeWorker(x.worker) && !TERMINAL_WORKER.has(x.worker.state) && (!strict ? lenientLive(x.worker) : (x.worker.state === 'paused' || (x.worker.pid != null && pidAlive(x.worker.pid)))));
+}
+
 // Workers whose folder is the tree or under it and that run or can resume there (not terminal; parked, or alive by pid).
 function folderWorkers(E, dir, { except = null, liveOnly = true, homeOnly = false } = {}) {
   const hits = [];
@@ -67,13 +94,15 @@ function folderWorkers(E, dir, { except = null, liveOnly = true, homeOnly = fals
   return hits;
 }
 
-// THE definition: the first worker in `dir`, folder first, else the holder of a work lease on it; null when none. Every site that
+// THE definition: the first worker in `dir`, folder first, else the holder of a work lease on it, else a home-folder reviewer with an open review lease on a review of it; null when none. Every site that
 // asks "may this tree be removed, merged under, pruned" asks this (worktree methods, sweep, merge targets).
 function inTree(E, dir, opts = {}) {
   const f = folderWorkers(E, dir, { except: opts.except || null })[0];
   if (f) return f;
   const l = leaseHolders(E, dir, { exceptTask: opts.exceptTask || null, strict: true })[0];
-  return l && l.worker.id !== opts.except ? { ...l.worker, via: 'lease', lease_id: l.lease.id, lease_task_id: l.task.id } : null;
+  if (l && l.worker.id !== opts.except) return { ...l.worker, via: 'lease', lease_id: l.lease.id, lease_task_id: l.task.id };
+  const r = reviewHolders(E, dir, { strict: true }).find((x) => x.worker.id !== opts.except); // a reviewer in a home folder, with its review open
+  return r ? { ...r.worker, via: 'review_lease', lease_id: r.lease.id, lease_task_id: r.task.id } : null;
 }
 
 // Is `dir` a folder inside some task's recorded tree: the worker launched there is a tree worker, not a neutral-home one.
@@ -111,7 +140,7 @@ function workerIn(views, w, dir) {
   const home = !!(w.worktree && HF.isHome(w.worktree, w.id));
   const folder = home ? HF.lastTree(views, w) : w.worktree;
   if (folder && under(folder, dir)) return true;
-  return workLeases(views, dir).some((x) => x.holder === w.id);
+  return workLeases(views, dir).some((x) => x.holder === w.id) || (home && reviewLeases(views, dir).some((x) => x.holder === w.id));
 }
 
-module.exports = { workerIn, isReview, treePath, workLeases, taskViews, leaseHolders, folderWorkers, inTree, folderIsTree, onlyReviews, TERMINAL_WORKER };
+module.exports = { workerIn, isReview, treePath, workLeases, reviewLeases, reviewHolders, homeWorker, taskViews, leaseHolders, folderWorkers, inTree, folderIsTree, onlyReviews, TERMINAL_WORKER };

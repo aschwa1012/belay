@@ -202,7 +202,7 @@ async function review(c, env) {
   if (spawn) {
     if (!env.spawn) return exception('the plan spawns its reviewer and this run has no spawn path');
     tree = await reviewTree(env, c);
-    if (!tree) return exception(`the work ${c.task_id} has no belay worktree to start a reviewer in, so nothing was spawned`);
+    if (!tree) return exception(`the work ${c.task_id} has no belay worktree for a reviewer to review, so nothing was spawned`);
   } else if (!c.fallback_review || reviewer !== c.worker) { // the raiser of a follow-up was checked above (waited for, or replaced by the plan's reviewer)
     const out = c.review && c.review.share ? await require('./review-share-run.cjs').ready(c, env, reviewer, c.task_id) : await namedReady(c, env, reviewer, c.task_id, 'refuter', 'reviewer'); // a label's reviewer: the same, with the way on in a refusal (review-share-run.cjs)
     if (out) return out;

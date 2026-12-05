@@ -256,7 +256,7 @@ async function spawnWorktree(args) {
   const rec = task.worktree;
   const own = rec && rec.path && !rec.removed_at ? rec.path : null;
   if (a.worktree === undefined || a.worktree === null) {
-    // A review task has no tree of its own: the reviewer starts in the tree of the task under review (the prompt says belay resolves it).
+    // A review task has no tree of its own: the spawn names the tree of the task under review as its folder (the prompt says belay resolves it), and a Claude Code reviewer is then started in a home folder with that tree's parent added.
     const reviewed = !own && task.acceptance && task.acceptance.verdict === true ? await reviewedWorktree(task) : null;
     if (reviewed && reviewed.path) return { ...a, worktree: reviewed.path };
     if (reviewed) throw fail(reviewed.code || 'E_ARGS', `worker_spawn: ${reviewed.error}${reviewed.code ? '' : '; pass worktree: the tree the review judges'}`, { tool: 'worker_spawn', missing: 'worktree', task_id: a.task_id });
