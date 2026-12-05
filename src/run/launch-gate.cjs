@@ -22,13 +22,32 @@ function abortIfStopped(w) {
 // The paused-run gate in the last tick of a spawn's or a restart's pre-launch work. The core is asked first; the held pause is read
 // after it, synchronously, so a pause that lands from here on is held and answered at ready. `restart`: the old process has already
 // been stopped, so the refusal says so (the worker is not parked: a run resume does not bring it back).
+// A held pause carries only `by`, which reads the same for a run pause (every worker it reaches is paused under the caller's own
+// identity) and for a pause of this one worker. What tells them apart is the run row: a run pause writes it paused before it reaches
+// any worker, so a held pause with the run row paused is read as the run's; with the run not paused it is the worker's own.
+// A row that cannot be read keeps the run wording.
+async function runIsPaused(core) {
+  try { const r = await core.run.get(); return !(r && r.run) || r.run.paused_at != null; } catch { return true; }
+}
+
 async function refuseIfPaused(core, runId, w, { restart = false } = {}) {
   let refusal = null;
   try { await require('./paused-gate.cjs').refuseSpawnIfPaused(core, runId); } catch (e) { refusal = e; }
-  if (!refusal && w && w.pauseOnLaunch) refusal = new CoreError('E_PAUSED', `run ${runId} is paused (${w.pauseOnLaunch.by}), and a paused run starts no new work`, { run_id: runId });
+  let scope = 'run';
+  if (!refusal && w && w.pauseOnLaunch) {
+    const by = w.pauseOnLaunch.by;
+    if (await runIsPaused(core)) refusal = new CoreError('E_PAUSED', `run ${runId} is paused (${by}), and a paused run starts no new work`, { run_id: runId });
+    else {
+      scope = 'worker';
+      refusal = new CoreError('E_PAUSED', `worker ${w.id} was paused (${by}) while its ${restart ? 'restart' : 'launch'} was in flight, and no new process was started; the run is not paused, and that pause was not kept`, { run_id: runId, worker_id: w.id, paused_by: by });
+    }
+  }
   if (!refusal) return;
+  if (refusal.code === 'E_PAUSED') refusal.detail = { ...(refusal.detail || {}), pause_scope: scope };
   if (restart && refusal.code === 'E_PAUSED') {
-    refusal.message = `${refusal.message}. worker ${w.id}'s earlier process has ended and no new one was started; it is not parked, so a run resume will not bring it back: restart it after the resume`;
+    refusal.message = scope === 'worker'
+      ? `${refusal.message}. worker ${w.id}'s earlier process has ended; it is not parked or paused, so there is nothing to resume: restart it again`
+      : `${refusal.message}. worker ${w.id}'s earlier process has ended and no new one was started; it is not parked, so a run resume will not bring it back: restart it after the resume`;
     refusal.detail = { ...(refusal.detail || {}), worker_id: w.id, old_pid: w.pid, launched: false, state: w.state };
   }
   throw refusal;
@@ -65,7 +84,7 @@ async function settle(w, pause, launchError) {
   w.pauseOnLaunch = null;
   if (launchError) {
     const refused = launchError.code === 'E_PAUSED';
-    pp.reject(new CoreError(refused ? 'E_PAUSED' : 'E_WORKER_NOT_LIVE', `worker ${w.id}: the launch in flight ${refused ? 'was refused because the run is paused; no process was started' : 'failed before the worker was ready'}, so there is nothing to park`, { worker_id: w.id, launch_refused: refused, launched: false, cause: launchError.code || null }));
+    pp.reject(new CoreError(refused ? 'E_PAUSED' : 'E_WORKER_NOT_LIVE', `worker ${w.id}: the launch in flight ${refused ? `was refused because ${launchError.detail && launchError.detail.pause_scope === 'worker' ? 'the worker was paused' : 'the run is paused'}; no process was started` : 'failed before the worker was ready'}, so there is nothing to park`, { worker_id: w.id, launch_refused: refused, launched: false, cause: launchError.code || null }));
     return null;
   }
   try { const r = await pause({ worker_id: w.id, by: pp.by, ...pp.bounds }); pp.resolve(r); return r; } catch (e) { pp.reject(e); return null; }
