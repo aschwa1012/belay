@@ -46,7 +46,15 @@ const landCommand = (branch) => `git merge --ff-only ${branch}`;
 // -> the report. `a`: { summary (done-summary.cjs summaryOf), runId, all, byId, tasks, shouldFix: [{ id, n, review, titles }], newest (the newest integration into the run's
 // branch, or null when no plan merges), own (that branch's name), steps (the run's policy step rows: the rounds the plan spent without a fix task), run (status's run block) }.
 function reportOf(a) {
-  const { summary: s, all, byId, tasks, shouldFix = [], newest = null, own, runId, steps = [], run = null } = a;
+  const { summary: s, all, byId, tasks, shouldFix = [], newest = null, own, runId, steps = [], run = null, integrations = [] } = a;
+  // The review state a merge recorded for a task as it landed it (core merge-review-state.cjs). A task can land more than once (again after a fix): the first landing
+  // that did not hold is the one said, else the first. A row from before the field has none, and its work reads as it always did.
+  const recorded = new Map();
+  for (const r of [...integrations].sort((x, y) => Number(x.seq) - Number(y.seq))) for (const m of Array.isArray(r.merged) ? r.merged : []) {
+    if (!m || !m.review_at_merge || m.by_this_call === false) continue;
+    const had = recorded.get(m.task_id);
+    if (!had || (had.state === 'holds' && m.review_at_merge.state !== 'holds')) recorded.set(m.task_id, m.review_at_merge);
+  }
   const rf = RF.ctxOf({ runId, tasks: all, steps, integrations: [] }); // the plan's own round counter (policy-rounds.cjs): fix tasks and the fix_eval / fix_run steps, counted on the work a chain began from
   const topOf = (t) => { let x = PW.rootOf(t, byId) || t; for (let n = 0; x.follows_up && byId.get(x.follows_up.root) && n < 20; n += 1) x = PW.rootOf(byId.get(x.follows_up.root), byId) || x; return x; };
   const isMerged = (t) => !!(t.integration && t.integration.state === 'merged');
@@ -87,9 +95,13 @@ function reportOf(a) {
     }
     const shown = p.reviews.slice(0, REVIEWS_NAMED).map((r) => `${r.v} by ${r.by}${r.moved ? ' (the reviewer changed the tree)' : ''}`).join(', ');
     const unrev = unreviewedOf.get(t.id); // a fix the orchestrator merged by hand, no review of its own: said on the line, never counted among the held reviews
-    const reviews = (p.reviews.length ? shown + (p.reviews.length > REVIEWS_NAMED ? `, +${p.reviews.length - REVIEWS_NAMED} more` : '') : 'no review') + (unrev ? `; fix ${name(unrev)} merged with no review of its own` : '');
+    // What the merge recorded wins over what the reviews say now where they differ and the review did not hold at the merge: a review answered after the merge does not rewrite "merged while ...".
+    const rec = merged ? recorded.get(t.id) : null;
+    const nowState = t.review && t.review.state ? t.review.state : null; // the work's own review state today, in the words the record uses (core review-state.cjs)
+    const early = rec && rec.state !== 'holds' && rec.state !== nowState ? `; merged while ${rec.state === null ? 'no review' : rec.unreviewed_fix ? `its fix ${name(rec.unreviewed_fix)} had no review` : rec.state === 'pending' ? 'a review pending' : `refuted by ${name(rec.review_id)}`}` : '';
+    const reviews = (p.reviews.length ? shown + (p.reviews.length > REVIEWS_NAMED ? `, +${p.reviews.length - REVIEWS_NAMED} more` : '') : 'no review') + (unrev ? `; fix ${name(unrev)} merged with no review of its own` : '') + early;
     // tier 0: not merged, fixed, followed up, or a review that did not hold; 1: merged, its reviews held, open findings (listed apart, in open_findings); 2: clean
-    const plain = merged && !unrev && !p.rounds && !p.conflicts && !p.follow.length && p.reviews.length > 0 && p.reviews.every((r) => r.v === 'held' && !r.moved); // clean = at least one review, every one holding, none with a changed tree: no review at all is not clean
+    const plain = merged && !unrev && !(rec && rec.state !== 'holds') && !p.rounds && !p.conflicts && !p.follow.length && p.reviews.length > 0 && p.reviews.every((r) => r.v === 'held' && !r.moved); // clean = at least one review, every one holding, none with a changed tree: no review at all is not clean
     return { tier: !plain ? 0 : p.findings ? 1 : 2, line: { id: name(t.id), ended, reviews } };
   });
   const ordered = [0, 1, 2].flatMap((k) => lines.filter((x) => x.tier === k));

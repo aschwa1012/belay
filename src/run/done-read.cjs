@@ -32,7 +32,7 @@ function derive({ all, integrations, steps }, answer) {
   const mine = Array.isArray(answer.workers) ? answer.workers.filter((w) => w.run_id === runId) : null;
   const cost = mine ? mine.reduce((s, w) => s + (Number(w.cost_usd) || 0), 0) : answer.last_done.workers_cost_usd;
   const summary = DS.summaryOf({ runId, all, byId, tasks, shouldFix, integrates, extra: { cost_usd: cost } });
-  return DR.reportOf({ summary, runId, all, byId, tasks, shouldFix, newest: integrates ? newest : null, own, steps, run: answer.run });
+  return DR.reportOf({ summary, runId, all, byId, tasks, shouldFix, newest: integrates ? newest : null, own, steps, run: answer.run, integrations });
 }
 
 // Whether the rows just read are the rows the done record was built from: the same number of distinct task ids and integration ids for the run (done-log.cjs counts them

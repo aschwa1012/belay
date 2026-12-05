@@ -319,9 +319,11 @@ async function merge(E, caller, args) {
     E.noteWrite();
     const out = { ...base, state: 'merged', merged: [...carried.entries] };
     let trying = null; // the task whose merge is under way, so a throw (a branch deleted meanwhile) is blamed on it
+    const MRS = require('./merge-review-state.cjs'); // each landed task's review state, read just before its own merge, kept on its entry
     try {
       for (const t of tasks) {
         trying = t;
+        const reviewAt = MRS.at(E, t.id);
         const m = await mergeOne(tree.path, t, targets.get(t.id));
         if (!m.ok) {
           const { ok, conflict, stderr, ...rest } = m;
@@ -333,7 +335,7 @@ async function merge(E, caller, args) {
           break;
         }
         await recordHead(E, tree.path, base, by); // the integration branch has moved: belay's record moves with it, now
-        out.merged.push({ task_id: m.task_id, branch: m.branch, sha: m.sha, already: m.already, by_this_call: !m.already, empty: !!m.empty, judged_by: m.judged_by, covers: m.covers, ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.hook_changed_tree ? { hook_changed_tree: m.hook_changed_tree } : {}) });
+        out.merged.push(MRS.withReview({ task_id: m.task_id, branch: m.branch, sha: m.sha, already: m.already, by_this_call: !m.already, empty: !!m.empty, judged_by: m.judged_by, covers: m.covers, ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.hook_changed_tree ? { hook_changed_tree: m.hook_changed_tree } : {}) }, m.already ? undefined : reviewAt));
         trying = null;
         const left = m.hook_changed_tree && m.hook_changed_tree.uncommitted_files;
         if (left) { // the merge went in, but its tree holds edits the commit does not: nothing more is merged or checked on it
