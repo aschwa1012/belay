@@ -118,7 +118,7 @@ test('a run pause refusing a restart: the text names the run and says restart af
   try {
     const { out, pause } = await refusedRestart(r, 'run');
     assert.strictEqual(out.err && out.err.code, 'E_PAUSED', JSON.stringify(out));
-    assert.match(out.err.message, /^run run-fake is paused \(operator:1\), and a paused run starts no new work/);
+    assert.match(out.err.message, /^run run-fake is paused \(operator:1\), and a paused run restarts no worker/);
     assert.match(out.err.message, /not parked, so a run resume will not bring it back: restart it after the resume/);
     assert.strictEqual(out.err.detail.pause_scope, 'run');
     assert.strictEqual(pause.err.code, 'E_PAUSED');

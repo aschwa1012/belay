@@ -353,7 +353,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     }, (e) => RR.settle(w, e, writeRow, skipDeadPidKill, past)); // a refusal after the stop that no process follows ends in a dead row, its leases released (relaunch-refused.cjs)
     let init;
     await guarded(w, async () => {
-      await writeRow(w, 'starting'); if (!skipDeadPidKill) await LG.holdIfPaused(ctx.core, ctx.runId, w);
+      await writeRow(w, 'starting'); if (!skipDeadPidKill) await LG.holdIfPaused(ctx.core, ctx.runId, w, { restart: true });
       openWith(w, firstText, 'resume');
 
       const t0 = now();
@@ -396,7 +396,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
   // and waits for the wake as after a spawn. The CLI passes no budget and is unchanged.
   async function restart({ worker_id, first_turn_timeout_ms = 180000, mcp_budget_ms = null }) {
     require('./shutdown-gate.cjs').refuse(shutdownFlags, 'restart', { worker_id }); // before the slot: a refusal has no effect
-    await require('./paused-gate.cjs').refuseSpawnIfPaused(ctx.core, ctx.runId); // a paused run starts no new work; a parked worker's resume is not a restart
+    await require('./paused-gate.cjs').refuseSpawnIfPaused(ctx.core, ctx.runId, { restart: true }); // a paused run starts no new work, an interactive one too for a restart; a parked worker's resume is not a restart
     const bud = createBudget(mcp_budget_ms);
     const { budgeted, left, within } = bud;
     const w = await forWorker(worker_id);
