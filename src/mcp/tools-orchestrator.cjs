@@ -141,7 +141,7 @@ const ORCHESTRATOR = [
   },
   {
     name: 'fix_from_review',
-    description: 'Create the fix task for a review evaluated refuted, with depends_on, repairs, acceptance and files_owned inferred and spec from its findings. Returns id, rev, state, spec_head, repairs, depends_on, files_owned, fix_notice past max_fix_rounds. worker_id assigns it; else task_assign it. With follow_up: true (worker_id: ignored), for a held review: a follow-up for its should-fix findings in its own tree, no fix round; E_FOLLOW_UPS past max_follow_ups (view debug: whole row).',
+    description: 'Make the fix for a refuted review, with depends_on, repairs, acceptance and files_owned inferred, spec from its findings. Returns id, rev, state, spec_head, repairs, depends_on, files_owned, fix_notice past max_fix_rounds. worker_id assigns it; else task_assign it. With follow_up: true (worker_id: ignored), for a held review: a follow-up for its should-fix findings in its own tree, no fix round; past max_follow_ups: plan request, else E_FOLLOW_UPS (view debug: whole row).',
     inputSchema: S({ review_id: str(), spec: str('Default: from the findings'), repairs: str('Which task, if it judged several'), follow_up: { type: 'boolean' }, worker_id: str(), id: str(), view: DEBUG }, ['review_id']),
   },
   {

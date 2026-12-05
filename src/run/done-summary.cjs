@@ -10,6 +10,7 @@
 // A line that lost a fact ends with a pointer to `last_done` in `status`, which can be read at any time and claims nothing.
 
 const PW = require('./policy-wakes.cjs');
+const RQ = require('../core/follow-up-request.cjs');
 
 const REF_TAIL = 15;
 const BODY_MAX = 221 - REF_TAIL;
@@ -64,6 +65,12 @@ function summaryOf(a) {
     .map((t) => ({ id: t.id, why: t.integration && INTEGRATION_WHY.has(t.integration.state) ? t.integration.state : 'not integrated' }));
   const cancelled = all.filter((t) => t.run_id === runId && t.state === 'cancelled' && !isReview(t) && !t.repairs).map((t) => ({ id: t.id, why: 'cancelled' }));
   const unreviewedFixes = works.map((t) => handMergedFix(t, byId)).filter(Boolean).map((f) => f.id);
+  // A follow-up the orchestrator asked for that nothing answered (core follow-up-request.cjs), with the task on its branch that has not merged, when that is why it waits.
+  const requestsOpen = reviews.flatMap((r) => RQ.list(r).filter((q) => q.run_id === runId && !RQ.answeredBy(all, r, q.root)).map((q) => [r, q])).map(([r, q]) => {
+    const jt = byId.get(q.task_id), br = jt && jt.worktree && jt.worktree.branch;
+    const blocker = br ? all.find((t) => t.run_id === runId && t.state !== 'cancelled' && !isReview(t) && t.worktree && t.worktree.branch === br && !(t.integration && t.integration.state === 'merged')) : null;
+    return { review: r.id, task: q.task_id, root: q.root, ...(blocker ? { blocking_task_id: blocker.id } : {}) };
+  });
   const by = (list) => new Set(list.map((t) => t.handoff && t.handoff.by).filter((x) => typeof x === 'string' && x));
   const builders = by(tasks.filter((t) => !isReview(t))), reviewers = by(reviews);
   return {
@@ -76,6 +83,7 @@ function summaryOf(a) {
     reviews: { held: verdicts.filter((v) => v === 'held').length, refuted: verdicts.filter((v) => v === 'refuted').length, unjudged: verdicts.filter((v) => v === 'unjudged').length },
     should_fix_open: { findings: shouldFix.reduce((s, x) => s + x.n, 0), tasks: shouldFix.map((x) => x.id), reviews: shouldFix.map((x) => x.review || null) }, // reviews: index-aligned with tasks, the review that raised each task's open findings (the id a follow-up request names); one id per task keeps a plain status call within its size bound
     not_merged: [...notMerged, ...fixesLeft, ...cancelled],
+    ...(requestsOpen.length ? { follow_up_requests_open: requestsOpen } : {}), // asked for, never made: named here and in the closing text, never dropped
     ...(unreviewedFixes.length ? { unreviewed_fixes: unreviewedFixes } : {}), // fixes merged by hand with no review of their own: not among the held reviews
 
     agents: { builders: builders.size, reviewers: reviewers.size, spawned: extra.spawned != null ? extra.spawned : null },
@@ -130,6 +138,7 @@ function textOf(s, { own, sha, checks, integrates, finished = 0, ref = null, poi
     let t = '';
     if (nm.length) t += ` Unmerged ${nm.length}${ids.labels === false ? '' : ` (${[...byLabel].map(([l, n]) => `${l} ${n}`).join(', ')})`}.`;
     if (sf.tasks.length) t += ` Should-fix ${sf.findings} on ${sf.tasks.length}.`;
+    if (s.follow_up_requests_open) t += ` Follow-up requested ${s.follow_up_requests_open.length}${s.follow_up_requests_open[0].blocking_task_id ? ` (waits on ${s.follow_up_requests_open[0].blocking_task_id})` : ''}.`; // asked for and not made: never dropped
     if (s.unreviewed_fixes) t += ` Unreviewed fix ${s.unreviewed_fixes.length}.`; // a fix merged with no review of its own: never dropped
     if (finished) t += ` Halted ${finished}.`;
     if (mcRemoved) t += ` Merge checks removed ${mcRemoved}.`; // a removal is never dropped

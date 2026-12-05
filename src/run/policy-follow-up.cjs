@@ -8,6 +8,7 @@
 const BG = require('./build-gate.cjs');
 const PW = require('./policy-wakes.cjs');
 const RT = require('./review-trigger.cjs');
+const RQ = require('../core/follow-up-request.cjs'); // the orchestrator's request for one more, on the review row
 
 const handBy = (t) => (t && t.handoff && typeof t.handoff.by === 'string' ? t.handoff.by : null);
 // A follow-up worked in its work's own tree (the plan's default): it shares the work's tree and branch, as a fix does.
@@ -18,16 +19,20 @@ const sameTree = (t) => !!(t && t.follows_up && t.worktree && t.worktree.inherit
 // check. While the work's merge is pending (a conflict round, a failed merge check) nothing is owed, so the builder is never in the tree on top of work that can
 // still merge; if the work never merges no follow-up is made, and the findings stay in the review and in the done summary's should-fix count. Past the cap nothing is owed.
 function owed(x, plan, runId, byId, all) {
-  if (x.repairs || x.follows_up || !plan || plan.follow_up !== 'plan' || !x.review || x.review.state !== 'holds' || x.review.follow_ups_left === 0) return null;
+  if (x.repairs || !plan || plan.follow_up !== 'plan' || !x.review || x.review.state !== 'holds') return null;
+  // Past the limit (or on a follow-up's own review, which the plan never follows up by itself) a review is owed only on the orchestrator's request, recorded on the review row (core follow-up-request.cjs).
+  const own = !x.follows_up && x.review.follow_ups_left !== 0;
+  const root = x.follows_up ? x.follows_up.root : x.id; // a follow-up's own review is followed up in the root work's tree
+  const asked = (R) => { const q = RQ.of(R, root); return !!q && q.run_id === runId; };
   if (plan.integrate && !PW.mergedOk(x)) return null;
   // A second follow-up in the work's tree waits for the first one's merge: both are on one branch, so the second's reviewer would otherwise read the first's unreviewed commits, and nothing may merge on them.
-  if (plan.integrate && all.some((t) => sameTree(t) && t.run_id === runId && t.state !== 'cancelled' && (t.follows_up.task_id === x.id || t.follows_up.root === x.id) && !PW.mergedOk(t))) return null;
+  if (plan.integrate && all.some((t) => sameTree(t) && t.run_id === runId && t.state !== 'cancelled' && (t.follows_up.task_id === x.id || t.follows_up.root === root) && !PW.mergedOk(t))) return null;
   // Nothing else that works on the work's branch (a tree_of sharer, a fix, an earlier follow-up and its fixes) may still be able to merge: core refuses the follow-up then (follow-up-tree.cjs, the rule in force
   // under any interleaving); this read only spares a claim that would be refused every tick.
   const br = x.worktree && x.worktree.branch;
   if (plan.integrate && br && all.some((t) => t.id !== x.id && t.state !== 'cancelled' && t.worktree && t.worktree.branch === br && !(t.acceptance && t.acceptance.verdict === true) && !PW.mergedOk(t))) return null;
   // The deciding review first, then any other review of the work that holds (a panel): the should-fix findings of every one of them are owed, in one follow-up (the core quotes them all).
-  for (const R of [byId.get(x.review.review_id), ...require('./review-panel.cjs').otherHolders(x, byId, all, runId, PW)]) if (R && stands(R, x, runId, byId, all)) return R;
+  for (const R of [byId.get(x.review.review_id), ...require('./review-panel.cjs').otherHolders(x, byId, all, runId, PW)]) if (R && (own || asked(R)) && stands(R, x, runId, byId, all)) return R;
   return null;
 }
 
