@@ -80,7 +80,7 @@ async function keepReason(E, group, ctx) {
   const other = ctx.allTasks.find((t) => t.run_id !== ctx.runId && W.active(t) && G.samePath(W.active(t).path, rec.path) && ctx.liveness(t.run_id).live);
   if (other) return { reason: 'shared_with_live_run', detail: `task ${other.id} of run ${other.run_id}` };
   // A done task's work is finished only when it landed (ADR 0065 amendment 4): its commits stay reachable from the tree's branch, but the tree is where its owner reviews it.
-  const m = await SI.workMerged(group, ctx);
+  const m = await SI.workMerged(group, ctx, E);
   if (!m.merged) return { reason: 'not_merged', detail: m.detail };
   return null;
 }
