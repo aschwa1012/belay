@@ -91,7 +91,7 @@ test('E1 build: a null-build task whose planned dependency merged is told to the
 test('E1 build: a follow-up under a null-build plan is told too, and is not a stall-wake name once halted', () => {
   const plan = PP.resolve({ build: null }, SHIPPED_PLAN);
   const dep = doneWork('D', plan, { review: { review_id: 'x', state: 'holds' }, integration: { state: 'merged' } });
-  const fu = work('F', null, { depends_on: ['D'], follows_up: { review_id: 'x' }, acted_by: 'policy', policy_made: true });
+  const fu = work('F', null, { depends_on: ['D'], follows_up: { review_id: 'x' }, acted_by: 'policy', policy_made: true, policy_rev: null }); // a plan-made follow-up carries no plan revision of its own (only an amend stamps one)
   const ex = PW.derive(snapOf([dep, fu])).filter((e) => e.field === 'build');
   assert.deepStrictEqual(ex.map((e) => e.task_id), ['F']);
   assert.ok(!untaken(snapOf([dep, fu])).includes('F'), 'its exception wake has gone: the stall wake does not repeat it');
