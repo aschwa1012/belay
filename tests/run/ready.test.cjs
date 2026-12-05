@@ -293,7 +293,9 @@ test('a Codex worker is ready only once its adapter log shows tools/list', async
   fs.writeFileSync(gate, 'go');
   await m._waitTurn('cx', 8000);
   await m._waitExit('cx', 8000);
-  await m._worker('cx').queue;
+  // A clean exit seen before the turn end was parsed is settled but undecided until the child's close, so the idle row is written after the exit wait
+  // resolves: wait for that row itself, bounded, rather than for the queue at an instant it may still be empty.
+  await until(() => core.currentWorker('cx').state === 'idle', 8000, "the Codex worker's row to read idle after its turn");
   assert.equal(core.currentWorker('cx').state, 'idle');
   await m.shutdown();
   cleanup(sb);
