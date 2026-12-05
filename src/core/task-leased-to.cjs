@@ -17,7 +17,7 @@ function leasesOfWorker(E, workerId, runId) {
 // Refuses a malformed or a worker's call; `run_id` without `leased_to` is not looked at here (it is ignored, as it always was).
 function check(caller, args) {
   if (typeof args.leased_to !== 'string' || !args.leased_to) throw err('E_ARGS', 'task.list leased_to must be a worker id');
-  if (caller.role === 'worker') throw err('E_ROLE', 'task.list leased_to is the run manager\'s read of the lease history; a worker lists its tasks with task_list (no argument) and reads one with task_get');
+  if (caller.role === 'worker') throw err('E_ROLE', 'task.list leased_to is the run manager\'s read of the lease history; a worker lists its tasks with task_list (no argument) and reads one with briefing (task_id)');
   if (args.run_id !== undefined && (typeof args.run_id !== 'string' || !args.run_id)) throw err('E_ARGS', 'task.list run_id must be a run id');
 }
 

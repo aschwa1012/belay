@@ -171,7 +171,7 @@ test('every halting kind, in each state it can be in, is named with lift words t
     if (state === 'done') { assert.match(wake.text, /lifted by plan amend/); assert.doesNotMatch(wake.text, /re-assign/); }
     else assert.match(wake.text, /lifted by re-assign, cancel, evaluate to done or acceptance amend, or plan amend/);
   }
-  // the words are per kind: a plan amend lifts E1, E2, E5, E6, E7 and an escalation; E3 is answered as its wake says; E8 by an amend (done) or cancel, re-assign or amend
+  // the words are per kind: a plan amend lifts E1, E2, E5, E6, E7 and an escalation; E3 by the conflict fix (tests/run/true-remedies-e3.test.cjs); E8 by an amend (done) or cancel, re-assign or amend
   for (const k of ['E1', 'E2', 'E5', 'E6', 'E7', 'escalation']) assert.ok(PW.AMEND_LIFTS.has(k), k);
   for (const k of ['E3', 'E8']) assert.ok(!PW.AMEND_LIFTS.has(k), k);
 });

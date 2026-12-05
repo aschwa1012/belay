@@ -107,7 +107,7 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
     const rule = HB.rule(out, await HB.facts((id) => callCore('task.get', { task_id: id }), out, () => callCore('run.get', {})), launchedHere(r, coreArgs.worker_id) ? (r._worker(coreArgs.worker_id) || {}).substrate : null); // the hand-back rule for this task, sent below and kept for the worker
     if (launchedHere(r, coreArgs.worker_id) && typeof r.retask === 'function') r.retask({ worker_id: coreArgs.worker_id, task_id: coreArgs.task_id, spec: out && out.task && out.task.spec, review: out && out.review, rule, lease_id: out && out.new_lease ? out.new_lease.id : null, task: out && out.task, scratch: out && out.scratch }); // the review's scratch folder is a Codex worker's writable root from its next turn; the worker's current task follows the assignment, delivered or not
     if (deliver === false) return not('deliver was false');
-    if (!launchedHere(r, coreArgs.worker_id)) return not(`worker ${coreArgs.worker_id} was not launched by this session, so belay has no channel to it; send the task with worker_message`);
+    if (!launchedHere(r, coreArgs.worker_id)) return not(`worker ${coreArgs.worker_id} was not launched by this session, so belay has no channel to it, and worker_message gives it no task (a Claude Code worker takes none, a Codex worker only while it rests); to move the task, call task_assign for ${coreArgs.task_id} to a worker this session launched: belay sends it at once unless ${coreArgs.worker_id} may still be running, and then that answer names the stop it needs`);
     const lease = out && out.new_lease ? out.new_lease.id : null;
     let head = `task ${coreArgs.task_id} lease=${lease}.`;
     try { const rl = await callCore('continuity.resumeLine', { task_id: coreArgs.task_id, first: true }); if (rl && rl.text) head = rl.text; } catch { /* the short head above still names the lease */ }
@@ -122,7 +122,7 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
       if (sentKey) DELIVERED.add(sentKey);
       return { ...out, delivered: { ...m, sent: !m.queued, queued: !!m.queued } }; // queued: held for a compaction, written when it ends
     } catch (e) {
-      return not(`the task is assigned but the message was not sent: ${e && e.message}`, { error: (e && e.code) || 'E_INTERNAL' });
+      return not(`the task is assigned but the message was not sent: ${e && e.message}; once ${coreArgs.worker_id} can take a message, call task_assign for ${coreArgs.task_id} to ${coreArgs.worker_id} again, which sends it`, { error: (e && e.code) || 'E_INTERNAL' });
     }
   }
 
@@ -137,7 +137,7 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
     if (!workerId || !row || !row.assigned || !row.assigned.new_lease) return row;
     const { assigned, ...fix } = row;
     const sent = await deliverTask({ task: fix, new_lease: assigned.new_lease }, { task_id: fix.id, worker_id: workerId }, null, true);
-    return { ...fix, assigned: { worker_id: workerId, lease: assigned.new_lease.id, delivered: sent && sent.delivered ? sent.delivered : null, ...(sent && sent.delivered && sent.delivered.sent === false && !sent.delivered.queued ? { note: 'the fix is leased to the worker but the task was not sent to it; the lease stands: worker_message it the task, or task_assign it again' } : {}) } };
+    return { ...fix, assigned: { worker_id: workerId, lease: assigned.new_lease.id, delivered: sent && sent.delivered ? sent.delivered : null, ...(sent && sent.delivered && sent.delivered.sent === false && !sent.delivered.queued ? { note: 'the fix is leased to the worker but the task was not sent to it; the lease stands: delivered.reason says why; task_assign the fix again, to the same worker once it can take a message, else to a worker this session launched' } : {}) } };
   }
 
 

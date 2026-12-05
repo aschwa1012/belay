@@ -99,8 +99,8 @@ test('interactive prompt: both lever placeholders are present and substituteLeve
   assert.match(r.text, /after 3 fix rounds the plan makes no more and wakes you \(E2\)\. The limit bounds the plan, not you: past it, make another round with fix_from_review whenever a round is likely to fix it, and stop only when a round is unlikely to fix it or for a reason below\. A fix you create yourself past it is still made/);
 });
 
-test('interactive prompt: apart from four named ranges the twin equals orchestrator.md section for section', () => {
-  // Allowed differences: (1) the blank line and marker after the title; (2) the "When the run ends" section; (3) the fix-round
+test('interactive prompt: apart from five named ranges the twin equals orchestrator.md section for section', () => {
+  // Allowed differences (the fifth, the design bullet of "Your role", is named below): (1) the blank line and marker after the title; (2) the "When the run ends" section; (3) the fix-round
   // cutoff sentence, the last three lines of "Review tasks"; (4) the digest sentence of the plans section (the interactive wake line is 221 bytes); and (amendment 6) the wake phrases below (none now). The sections are matched by
   // heading, not by line number, so a line added to both prompts needs no edit here.
   const sections = (L) => { const m = new Map(); let k = '(top)'; m.set(k, []); for (const l of L) { if (l.startsWith('## ')) { k = l; m.set(k, []); } m.get(k).push(l); } return m; };
@@ -109,8 +109,13 @@ test('interactive prompt: apart from four named ranges the twin equals orchestra
   assert.deepStrictEqual(T.slice(0, 3), [H[0], '', MARKER]);
   // The top, apart from the marker and its blank line.
   assert.deepStrictEqual(ts.get('(top)').slice(4), hs.get('(top)').slice(2), 'the title block');
-  // "Your role" is the same in both: the memory bullet no longer names the run's end.
-  assert.deepStrictEqual(ts.get('## Your role'), hs.get('## Your role'));
+  // "Your role" is the same in both but for the design bullet (a fifth named difference): the interactive orchestrator designs the run with the user, who answers; the headless one decides
+  // alone, since nobody answers until its last message and a turn ended to wait for an answer ends the run. The memory bullet no longer names the run's end.
+  const role = hs.get('## Your role').map((l) => l
+    .replace('You design the run yourself: in a headless run nobody answers until your last message, and a turn ended to wait for an answer ends the run. Decide how many workers, of which types, and how work and reviews map to them.', 'You design the run with the user: how many workers, of which types, and how work and reviews map to them.')
+    .replace('and name in your last message any that is not.', 'and tell the user when one is not.'));
+  assert.notDeepStrictEqual(role, hs.get('## Your role'), 'the design bullet substitution applied');
+  assert.deepStrictEqual(ts.get('## Your role'), role);
   for (const k of ['## Tasks', '## Handing a task to a worker', '## Rules of thumb']) assert.deepStrictEqual(ts.get(k), hs.get(k), k);
   // The fourth named difference: the digest sentence of the plans section. The interactive wake line is 221 bytes, so the digest rides it only when it fits;
   // the headless wake carries it whole.

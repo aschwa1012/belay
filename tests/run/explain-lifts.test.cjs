@@ -63,7 +63,8 @@ for (const seed of Object.keys(SEED_CELL)) {
     if (halt.via) assert.ok(!(acts.amend_plan_origin.accepted && acts.amend_plan_origin.lifted), `${cell}: an amend of the ${halt.via}'s own plan is not the lift; the root work's is`);
     if (named === null) {
       assert.deepStrictEqual(observed, [], `${cell}: the table has no cell but acts lift it: ${JSON.stringify(acts)}`);
-      assert.strictEqual(EX.phrase(halt), EX.UNKNOWN);
+      if (halt.kind === 'E3') assert.match(EX.phrase(halt), /^lifted by task_create repairs\+tree_of, task_assign, then integrate$/, 'the conflict fix, which tests/run/true-remedies-e3.test.cjs does against the real core');
+      else assert.strictEqual(EX.phrase(halt), EX.UNKNOWN);
       return;
     }
     for (const a of named) assert.ok(observed.includes(a), `${cell}: the words name ${a}, which did not lift it: ${JSON.stringify(acts)}`);
@@ -78,7 +79,9 @@ test('every cell of the table has a seed, and the cells not reached say that it 
     const halt = { via: null, on: null, merged: false, ...h };
     assert.ok(why.length > 20);
     assert.strictEqual(EX.liftsOf(halt), null, JSON.stringify(h));
-    assert.match(EX.phrase(halt), /depends/);
+    // No act is named from the table; an E3 has the conflict fix instead, every other cell says plainly that belay can name none (the old words sent the reader to a wake that names no lift).
+    if (h.kind === 'E3') assert.match(EX.phrase(halt), /^lifted by task_create repairs\+tree_of/); else assert.strictEqual(EX.phrase(halt), EX.UNKNOWN);
+    assert.doesNotMatch(EX.phrase(halt), /\bwake\b|depends/);
   }
   assert.ok(Object.keys(C.SEEDS).every((s) => SEED_CELL[s]), 'a seed with no expected cell');
 });
@@ -167,12 +170,14 @@ test('long ids: an escalation on a fix of a done root keeps the cap and whole id
   if (/lifted by/.test(wake.text)) assert.ok(wake.text.includes(EX.phrase(h)), 'a lift is said whole or not at all');
 });
 
-test('a done task halted by an E3 (a real conflict): the wake says that what lifts it depends, and names no act', async () => {
+test('a done task halted by an E3 (a real conflict): the wake names the conflict fix, not a wake that says nothing', async () => {
   const { made, out, halts } = await stallWake('E3/done');
-  assert.deepStrictEqual(halts.map((h) => [h.task, h.kind, h.lift]), [[made.root, 'E3', EX.UNKNOWN]]);
+  const CONFLICT = 'lifted by task_create repairs+tree_of, task_assign, then integrate';
+  assert.deepStrictEqual(halts.map((h) => [h.task, h.kind, h.lift]), [[made.root, 'E3', CONFLICT]]);
   assert.strictEqual(out.length, 1, JSON.stringify(out));
-  assert.match(out[0].text, /\(E3, done\); what lifts it depends/);
-  assert.doesNotMatch(out[0].text, /lifted by/);
+  assert.ok(out[0].text.includes(`(E3, done); ${CONFLICT}`), out[0].text);
+  assert.doesNotMatch(out[0].text, /its wake|plan amend/);
+  assert.ok(Buffer.byteLength(out[0].text) <= PW.WAKE_TEXT_MAX, `${Buffer.byteLength(out[0].text)} bytes`);
 });
 
 // ---- the stall check reads a wait with the steps' own parsers ----

@@ -3,8 +3,8 @@
 // (gate-facts.cjs) come from. A halt is lifted by an act of the orchestrator that the core permits for the task in its state, so the answer is a table of
 // acts per exception kind, per whose task the exception is answered on (`self`, the `fix` or the `review` filed under a root work) and per state of that
 // task. Every cell is established against the real core by tests/run/explain-lifts.test.cjs (cells in explain-cells.cjs: for each act, whether the core
-// accepted it and whether policy-wakes.cjs derive then read the halt as lifted); a state the table has no cell for says that what lifts it depends, never a guess.
-// Not in the table, because no real-core cell reaches it: E3 in any state (a conflict is answered as its wake says), E1 and E5 and E6 outside their one state,
+// accepted it and whether policy-wakes.cjs derive then read the halt as lifted); a state the table has no cell for says that belay can name none, never a guess.
+// Not in the table, because no real-core cell reaches it: E3 in any state (phrase gives it the conflict fix, whatever the state), E1 and E5 and E6 outside their one state,
 // a task `assigned` (an assign answers most halts), a done and merged task under any exception but an escalation or an E8 (a stopped builder of a red merged head), and a passing merge as the lift of an E8 of a merge-side step.
 
 const PW = require('./policy-wakes.cjs');
@@ -81,16 +81,21 @@ function halts(exs, tasks, runId) {
     seen.add(`${t.id} ${e.exception}`);
     const origin = e.exception === 'escalation' && e.detail && e.detail.task && byId.get(e.detail.task) ? byId.get(e.detail.task) : t; // an escalation is answered on the task that escalated (a fix, a review), not on its root
     const via = origin === t ? null : origin.repairs ? 'fix' : origin.acceptance && origin.acceptance.verdict === true ? 'review' : 'fix';
-    out.push({ task: t.id, kind: e.exception, step: e.exception === 'E8' ? e.field : null, state: origin.state, merged: mergedOf(origin), fixable: !!t.review && t.review.state === 'refuted' && (t.review.fix_hard_cap_left == null || t.review.fix_hard_cap_left > 0), refuted: !!t.review && t.review.state === 'refuted' && t.review.rounds_left !== 0, capped: !!t.review && t.review.state === 'refuted' && t.review.fix_hard_cap_left != null && t.review.fix_hard_cap_left <= 0, on: origin !== t ? origin.id : null, via, ...(e.exception === 'E8' && /^E_RED_HEAD/.test(String((e.detail && e.detail.error) || '')) ? { redHead: true } : {}) });
+    out.push({ task: t.id, kind: e.exception, step: e.exception === 'E8' ? e.field : null, state: origin.state, merged: mergedOf(origin), fixable: !!t.review && t.review.state === 'refuted' && (t.review.fix_hard_cap_left == null || t.review.fix_hard_cap_left > 0), refuted: !!t.review && t.review.state === 'refuted' && t.review.rounds_left !== 0, capped: !!t.review && t.review.state === 'refuted' && t.review.fix_hard_cap_left != null && t.review.fix_hard_cap_left <= 0, on: origin !== t ? origin.id : null, via, capSpent: !!t.review && t.review.fix_hard_cap_left != null && t.review.fix_hard_cap_left <= 0, noTree: !(origin.worktree && origin.worktree.path && !origin.worktree.removed_at), ...(e.exception === 'E8' && /^E_RED_HEAD/.test(String((e.detail && e.detail.error) || '')) ? { redHead: true } : {}) });
   }
   return out.sort((a, b) => (a.task < b.task ? -1 : a.task > b.task ? 1 : a.kind < b.kind ? -1 : 1));
 }
 
-const UNKNOWN = 'what lifts it depends on the exception: its wake says';
+const UNKNOWN = 'belay can name no act that lifts it'; // a halt the table has no cell for: no wake names a lift either, so the words do not send the reader to one
 const orList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} or ${xs[xs.length - 1]}` : xs[0]);
 // The words for one halt's lifts: "lifted by re-assign or cancel, or plan amend". The acts made on the task itself come first as one group (named `(the fix)` when the
 // halt is answered on a fix or review filed under its root), then the plan amend (of the root work when so filed), a fix and a review.
 function phrase(h) {
+  if (h.kind === 'E3' && !h.via) { // a conflict no step fixes: the conflict fix (a plan amend retakes nothing, tests/run/merge-step-exits.test.cjs), where task_create can make it
+    if (h.noTree) return 'its tree is removed, so the conflict fix (tree_of) is refused'; // task_create tree_of is E_PRECONDITION; no remedy is claimed (a hand merge can land a commit nobody evaluated)
+    if (h.capSpent) return 'lifted by adding fix: builder to its plan'; // task_create with repairs is E_FIX_ROUNDS (fix hard cap spent); the plan's own conflict fix is no fix round
+    return `lifted by ${STEP_EXIT.fix_conflict}`;
+  }
   const acts = liftsOf(h);
   if (!acts) return UNKNOWN;
   if (h.redHead) return 'lifted by an integrate that passes with it: task_create tree_of it, task_assign, then integrate'; // a head nothing fixes: only a later passing merge that carries the task answers it

@@ -77,7 +77,7 @@ async function assertTreeListed(task) {
   try { list = await G.worktrees(rec.repo); } catch { return; }
   const hit = list.find((x) => G.samePath(x.path, rec.path));
   if (hit && fs.existsSync(rec.path)) return; // a tree left on another branch, or mid-rebase, is still the worker's live tree
-  throw err('E_PRECONDITION', `task ${task.id} has the recorded worktree ${rec.path}, which git does not list now, or which is not on disk (a removal was cut or left it); belay worktree remove ${task.id} records its removal, then task_worktree makes a new tree`, { task_id: task.id, path: rec.path, branch: rec.branch, tree_gone: true });
+  throw err('E_PRECONDITION', `task ${task.id} has the recorded worktree ${rec.path}, which git does not list now, or which is not on disk (a removal was cut or left it); belay worktree remove ${task.id} records its removal; then repeat the call: fix_from_review makes the fix with no tree, and tree_of ${task.id} is refused once its tree is removed, so leave tree_of out`, { task_id: task.id, path: rec.path, branch: rec.branch, tree_gone: true });
 }
 // The other tasks whose recorded, not removed, tree is `dir`: a fix task and the work it fixes share one.
 const sharers = (E, id, dir) => rows.currentAll(E.store, 'task').filter((t) => t.id !== id && active(t) && G.samePath(active(t).path, dir));

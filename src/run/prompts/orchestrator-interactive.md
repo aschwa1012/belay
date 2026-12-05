@@ -36,7 +36,7 @@ Prefer `mcp__belay__worker_spawn` with `task_id`: it assigns the task and sends 
 
 `mcp__belay__task_assign` to a running worker sends it the task, its lease id and the hand-back
 rule (`prompt` is added after the spec, `deliver: false` sends nothing). If `delivered.sent` and `delivered.queued` are false,
-the worker was told nothing: tell it with `mcp__belay__worker_message`.
+the worker was told nothing: read `delivered.reason`. After `deliver: false`, send the task with `mcp__belay__worker_message`; otherwise the reason says why and, for most causes, what to do (a Claude Code worker this session did not launch takes no `worker_message`: `task_assign` the task to a worker this session launched).
 
 belay ends a worker's first message with its lease id, the hand-back rule and the notes rule; do not repeat them.
 
