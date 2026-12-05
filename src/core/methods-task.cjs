@@ -313,7 +313,7 @@ async function evaluate(E, caller, args, queued = null) {
     };
     require('./check-flake.cjs').record(E.store, checks, judged); // 0.4.0: the store-wide flaky-check record, in this write
     return rows.append(E.store, 'task', {
-      ...fresh, results, state: executable && passed ? 'done' : fresh.state,
+      ...fresh, results: require('./follow-up-request.cjs').carry(fresh, results), state: executable && passed ? 'done' : fresh.state,
     }, E.writtenBy(caller), Date.now());
   });
   E.noteWrite();

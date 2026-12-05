@@ -65,7 +65,7 @@ function checkCap(E, caller, id, fu, tree) {
   const cap = capOf(E, caller.run_id);
   if (cap != null) {
     const used = usedFor(E, caller.run_id, fu.root);
-    if (used >= cap) {
+    if (used >= cap && !require('./follow-up-request.cjs').granted(E, caller.run_id, fu.review_id, fu.root)) { // past the limit: only the follow-up the orchestrator asked for (follow-up-request.cjs)
       throw err('E_FOLLOW_UPS', `work ${fu.root} already has ${used} follow-up${used === 1 ? '' : 's'} and this run's max_follow_ups is ${cap}; nothing was written. Use task_create for work that should not be counted, or leave the findings open`, { task_id: id, root: fu.root, used, max_follow_ups: cap });
     }
   }
@@ -127,6 +127,10 @@ async function followUp(E, caller, args) {
   const others = chain.flatMap((id) => ix.reviewsOf.get(id) || []).filter((r) => r.id !== review.id && RS.verdictOf(r) === 'holds' && !covered.has(r.id));
   const findingsOf = (r) => (Array.isArray(F.verdictDetail(r).findings) ? F.verdictDetail(r).findings : []).filter(shouldFix);
   const quoted = [view, ...others].map((r) => ({ review: r, findings: findingsOf(r) })).filter((q) => q.findings.length);
+  // Past the limit, the orchestrator's call is a request for one more, carried out by the plan (follow-up-request.cjs); a policy step's claim makes the task itself.
+  if (cap != null && usedFor(E, caller.run_id, root) >= cap && !require('./policy-stamp.cjs').openClaim(E, caller)) {
+    return require('./follow-up-request.cjs').ask(E, caller, { review, judged, root, rootRow: rows.current(E.store, 'task', root), cap, used: usedFor(E, caller.run_id, root), findings: findingsOf(view).length, args });
+  }
   let spec = typeof args.spec === 'string' && args.spec.trim() ? args.spec : null;
   if (!spec) {
     if (!quoted.length) throw err('E_ARGS', `review ${review.id} lists no should-fix finding; pass spec to say what the follow-up is for`, { review_id: review.id });

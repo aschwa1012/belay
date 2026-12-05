@@ -111,6 +111,7 @@ function reportOf(a) {
   const findings = shouldFix.reduce((n, x) => n + x.n, 0);
   const listedF = titled.slice(0, FINDINGS_LISTED);
   const nm = s.not_merged || [];
+  const openRequests = s.follow_up_requests_open || [];
   const base = {
     note: NOTE,
     head: newest ? { branch: own, commit: String(newest.head_sha).slice(0, 12), checks: newest.passed === true ? 'passed' : require('../core/integration-checks.cjs').unfinishedOf(newest.checks).length ? 'did not finish' : 'not run', land: landCommand(own) } : null,
@@ -119,6 +120,8 @@ function reportOf(a) {
     open_findings: { severity: 'should_fix', count: findings, listed: listedF, ...(findings > listedF.length ? { more: `and ${findings - listedF.length} more: task_list task_ids [the review above]` } : {}) },
     not_merged: nm.slice(0, NOT_MERGED_LISTED).map((x) => ({ id: name(x.id), why: name(x.why) })),
     not_merged_count: nm.length,
+    // A follow-up the orchestrator asked for past max_follow_ups that nothing answered: the review, the task its findings are on, and the unmerged task on that branch that holds it back.
+    ...(openRequests.length ? { follow_up_requests_open: { count: openRequests.length, listed: openRequests.slice(0, 5).map((x) => ({ review: name(x.review), task: name(x.task), ...(x.blocking_task_id ? { blocking_task_id: name(x.blocking_task_id) } : {}) })) } } : {}),
     cost: { workers_usd: s.workers_cost_usd, ...orchestratorOf(run) },
   };
   let room = REPORT_MAX - LIVE_RESERVE - bytes(base) - 200;
