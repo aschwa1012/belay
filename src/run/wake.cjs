@@ -27,6 +27,9 @@
 // is held only orphanGraceMs; without adapterAlive every row gets graceMs.
 // sinceAt: the wall-clock ms the baseline began. A first-sight `dead` row whose exited_at is earlier is history (a run id run again,
 // a publisher started late); any other first-sight death is news. Null: every first-sight death of this run is news.
+// The row's `turn_error` (turn-error.cjs) is the latest turn's only: it speaks for the event only when it names the turn the event reports.
+// With several turns between two polls the text names the latest turn, and an earlier skipped turn's error is not said.
+const errorOf = (row, turn) => !!(row.turn_error && row.turn_error.turn === turn);
 function diffWorkers({ prev, rows, runId, nowMs, graceMs, orphanGraceMs = graceMs, adapterAlive = null, sinceAt = null, wallNow = Date.now() }) {
   const next = { ...(prev || {}) };
   const events = [];
@@ -72,6 +75,7 @@ function diffWorkers({ prev, rows, runId, nowMs, graceMs, orphanGraceMs = graceM
         const skipped = parkTurns - base.turns - 1;
         const ev = { worker_id: row.id, event: 'turn_end', turn: parkTurns, seq: row.seq };
         if (skipped > 0) ev.turns_skipped = skipped;
+        if (errorOf(row, parkTurns)) ev.turn_error = row.turn_error;
         events.push(ev);
       }
       events.push({ worker_id: row.id, event: 'paused', turn: turns, seq: row.seq, paused_by: row.paused_by || null });
@@ -79,6 +83,7 @@ function diffWorkers({ prev, rows, runId, nowMs, graceMs, orphanGraceMs = graceM
       const skipped = settledTurns - base.turns - 1;
       const ev = { worker_id: row.id, event: 'turn_end', turn: settledTurns, seq: row.seq };
       if (skipped > 0) ev.turns_skipped = skipped;
+      if (errorOf(row, settledTurns)) ev.turn_error = row.turn_error;
       events.push(ev);
     }
     if (base.state !== 'dead' && row.state === 'dead') {
@@ -161,8 +166,9 @@ function wakeBody(event) {
       `its process is parked and its session kept, and it takes no turn until the operator resumes it.`;
   }
   // ADR 0058: the hand-back's evaluation, as facts, sized so the whole text fits the interactive wake budget.
-  return require('./release-eval.cjs').turnEndText(`belay: worker ${event.worker_id} finished turn ${event.turn}.`,
-    '', event.evaluated, event.evaluating);
+  const te = event.turn_error; // the substrate's own word for the error, never worker output; the head is never cut, the clause after it is
+  const head = te ? `belay: worker ${event.worker_id} ended turn ${event.turn} in an error${te.subtype ? ` (${te.subtype})` : ''}.` : `belay: worker ${event.worker_id} finished turn ${event.turn}.`;
+  return require('./release-eval.cjs').turnEndText(head, '', event.evaluated, event.evaluating);
 }
 
 // A worker this run manager (via the orchestrator's own adapter) launched is mid-turn on the store's

@@ -347,6 +347,8 @@ const MIGRATIONS = [
   'ALTER TABLE run ADD COLUMN orch_model_fallback TEXT',
   // ADR 0042 amendment (proposed): the orchestrator's search lines for the task (JSON array of up to 4 short strings, nullable), carried by every later task row; the first-message index of a worker spawned or relaunched for the task embeds them (a task handed to a live worker by task.assign gets no index).
   'ALTER TABLE task ADD COLUMN memory_queries TEXT',
+  // A Claude Code turn that ended in an error belay did not cause (turn-error.cjs): JSON text { turn, subtype } for the latest turn; null otherwise.
+  'ALTER TABLE worker ADD COLUMN turn_error TEXT',
 ];
 
 // Indexes over the columns above. They run after MIGRATIONS because a store that predates a column cannot

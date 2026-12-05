@@ -1,0 +1,108 @@
+'use strict';
+require('../helpers/tmp.cjs');
+// turn-error-wake.test.cjs — a worker row that says its latest turn ended in an error makes the turn_end wake say so: the head reads
+// "ended turn N in an error (<subtype>)", the event kind stays turn_end (ids, claims, holds and absorption read the kind), only the
+// row's own latest turn can speak for the event, and the head is never cut by the interactive wake budget.
+
+const test = require('node:test');
+const assert = require('node:assert');
+const os = require('node:os');
+const net = require('node:net');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { pathToFileURL } = require('node:url');
+
+const RE = require('../../src/run/release-eval.cjs');
+const { diffWorkers, wakeText } = require('../../src/run/wake.cjs');
+const { startWakePublisher } = require('../../src/run/wake-pipe.cjs');
+const { waitFor } = require('../helpers/wait.cjs');
+
+const mod = () => import(pathToFileURL(path.join(__dirname, '..', '..', 'src', 'mod', 'hooks', 'wake', 'core.mjs')).href);
+const LONG_ID = `w${'x'.repeat(63)}`; // the longest worker id the grammar allows (64 characters)
+const UUID = '0b6f4a9e-3c1d-4f7a-9e2b-8d5c6a7f1e30';
+const TE = (turn, subtype = 'error_during_execution') => ({ turn, subtype });
+const row = (id, turns, seq, extra = {}) => ({ id, run_id: 'r1', state: 'running', turns, seq, pid_alive: true, mid_turn: 0, ...extra });
+const diff = (prev, rows) => diffWorkers({ prev, rows, runId: 'r1', nowMs: 1000, graceMs: 100 });
+const failing = (n) => Array.from({ length: n }, (_, i) => `command node scripts/check-${i}.cjs --all exit ${i + 1}`);
+const evs = (k) => Array.from({ length: k }, (_, i) => ({ task_id: `${UUID.slice(0, 30)}-${i}`, state: 'released', failing: failing(4) }));
+
+test('the wake for an error turn names the error and its subtype; without a subtype, no parenthesis; a clean turn reads as before', () => {
+  assert.strictEqual(wakeText({ worker_id: 'w1', event: 'turn_end', turn: 4, turn_error: TE(4) }), 'belay: worker w1 ended turn 4 in an error (error_during_execution).');
+  assert.strictEqual(wakeText({ worker_id: 'w1', event: 'turn_end', turn: 4, turn_error: TE(4, null) }), 'belay: worker w1 ended turn 4 in an error.');
+  assert.strictEqual(wakeText({ worker_id: 'w1', event: 'turn_end', turn: 4 }), 'belay: worker w1 finished turn 4.');
+});
+
+test('the head is never cut: a 64-character id, turn 99999, the longest subtype and a maximal clause fit the mod\'s own budget', async () => {
+  const { capText, byteLength } = await mod();
+  const longest = 'error_max_structured_output_retries'; // the longest result subtype Claude Code names
+  const widest = `error_${'x'.repeat(42)}`; // the longest one the row's shape allows (48 characters)
+  for (const subtype of ['error_during_execution', longest, widest, null]) {
+    for (const worker_id of [UUID, LONG_ID]) {
+      for (const evaluated of [undefined, evs(1), evs(6)]) {
+        for (const evaluating of [undefined, ['t1', 't2']]) {
+          const text = wakeText({ worker_id, event: 'turn_end', turn: 99999, turn_error: TE(99999, subtype), evaluated, evaluating });
+          const head = `belay: worker ${worker_id} ended turn 99999 in an error${subtype ? ` (${subtype})` : ''}.`;
+          assert.ok(byteLength(text) <= RE.WAKE_TEXT_MAX, `${byteLength(text)} bytes: ${text}`);
+          assert.strictEqual(capText(text), text, 'the mod would cut this wake');
+          assert.ok(text.startsWith(head), `the head is cut: ${text}`);
+        }
+      }
+    }
+  }
+  const worst = wakeText({ worker_id: LONG_ID, event: 'turn_end', turn: 99999, turn_error: TE(99999, longest), evaluated: evs(6), evaluating: ['t1', 't2'] });
+  assert.ok(byteLength(worst) <= RE.WAKE_TEXT_MAX, `${byteLength(worst)} bytes`);
+  assert.match(wakeText({ worker_id: 'w1', event: 'turn_end', turn: 2, turn_error: TE(2), evaluated: [{ task_id: 't1', state: 'done', failing: [] }] }), /^belay: worker w1 ended turn 2 in an error \(error_during_execution\)\. task t1 evaluated at release: passed, done\.$/, 'a hand-back evaluation still follows the head');
+});
+
+test('diffWorkers carries turn_error onto the turn_end event only when it names the turn the event reports', () => {
+  const base = diff({}, [row('w1', 0, 1)]).next;
+  const hit = diff(base, [row('w1', 1, 2, { turn_error: TE(1) })]);
+  assert.strictEqual(hit.events.length, 1);
+  assert.deepStrictEqual([hit.events[0].event, hit.events[0].turn, hit.events[0].turn_error], ['turn_end', 1, TE(1)], 'the kind stays turn_end');
+  assert.ok(!('turn_error' in diff(base, [row('w1', 1, 2)]).events[0]), 'a clean row');
+  assert.ok(!('turn_error' in diff(base, [row('w1', 1, 2, { turn_error: TE(0) })]).events[0]), 'an error of another turn');
+  assert.ok(!('turn_error' in diff(hit.next, [row('w1', 2, 3, { turn_error: TE(1) })]).events[0]), 'turn 2 ended clean: the row still says turn 1, which was already reported');
+  const skipped = diff(base, [row('w1', 4, 5, { turn_error: TE(4) })]);
+  assert.deepStrictEqual([skipped.events[0].turn, skipped.events[0].turns_skipped, skipped.events[0].turn_error], [4, 3, TE(4)], 'several turns between polls: the latest turn speaks, the skipped ones are counted');
+  assert.ok(!('turn_error' in diff(base, [row('w1', 4, 5, { turn_error: TE(2) })]).events[0]), 'an error of a skipped turn is not said');
+  // A park that settled between two polls: the turn up to park_turns is reported first, with its error, then the paused event.
+  const parked = diff(base, [row('w1', 2, 4, { state: 'paused', pid_alive: false, park_turns: 1, paused_by: 'operator:1', turn_error: TE(1) })]);
+  assert.deepStrictEqual(parked.events.map((e) => e.event), ['turn_end', 'paused']);
+  assert.deepStrictEqual(parked.events[0].turn_error, TE(1));
+  // A stopping row masks the interrupted turn above park_turns; the error of the reported turn still rides.
+  const stopping = diff(base, [row('w1', 2, 4, { state: 'stopping', park_turns: 1, turn_error: TE(1) })]);
+  assert.deepStrictEqual([stopping.events[0].turn, stopping.events[0].turn_error], [1, TE(1)]);
+});
+
+test('an error turn followed by the process dying is one turn_end and one death, as for a clean turn', () => {
+  const base = diff({}, [row('w1', 0, 1)]).next;
+  const out = diff(base, [row('w1', 1, 2, { state: 'dead', pid_alive: false, exited_at: Date.now(), exit_code: 1, exit_signal: null, turn_error: TE(1) })]);
+  assert.deepStrictEqual(out.events.map((e) => e.event), ['turn_end', 'death']);
+  assert.match(wakeText(out.events[0]), /^belay: worker w1 ended turn 1 in an error \(error_during_execution\)\.$/);
+  assert.match(wakeText(out.events[1]), /died during turn 1/);
+});
+
+test('the interactive publisher says it: same wake id, same kind, the error head in the text', async () => {
+  const pipe = process.platform === 'win32' ? `\\\\.\\pipe\\belay-test-wake-${crypto.randomBytes(5).toString('hex')}` : path.join(os.tmpdir(), `belay-test-wake-${crypto.randomBytes(5).toString('hex')}.sock`);
+  const s = { rows: [row('w1', 0, 1)] };
+  const core = { worker: { list: async () => ({ workers: s.rows.map((r) => ({ ...r })) }) } };
+  const pub = startWakePublisher({ core, runId: 'r1', pipeName: pipe, pollMs: 25, isHeld: () => false });
+  await pub.listening;
+  const lines = [];
+  const sock = net.connect(pipe);
+  let buf = '';
+  sock.on('data', (d) => { buf += d.toString('utf8'); let i; while ((i = buf.indexOf('\n')) >= 0) { lines.push(JSON.parse(buf.slice(0, i))); buf = buf.slice(i + 1); } });
+  sock.on('error', () => {});
+  const wakes = () => lines.filter((l) => l.id);
+  try {
+    await waitFor(() => lines.some((l) => l.hb), { label: 'a heartbeat on connect' });
+    await waitFor(() => pub.stats().polls >= 2, { label: 'the baseline poll at turns 0' }); // the first poll took the baseline; the next read sees the change
+    s.rows = [row('w1', 1, 2, { turn_error: TE(1) })];
+    await waitFor(() => wakes().length === 1, { label: 'the error turn wake' });
+    s.rows = [row('w1', 2, 3, { turn_error: null })];
+    await waitFor(() => wakes().length === 2, { label: 'the clean turn wake' });
+    assert.strictEqual(wakes()[0].text, 'belay: worker w1 ended turn 1 in an error (error_during_execution).');
+    assert.strictEqual(wakes()[1].text, 'belay: worker w1 finished turn 2.');
+    assert.ok(wakes()[0].id.startsWith('r1:w1:turn_end:1:'), wakes()[0].id);
+  } finally { sock.destroy(); await pub.stop(); }
+});

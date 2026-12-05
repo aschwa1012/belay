@@ -225,6 +225,7 @@ function receiptFields(w, state) {
   const f = { cache_read_tokens: w.cacheReadTokens, cache_creation_tokens: w.cacheCreationTokens, tool_calls: w.toolCalls };
   if (w.initModel != null) f.model = w.initModel;
   if (w.modelFallback) f.model_fallback = w.modelFallback;
+  f.turn_error = w.turnError || null; // written on every row: the merge keeps an omitted field, so a clean turn must say null
   if (w.baseSha != null) { f.base_sha = w.baseSha; f.base_error = null; }
   else if (w.baseError != null) f.base_error = w.baseError;
   if (state === 'starting' || state === 'running') { f.head_sha = null; f.head_error = null; }
@@ -341,6 +342,7 @@ async function onTurnEnd(w, e, ctx) {
   // time, never by when this queued write happens to run (a result that landed first but wrote late).
   const afterInterrupt = !!(w.parkRequested && e.at >= w.parkRequested.interruptAt);
   if (afterInterrupt) w.parkRequested.resultsSeen.push(e.subtype);
+  w.turnError = require('./turn-error.cjs').of(w, e, afterInterrupt); // the row says it until the next turn ends; a record that starts anew has none
 
   // 6i-2 fix round (item 3, should-fix, worker.cjs:229-247 at the start): moved whole into turn-record.cjs
   // — checked there against ctx.shutdownFlags before either core call, so a turn_end parsed after
