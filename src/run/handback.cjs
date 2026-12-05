@@ -103,7 +103,7 @@ function rule(assigned, fact = '', substrate = null) {
   if (isVerdict(task)) {
     const covered = Array.isArray(task.depends_on) ? task.depends_on : [];
     if (covered.length > 1) { // one verdict for each task under review (core/review-verdicts.cjs)
-      return `\n\nWhen you are finished, call lease_release with lease_id ${lease} and result: { "summary": "...", "verdicts": { "<task id>": { "verdict": "holds" | "refuted", "findings": [{ "severity": "blocking|should-fix|note", "title": "...", ... }] }, ... } }, one entry for each of the ${covered.length} tasks (${covered.join(', ')}), each judged on its own; a task you leave out is not judged.${ESCALATE_LINE}${requiredLine(task)}${fact}\n\n${reviewStandard()}`;
+      return `\n\nWhen you are finished, call lease_release with lease_id ${lease} and result: { "summary": "...", "verdicts": { "<task id>": { "verdict": "holds" | "refuted", "findings": [{ "severity": "blocking|should-fix|note", "title": "...", ... }] }, ... } }, one entry for each of the ${covered.length} tasks (${covered.join(', ')}), each judged on its own; leaving one out, or naming a task that is not under review, leaves the whole review unjudged.${ESCALATE_LINE}${requiredLine(task)}${fact}\n\n${reviewStandard()}`;
     }
     return `\n\nWhen you are finished, call lease_release with lease_id ${lease} and result: { "verdict": "holds" | "refuted", "summary": "...", "findings": [{ "severity": "blocking|should-fix|note", "title": "...", ... }] }.${ESCALATE_LINE}${requiredLine(task)}${fact}\n\n${reviewStandard()}`;
   }

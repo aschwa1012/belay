@@ -211,8 +211,24 @@ test('both orchestrator prompts say the fix-round limit bounds the plan, not the
   }
 });
 
+// The headless run has nobody to tell: its prompt used to say "tell the user when one is not" and "design the run with the user", and a turn ended to wait for an answer closes the run.
+const READ_CODE = 'Before you create any task, read the code your plan touches yourself: the files each task will change and any belay mechanism you are about to rely on or describe to the user; a plan or an explanation made from the brief alone is a guess. A task can pass';
 test('both orchestrator prompts tell the orchestrator to read the code its plan touches before it creates a task, right after the premises check', () => {
+  assert.ok(flat('orchestrator-interactive.md').includes(`and tell the user when one is not. ${READ_CODE}`), 'interactive: the user answers');
+  assert.ok(flat('orchestrator.md').includes(`and name in your last message any that is not. ${READ_CODE}`), 'headless: the last message is the one place the user hears');
+});
+
+test('the headless prompt does not send the orchestrator to a user who never answers, and the interactive one still does', () => {
+  const headless = flat('orchestrator.md');
+  assert.ok(headless.includes('You design the run yourself: in a headless run nobody answers until your last message, and a turn ended to wait for an answer ends the run.'));
+  assert.doesNotMatch(headless, /design the run with the user|tell the user when/);
+  assert.match(flat('orchestrator-interactive.md'), /design the run with the user/);
+});
+
+test('both orchestrator prompts say what an undelivered assignment needs: worker_message only after deliver: false, never for a Claude Code worker this session did not launch', () => {
   for (const f of PROMPT_FILES) {
-    assert.ok(flat(f).includes('and tell the user when one is not. Before you create any task, read the code your plan touches yourself: the files each task will change and any belay mechanism you are about to rely on or describe to the user; a plan or an explanation made from the brief alone is a guess. A task can pass'), f);
+    const t = flat(f);
+    assert.ok(t.includes('read `delivered.reason`. After `deliver: false`, send the task with `mcp__belay__worker_message`; otherwise the reason says why and, for most causes, what to do (a Claude Code worker this session did not launch takes no `worker_message`: `task_assign` the task to a worker this session launched).'), f);
+    assert.doesNotMatch(t, /the worker was told nothing: tell it with/, f);
   }
 });

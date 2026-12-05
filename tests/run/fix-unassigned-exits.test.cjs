@@ -92,6 +92,7 @@ test('a repair made by hand after a failed fix_checks step: its line names task_
 // The tool's own words name the next act for a fix made without a worker (the tests above do it: the assign is accepted in every case).
 test('the fix_from_review tool text names task_assign for a fix made without worker_id, and promises no assign by the plan', () => {
   const d = require('../../src/mcp/tools-orchestrator.cjs').ORCHESTRATOR.find((t) => t.name === 'fix_from_review').description;
-  assert.ok(d.includes('worker_id assigns it; if not, task_assign it.'), d);
+  assert.ok(d.includes('worker_id assigns it; else task_assign it.'), d); // only the punctuation changed here: this clause was true and still is
+  assert.ok(d.includes('With follow_up: true (worker_id: ignored), for a held review:'), d); // the follow-up form takes no worker_id (the core test true-remedies.test.cjs makes the call)
   assert.doesNotMatch(d, /the plan does|may stay open/);
 });

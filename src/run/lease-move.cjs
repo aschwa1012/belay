@@ -35,7 +35,7 @@ async function hold(key, label = 'a lease move') {
     clearTimeout(timer);
     if (!ok) {
       release();
-      fail('E_BUSY', `${label} waited ${Math.round((Date.now() - me.since) / 1000)} s for ${prev.label} on ${key}, which has not finished (started ${Math.round((Date.now() - prev.since) / 1000)} s ago); nothing was changed. Look at what ${prev.label} is waiting on (worker_list, task_list); once it ends, retry`, { key, waiting_for: prev.label });
+      fail('E_BUSY', `${label} waited ${Math.round((Date.now() - me.since) / 1000)} s for ${prev.label} on ${key}, which has not finished (started ${Math.round((Date.now() - prev.since) / 1000)} s ago); nothing was changed. Look at what ${prev.label} is waiting on (status and task_list; from the CLI, belay workers and belay tasks); once it ends, retry`, { key, waiting_for: prev.label });
     }
   }
   return { release };
