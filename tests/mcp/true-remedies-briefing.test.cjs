@@ -12,6 +12,8 @@ const { teardown } = require('./rig-teardown.cjs');
 const { openCore } = require('../../src/core/index.cjs');
 const { callerFor } = require('../core/helpers.cjs');
 
+const FAKE_CLAUDE = path.join(__dirname, '..', 'run', 'fakes', 'fake-claude.cjs').split(path.sep).join('/');
+
 test('a worker reads another task by id with briefing, through the adapter', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-briefing-')).split('\\').join('/');
   const data = `${dir}/data`;
@@ -20,7 +22,7 @@ test('a worker reads another task by id with briefing, through the adapter', asy
   const task = await orch.task.create({ spec: 'SOME OTHER TASK SPEC, not leased to this worker' });
   await orch.worker.write({ id: 'lister', substrate: 'claude-code', pid: process.pid, state: 'idle', session_id: 's-l', last_event_at: Date.now(), worktree: dir });
   await orch.shutdownOwner(); await orch.close();
-  const a = launch({ role: 'worker', run: 'live-1', data, workerId: 'lister', fake: false, noEmbed: true });
+  const a = launch({ role: 'worker', run: 'live-1', data, workerId: 'lister', fake: false, noEmbed: true, env: { BELAY_CLAUDE_EXE: FAKE_CLAUDE } });
   t.after(() => teardown(a, dir));
   await a.initialize();
   const r = await a.call('briefing', { task_id: task.id }, 60000);
