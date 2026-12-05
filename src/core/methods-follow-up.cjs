@@ -48,8 +48,11 @@ const reviewIdsOf = (t) => (Array.isArray(t.follows_up.review_ids) ? t.follows_u
 // A follow-up of this run, in any state but cancelled, for this judged task that already covers the review (the idempotency key).
 const openFor = (E, runId, taskId, reviewId) => rows.currentAll(E.store, 'task').find((t) => t.follows_up && t.follows_up.task_id === taskId && t.run_id === runId && t.state !== 'cancelled' && reviewIdsOf(t).includes(reviewId)) || null;
 
-// The tasks of this run that follow up `root`, cancelled ones included.
-const usedFor = (E, runId, root) => rows.currentAll(E.store, 'task').filter((t) => t.follows_up && t.follows_up.root === root && t.run_id === runId).length;
+// The tasks of this run that follow up `root` and count against the cap: every state but cancelled (review-state.cjs followCounts, which `follow_ups_left` reads too).
+const usedFor = (E, runId, root) => {
+  const { followCounts } = require('./review-state.cjs');
+  return rows.currentAll(E.store, 'task').filter((t) => t.follows_up && t.follows_up.root === root && t.run_id === runId && followCounts(t)).length;
+};
 const capOf = (E, runId) => { const run = rows.current(E.store, 'run', runId); return run && run.max_follow_ups != null ? Number(run.max_follow_ups) : null; };
 
 // Called by task.create for a task that follows up, in the turn that writes it: a follow-up already open for the review is
