@@ -260,6 +260,8 @@ async function recordHead(E, treePath, base, by) {
 
 // The call's shared budget. BELAY_TEST_MERGE_BUDGET_MS (tests only) can shorten it, never lengthen it.
 const budgetMs = () => { const t = Number(process.env.BELAY_TEST_MERGE_BUDGET_MS); return t > 0 ? Math.min(t, ACCEPTANCE_BUDGET_MS) : ACCEPTANCE_BUDGET_MS; };
+// The integration-branch checks' deadline: the call's start plus the budget. Test seam: with BELAY_TEST_MERGE_BUDGET_MS set, the budget starts at the checks (slow setup cannot spend it), never past the call's own cap.
+const untilOf = (t0call) => (Number(process.env.BELAY_TEST_MERGE_BUDGET_MS) > 0 ? Math.min(Date.now() + budgetMs(), t0call + ACCEPTANCE_BUDGET_MS) : t0call + budgetMs());
 
 // Every task whose commit is on the head: the merged entries, each task an entry covers (it landed inside another's merge), and the tasks left out of
 // the carry (their branch was judged again; the merged commit is still there). The commands of all of them are this head's checks.
@@ -362,7 +364,7 @@ async function merge(E, caller, args) {
         const older = [...landed].filter((id) => !listed.has(id)).map((id) => rows.current(E.store, 'task', id)).filter(Boolean);
         const reuse = INC.reuseFor(E, repo, into, out.head_sha, (await G.dirtyPaths(tree.path)).length === 0);
         const endSpan = EC.beginSpan(`integration ${base.id}`); // ADR 0061 section 4 (b): it ran beside the evaluations that overlapped it, and they beside it
-        try { out.checks = await require('./activity.cjs').within({ dir: E.dataDir, task_ids: [...landed], integration_id: base.id }, () => rerun(args.evaluate === false ? [] : [...tasks, ...older].filter((t) => landed.has(t.id)), tree.path, reuse, out.head_sha, (a, b) => EC.during(`integration ${base.id}`, a, b), extra, t0call + budgetMs(), E.store)); } finally { endSpan(); }
+        try { out.checks = await require('./activity.cjs').within({ dir: E.dataDir, task_ids: [...landed], integration_id: base.id }, () => rerun(args.evaluate === false ? [] : [...tasks, ...older].filter((t) => landed.has(t.id)), tree.path, reuse, out.head_sha, (a, b) => EC.during(`integration ${base.id}`, a, b), extra, untilOf(t0call), E.store)); } finally { endSpan(); }
         out.passed = require('./integration-checks.cjs').headPassed(out.checks);
         if (!stop) {
           if (!out.checks.length) out.error = { message: 'the merged tasks declare no acceptance commands, so nothing was re-run and nothing is proven' };

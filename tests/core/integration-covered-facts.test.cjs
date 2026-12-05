@@ -102,7 +102,7 @@ slow('an evaluate:false repeat keeps a covered task\'s unfinished check: the hea
     process.env.BELAY_TEST_MERGE_BUDGET_MS = '4000';
     const r = await e.orch.integration.merge({ task_ids: [e.t.id], into: INTO });
     assert.strictEqual(r.passed, null);
-    // the budget covers the whole call, so on a slow machine X's and T's commands may not finish either: S's must be among those that did not
+    // the budget (started at the checks, with the test variable set) covers all of them, so on a slow machine X's and T's commands may not finish either: S's must be among those that did not
     const owed = IC.unfinishedOf(r.checks).map((c) => c.task_ids.join()).sort();
     assert.ok(owed.includes(e.s.id), 'S\'s command did not finish');
     assert.deepStrictEqual(IC.unfinishedOf(r.checks).filter((c) => c.exit_code === 0 && !c.timed_out), [], 'no command that ran to its own exit 0 reads unfinished'); // one the budget cut can still record exit 0, with timed_out
