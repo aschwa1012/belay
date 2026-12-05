@@ -53,7 +53,10 @@ async function amend(E, caller, args) {
     if (plan) require('./build-share.cjs').refuse(rows.currentAll(E.store, 'task').filter((o) => o.run_id === caller.run_id), task.id, plan.policy);
     if (planOnly) {
       if (args.spec !== undefined && args.spec !== task.spec) throw err('E_ARGS', 'task.create amend: a spec changes with an acceptance; a policy-only amend revises the plan alone', { task_id: task.id, fields: ['spec'] });
-      return rows.append(E.store, 'task', { ...task, ...plan, acted_by: null, trigger: null }, E.writtenBy(caller), Date.now());
+      const row = rows.append(E.store, 'task', { ...task, ...plan, acted_by: null, trigger: null }, E.writtenBy(caller), Date.now());
+      // A plan taken away cannot undo a step already claimed on the task: say so, rather than answer as if nothing could still happen.
+      const started = args.policy === null ? E.store.p("SELECT seq, step FROM policy_step WHERE task_id = ? AND outcome = 'started' ORDER BY seq").all(task.id) : [];
+      return started.length ? { ...row, plan_steps_in_flight: started.map((s) => ({ seq: s.seq, step: s.step })), plan_note: `the plan takes no further step on ${task.id}, but ${started.length === 1 ? 'a step was' : 'steps were'} already started (${started.map((s) => `${s.step} #${s.seq}`).join(', ')}) and may still finish; what it makes is yours to handle` } : row;
     }
     if (task.state === 'done') throw err('E_TASK_DONE', `task ${task.id} is done, and done is final; its acceptance cannot change under it. Create a new task to redo the work`, { task_id: task.id, state: 'done' });
     const l = rows.currentLeaseForTask(E.store, task.id);

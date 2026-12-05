@@ -80,6 +80,7 @@ function policyOf(task, byId) {
   for (let n = 0; t && n < 100; n++) {
     const p = parse(t.policy);
     if (p) return p;
+    if (t.policy_rev != null) return null; // its plan was amended away (a plan's revision is stamped only by an amend or a plan given at creation): it takes none, not its work's
     const up = byId ? byId.get(t.repairs || (Array.isArray(t.depends_on) && t.depends_on.length === 1 ? t.depends_on[0] : null)) : null;
     t = up && inherits(t, up, byId) ? up : null;
   }
