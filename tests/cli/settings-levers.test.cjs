@@ -105,6 +105,8 @@ test('settings: a refused memory write exits 2, quotes the message and leaves th
       [['memory.nope', 'true'], /unknown key memory\.nope/],
       [['memory.rules', 'true'], /memory\.rules was removed and is ignored/],
       [['memory.knowledge_agent', 'true'], /memory\.knowledge_agent was removed: set to false it is ignored/],
+      [['memory.bottle', 'true'], /memory\.bottle was removed: set to false it is ignored/],
+      [['memory.bottle_bytes', '1000'], /memory\.bottle_bytes was removed and is ignored/],
     ];
     for (const [args, re] of refusals) {
       const r = cli(dir, ['settings', ...args]);

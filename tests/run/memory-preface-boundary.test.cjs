@@ -1,8 +1,8 @@
 'use strict';
 require('../helpers/temp-root.cjs').enforceSafeTemp(process.env); // scratch never lands in an indexed folder, even for a bare `node file`
 // memory-preface-boundary.test.cjs — where a replacement's conversation begins is read from the store, not held on the worker object:
-// the replacement's first receipt carries `convo:{"carried":[...]}` in its `key`, the earlier row ids its bottle still holds. So a failed read, a row whose
-// syntax is quoted in retained prose, and a process that adopts the worker are all judged from the receipts alone.
+// the replacement's first receipt carries `convo:{"carried":[...]}` in its `key`, the earlier row ids the replacement still holds (none). So a failed read
+// and a process that adopts the worker are judged from the receipts alone.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -11,7 +11,6 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { createRunManager } = require('../../src/run/index.cjs');
-const { bottleRowIds } = require('../../src/run/memory-preface.cjs');
 const { createFakeCore } = require('./fake-core.cjs');
 const { cleanup } = require('../core/helpers.cjs');
 
@@ -33,8 +32,6 @@ async function withEnv(vars, fn) {
   try { return await fn(); } finally { for (const k of Object.keys(vars)) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } }
 }
 const received = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).text) : []);
-const assistant = (text) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text }] } }) + '\n';
-const filler = (n) => Array.from({ length: n }, (_, i) => assistant(`filler message ${i} ${'x'.repeat(300)}`)).join('');
 
 // `rows` is read at each call, so a test can change what the store holds between launches. A row line renders as the real index does.
 function memoryCore(levers, rows) {
@@ -56,16 +53,14 @@ function memoryCore(levers, rows) {
   return core;
 }
 
-// A worker that was shown mem-a at its spawn and mem-b at a resume, then ran 40 more messages: the 12 KB bottle drops the resume's message.
-async function throughResume(m, rows, extra = '') {
+// A worker that was shown mem-a at its spawn and mem-b at a resume, with no session left to resume.
+async function throughResume(m, rows) {
   await m.spawn({ substrate: 'claude-code', worktree: m._sb.worktree, prompt: PROMPT, worker_id: 'w1', task_id: 't1' });
   await m._waitTurn('w1', 8000);
   rows.push('mem-b');
   assert.strictEqual((await m.restart({ worker_id: 'w1', first_turn_timeout_ms: 8000 })).branch, 'resume');
   await m._waitTurn('w1', 8000);
-  const w = m._worker('w1');
-  fs.appendFileSync(w.streamPath, filler(40) + extra);
-  w.sessionId = null;
+  m._worker('w1').sessionId = null;
 }
 const replace = async (m) => assert.strictEqual((await m.restart({ worker_id: 'w1', first_turn_timeout_ms: 8000 })).branch, 'replace');
 
@@ -82,42 +77,9 @@ async function scenario(core, rows, fn) {
   }
 }
 
-test('legacy: bottleRowIds counts a row only as a line of a user message', () => {
-  const text = [
-    'BEGIN', 'user: the task',
-    '  INDEX',
-    '  - mem-a [note/unverified] title of mem-a',
-    '  - mem-c [note/unverified] see - mem-b [ for the syntax',
-    'assistant: prose that shows the syntax "- mem-d [" and then',
-    '  - mem-e [note/x] a complete row in an assistant message',
-    'user (generated, resume): - mem-f [note/x] a message that opens with a row',
-    '[tool Bash: ls; 3 lines]',
-    '  - mem-g [note/x] indented under a tool line', 'END', '',
-  ].join('\n');
-  assert.deepStrictEqual([...bottleRowIds(text)].sort(), ['mem-a', 'mem-c', 'mem-f']);
-  assert.deepStrictEqual([...bottleRowIds('')], []);
-  assert.deepStrictEqual([...bottleRowIds(null)], []);
-});
-
-test('legacy: a dropped row whose syntax is retained in assistant prose is still shown again', async () => {
-  const rows = ['mem-a'];
-  const core = memoryCore({ first_message_index: true, bottle: true, bottle_bytes: 12000 }, rows);
-  await scenario(core, rows, async (m, recv) => {
-    // The last assistant message is always kept, and it quotes the row syntax, as a worker explaining the index might.
-    await throughResume(m, rows, assistant('The index lists rows as "- mem-b [" then a type.\n- mem-b [note/x] and even a whole line of it'));
-    await replace(m);
-    const resumeText = fs.readFileSync(fwd(path.join(m._worker('w1').dir, 'resume.md')), 'utf8');
-    assert.ok(resumeText.includes('"- mem-b ['), 'the prose that quotes the syntax is retained');
-    assert.deepStrictEqual([...bottleRowIds(resumeText)], ['mem-a'], 'the bottle holds the opening row and the dropped resume row is gone');
-    const idx = core.calls.filter((c) => c.method === 'memory.index');
-    assert.deepStrictEqual(idx[2].args.exclude_ids, ['mem-a']);
-    assert.ok(received(recv)[2].includes('- mem-b ['), 'mem-b is shown to the replacement');
-  });
-});
-
 test('legacy: a replace whose receipts could not be read for once holds nothing of the old conversation: the next resume is shown the rows again', async () => {
   const rows = ['mem-a', 'mem-b'];
-  const core = memoryCore({ first_message_index: true, bottle: true }, rows);
+  const core = memoryCore({ first_message_index: true }, rows);
   await scenario(core, rows, async (m, recv) => {
     await m.spawn({ substrate: 'claude-code', worktree: m._sb.worktree, prompt: PROMPT, worker_id: 'w1', task_id: 't1' });
     await m._waitTurn('w1', 8000);
@@ -141,24 +103,20 @@ test('legacy: a replace whose receipts could not be read for once holds nothing 
 
 test('legacy: a process that adopts the worker after a replace finds the same boundary in the store', async () => {
   const rows = ['mem-a'];
-  const core = memoryCore({ first_message_index: true, bottle: true, bottle_bytes: 12000 }, rows);
+  const core = memoryCore({ first_message_index: true }, rows);
   await scenario(core, rows, async (m) => {
     await throughResume(m, rows);
     await replace(m);
     await m._waitTurn('w1', 8000);
     rows.push('mem-c');
-    // Another process knows nothing of the replace the first one made: nothing of it is on the worker object.
-    const adopted = m._worker('w1');
-    adopted.bottleText = null;
-    adopted.bottleCarriesFirst = false;
     assert.strictEqual((await m.restart({ worker_id: 'w1', first_turn_timeout_ms: 8000 })).branch, 'resume');
     const idx = core.calls.filter((c) => c.method === 'memory.index');
     assert.strictEqual(idx.length, 4);
-    assert.deepStrictEqual(idx[2].args.exclude_ids, ['mem-a'], 'the replace carried only mem-a');
-    assert.deepStrictEqual([...idx[3].args.exclude_ids].sort(), ['mem-a', 'mem-b'], 'the resume holds what the bottle carried and what the replacement was shown');
+    assert.deepStrictEqual(idx[2].args.exclude_ids, [], 'the replace carried nothing');
+    assert.deepStrictEqual([...idx[3].args.exclude_ids].sort(), ['mem-a', 'mem-b'], 'the resume holds what the replacement was shown');
     const replaceReceipt = core.events.filter((e) => e.kind === 'index_injected')[2];
-    assert.deepStrictEqual(JSON.parse(replaceReceipt.key.slice('convo:'.length)), { carried: ['mem-a'] });
-    assert.deepStrictEqual(replaceReceipt.row_ids, ['mem-b']);
+    assert.deepStrictEqual(JSON.parse(replaceReceipt.key.slice('convo:'.length)), { carried: [] });
+    assert.deepStrictEqual(replaceReceipt.row_ids, ['mem-a', 'mem-b']);
   });
 });
 
@@ -167,7 +125,7 @@ const indexCalls = (core) => core.calls.filter((c) => c.method === 'memory.index
 
 test('legacy: a replacement whose boundary receipt could not be written makes the next resume show every row, and the resume writes the boundary', async () => {
   const rows = ['mem-a'];
-  const core = memoryCore({ first_message_index: true, bottle: true, bottle_bytes: 12000 }, rows);
+  const core = memoryCore({ first_message_index: true }, rows);
   await scenario(core, rows, async (m, recv) => {
     await throughResume(m, rows);
     const write = core.memory.recordEvent;
@@ -193,7 +151,7 @@ test('legacy: a replacement whose boundary receipt could not be written makes th
 
 test('legacy: a boundary write that fails once is tried again, so the next resume still reads the store', async () => {
   const rows = ['mem-a'];
-  const core = memoryCore({ first_message_index: true, bottle: true, bottle_bytes: 12000 }, rows);
+  const core = memoryCore({ first_message_index: true }, rows);
   await scenario(core, rows, async (m) => {
     await throughResume(m, rows);
     const write = core.memory.recordEvent;
@@ -210,7 +168,7 @@ test('legacy: a boundary write that fails once is tried again, so the next resum
 test('legacy: redaction of a receipt\'s message cannot alter the boundary', async () => {
   const { redact } = require('../../src/core/redact.cjs');
   const rows = ['mem-a'];
-  const core = memoryCore({ first_message_index: true, bottle: true, bottle_bytes: 12000 }, rows);
+  const core = memoryCore({ first_message_index: true }, rows);
   await scenario(core, rows, async (m) => {
     await throughResume(m, rows);
     const write = core.memory.recordEvent;
@@ -224,13 +182,13 @@ test('legacy: redaction of a receipt\'s message cannot alter the boundary', asyn
     assert.throws(() => JSON.parse(failed.message), 'the redaction cut the message JSON, as the ledger would');
     await m._waitTurn('w1', 8000);
     assert.strictEqual((await m.restart({ worker_id: 'w1', first_turn_timeout_ms: 8000 })).branch, 'resume');
-    assert.deepStrictEqual(indexCalls(core).pop().args.exclude_ids, ['mem-a'], 'the replacement was shown nothing but its bottle holds mem-a');
+    assert.deepStrictEqual(indexCalls(core).pop().args.exclude_ids, [],'the replacement was shown nothing and carried nothing');
   });
 });
 
 test('legacy: a boundary key that cannot be read is a boundary with nothing carried', async () => {
   const rows = ['mem-a'];
-  const core = memoryCore({ first_message_index: true, bottle: true, bottle_bytes: 12000 }, rows);
+  const core = memoryCore({ first_message_index: true }, rows);
   await scenario(core, rows, async (m) => {
     await throughResume(m, rows);
     core.events.push({ kind: 'index_injected', worker_id: 'w1', ok: 1, row_ids: [], key: 'convo:{"carri' });
@@ -243,7 +201,7 @@ test('legacy: a boundary key that cannot be read is a boundary with nothing carr
 
 test('legacy: a process that adopts the worker after a lost boundary write still shows every row, and its repair clears the loss', async () => {
   const rows = ['mem-a'];
-  const core = memoryCore({ first_message_index: true, bottle: true, bottle_bytes: 12000 }, rows);
+  const core = memoryCore({ first_message_index: true }, rows);
   await scenario(core, rows, async (m, recv) => {
     await throughResume(m, rows);
     const write = core.memory.recordEvent;

@@ -61,7 +61,7 @@ const TYPE_RE = /^[a-z][a-z0-9_-]{0,31}$/;
 const safeType = t => (typeof t === 'string' && TYPE_RE.test(t) ? t : 'fact');
 
 // The framing every block of memory carries when it is put in front of a model (ADR 0042 decision 2): the index in a
-// compact form (memory-index.cjs), the bottle adapted to a conversation (bottle.cjs). Row text inside a block is indented, so only belay writes at column 0.
+// compact form (memory-index.cjs). Row text inside a block is indented, so only belay writes at column 0.
 const FRAME = Object.freeze({
   begin: 'BEGIN MEMORY',
   end: 'END MEMORY',

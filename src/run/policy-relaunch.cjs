@@ -2,7 +2,7 @@
 // policy-relaunch.cjs — a plan relaunches a builder that died unexpectedly, once, and the orchestrator is woken (E4) only when that did not work
 // (ADR 0074). A worker's death releases its leases and puts the task it held back to `open` (core/lease-holder-dead.cjs), so a task the plan's
 // build or fix step gave a worker, now `open` and unleased with that worker's row `dead`, is a builder that died mid-task. The `relaunch` step:
-//   - restarts the same worker on its session (the run manager's restart: it resumes the session, or starts fresh with the bottle when none is
+//   - restarts the same worker on its session (the run manager's restart: it resumes the session, or starts fresh with a resume document when none is
 //     left, and grants the death-released lease back); if the lease is not back, it assigns the task, and a worker that cannot hold it is
 //     stopped, never left running beside whoever has the task; else
 //   - spawns a fresh coder with the plan's `build.spawn` agent type on the same task and tree (the spawn assigns the task, as the build step

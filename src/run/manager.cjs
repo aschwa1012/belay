@@ -26,7 +26,6 @@ const GD = require('./launch-guard.cjs'); const NR = require('./note-review.cjs'
 // build step 6c: `wait`, `decideBranch`, `restartFirstText` and the resume-window constants moved
 // verbatim into their own files (the 500-line rule); re-exported under the same names below.
 const { createWait } = require('./wait.cjs');
-const SENT = require('./sent-log.cjs'); // ADR 0042 decision 4: the record of what is written to a worker's stdin
 const { decideBranch, restartFirstText, holdForLaunch, leaseField, leaseNote, lostNote, CLAUDE_RESUME_WINDOW_MS, CODEX_RESUME_WINDOW_MS } = require('./restart.cjs');
 // build step 6e-4: pause and resume (the park design, ADR 0023 amendment 2), and the one per-worker
 // operation slot pause, resume, restart and stop all share.
@@ -161,18 +160,17 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     return spec;
   }
 
-  function sendStdin(w, text, kind = 'message') {
+  function sendStdin(w, text) {
     const line = JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } }) + '\n';
     w.child.stdin.write(line);
     w.parser.noteStdinWrite();
-    SENT.record(w, ctx, kind, text); // ADR 0042 decision 4: the user side of a bottle, only with memory.bottle on
     return Buffer.byteLength(text, 'utf8');
   }
 
   // Send the opening message for a launch. Claude Code takes it on stdin; Codex already has it in
   // argv, but the turn is still one the harness asked for, so the parser is told either way.
-  function openWith(w, text, kind) {
-    if (w.substrate === 'claude-code') sendStdin(w, text, kind);
+  function openWith(w, text) {
+    if (w.substrate === 'claude-code') sendStdin(w, text);
     else w.parser.noteStdinWrite();
   }
 
@@ -265,7 +263,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     return guarded(w, async () => {
       await writeRow(w, 'starting'); await LG.holdIfPaused(ctx.core, ctx.runId, w); // the pid row is listable now: a run pause that listed nothing before it is held here
       await SM.recheck(w, ctx); // and again in the step before the first message is written: a grant that moved ends the start (the guard kills the process and writes the row dead)
-      openWith(w, first, 'task'); SM.release(w); // the first message is written: the next move of the task may run
+      openWith(w, first); SM.release(w); // the first message is written: the next move of the task may run
 
       const ready = await W.waitReady(w, startup_timeout_ms);
       if (!ready) {
@@ -351,7 +349,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     let init;
     await guarded(w, async () => {
       await writeRow(w, 'starting'); if (!skipDeadPidKill) await LG.holdIfPaused(ctx.core, ctx.runId, w, { restart: true });
-      openWith(w, firstText, 'resume');
+      openWith(w, firstText);
 
       const t0 = now();
       const ready = await W.waitReady(w, 60000);

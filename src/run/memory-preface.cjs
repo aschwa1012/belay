@@ -84,10 +84,8 @@ async function receiptsOf(ctx, w) {
 const showed = (ev) => !(ev.ok === 0 || ev.ok === false) && Array.isArray(ev.row_ids);
 
 // A replacement starts a new conversation, and its first receipt says so: the receipt's `key` carries `convo:{"carried":[ids]}`, the ids of
-// the earlier rows that the replacement's bottle still holds. The boundary is therefore read from the store with the receipts it
-// divides, in one read, so a failed read leaves no boundary half set, and any process that adopts the worker finds the same one.
-// A replacement whose receipts could not be read records `carried: []`: nothing is then taken as held, which shows rows again and never
-// withholds one.
+// the earlier rows that the replacement still holds, which is none: a replacement is shown the whole index again, and never has a row
+// withheld. Any process that adopts the worker finds the same boundary in the store, with the receipts it divides.
 // The boundary is in the receipt's `key`, a column the ledger stores as written. It is not in the `message`: the ledger redacts the
 // message as text (a pattern can cut the JSON, an id can look like a secret), so control state there can be lost or altered.
 // A key that names a boundary and cannot be read is a boundary with nothing carried, so the rows are shown again, never withheld.
@@ -108,26 +106,6 @@ function heldIds(list) {
   list.forEach((ev, i) => { if (convoOf(ev)) at = i; });
   const ids = new Set(at >= 0 ? convoOf(list[at]).carried : []);
   list.forEach((ev, i) => { if (i >= at && showed(ev)) for (const id of ev.row_ids) ids.add(id); });
-  return ids;
-}
-
-// The row ids a bottle's text holds as index rows. Only a user message counts: belay writes the index into what it sends, while
-// assistant prose and tool lines are the model's own words. A row renders `- <id> [type/status] title` at the start of a line,
-// which inside a message is indented two spaces (bottle.cjs `message`), so a title or a prose line that merely mentions
-// `- <id> [` mid-line is not a row. That a bottle kept the opening task message proves the opening index survived, never a
-// later relaunch's, which the bottle may have dropped.
-const USER_HEAD = /^user(?: \(generated, [a-z]+\))?: /;
-const ROW_LINE = /^(?:  |user(?: \(generated, [a-z]+\))?: )- (\S+) \[/;
-function bottleRowIds(text) {
-  const ids = new Set();
-  let inUser = false;
-  for (const line of String(text || '').split('\n')) {
-    if (USER_HEAD.test(line)) inUser = true;
-    else if (!line.startsWith('  ')) inUser = false;
-    if (!inUser) continue;
-    const m = ROW_LINE.exec(line);
-    if (m) ids.add(m[1]);
-  }
   return ids;
 }
 
@@ -215,7 +193,7 @@ function noIndexNotice(e) {
 // A failure to embed is never silent. Under `stop` the launch injects nothing (stopReceipt; a spawn is refused before it gets
 // here, see `preface`). Under `continue`, after the spawn's own bound, or when the call itself failed and the run's mode is not
 // known, the index is built from keywords alone and the receipt (ok 1, hybrid false) names the failure.
-// `replacing` ({ bottle }) marks the first launch of a replacement conversation; `bottle` is the text its bottle carries ('' for none).
+// `replacing` marks the first launch of a replacement conversation: it holds nothing of the old one, so every row is shown again.
 async function indexBlock(w, ctx, prompt, given, replacing = null) {
   const lv = await levers(ctx, w);
   if (!lv.first_message_index) return '';
@@ -228,12 +206,7 @@ async function indexBlock(w, ctx, prompt, given, replacing = null) {
   let got;
   try {
     const list = await receiptsOf(ctx, w);
-    let exclude;
-    if (replacing) {
-      const rows = bottleRowIds(replacing.bottle);
-      convo = { carried: [...new Set(list.filter(showed).flatMap((ev) => ev.row_ids))].filter((id) => rows.has(id)) };
-      exclude = convo.carried;
-    } else exclude = w.convoLost ? [] : [...heldIds(list)];
+    const exclude = replacing || w.convoLost ? [] : [...heldIds(list)];
     const query = queryOf(prompt);
     got = await ctx.core.memory.index({
       task_id: w.taskId || undefined, worker_id: w.id, max_bytes: lv.index_bytes, exclude_ids: exclude,
@@ -301,12 +274,10 @@ async function projectSubjects(ctx, w) {
 }
 
 // A relaunch: the same index, after the relaunch's own text, leaving out the rows this conversation already holds. A resumed session
-// holds all it was shown. `fresh` (a replacement) begins a new conversation: it holds only what its bottle carried (`w.bottleText`,
-// set by the restart only when the bottle kept the recorded first message), and a replacement with no bottle holds nothing of the old one,
+// holds all it was shown. `fresh` (a replacement) begins a new conversation: it holds nothing of the old one,
 // so it is shown the whole index again.
 async function relaunch(w, ctx, firstText, { fresh = false, message = null } = {}) {
-  const replacing = fresh && (await levers(ctx, w)).first_message_index
-    ? { bottle: w.bottleCarriesFirst === true && typeof w.bottleText === 'string' ? w.bottleText : '' } : null;
+  const replacing = fresh && (await levers(ctx, w)).first_message_index;
   const text = await indexBlock(w, ctx, undefined, undefined, replacing);
   const out = !text ? firstText : firstText ? `${firstText}
 
@@ -365,4 +336,4 @@ async function runEnd(ctx) {
   }
 }
 
-module.exports = { spawnLevers, SPAWN_EMBED_MS, bottleRowIds, memoryPreface, relaunch, preface, contractTail, parserOpts, levers, runEnd };
+module.exports = { spawnLevers, SPAWN_EMBED_MS, memoryPreface, relaunch, preface, contractTail, parserOpts, levers, runEnd };

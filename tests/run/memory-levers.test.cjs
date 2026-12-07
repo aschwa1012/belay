@@ -23,16 +23,16 @@ function coreWith(memoryLevers, { fail = 0 } = {}) {
 
 test('DEFAULTS: every lever that does something new is off, redaction is on', () => {
   assert.strictEqual(DEFAULTS.redact, true);
-  for (const k of ['capture', 'observations', 'project_writes', 'cost_ledger', 'first_message_index', 'bottle', 'wrapup']) {
+  for (const k of ['capture', 'observations', 'project_writes', 'cost_ledger', 'first_message_index', 'wrapup']) {
     assert.strictEqual(DEFAULTS[k], false, k);
   }
-  assert.ok(!('knowledge_agent' in DEFAULTS));
+  for (const k of ['knowledge_agent', 'bottle', 'bottle_bytes']) assert.ok(!(k in DEFAULTS), k);
   assert.strictEqual(DEFAULTS.summaries, 'off');
   assert.strictEqual(DEFAULTS.project, null);
   assert.ok(Object.isFrozen(DEFAULTS));
   assert.ok(isDefault(parseMemoryBlock(undefined).value));
   assert.ok(isDefault(parseMemoryBlock(null).value));
-  assert.ok(!isDefault({ ...DEFAULTS, bottle: true }));
+  assert.ok(!isDefault({ ...DEFAULTS, wrapup: true }));
 });
 
 test('leversFor: defaults when the row has none or there is no row, and one read is cached per manager', async () => {
@@ -53,19 +53,22 @@ test('leversFor: a partial stored block is filled with defaults, an unreadable o
   assert.deepStrictEqual(await leversFor(coreWith(JSON.stringify({ capture: true })), 'r'), { ...DEFAULTS, capture: true });
   assert.deepStrictEqual(await leversFor(coreWith('{not json'), 'r'), DEFAULTS);
   assert.deepStrictEqual(await leversFor(coreWith(JSON.stringify({ observations: true })), 'r'), DEFAULTS, 'an invalid stored block is not half applied');
-  const flaky = coreWith(JSON.stringify({ bottle: true }), { fail: 1 });
+  const flaky = coreWith(JSON.stringify({ wrapup: true }), { fail: 1 });
   await assert.rejects(leversFor(flaky, 'r'), /owner busy/);
-  assert.strictEqual((await leversFor(flaky, 'r')).bottle, true, 'the failure was not cached');
+  assert.strictEqual((await leversFor(flaky, 'r')).wrapup, true, 'the failure was not cached');
 });
 
-test('a stored row that holds the removed knowledge_agent key, on or off, is read without it and never refused', async () => {
+test('a stored row that holds the removed knowledge_agent, bottle and bottle_bytes keys, on or off, is read without them and never refused', async () => {
   for (const v of [false, true]) {
-    assert.deepStrictEqual(await leversFor(coreWith(JSON.stringify({ ...DEFAULTS, knowledge_agent: v, capture: true })), 'r'), { ...DEFAULTS, capture: true }, String(v));
+    const stored = { ...DEFAULTS, knowledge_agent: v, bottle: v, bottle_bytes: v ? 1 : 65536, capture: true };
+    assert.deepStrictEqual(await leversFor(coreWith(JSON.stringify(stored)), 'r'), { ...DEFAULTS, capture: true }, String(v));
   }
-  assert.strictEqual(parseMemoryBlock({ knowledge_agent: true }).error.includes('knowledge_agent'), true, 'a spec or config that sets it on is refused');
-  assert.deepStrictEqual(parseMemoryBlock({ knowledge_agent: false }).ignored, ['knowledge_agent'], 'off is accepted and named');
+  for (const k of ['knowledge_agent', 'bottle']) {
+    assert.strictEqual(parseMemoryBlock({ [k]: true }).error.includes(k), true, `a spec or config that sets ${k} on is refused`);
+  }
+  assert.deepStrictEqual(parseMemoryBlock({ knowledge_agent: false, bottle: false, bottle_bytes: 1 }).ignored, ['knowledge_agent', 'bottle', 'bottle_bytes'], 'off is accepted and named');
   const { resolveRouting } = require('../../src/core/retrieval-routing.cjs');
-  assert.doesNotThrow(() => resolveRouting({ levers: { ...DEFAULTS, knowledge_agent: true }, agentTypes: ['coder'] }), 'a raw stored block reaches the routing resolver');
+  assert.doesNotThrow(() => resolveRouting({ levers: { ...DEFAULTS, knowledge_agent: true, bottle: true, bottle_bytes: 65536 }, agentTypes: ['coder'] }), 'a raw stored block reaches the routing resolver');
 });
 
 test('leversFor: a runId other than the core\'s own run is refused, not answered with the caller\'s levers', async () => {
