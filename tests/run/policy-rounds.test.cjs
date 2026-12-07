@@ -328,9 +328,9 @@ test('C3: a conflict is not superseded by the next work merged in the same pass:
   const e = await M.env({ label: 'round-conflict-next' });
   try {
     const { a, b, c, out } = await conflicting(e, { third: true });
-    assert.deepStrictEqual(names(out), [['integrate', a.id, 'done'], ['integrate', b.id, 'done'], ['integrate', c.id, 'done']]);
+    assert.deepStrictEqual(names(out), [['integrate', a.id, 'done'], ['integrate', b.id, 'done'], ['integrate', c.id, 'skipped']], 'one call stops at the conflict: c is not reached');
     assert.deepStrictEqual(await e.poll(), [], 'no E3: the plan takes it');
-    assert.deepStrictEqual(names(await e.tick()), [['fix_conflict', b.id, 'done']], 'the conflicting work still gets its round');
+    assert.deepStrictEqual(names(await e.tick()).sort(), [['fix_conflict', b.id, 'done'], ['integrate', c.id, 'done']], 'c is merged next, and the conflicting work still gets its round');
   } finally { await e.close(); }
 });
 
@@ -351,8 +351,8 @@ test('C3: with no fix step the conflict still wakes E3 when another work was mer
   } finally { await e.close(); }
 });
 
-// Work a adds bad.txt; b's check fails once a is in the tree it is merged into; c is unrelated and held.
-async function redBranch(e, plan = M.PLAN) {
+// Work a adds bad.txt; b's check fails once a is in the tree it is merged into; c is unrelated and held only once `c.hold()` is called (a work that is ready with a and b is in their merge call).
+async function redBranch(e, plan = M.PLAN, { holdC = true } = {}) {
   const repo = makeRepo(e.dir);
   await e.orch.run.attach({ adapter_pid: process.pid, project_dir: repo });
   const work = async (label, files, acceptance) => {
@@ -366,17 +366,17 @@ async function redBranch(e, plan = M.PLAN) {
   };
   const a = await work('a', { 'bad.txt': 'x\n' }, M.PASS);
   const b = await work('b', { 'check.cjs': "process.exit(require('node:fs').existsSync('bad.txt') ? 1 : 0);\n" }, { commands: [{ argv: [process.execPath, 'check.cjs'], timeout_ms: 20000 }] });
-  const c = await work('c', { 'c.txt': 'c\n' }, M.PASS);
-  return { a, b, c };
+  const later = () => work('c', { 'c.txt': 'c\n' }, M.PASS); return { a, b, c: holdC ? await later() : null, later };
 }
 const resolveB = (b) => { git(b.wt, 'merge', '-q', '--no-edit', 'belay/integrate/test-run'); git(b.wt, 'rm', '-q', 'bad.txt'); commit(b.wt, 'remove the file the check refuses'); };
 
 test('C3: nothing is merged onto a red branch: the next work waits until the failing work\'s fix lands, so it is not blamed for it', async () => {
   const e = await M.env({ label: 'round-red-hold' });
   try {
-    const { a, b, c } = await redBranch(e);
+    const { a, b, later } = await redBranch(e, M.PLAN, { holdC: false });
     const first = await e.tick();
-    assert.deepStrictEqual(names(first).filter((s) => s[2] !== 'skipped'), [['integrate', a.t.id, 'done'], ['integrate', b.t.id, 'done']], 'c is held');
+    assert.deepStrictEqual(names(first), [['integrate', a.t.id, 'done'], ['integrate', b.t.id, 'done']], 'a and b are one call');
+    const c = await later(); // c is ready after the red call
     const ints = async () => (await e.h.integration.list({})).integrations;
     assert.ok((await ints()).every((i) => !i.task_ids.includes(c.t.id)), 'c was not merged onto the red branch');
     assert.deepStrictEqual(names(await e.tick()), [['fix_checks', b.t.id, 'done']], 'the failing work gets the round, and still c waits');

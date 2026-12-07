@@ -50,7 +50,7 @@ test('a claim that rejects for a chained integrate while the pass awaits a build
   } finally { process.off('unhandledRejection', onU); await e.close(); }
 });
 
-test('a side pass and the looping main pass never both start a merge chain: m4 does not merge while m3 is in flight', async () => {
+test('a side pass and the looping main pass never both start a merge chain: no two merge calls overlap, and m3 and m4 are one call', async () => {
   const e = await env('chain-two-passes');
   const als = new AsyncLocalStorage();
   const log = [];
@@ -63,10 +63,14 @@ test('a side pass and the looping main pass never both start a merge chain: m4 d
     await holds(e, 'm1');
     const g1 = defer(), g3 = defer(), gS = defer(), relS = defer(), relP = defer();
     let afterM1 = false, pRunGets = 0, stallS = false;
+    let inFlight = 0, overlap = false; const calls = [];
     const merge = (v) => async (a) => {
-      const id = a.task_ids[0]; log.push(`merge-start:${id}`);
-      if (id === 'm1') await g1.p; if (id === 'm3') await g3.p;
-      const r = await v.integration.merge(a); log.push(`merge-end:${id}:${r.state}`); if (id === 'm1') afterM1 = true; return r;
+      const id = a.task_ids[0]; log.push(`merge-start:${id}`); calls.push(a.task_ids.join('+'));
+      if (++inFlight > 1) overlap = true;
+      try {
+        if (id === 'm1') await g1.p; if (id === 'm3') await g3.p;
+        const r = await v.integration.merge(a); log.push(`merge-end:${id}:${r.state}`); if (id === 'm1') afterM1 = true; return r;
+      } finally { inFlight--; }
     };
     const runGet = async (a) => {
       const who = als.getStore();
@@ -89,10 +93,10 @@ test('a side pass and the looping main pass never both start a merge chain: m4 d
     await until(() => log.includes('merge-start:m3'));
     relS.open();
     const t0 = Date.now();
-    await until(() => log.some((l) => l.startsWith('merge-end:m4')) || Date.now() - t0 > 4000, 6000);
+    await until(() => calls.length > 2 || Date.now() - t0 > 4000, 6000); // a second pass that wrongly started a merge would show as a third call
     g3.open();
     await P; await x.settle();
-    const i3 = log.indexOf('merge-start:m3'), i4 = log.indexOf('merge-start:m4'), e3 = log.findIndex((l) => l.startsWith('merge-end:m3'));
-    assert.ok(!(i3 >= 0 && i4 > i3 && (e3 < 0 || i4 < e3)), `m4 started its merge while m3 was in flight: ${JSON.stringify(log)}`);
+    assert.ok(!overlap, `two merge calls overlapped: ${JSON.stringify(log)}`);
+    assert.deepStrictEqual(calls, ['m1', 'm3+m4'], 'the works that became ready during the first merge are one call, the next');
   } finally { await e.close(); }
 });

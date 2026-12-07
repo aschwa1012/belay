@@ -29,8 +29,9 @@ function reviewText(row, r) {
   return `refuted${f.tree_changed ? ', tree changed' : ''}, ${f.blocking.n} blocking, ${f.should_fix.n} should-fix`;
 }
 
-function integrationText(i) {
+function integrationText(i, taskId) {
   const failing = (Array.isArray(i.checks) ? i.checks : []).filter((c) => c && c.passed === false).map(cmdOf);
+  if (i.state === 'conflict' && taskId && i.conflict && i.conflict.task_id && i.conflict.task_id !== taskId && Array.isArray(i.merged) && i.merged.some((m) => m && m.by_this_call === true && m.task_id === taskId)) return `merged; the merge then stopped at a conflict on ${i.conflict.task_id}`; // a work that landed before the conflict of another in the same merge
   if (i.state === 'conflict') { const files = i.conflict && Array.isArray(i.conflict.files) ? i.conflict.files.slice(0, 2).map((f) => RW.qPath(f, Infinity)).join(', ') : ''; return `conflict${files ? `: ${files}` : ''}`; }
   if (i.state === 'failed' || i.state === 'abandoned') return `${i.state}${i.error && i.error.message ? `: ${RW.q(i.error.message, Infinity)}` : ''}`;
   if (i.state === 'merging') return 'merge still running';
@@ -65,7 +66,7 @@ async function resultOf(core, r) {
   try {
     if (REVIEWS.has(r.step)) { const id = idOf(r.row_ref, 'task'); if (!id) return null; const row = await core.task.get({ task_id: id }); return reviewText(row, r) + await conventionText(core, row); }
     if (r.step in HANDED) return r.worker_id ? `${HANDED[r.step]}handed to ${r.worker_id}` : null;
-    if (r.step === 'integrate') { const id = idOf(r.row_ref, 'integration'); return id ? integrationText(await core.integration.get({ id })) : null; }
+    if (r.step === 'integrate') { const id = idOf(r.row_ref, 'integration'); return id ? integrationText(await core.integration.get({ id }), r.task_id) : null; }
     if (r.step === 'follow_up') { const id = idOf(r.row_ref, 'task'); return id ? followUpText(await Promise.resolve().then(() => core.task.get({ task_id: id })).catch(() => null), id, r) : null; } // an unreadable row keeps the plain line // the new task is the follow-up; the line already names the work it follows (`#seq follow_up <work>: ...`)
     if (r.step === 'build') return r.worker_id ? `given to ${r.worker_id}` : null;
     if (r.step === 'note_flaky') return 'flaky check noted';

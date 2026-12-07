@@ -61,7 +61,7 @@ test('E3: a conflict at a policy integrate; one E3 wake naming the integration r
     const stop = await M.halted(e);
     assert.ok(stop.has(b.id) && !stop.has(a.id), 'the conflicting task only');
     await e.tick();
-    assert.strictEqual(e.raw('SELECT COUNT(DISTINCT id) AS n FROM integration')[0].n, 2, 'no second attempt');
+    assert.strictEqual(e.raw('SELECT COUNT(DISTINCT id) AS n FROM integration')[0].n, 1, 'both works in one call, and no second attempt');
   } finally { await e.close(); }
 });
 
