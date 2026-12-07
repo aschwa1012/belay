@@ -180,4 +180,12 @@ function capturingCall(call, orch, harness) {
   };
 }
 
-module.exports = { OLD_ROOT_CREATED, ownSpawnRegistry, captureBrief, capturingCall, optInModel, ROOT, CORE, FIXTURES, core, sandbox, cleanup, callerFor, deadPid, listDataDir, sleep, startOwnerProcess, trackOwnerChild, stopOwnerProcesses, runFixture };
+// An older run's row: its stored memory block still names a lever that was removed (project_writes). run.attach refuses to record one,
+// so the lever is added to the stored block under the row, which is what the readers of a stored row meet. `store` is the core's own Store.
+function storeLevers(store, runId, extra) {
+  const row = store.p('SELECT memory_levers FROM run WHERE id = ? ORDER BY seq DESC LIMIT 1').get(runId);
+  const block = row && row.memory_levers ? JSON.parse(row.memory_levers) : {};
+  store.p('UPDATE run SET memory_levers = ? WHERE id = ?').run(JSON.stringify({ ...block, ...extra }), runId);
+}
+
+module.exports = { storeLevers, OLD_ROOT_CREATED, ownSpawnRegistry, captureBrief, capturingCall, optInModel, ROOT, CORE, FIXTURES, core, sandbox, cleanup, callerFor, deadPid, listDataDir, sleep, startOwnerProcess, trackOwnerChild, stopOwnerProcesses, runFixture };

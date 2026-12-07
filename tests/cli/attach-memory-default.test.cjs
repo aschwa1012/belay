@@ -34,7 +34,7 @@ test('a re-run with no memory block over a never-ended epoch gets the defaults, 
     assert.strictEqual(second.run.memory_levers, null, 'the old levers were not inherited');
     assert.strictEqual(second.run.project, null, 'the old project was not inherited');
     // the orchestrator adapter sends neither and still carries them: its attach does not decide the levers
-    const third = await op.run.attach({ adapter_pid: process.pid, ...attachMemory({ memory_levers: { capture: true } }) });
+    const third = await op.run.attach({ adapter_pid: process.pid, ...attachMemory({ memory_levers: { alpha: 0.7 } }) });
     const adapter = await openCore({ dataDir: dir, caller: callerFor('orchestrator', { run_id: 'rr' }), embed: false });
     try {
       const carried = await adapter.run.attach({ adapter_pid: process.pid });

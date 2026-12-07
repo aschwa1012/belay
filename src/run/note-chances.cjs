@@ -5,7 +5,7 @@
 // worker edited, and the core derives and writes the facts (core/memory-chances.cjs). With `notes_sink` off, nothing
 // here keeps anything or calls anything. A failure never stops the worker; it is named on the worker (`lastError`).
 
-const { relativeTo } = require('./observe.cjs');
+const { relativeTo } = require('./relative-path.cjs');
 
 const isRelease = (tool) => /(^|__)lease_release$/.test(String(tool || ''));
 

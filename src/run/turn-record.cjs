@@ -43,54 +43,23 @@ async function recordTurn(w, e, ctx, memoryTextMax, digestKeep) {
   return checkpointId;
 }
 
-// The turn row. The run manager writes it as the orchestrator, so it names the worker that took the turn, the turn's number
-// and its end time; the core fills task_id from the lease that worker held then (a worker given its task by task_assign, or
-// one that released its lease inside the turn, is still attributed). A failure is named on the worker, never thrown.
-async function writeTurnRow(w, ctx, text, turn, checkpointId, endedAt) {
-  if (!text || (ctx.shutdownFlags && ctx.shutdownFlags.closed)) return null;
-  try {
-    return await ctx.core.memory.store({
-      text, type: 'turn', worker_id: w.id, turn, created_at: endedAt,
-      tags: [w.taskId, w.id, 'turn:' + turn].filter(Boolean),
-      provenance: checkpointId ? 'checkpoint:' + checkpointId : 'worker:' + w.id,
-    });
-  } catch (err) {
-    w.lastError = { where: 'memory.store', code: err && err.code, message: err && err.message };
-    return null;
-  }
-}
-
-// Review 3, finding F: the turn's memory write (an embed, about 0.5 s with voyage and seconds on an
-// owner's first turn) is off the turn path. onTurnEnd calls this AFTER the waiters are resolved and the
-// worker row is written and does not await it. Writes are chained on the worker's own `memoryQueue`, so
-// they stay in order; a write not yet started once shutdown has closed the flag is dropped and recorded.
+// Review 3, finding F: the turn's memory work (the usage row, a review task's verdicts) is off the turn path. onTurnEnd calls this
+// AFTER the waiters are resolved and the worker row is written and does not await it. Work is chained on the worker's own
+// `memoryQueue`, so it stays in order; work not yet started once shutdown has closed the flag is dropped and recorded.
 // lifecycle.cjs's shutdown awaits every queue for at most 5,000 ms before it closes the core.
 function queueMemory(w, e, ctx, memoryTextMax, checkpointId) {
   const text = (e.text || w.lastAssistantText || '').slice(0, memoryTextMax);
-  if (text) { // the worker's own last turns, for a restart's resume document when turn rows are off (restart.cjs); bounded like the rows it replaces
+  if (text) { // the worker's own last turns, for a restart's resume document when its stream file cannot be read or holds no finished turn (restart.cjs)
     const ring = w.recentTurns || (w.recentTurns = []);
     ring.push({ turn: w.turns, task: w.taskId || null, text: text.replace(/\s+/g, ' ').slice(0, 160) });
     if (ring.length > RECENT_TURNS) ring.shift();
   }
-  const plan = MC.plan(w, e, ctx); // null with the capture and job levers off: then the turn row (turn_rows) is the only write
-  if ((!text && !plan) || (ctx.shutdownFlags && ctx.shutdownFlags.closed)) return;
-  if (plan && ctx.memoryLevers && ctx.memoryLevers.cost_ledger) require('./usage-early.cjs').start(w, ctx, plan.snap); // the usage row does not wait behind this turn's embeds
-  const turn = w.turns;
-  const endedAt = Date.now(); // the turn's end, read now: the write is queued, and a lease granted after it is the next task's
+  const plan = MC.plan(w, e, ctx); // null with the job levers off: then nothing is queued
+  if (!plan || (ctx.shutdownFlags && ctx.shutdownFlags.closed)) return;
+  if (ctx.memoryLevers && ctx.memoryLevers.cost_ledger) require('./usage-early.cjs').start(w, ctx, plan.snap); // the usage row does not wait behind this turn's embeds
   w.memoryQueue = (w.memoryQueue || Promise.resolve()).then(async () => {
     if (ctx.shutdownFlags && ctx.shutdownFlags.closed) { w.lastError = { where: 'after-shutdown', state: 'turn-memory' }; return; }
-    let turnRowId = null;
-    // A turn row is written only when the turn_rows lever is on. With observations on, the observation is the turn's only row (ADR 0044 decision 1).
-    const rows = !!(ctx.memoryLevers && ctx.memoryLevers.turn_rows);
-    if (rows && text && !(plan && plan.levers.observations)) {
-      const row = await writeTurnRow(w, ctx, text, turn, checkpointId, endedAt);
-      turnRowId = (row && row.id) || null;
-    }
-    if (!plan) return;
-    const obs = await MC.finish(w, e, ctx, plan, { checkpointId, turnRowId }); // the observation, then the jobs (ADR 0041 decisions 3, 7)
-    // Safety net, with turn_rows on: a turn is never left with no row. If the observation did not land (its failure is already an ok 0
-    // event), the turn row is written exactly as the lever-off path writes it. With turn_rows off no turn row is written.
-    if (rows && plan.levers.observations && !obs) await writeTurnRow(w, ctx, text, turn, checkpointId, endedAt);
+    await MC.finish(w, e, ctx, plan, { checkpointId });
   });
 }
 

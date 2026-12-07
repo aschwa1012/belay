@@ -12,7 +12,6 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { createRunManager } = require('../../src/run/index.cjs');
-const TURN_ROWS = { ...require('../../src/run/memory-levers.cjs').DEFAULTS, turn_rows: true }; // the turn row is written only when this lever is on
 const { createFakeCore } = require('./fake-core.cjs');
 const { cleanup } = require('../core/helpers.cjs');
 const P = require('../../src/run/process.cjs');
@@ -111,14 +110,14 @@ test('spawn returns the row only after ready, and every artefact is on disk', as
   } finally { await teardown(m, sb); }
 });
 
-test('legacy: a turn writes a harness checkpoint with a tool digest and stores the final text', async () => {
+test('legacy: a turn writes a harness checkpoint with a tool digest', async () => {
   const sb = sandbox();
   const core = createFakeCore();
-  const m = mgr(sb, core, FAKE, TURN_ROWS);
+  const m = mgr(sb, core);
   try {
     await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hello', worker_id: 'w1', task_id: 't1' });
     await m._waitTurn('w1', 8000);
-    await waitFor(() => core.checkpoints.length >= 1 && core.memories.length >= 1, { label: 'the checkpoint and memory entry of the turn' });
+    await waitFor(() => core.checkpoints.length >= 1, { label: 'the checkpoint of the turn' });
 
     assert.equal(core.checkpoints.length, 1);
     const cp = core.checkpoints[0];
@@ -131,33 +130,23 @@ test('legacy: a turn writes a harness checkpoint with a tool digest and stores t
     assert.equal(cp.tool_digest[0].tool, 'Read');
     assert.match(cp.tool_digest[0].args_sha256_12, /^[0-9a-f]{12}$/);
     assert.ok(cp.tool_digest[0].result_bytes > 0);
-
-    assert.equal(core.memories.length, 1);
-    const mem = core.memories[0];
-    assert.ok(mem.text.startsWith('echo:'));
-    assert.ok(mem.text.length <= 1200);
-    assert.deepEqual(mem.tags, ['t1', 'w1', 'turn:1']);
-    assert.equal(mem.provenance, 'checkpoint:' + cp.id);
+    assert.equal(core.memories.length, 0, 'no turn row: the memory that came before notes is not written');
   } finally { await teardown(m, sb); }
 });
 
-test('legacy: a worker with no task gets no checkpoint, says why, and its turn still reaches memory', async () => {
+test('legacy: a worker with no task gets no checkpoint and says why', async () => {
   const sb = sandbox();
   const core = createFakeCore();
-  const m = mgr(sb, core, FAKE, TURN_ROWS);
+  const m = mgr(sb, core);
   try {
     await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hello', worker_id: 'wn' });
     await m._waitTurn('wn', 8000);
-    await waitFor(() => core.memories.length >= 1 && m._worker('wn').checkpointsSkipped >= 1, { label: 'the memory entry and the skipped checkpoint of the turn' });
-    // continuity.checkpoint refuses E_ARGS without a task_id, so there is nothing to checkpoint
-    // against. The turn is not lost: it still goes to memory, tagged with the worker and the turn.
+    await waitFor(() => m._worker('wn').checkpointsSkipped >= 1, { label: 'the skipped checkpoint of the turn' });
+    // continuity.checkpoint refuses E_ARGS without a task_id, so there is nothing to checkpoint against.
     assert.equal(core.checkpoints.length, 0);
     assert.equal(core.callsTo('task.assign').length, 0);
     assert.equal(m._worker('wn').checkpointsSkipped, 1);
     assert.equal(m._worker('wn').lastError.where, 'continuity.checkpoint');
-    assert.equal(core.memories.length, 1);
-    assert.deepEqual(core.memories[0].tags, ['wn', 'turn:1']);
-    assert.equal(core.memories[0].provenance, 'worker:wn');
   } finally { await teardown(m, sb); }
 });
 
@@ -246,7 +235,7 @@ test('no ready event inside the window is E_NO_READY with a stderr tail and a de
 test('legacy: message writes to stdin, counts a turn, and refuses a worker with no live stdin', async () => {
   const sb = sandbox();
   const core = createFakeCore();
-  const m = mgr(sb, core, FAKE, TURN_ROWS);
+  const m = mgr(sb, core);
   try {
     const row = await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'one', worker_id: 'w4', task_id: 't4' });
     await m._waitTurn('w4', 8000);
@@ -256,9 +245,8 @@ test('legacy: message writes to stdin, counts a turn, and refuses a worker with 
     assert.equal(r.pid, row.pid);
     assert.equal(r.turn, 2);
     await m._waitTurn('w4', 8000);
-    await waitFor(() => core.checkpoints.length >= 2 && core.memories.length >= 2, { label: 'the checkpoint and memory entry of the second turn' });
+    await waitFor(() => core.checkpoints.length >= 2, { label: 'the checkpoint of the second turn' });
     assert.equal(core.checkpoints.length, 2, 'a checkpoint per turn');
-    assert.equal(core.memories[1].tags[core.memories[1].tags.length - 1], 'turn:2');
 
     await m.stop({ worker_id: 'w4', mode: 'kill' });
     await assert.rejects(() => m.message({ worker_id: 'w4', text: 'three' }), (e) => e.code === 'E_SUBSTRATE');
@@ -338,7 +326,7 @@ test('stopping a worker that is already gone claims neither a graceful stop nor 
 test('legacy: restart resumes at any age, says when the cache is cold, and replaces only with no session id', async () => {
   const sb = sandbox();
   const core = createFakeCore();
-  const m = mgr(sb, core, FAKE, TURN_ROWS);
+  const m = mgr(sb, core);
   try {
     await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'one', worker_id: 'w8', task_id: 't1' });
     await m._waitTurn('w8', 8000);
@@ -369,10 +357,12 @@ test('legacy: restart resumes at any age, says when the cache is cold, and repla
     const argv2 = JSON.parse(fs.readFileSync(path.join(sb.data, 'workers', 'w8', 'argv.json'), 'utf8'));
     assert.ok(!argv2.spec.args.includes('--resume'), 'a replace branch is a fresh session');
     // The replacement really was told to read the file that was written for it: the fake echoes the
-    // first message back, and that echo is what reached memory. (The assertion here used to be on a
+    // first message back, and that echo is the last result in the worker's stream. (The assertion here used to be on a
     // property no worker record has, so it held whatever the code did.)
-    await waitFor(() => core.memories.some((e) => /Read resume\.md in your worker directory/.test(e.text)), { label: 'the first turn of the replacement in memory' });
-    const lastTurnText = core.memories[core.memories.length - 1].text;
+    const streamFile = path.join(sb.data, 'workers', 'w8', 'stream.jsonl');
+    const results = () => fs.readFileSync(streamFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.type === 'result').map((e) => e.result);
+    await waitFor(() => results().some((t) => /Read resume\.md in your worker directory/.test(t)), { label: 'the first turn of the replacement in its stream' });
+    const lastTurnText = results()[results().length - 1];
     assert.match(lastTurnText, /Read resume\.md in your worker directory/);
     assert.ok(!lastTurnText.includes('You were interrupted and resumed'), 'that is the resume branch line, not the replace one');
   } finally { await teardown(m, sb); }

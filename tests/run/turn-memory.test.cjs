@@ -16,7 +16,7 @@ const path = require('node:path');
 
 const { openCore } = require('../../src/core/index.cjs');
 const { createRunManager } = require('../../src/run/index.cjs');
-const TURN_ROWS = { ...require('../../src/run/memory-levers.cjs').DEFAULTS, turn_rows: true }; // legacy: the turn row exists only with this lever
+const LEDGER = { ...require('../../src/run/memory-levers.cjs').DEFAULTS, cost_ledger: true }; // the turn's usage row is the write a turn queues: it is stubbed slow below
 
 const FAKE = path.join(__dirname, 'fakes', 'fake-claude.cjs').split(path.sep).join('/');
 const USER_SETTINGS = path.join(__dirname, 'fixtures', 'user-settings.json');
@@ -45,8 +45,8 @@ test('legacy: turn memory (r-f1): the waiter resolves and the row lands before a
     core = await openCore({ dataDir, caller: { role: 'orchestrator', run_id: runId, pid: process.pid } });
     await core.run.attach({ adapter_pid: process.pid });
     const calls = [], stored = [];
-    core.memory.store = async (a) => { calls.push(Date.now()); await sleep(3000, true); stored.push(a); return { id: 'stub' }; };
-    m = createRunManager({ core, dataDir, runId, memoryLevers: TURN_ROWS, paths: { claudeExe: FAKE, codexExe: FAKE, userSettings: USER_SETTINGS } });
+    core.usage.record = async (a) => { calls.push(Date.now()); await sleep(3000, true); stored.push(a); return { id: 'stub' }; };
+    m = createRunManager({ core, dataDir, runId, memoryLevers: LEDGER, paths: { claudeExe: FAKE, codexExe: FAKE, userSettings: USER_SETTINGS } });
     const t0 = Date.now();
     await m.spawn({ substrate: 'claude-code', worktree: wt, prompt: 'one', worker_id: 'w1' });
     await m._waitTurn('w1', 8000);
@@ -56,10 +56,8 @@ test('legacy: turn memory (r-f1): the waiter resolves and the row lands before a
     assert.strictEqual(stored.length, 0, `the turn's waiter resolved after ${waited} ms with the write already done: it sat behind the memory write`);
     assert.ok(await until(async () => (await core.worker.get({ worker_id: 'w1' })).state === 'running', 2000), 'the running row never landed');
     assert.strictEqual(stored.length, 0, 'the row landed while the slow store was still in flight');
-    assert.ok(await until(() => stored.length === 1, 8000), 'the turn text never reached memory');
-    assert.strictEqual(stored[0].type, 'turn');
-    assert.ok(stored[0].text && stored[0].text.length > 0);
-    assert.ok(stored[0].tags.includes('w1') && stored[0].tags.some((t) => /^turn:\d+$/.test(t)));
+    assert.ok(await until(() => stored.length === 1, 8000), 'the turn\'s write never landed');
+    assert.deepStrictEqual([stored[0].worker_id, stored[0].turn], ['w1', 1]);
   } finally {
     if (m) await m.shutdown().catch(() => {});
     if (core && core.isOwner()) await core.shutdownOwner().catch(() => {});
@@ -76,8 +74,8 @@ test('legacy: turn memory (r-f2): shutdown with a store in flight completes with
     core = await openCore({ dataDir, caller: { role: 'orchestrator', run_id: runId, pid: process.pid } });
     await core.run.attach({ adapter_pid: process.pid });
     const calls = [];
-    core.memory.store = async () => { calls.push(Date.now()); await sleep(30000, true); return { id: 'stub' }; };
-    m = createRunManager({ core, dataDir, runId, memoryLevers: TURN_ROWS, paths: { claudeExe: FAKE, codexExe: FAKE, userSettings: USER_SETTINGS } });
+    core.usage.record = async () => { calls.push(Date.now()); await sleep(30000, true); return { id: 'stub' }; };
+    m = createRunManager({ core, dataDir, runId, memoryLevers: LEDGER, paths: { claudeExe: FAKE, codexExe: FAKE, userSettings: USER_SETTINGS } });
     await m.spawn({ substrate: 'claude-code', worktree: wt, prompt: 'one', worker_id: 'w1' });
     await m._waitTurn('w1', 8000);
     assert.ok(await until(() => calls.length === 1, 3000), 'the memory write never started');
@@ -103,8 +101,8 @@ async function twoTurns(tag, storeStub, hold = {}) {
   const runId = `run-${tag}`;
   const core = await openCore({ dataDir, caller: { role: 'orchestrator', run_id: runId, pid: process.pid } });
   await core.run.attach({ adapter_pid: process.pid });
-  core.memory.store = storeStub;
-  const m = createRunManager({ core, dataDir, runId, memoryLevers: TURN_ROWS, paths: { claudeExe: FAKE, codexExe: FAKE, userSettings: USER_SETTINGS } });
+  core.usage.record = storeStub;
+  const m = createRunManager({ core, dataDir, runId, memoryLevers: LEDGER, paths: { claudeExe: FAKE, codexExe: FAKE, userSettings: USER_SETTINGS } });
   hold.m = m;
   await m.spawn({ substrate: 'claude-code', worktree: wt, prompt: 'one', worker_id: 'w1' });
   await m._waitTurn('w1', 8000);
@@ -112,7 +110,7 @@ async function twoTurns(tag, storeStub, hold = {}) {
   await m._waitTurn('w1', 8000);
   return { sb, core, m };
 }
-const turnOf = (a) => (a.tags.find((t) => /^turn:\d+$/.test(t)) || '');
+const turnOf = (a) => `turn:${a.turn}`;
 
 // The first write stays in flight until shutdown has flipped its closed flag (the event the drop keys on),
 // never for a fixed time: a graceful stop that outlasts a fixed sleep let the second write start before the

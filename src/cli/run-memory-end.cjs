@@ -7,14 +7,14 @@
 // that run is cut short and nothing records it. `belay run` owns the store and outlives the adapter: once the
 // adapter has closed, the workers are closed and run.end has settled the rows, it runs the same jobs against
 // its own store. They are store-only (task and worker rows, memory rows and events) and idempotent with any
-// partial run the adapter got through: summaries are once per (task, worker), wrap-ups once per (run, key).
+// partial run the adapter got through.
 //
 // With every job lever off this loads nothing and calls nothing. A failure is never the run's failure: it is on
 // the ledger (a `run:gave-up` wrap-up event) and in the receipt, and the exit code does not change.
 
 const RI = require('./run-interactive.cjs');
 
-const anyJob = (lv) => !!(lv && ((lv.summaries && lv.summaries !== 'off') || lv.project_writes || lv.cost_ledger || lv.wrapup || lv.notes));
+const anyJob = (lv) => !!(lv && (lv.cost_ledger || lv.notes));
 
 // `levers` is the parsed spec's lever block (`memory_levers` present only when it differs from the defaults).
 // Returns null when no job lever is on, else { outcome, unfinished?, error? } (memory-jobs.cjs runEndJobs), or

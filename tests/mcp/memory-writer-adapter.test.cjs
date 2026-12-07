@@ -1,28 +1,24 @@
 // memory-writer-adapter.test.cjs — ADR 0044 decision 6 through the real orchestrator adapter: a memory_store tool call
-// is written as the orchestrator, and the run manager's own turn row, written in the same process on the same core,
-// is written as the harness. The embedding model is out of the picture (fake-core-writer.cjs).
+// is written as the orchestrator, whatever the call says about its writer. The embedding model is out of the picture
+// (fake-core-writer.cjs).
 'use strict';
 require('../helpers/tmp.cjs'); // every test process gets its own spawn register and tmp cleanup (tests/helpers/tmp.cjs), however it is run
 
 const test = require('node:test');
 const assert = require('node:assert');
-const fs = require('node:fs');
 
-const { launch, sandboxDir, ROOT, waitTurn } = require('./rpc.cjs');
+const { launch, sandboxDir, ROOT } = require('./rpc.cjs');
 
 const FAKE_CLAUDE = `${ROOT}/tests/run/fakes/fake-claude.cjs`;
 const USER_SETTINGS = `${ROOT}/tests/run/fixtures/user-settings.json`;
 const { openCore } = require('../../src/core/index.cjs');
 
-test('legacy: a tool write is the orchestrator and the run manager turn row is the harness; a forged argument changes nothing', { timeout: 90000 }, async (t) => {
+test('legacy: a tool write is the orchestrator; a forged argument changes nothing', { timeout: 90000 }, async (t) => {
   const data = sandboxDir('memory-writer');
-  const worktree = `${data}/wt`;
-  fs.mkdirSync(worktree, { recursive: true });
   const a = launch({
     role: 'orchestrator', data, fake: false, noEmbed: true,
     env: {
       BELAY_FAKE_CORE: `${ROOT}/tests/mcp/fake-core-writer.cjs`,
-      BELAY_TEST_TURN_ROWS: '1',
       BELAY_FAKE_PATHS: JSON.stringify({ claudeExe: FAKE_CLAUDE, codexExe: FAKE_CLAUDE, userSettings: USER_SETTINGS }),
     },
   });
@@ -40,19 +36,10 @@ test('legacy: a tool write is the orchestrator and the run manager turn row is t
     assert.strictEqual(r.structuredContent.error, 'E_ARGS');
   }
 
-  const w = (await a.call('worker_spawn', { substrate: 'claude-code', worktree, prompt: 'do the thing', worker_id: 'w1' })).structuredContent;
-  assert.ok(w.pid, 'a real worker');
-  // The real events, not a sleep: status shows the turn ended, and the adapter's shutdown drains the
-  // manager's memory queue before it exits, so the turn row is in the store once the adapter has exited.
-  const ended = await waitTurn(a, 'w1');
-  assert.ok(ended.turns >= 1, 'the turn ended');
   await a.close();
   const reader = await openCore({ dataDir: data, caller: { role: 'operator', run_id: 'run-1', pid: process.pid }, embed: false });
   try {
     const rows = (await reader.memory.list({ namespace: 'run/run-1', limit: 100 })).rows;
-    const turn = rows.find((r) => r.type === 'turn');
-    assert.ok(turn, 'the run manager wrote a turn row');
-    assert.strictEqual(turn.written_by, 'harness');
-    assert.deepStrictEqual(rows.map((r) => r.written_by).sort(), ['harness', 'orchestrator']);
+    assert.deepStrictEqual(rows.map((r) => r.written_by), ['orchestrator'], 'the one accepted write, and no forged one');
   } finally { await reader.close(); }
 });

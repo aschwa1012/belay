@@ -5,7 +5,7 @@
 
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
-const { core, sandbox, cleanup, callerFor } = require('./helpers.cjs');
+const { core, sandbox, cleanup, callerFor, storeLevers } = require('./helpers.cjs');
 
 const { Store } = core('store.cjs');
 const { Engine } = core('engine.cjs');
@@ -27,9 +27,9 @@ before(async () => {
   store = new Store(`${dir}/memory.db`, { stamp: true });
   E = new Engine({ dataDir: dir, store, getEmbedder: null, owner: null, establishedBy: 'test' });
   // notes off: these cases are the project index and copy of a run without notes (with a project, notes now default on and list notes only)
-  const on = JSON.stringify({ project: 'acme', project_writes: true, notes: false });
   const off = JSON.stringify({ project: 'acme', notes: false });
-  await call('run.attach', proj, { adapter_pid: process.pid, project: 'acme', memory_levers: on });
+  await call('run.attach', proj, { adapter_pid: process.pid, project: 'acme', memory_levers: off });
+  storeLevers(store, 'r-proj', { project_writes: true }); // an older run's row: the lever was removed, so attach would refuse it
   await call('run.attach', readOnly, { adapter_pid: process.pid, project: 'acme', memory_levers: off });
   await call('run.attach', none, { adapter_pid: process.pid });
 });

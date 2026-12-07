@@ -39,7 +39,8 @@ test('run.attach refuses a removed eval-only key by name and stores a block with
   const who = callerFor('orchestrator', { run_id: 'pe1' });
   await assert.rejects(T.call(who, 'run.attach', { adapter_pid: process.pid, memory_levers: JSON.stringify({ handback_question: true }) }), (e) => e.code === 'E_ARGS' && /memory.handback_question was removed/.test(e.message));
   await assert.rejects(T.call(who, 'run.attach', { adapter_pid: process.pid, memory_levers: JSON.stringify({ knowledge_agent: true }) }), (e) => e.code === 'E_ARGS' && /memory.knowledge_agent was removed/.test(e.message));
-  await T.call(who, 'run.attach', { adapter_pid: process.pid, memory_levers: JSON.stringify({ rules: true, knowledge_agent: false, capture: true }) });
+  await assert.rejects(T.call(who, 'run.attach', { adapter_pid: process.pid, memory_levers: JSON.stringify({ capture: true }) }), (e) => e.code === 'E_ARGS' && /memory.capture was removed and cannot be turned on/.test(e.message));
+  await T.call(who, 'run.attach', { adapter_pid: process.pid, memory_levers: JSON.stringify({ rules: true, knowledge_agent: false, capture: false, summaries: 'off', alpha: 0.7 }) });
   const stored = JSON.parse((await T.call(who, 'run.get', {})).run.memory_levers);
-  assert.ok(!('rules' in stored) && !('knowledge_agent' in stored) && stored.capture === true);
+  assert.ok(!('rules' in stored) && !('knowledge_agent' in stored) && !('capture' in stored) && !('summaries' in stored) && stored.alpha === 0.7);
 });

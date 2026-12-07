@@ -14,7 +14,6 @@ const { initFacts } = require('./ready.cjs');
 const BG = require('./background.cjs'); // build step 6e-3: background-task tracking and its own control requests
 const LC = require('./lifecycle.cjs'); // 6e-5: readLaunchOptions (design item 5)
 const EX = require('./exit.cjs'); // 6f-2 design items 6 and 9: terminalState, noteStoppedWhileSettled, settle
-const MC = require('./memory-capture.cjs'); // ADR 0041 decision 7: the turn's event buffer, lever-gated
 const NC = require('./note-chances.cjs'); // the notes sink record: what a worker was shown, sent to the core at task end
 const MT = require('./midturn.cjs'); // what the stream says about the running turn
 const TR = require('./turn-record.cjs'); // 6i-2 fix round (item 3, should-fix): onTurnEnd's checkpoint/memory write, gated on shutdownFlags
@@ -396,7 +395,6 @@ function attach(w, child, ctx) {
       SW.note(w, e, ctx);
       CP.note(w, e, ctx);
       if (w.substrate === 'claude-code') MT.onEvent(w, e); // the turn boundaries the stream shows (midturn.cjs)
-      MC.onEvent(w, e, ctx.memoryLevers); // ADR 0041 decision 7
       NC.onEvent(w, e, ctx);
       if (e.kind === 'ready') {
         w.sessionId = e.session_id || w.sessionId;

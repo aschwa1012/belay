@@ -1,5 +1,5 @@
 'use strict';
-// Not a legacy test: it tests the shutdown order; observations is set only to produce a paired write.
+// Not a legacy test: it tests the shutdown order; the paired write is made by hand.
 require('../helpers/temp-root.cjs').enforceSafeTemp(process.env); // scratch never lands in an indexed folder, even for a bare `node file`
 // shutdown-owner-gone.test.cjs — the order shutdown keeps around the store owner: the closed flag first, the
 // owner-gone flag next, every paired write already sent allowed to land, and only then the owner's shutdown.
@@ -38,8 +38,8 @@ test('lifecycle: a store resolving after close keeps its event, and the owner wa
   };
   const ctx = { core, shutdownFlags: flags };
   const w = { id: 'w-1', taskId: 't-1', turns: 1, substrate: 'claude-code', worktree: null, queue: Promise.resolve() };
-  const plan = { levers: { observations: true }, events: [], dropped: 0, snap: { turn: 1, workerId: 'w-1', taskId: 't-1', substrate: 'claude-code', finalText: 'done' } };
-  w.memoryQueue = MC.storeObservation(w, { kind: 'turn_end' }, ctx, plan);
+  // A write already sent, and the receipt that names it, sent once the store answers: a paired write.
+  w.memoryQueue = (async () => { await core.memory.store(); await MC.pairedWrite(ctx, () => core.memory.recordEvent({ kind: 'usage', ok: 1 })); })();
   const workers = new Map([[w.id, w]]);
   const res = await LC.shutdown(workers, {
     stop: async () => ({}), core, clearPoll() {},

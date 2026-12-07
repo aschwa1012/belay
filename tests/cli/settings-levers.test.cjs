@@ -91,16 +91,16 @@ test('settings: a memory write returns old and new, writes only the memory block
 test('settings: a refused memory write exits 2, quotes the message and leaves the file byte-identical', () => {
   const dir = project();
   try {
-    writeConfig(dir, { memory: { capture: true } });
+    writeConfig(dir, { memory: { alpha: 0.3 } });
     const before = fs.readFileSync(`${dir}/belay.config.json`, 'utf8');
     const refusals = [
       [['memory.notes', 'true'], /memory\.notes needs memory\.project/],
-      [['memory.observations', 'maybe'], /not true or false/],
+      [['memory.first_message_index', 'maybe'], /not true or false/],
       [['memory.index_bytes', '99999'], /memory\.index_bytes must be an integer from 1 to 4096/],
       [['memory.index_bytes', '1.5'], /not an integer/],
       [['memory.alpha', '2'], /memory\.alpha must be a number from 0 to 1/],
-      [['memory.summaries', 'mechanical'], /memory\.summaries "mechanical" needs memory\.observations/],
-      [['memory.summaries', 'verbose'], /not a value of memory\.summaries/],
+      [['memory.capture', 'true'], /memory\.capture was removed: set to false it is ignored.*notes replace it/],
+      [['memory.summaries', 'mechanical'], /memory\.summaries was removed: set to "off" it is ignored/],
       [['memory.project', 'Bad Name'], /memory\.project must be null or match/],
       [['memory.nope', 'true'], /unknown key memory\.nope/],
       [['memory.rules', 'true'], /memory\.rules was removed and is ignored/],
@@ -155,16 +155,16 @@ function runSandbox(config, specExtra = {}) {
 }
 
 test('run spec: the config memory block is the default and the spec overrides it key by key, each lever naming its source', () => {
-  const sb = runSandbox({ memory: { project: 'acme', capture: true, alpha: 0.5, index_bytes: 900 } }, { memory: { alpha: 0.7, index_max_notes: 5 } });
+  const sb = runSandbox({ memory: { project: 'acme', notes_match_n: 2, alpha: 0.5, index_bytes: 900 } }, { memory: { alpha: 0.7, index_max_notes: 5 } });
   try {
     const cfg = `${sb.dir}/belay.config.json`;
     const p = parseSpec(sb.specPath, sb.dir);
     assert.ifError(p.error);
     const m = p.levers.memory_levers;
-    assert.deepStrictEqual([m.project, m.capture, m.alpha, m.index_max_notes, m.index_bytes, m.notes], ['acme', true, 0.7, 5, 900, true]);
+    assert.deepStrictEqual([m.project, m.notes_match_n, m.alpha, m.index_max_notes, m.index_bytes, m.notes], ['acme', 2, 0.7, 5, 900, true]);
     const s = p.levers.memory_sources;
     assert.deepStrictEqual(Object.keys(s), Object.keys(ML.DEFAULTS));
-    assert.deepStrictEqual([s.alpha, s.index_max_notes, s.project, s.capture, s.index_bytes, s.notes], ['spec', 'spec', cfg, cfg, cfg, 'default']);
+    assert.deepStrictEqual([s.alpha, s.index_max_notes, s.project, s.notes_match_n, s.index_bytes, s.notes], ['spec', 'spec', cfg, cfg, cfg, 'default']);
   } finally { cleanup(sb.dir); }
 });
 
@@ -232,7 +232,7 @@ test('belay run end to end: the receipt carries memory_sources and agent_setting
     const receipt = JSON.parse(r.stdout);
     const cfg = `${sb.dir}/belay.config.json`;
     assert.deepStrictEqual([receipt.levers.memory_levers.alpha, receipt.levers.memory_levers.index_max_notes], [0.7, 5]);
-    assert.deepStrictEqual([receipt.levers.memory_sources.alpha, receipt.levers.memory_sources.index_max_notes, receipt.levers.memory_sources.capture], ['spec', cfg, 'default']);
+    assert.deepStrictEqual([receipt.levers.memory_sources.alpha, receipt.levers.memory_sources.index_max_notes, receipt.levers.memory_sources.notes_match_n], ['spec', cfg, 'default']);
     assert.strictEqual(receipt.orch_effort_requested, 'low');
     assert.strictEqual(receipt.agent_settings.orchestrator.model.source, `${cfg} agents.orchestrator.model`);
     const args = JSON.parse(fs.readFileSync(`${sb.dir}/orch/argv.json`, 'utf8')).spec.args;
@@ -390,7 +390,7 @@ test('settings: the 0.2.0 on_embedder_failure names are read and written as the 
   } finally { cleanup(dir); }
 });
 
-test('settings: the held-note levers round-trip, a bad value leaves the file unchanged, and project_writes beside notes is refused', () => {
+test('settings: the held-note levers round-trip, and a bad value leaves the file unchanged', () => {
   const dir = project();
   try {
     writeConfig(dir, { memory: { project: 'acme' } });
@@ -404,9 +404,6 @@ test('settings: the held-note levers round-trip, a bad value leaves the file unc
     for (const [k, v] of [['held_visibility', 'hide'], ['held_breaker_count', '501'], ['held_breaker_share', '0']]) {
       assert.strictEqual(cli(dir, ['settings', `memory.${k}`, v]).code, 2, k);
     }
-    const pw = cli(dir, ['settings', 'memory.project_writes', 'true']);
-    assert.strictEqual(pw.code, 2, 'project_writes with notes on by default is refused');
-    assert.match(`${pw.stderr}${pw.stdout}`, /notes: false/);
     assert.strictEqual(fs.readFileSync(`${dir}/belay.config.json`, 'utf8'), before, 'the file is byte-identical after the refusals');
     assert.deepStrictEqual(ML.TYPES.held_breaker_share, { type: 'number', min: 0, max: 1, minExclusive: true });
     assert.deepStrictEqual(ML.TYPES.held_visibility, { type: 'enum', values: ['withhold', 'warn'] });

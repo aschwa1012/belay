@@ -1,6 +1,6 @@
 'use strict';
 // memory-run-authority.test.cjs — the orchestrator's memory writes are bound to its own run and project, and a worker's resume document
-// reads only what a memory read may. Two live runs: ra (project pa, project_writes) and rb (project pb), neither a notes run.
+// reads only what a memory read may. Two live runs: ra (project pa, an older run's row with project_writes) and rb (project pb), neither a notes run.
 // Each refusal has its control: the same call inside the caller's own run still works.
 
 const { test, before, after } = require('node:test');
@@ -22,7 +22,8 @@ before(async () => {
   dir = H.sandbox();
   store = new Store(`${dir}/memory.db`, { stamp: true });
   E = new Engine({ dataDir: dir, store, getEmbedder: null, owner: null, establishedBy: 'test' });
-  await call(O('ra'), 'run.attach', { adapter_pid: process.pid, project: 'pa', memory_levers: JSON.stringify({ project: 'pa', notes: false, project_writes: true }) });
+  await call(O('ra'), 'run.attach', { adapter_pid: process.pid, project: 'pa', memory_levers: JSON.stringify({ project: 'pa', notes: false }) });
+  H.storeLevers(store, 'ra', { project_writes: true }); // an older run's row: the lever was removed, so attach would refuse it
   await call(O('rb'), 'run.attach', { adapter_pid: process.pid, project: 'pb', memory_levers: JSON.stringify({ project: 'pb', notes: false }) });
 });
 after(() => { try { store.close(); } catch { /* closed */ } H.cleanup(dir); });

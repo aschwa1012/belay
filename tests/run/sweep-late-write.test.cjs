@@ -10,7 +10,7 @@ const MJ = require('../../src/run/memory-jobs.cjs');
 const { TIMED_OUT } = require('../../src/run/orchestrator-interactive.cjs');
 const { DEFAULTS } = require('../../src/run/memory-levers.cjs');
 const RUN = 'late-sweep-1';
-const LEVERS = { ...DEFAULTS, notes: true, project: 'p', summaries: 'off', wrapup: false };
+const LEVERS = { ...DEFAULTS, notes: true, project: 'p' };
 
 test('a cut during the notes sweep writes nothing after the shutdown', async () => {
   // Every owner, core and directory registers its teardown right after it is created (run last-in first-out); the body's error wins, else the

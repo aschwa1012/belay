@@ -40,8 +40,8 @@ test('the config run block is the default, the spec wins, and null turns the def
 });
 
 test('a memory block already on keeps its levers and only gains the ledger', () => {
-  const l = parseLevers({ budget_usd: 2, memory: { capture: true, observations: true } });
-  assert.strictEqual(l.memory_levers.capture, true);
+  const l = parseLevers({ budget_usd: 2, memory: { alpha: 0.7, index_bytes: 900 } });
+  assert.deepStrictEqual([l.memory_levers.alpha, l.memory_levers.index_bytes], [0.7, 900]);
   assert.strictEqual(l.memory_levers.cost_ledger, true);
 });
 

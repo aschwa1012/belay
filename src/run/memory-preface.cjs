@@ -36,16 +36,6 @@ async function levers(ctx, w, { receipt = false } = {}) {
   }
 }
 
-// createParser's second argument. Sync: it reads what `levers` stored, so a launch before any levers read
-// (the defaults) captures nothing.
-const parserOpts = (ctx) => {
-  const lv = ctx.memoryLevers || {};
-  if (!lv.capture) return { capture: false };
-  // ADR 0041 decision 2: captured heads, tails and commands are redacted before they leave the parser; with the
-  // redact lever off they are kept as written, which the store records as redactions { disabled: 1 }.
-  return lv.redact === false ? { capture: true, redact: (t) => ({ text: t, redactions: {} }) } : { capture: true, redact: require('../core/redact.cjs').redact };
-};
-
 async function record(ctx, w, fields, attempts = 1) {
   for (let i = 0; i < attempts; i++) {
     try {
@@ -320,11 +310,11 @@ async function preface(w, ctx, prompt) {
   return head + (emb.off ? '' : await memoryPreface(w, ctx, prompt, emb));
 }
 
-// The jobs that finish a run's memory work (summaries, project copies, the ledger, wrap-ups): only when a
-// lever that feeds them is on. Called by shutdown once every worker's queue is drained.
+// The jobs that finish a run's memory work (the ledger, the notes' review): only when a lever that feeds them is on. Called by shutdown once
+// every worker's queue is drained.
 // `notes` is one: the run-end sweep applies the verdicts of review tasks that ended without a turn path to apply them (a close that began first). It plans only
 // that sweep when notes is the only lever; no scrub or review child is started here.
-const JOB_LEVERS = (lv) => lv.summaries !== 'off' || lv.project_writes || lv.cost_ledger || lv.wrapup || !!lv.notes;
+const JOB_LEVERS = (lv) => lv.cost_ledger || !!lv.notes;
 async function runEnd(ctx) {
   const lv = await levers(ctx, null);
   if (!JOB_LEVERS(lv)) return;
@@ -336,4 +326,4 @@ async function runEnd(ctx) {
   }
 }
 
-module.exports = { spawnLevers, SPAWN_EMBED_MS, memoryPreface, relaunch, preface, contractTail, parserOpts, levers, runEnd };
+module.exports = { spawnLevers, SPAWN_EMBED_MS, memoryPreface, relaunch, preface, contractTail, levers, runEnd };

@@ -65,7 +65,7 @@ test('both orchestrator prompts ask for 2 to 4 memory_queries at task creation o
     assert.ok(!/worker will be in/.test(on.text), `${f}: the old worker_spawn request is gone`);
     assert.strictEqual(on.substituted.memory_queries_line, 1);
     // D58: with every lever off the prompt asks for nothing the run never reads.
-    for (const lv of [parseLevers({}), parseLevers({ memory: { capture: true } })]) {
+    for (const lv of [parseLevers({}), parseLevers({ memory: { alpha: 0.7 } })]) {
       const off = substituteLevers(text, lv, 0);
       assert.ok(!/memory_queries/.test(off.text) && !off.text.includes('{{'), `${f}: off asks for no memory_queries`);
       assert.ok(!('memory_queries_line' in off.substituted));
