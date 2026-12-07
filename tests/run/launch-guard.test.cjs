@@ -75,6 +75,29 @@ test('wait after a refused restart of a stopped worker answers dead, not stopped
   } finally { await m.shutdown().catch(() => {}); cleanup(sb.d); }
 });
 
+// A refusal on the FIRST launch: the worker has no earlier settled life, so only the refusal itself can settle it.
+test('wait after a refused first launch answers dead at once, not timed_out', async () => {
+  const sb = sandbox(); const core = createFakeCore(); const id = 'w-first';
+  const realWrite = core.worker.write;
+  // The seam: when the `starting` row is written, the settings.json is changed, which the launch then refuses.
+  core.worker.write = async (r, ...rest) => {
+    const out = await realWrite.call(core.worker, r, ...rest);
+    if (r && r.id === id && r.state === 'starting') plant(sb, id);
+    return out;
+  };
+  const m = mgr(sb, core);
+  try {
+    await assert.rejects(m.spawn(spawnOpts(sb, id)), (e) => e.code === 'E_SETTINGS_MISMATCH');
+    assert.equal(core.currentWorker(id).state, 'dead');
+    const t0 = Date.now();
+    const r = await m.wait({ worker_ids: [id], timeout_ms: 3000 });
+    assert.equal(r.event, 'dead', JSON.stringify(r));
+    assert.equal(r.established_by, 'settings_mismatch');
+    assert.equal(r.already, true);
+    assert.ok(Date.now() - t0 < 2000, 'answered from the settled record, not by waiting out the timeout');
+  } finally { await m.shutdown().catch(() => {}); cleanup(sb.d); }
+});
+
 test('relaunch: the same manager refuses a settings.json that is not what it wrote, launches nothing, and confirms the dead row', async () => {
   const name = 'an extra key'; const edit = (st) => ({ ...st, autoDreamEnabled: true });
   {
