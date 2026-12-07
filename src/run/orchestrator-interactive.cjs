@@ -397,10 +397,12 @@ async function runInteractiveOrchestrator({ core, runId, dataDir, spec, onAttach
   let collectCut = false;
   await Promise.race([Promise.all(watched), new Promise((r) => { collectTimer = setTimeout(() => { collectCut = ce.hupSeen(); r(); }, collectMs); })]);
   clearTimeout(collectTimer);
+  let resumedNote = null; // what a /resume moved the conversation to, as the gate read it at the close: recorded, never checked
   if (gate) {
     // The facts learned so far are never lost: the snapshot and the stop result fill any half that has not settled.
     let snap = null;
     try { snap = typeof gate.current === 'function' ? gate.current() : null; } catch { snap = null; }
+    resumedNote = (snap && snap.resumed) || null;
     mergeSnapshot(results, snap);
     mergeSnapshot(results, stopResult && typeof stopResult === 'object' && typeof stopResult.then !== 'function' ? stopResult : null);
     // A half the fast close left undecided is unsettled, and says why; it is never read as passed or failed.
@@ -416,7 +418,9 @@ async function runInteractiveOrchestrator({ core, runId, dataDir, spec, onAttach
   const actual = actualFacts(results);
   const sfFact = (results.session && results.session.facts && results.session.facts.session_file) || (results.debug && results.debug.facts && results.debug.facts.session_file) || null;
   const sessionExists = !!(sfFact || (fmKnown && reached) || (results.session && results.session.ok === true) || (sessionFile && fs.existsSync(sessionFile)));
-  const gateOk = !!(results.debug && results.debug.ok === true && results.session && results.session.ok === true);
+  // A conversation the user moved to with /resume is recorded, not checked: its session half settles undecided and counts here.
+  const resumedOk = !!(resumedNote && results.session && results.session.resumed === true && results.session.ok === null);
+  const gateOk = !!(results.debug && results.debug.ok === true && results.session && (results.session.ok === true || resumedOk));
   const notReached = fmKnown ? !reached : !sessionExists; // the session was never reached: nothing for the gate to have checked
   const primary = state.spawnError || state.attachFailure || state.gateFailure || state.stopBy;
   let endedBy;
@@ -450,11 +454,11 @@ async function runInteractiveOrchestrator({ core, runId, dataDir, spec, onAttach
       gate: {
         debug: results.debug, session: results.session, first_message_at: firstMessageAt,
         // never contradicts ended_by: a failure is 'failed'; a session never reached is 'not reached'
-        status: state.gateFailure ? 'failed' : (notReached ? 'not reached' : (state.pluginUnreadable ? 'unsettled' : gateOk ? 'passed' : ([results.debug, results.session].some((x) => x && x.ok === false && !stopUndecided(x)) ? 'failed' : 'unsettled'))),
+        status: state.gateFailure ? 'failed' : (notReached ? 'not reached' : (state.pluginUnreadable ? 'unsettled' : gateOk ? (resumedOk ? 'resumed' : 'passed') : ([results.debug, results.session].some((x) => x && x.ok === false && !stopUndecided(x)) ? 'failed' : 'unsettled'))),
       },
       requested: { model, permission_mode: permissionMode, effort },
       run_start: runStart,
-      actual,
+      actual: { ...actual, resumed: resumedNote },
       tools: { requested: toolsRequested(), verified: 'unverified' },
       plugin: { name: plugin.name, path: plugin.dir, hash_at_spawn: plugin.hash, files: plugin.files, hash_at_exit: pluginAtExit, unchanged: pluginAtExit === plugin.hash, unreadable: state.pluginUnreadable, unreadable_live_checks: state.pluginUnreadableLive, changed_files: pluginTouched },
       wake: wakePub ? wakePub.stats() : null,

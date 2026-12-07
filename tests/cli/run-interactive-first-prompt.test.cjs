@@ -57,3 +57,19 @@ test('another model with NO /model command is still a failed launch', async (t) 
   assert.match(res.json.ended_by, /^surface gate failed \(session\): model: got claude-haiku-5-5, requested /);
   assert.strictEqual(res.json.orchestrator.interactive.actual.model_changed_by_user, false);
 }));
+
+test('a conversation moved to with /resume: the run is exit 0, its surface is recorded (model, mode, id) and printed, and nothing is failed', async (t) => withRun(t, async (dir) => {
+  const res = await realRun(dir, { FAKE_RESUMED: '1', FAKE_ASSISTANT_MODEL: OTHER });
+  assert.strictEqual(res.code, 0, res.text);
+  const i = res.json.orchestrator.interactive;
+  assert.strictEqual(i.gate.status, 'resumed');
+  assert.notStrictEqual(i.gate.first_message_at, null, 'the resumed conversation\'s first request starts the clock');
+  assert.strictEqual(i.actual.resumed.session_id, '921b3c79-0482-432f-8d7b-67afc55e0947');
+  assert.strictEqual(i.actual.resumed.found, true);
+  assert.strictEqual(i.actual.resumed.model, OTHER, 'a model that differs from the launch is a recorded fact');
+  assert.strictEqual(i.actual.resumed.permission_mode, 'default', 'so is a permission mode that differs');
+  assert.strictEqual(i.actual.permission_mode, null, 'the launch facts are not taken from the other conversation');
+  assert.strictEqual(i.actual.model, null);
+  assert.match(res.text, /orchestrator conversation: resumed with \/resume \(921b3c79-/);
+}));
+

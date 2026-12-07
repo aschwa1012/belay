@@ -21,7 +21,10 @@ const { spawn } = require('node:child_process');
 const argv = process.argv.slice(2);
 const arg = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : null; };
 const debugFile = arg('--debug-file');
-const sessionId = arg('--session-id');
+// FAKE_RESUMED=1: the user moved to another conversation with /resume. The session file is that conversation's own (another id, its
+// prompts carry its own running index), the debug log names the id it moved to, and the spawned id's file is never written.
+const RESUMED_ID = '921b3c79-0482-432f-8d7b-67afc55e0947';
+const sessionId = process.env.FAKE_RESUMED === '1' ? RESUMED_ID : arg('--session-id');
 const model = arg('--model');
 const permissionMode = arg('--permission-mode');
 const effort = arg('--effort');
@@ -88,7 +91,8 @@ if (debugFile && process.env.FAKE_NO_DEBUG_FILE !== '1') {
     `${iso()} [DEBUG] MCP server "belay": Successfully connected (transport: stdio) in 969ms`,
     ...(leak ? [`${iso()} [DEBUG] MCP server "intruder": Successfully connected (transport: stdio) in 12ms`] : []),
     `${iso()} [DEBUG] [MCP] Server "belay" connected with subscribe=false`,
-    ...(noRequest || process.env.FAKE_NO_DEBUG_PROMPT === '1' ? [] : [`${iso()} [DEBUG] attribution header x-anthropic-billing-header: cc_version=${version}.21b; cc_entrypoint=cli; cc_turn_origin=human; cc_prompt_index=1;`]),
+    ...(process.env.FAKE_RESUMED === '1' ? [`${iso()} [DEBUG] Cleared all session hooks for session ${arg('--session-id')}`, `${iso()} [DEBUG] Invalidating session environment cache`, `${iso()} [DEBUG] FileHistory: No need to copy file history for resuming with same session id: ${RESUMED_ID}`] : []),
+    ...(noRequest || process.env.FAKE_NO_DEBUG_PROMPT === '1' ? [] : [`${iso()} [DEBUG] attribution header x-anthropic-billing-header: cc_version=${version}.21b; cc_entrypoint=cli; cc_turn_origin=human; cc_prompt_index=${process.env.FAKE_RESUMED === '1' ? 26 : 1};`]),
     '',
   ];
   fs.mkdirSync(path.dirname(debugFile), { recursive: true });
@@ -116,7 +120,7 @@ function writeSession() {
   })() : [];
   const lines = [
     { type: 'mode', mode: 'normal', sessionId },
-    { type: 'permission-mode', permissionMode, sessionId },
+    { type: 'permission-mode', permissionMode: process.env.FAKE_RESUMED === '1' ? 'default' : permissionMode, sessionId }, // a resumed conversation carries its own mode
     { type: 'atis-latch', atis: '', sessionId },
     // The first batch of attachments a real session writes: the model identity and the environment (what the gate's
     // model and no-instructions checks wait for). No instructions or memory attachment, unless FAKE_LEAK says so.

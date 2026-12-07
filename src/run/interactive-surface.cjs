@@ -7,22 +7,9 @@
 // absent or its format is not recognised: it never passes by default. Reading only, no writes
 // (invariant 6). The pure checks take text; createInteractiveGate does the polling.
 
-const os = require('node:os');
+const RR = require('./resume-record.cjs');
+const { encodeCwd, sessionFilePath, findSessionFile } = require('./session-path.cjs'); // where Claude Code keeps a session's file
 const { compareVersions, MIN_CLAUDE_CODE_VERSION } = require('./ready.cjs');
-
-// Claude Code names a project directory by its cwd with every character outside [A-Za-z0-9] replaced
-// by '-': `C:\Home\me\proj\wt` is `C--Home-me-proj-wt`, and `\.claude\` is
-// `--claude-` (receipts C0 session path; ~/.claude/projects listing). A path over 200 characters is
-// shortened with a hash by Claude Code; that form is not reproduced, so findSessionFile searches every
-// project directory for the session id instead.
-function encodeCwd(cwd) {
-  return String(cwd).replace(/[^A-Za-z0-9]/g, '-');
-}
-
-function sessionFilePath({ cwd, sessionId, env = process.env, home = os.homedir() }) {
-  const root = (env && env.CLAUDE_CONFIG_DIR) || `${String(home).replace(/\\/g, '/')}/.claude`;
-  return `${String(root).replace(/\\/g, '/')}/projects/${encodeCwd(cwd)}/${sessionId}.jsonl`;
-}
 
 // A check that could not run because its line (or entry) is not there yet. `missing` lets the gate
 // tell "still waiting" from "decisively wrong"; both have ok false in a debug result.
@@ -292,25 +279,6 @@ function checkSessionFile(text, requested = {}) {
 
 // ------------------------------------------------------------------ the gate
 
-// The session file of a session id: sessionFilePath()'s own form first, then every directory under
-// projectsDir (a hashed long path, an odd cwd form). Reads only; null when there is none.
-function findSessionFile({ projectsDir, cwd, sessionId, exists, readdir, search = true }) {
-  const ex = exists || ((p) => require('node:fs').existsSync(p));
-  const rd = readdir || ((p) => require('node:fs').readdirSync(p));
-  const root = projectsDir ? String(projectsDir).replace(/\\/g, '/') : null;
-  const direct = root ? `${root}/${encodeCwd(cwd)}/${sessionId}.jsonl` : sessionFilePath({ cwd, sessionId });
-  try { if (ex(direct)) return direct; } catch (e) { /* fall through to the search */ }
-  if (!search) return null;
-  const base = root || direct.slice(0, direct.indexOf('/projects/') + '/projects'.length);
-  let dirs = [];
-  try { dirs = rd(base); } catch (e) { return null; }
-  for (const d of dirs) {
-    const p = `${base}/${d}/${sessionId}.jsonl`;
-    try { if (ex(p)) return p; } catch (e) { /* next */ }
-  }
-  return null;
-}
-
 // Two halves and one fact: whether the session was REACHED (ADR 0037 amendment 4).
 //  - reached: the session file for the session id holds a prompt to the model (an assistant row, or a user row
 //    that is not a local command; a file of mode rows, snapshots and local commands is not reached), or the
@@ -363,6 +331,10 @@ function createInteractiveGate({
   const pendingResult = (r) => ({ ...r, ok: null });
   const pastDeadline = (ms) => firstAt !== null && (final || now() >= firstAt + ms);
   let searchedAt = null; // the last directory search for the session file
+  // A /resume before the first prompt (resume-record.cjs): the id the debug log says it moved to, whether the gate switched to it
+  // (only while the spawned file holds no prompt), a spawned file with a prompt that ruled a switch out, and the resumed
+  // conversation's record at close (recorded, never checked). A /resume after the first prompt is not looked for.
+  let movedId = null; let switched = false; let blocked = false; let resumedFact = null;
 
   function tickDebug() {
     const text = read(debugFile);
@@ -376,7 +348,10 @@ function createInteractiveGate({
       finish(dbg, { ok: false, failed: 'stale_debug_log', detail: `first timestamp ${new Date(ts).toISOString()} is before the spawn at ${new Date(spawnedAt).toISOString()}`, checks: r.checks, facts: r.facts });
       return;
     }
-    if (RE_FIRST_PROMPT.test(text)) noteReached();
+    if (!blocked) movedId = RR.movedTo(text, sessionId) || movedId;
+    // A resumed conversation's prompts carry its own running index, so a request header (cc_version) once the gate has switched is
+    // the first prompt (any earlier request would have written a prompt to the spawned file, which rules the switch out).
+    if (RE_FIRST_PROMPT.test(text) || (switched && RE_VERSION.test(text))) noteReached();
     dbg.last = pendingResult(r);
     // Decisive leak lines fail at any time. A version below the floor is decided once reached.
     const leak = r.checks.find((c) => c.ok === false && !c.missing && c.name !== 'version');
@@ -388,20 +363,26 @@ function createInteractiveGate({
   }
 
   function tickSession() {
+    // After a switch the spawned file is only watched for a prompt that would rule the switch out: a slow poll, no directory search.
+    if (switched && !finalizing) { if (searchedAt !== null && now() < searchedAt + SEARCH_EVERY_MS) return; searchedAt = now(); }
     if (!sessionPath) {
       // The direct path costs one stat and is tried on every poll. The directory search reads every project
       // directory (about 45 ms on a real home) and runs on its own throttle from the spawn, with or without a cue.
-      const search = finalizing || searchedAt === null || now() >= searchedAt + SEARCH_EVERY_MS;
+      const search = finalizing || (!switched && (searchedAt === null || now() >= searchedAt + SEARCH_EVERY_MS));
       if (search) searchedAt = now();
       sessionPath = findSessionFile({ projectsDir, cwd, sessionId, exists: deps.exists, readdir: deps.readdir, search });
     }
     const text = sessionPath ? read(sessionPath) : null;
     if (text === null) {
       sessionPath = null;
+      if (movedId && !blocked) { switched = true; return; } // the spawned id has no file and the log says the conversation moved: nothing here can fail; finalize reads and records the other one
       if (pastDeadline(settleMs)) finish(ses, { ok: false, failed: 'session_file_missing', detail: `no session file for ${sessionId}`, checks: [], facts: ses.last.facts });
       return;
     }
     const r = checkSessionFile(text, requested);
+    // A spawned file that holds a prompt is never switched away from, however the log reads, and stays so even if the file later
+    // vanishes: a prompt is the first moment a model can act, so a switch can only exist before it.
+    if (r.facts.prompted) { blocked = true; switched = false; } else if (movedId && !blocked) { switched = true; return; }
     if (r.facts.prompted) noteReached(); // a prompt to the model, not just a file: a local command (/model, /resume) writes the file and makes no request
     r.facts = { ...r.facts, session_file: sessionPath };
     ses.last = pendingResult(r);
@@ -448,6 +429,18 @@ function createInteractiveGate({
     if (timer !== null) { clearT(timer); timer = null; }
     finalizing = true;
     if (!dbg.done) runDebug(); // the last read: picks up the cues and any decisive result
+    if (switched) {
+      // The record is kept only when the resumed file is there with a row newer than the launch; otherwise it says why it holds none.
+      // The session half is settled either way below (resumed, undecided): a record that cannot be made never fails a run.
+      let rec; let why = null;
+      try {
+        const p = findSessionFile({ projectsDir, cwd, sessionId: movedId, exists: deps.exists, readdir: deps.readdir });
+        rec = p ? RR.record({ id: movedId, file: p, spawnedAt, tail: deps.readTail || RR.readTail }) : { session_id: movedId, session_file: null, found: false, fresh: false };
+        if (!rec.found) why = 'its session file was not found'; else if (!rec.fresh) why = 'no readable row newer than the launch';
+      } catch (e) { rec = { session_id: movedId, session_file: null, found: false, fresh: false }; why = `its session file could not be read (${(e && (e.code || e.message)) || e})`; }
+      const { fresh, ...shown } = rec;
+      resumedFact = why ? { session_id: shown.session_id, session_file: shown.session_file, found: shown.found, error: why } : shown;
+    }
     if (!ses.done) runSession();
     // The spawned session file is there with local commands only, but the debug log shows a request went out: the conversation
     // was resumed (a /resume after a local command) and its prompts are the ones asked about. Decide as when a prompt was seen.
@@ -460,6 +453,11 @@ function createInteractiveGate({
       final = true;
       if (!dbg.done) runDebug();
       if (!ses.done) runSession();
+      // A resumed conversation is the user's own: its surface is recorded as a fact, and the half settles undecided (never failed).
+      if (!ses.done && resumedFact) {
+        // The launch's own facts (permission mode, model, version) stay as launched; the resumed conversation's are in `resumed`.
+        finish(ses, { ok: null, resumed: true, reason: 'resumed: recorded, not checked', checks: [], facts: { ...ses.last.facts, session_file: resumedFact.session_file, resumed: resumedFact } });
+      }
     }
     resolveFirst(firstAt);
     finalP = Promise.all([dbg.promise, ses.promise]).then(([debug, session]) => ({ debug, session }));
@@ -470,7 +468,7 @@ function createInteractiveGate({
     debug: dbg.promise,
     session: ses.promise,
     firstMessage,
-    current: () => ({ debug: dbg.last, session: ses.last }),
+    current: () => ({ debug: dbg.last, session: ses.last, resumed: resumedFact }),
     finalize,
     stop() {
       if (stopped) return;

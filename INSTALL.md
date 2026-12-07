@@ -173,7 +173,7 @@ Then Claude Code opens as the orchestrator. Type your brief. Type `/orch` to ope
 
 - Slash commands such as `/model` are fine. belay checks the model and the effort at the orchestrator's first reply only.
 - If you set an effort for the orchestrator, an `/effort` change before its first reply makes the run end as failed.
-- Do not use `/resume` as your first action: the run is then labelled "operator quit before the first message" when it ends, whatever it did. Start a new run instead.
+- `/resume` before your first message is allowed: the receipt names the conversation you moved to and its last model and permission mode, which belay records but does not check. A `/resume` after your first message is not recorded.
 - Quit with `/exit` to end the run.
 
 After you quit, belay closes the run. It stops the workers, removes the worktrees it no longer needs, and prints a receipt with:
