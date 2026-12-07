@@ -23,6 +23,8 @@ const MUG = require('./merge-user-gate.cjs');
 const PS = require('./policy-stamp.cjs');
 const { checkTakeOver, checkArgs, readTasks, policyGuard, standingMerge, mergedElsewhere, assertOwnBranch } = require('./integration-policy.cjs');
 const { refuseCrossRun } = require('./cross-run.cjs');
+const CL = require('./call-limits.cjs');
+const FIT_OVERHEAD_MS = 5000; // per command, beyond its own timeout: the environment record and the spawn are charged to the budget too
 
 // `not_merged` and `left_out` (each merged branch head past what was judged, ADR 0060 decision 4) are derived from the row, never stored.
 const leftOut = (r) => { const l = (r.merged || []).filter((m) => m && m.left_out).map((m) => ({ task_id: m.task_id, ...m.left_out })); return l.length ? l : null; };
@@ -202,7 +204,9 @@ function cwdFor(c, task, tree) {
 
 // `extra` (the call's `checks`, integration-checks.cjs) run first, so a check the call asked for is not starved by long task suites,
 // then the tasks' own commands, on this head only. A command a task also declares runs once and is marked `source: 'integrate'`
-// as well. All commands share the call's budget, ending at `until`.
+// as well. All commands share the call's budget, ending at `until`. A merge the plan makes passes `until = { capMs }` instead: its budget is the sum of its
+// commands' own timeouts (each still ends at its own, and a command with none has the default), counted from here, after the slot and the branch lock
+// were taken, and never past `capMs`.
 const keyCwd = (cwd) => G.fwd(path.resolve(cwd)); // `.`, an omitted cwd and the tree itself are one place
 async function rerun(tasks, tree, reuse, head, beside = null, extra = [], until = Infinity, store = null) {
   const byKey = new Map();
@@ -228,14 +232,18 @@ async function rerun(tasks, tree, reuse, head, beside = null, extra = [], until 
     }
   }
   const checks = [];
-  for (const c of CD.collapse([...byKey.values()])) {
+  const list = CD.collapse([...byKey.values()]);
+  const fit = until !== null && typeof until === 'object';
+  if (fit) until = Date.now() + Math.min(list.reduce((s, c) => s + c.timeout_ms + FIT_OVERHEAD_MS, 0), until.capMs); // a command that is reused costs nothing, so the sum only ever errs long
+  const spanMs = fit ? until - Date.now() : ACCEPTANCE_BUDGET_MS;
+  for (const c of list) {
     const declared = c.source && c.task_timeout_ms && c.task_timeout_ms !== c.integrate_timeout_ms ? { declared_timeout_ms: { task: c.task_timeout_ms, integrate: c.integrate_timeout_ms } } : {}; // each source's own limit, whichever ran
     const mark = { ...(c.source ? { source: c.source } : {}), ...(c.run_level ? { run_level: true } : {}), ...declared, ...(c.covered ? { covered: c.covered } : {}) };
     const from = reuse(c.argv, c.cwd, c.timeout_ms);
     if (from) { checks.push({ argv: c.argv, cwd: c.cwd, timeout_ms: c.timeout_ms, task_ids: c.task_ids, ...mark, reused_from: from, head_sha: head, passed: true }); continue; }
     const CE = require('./check-env.cjs'), env = store && until - Date.now() > 0 ? await CE.forCommands(store, [{ argv: c.argv, cwd: c.cwd }]) : null; // ADR 0080: recorded, never read; taken before the budget is measured, so it is charged to it
     const t0 = Date.now();
-    if (until - t0 <= 0) { checks.push({ argv: c.argv, cwd: c.cwd, timeout_ms: c.timeout_ms, task_ids: c.task_ids, ...mark, executable: false, exit_code: null, ms: 0, timed_out: false, passed: null, not_finished: true, not_run: `the call's commands share a budget of ${ACCEPTANCE_BUDGET_MS} ms and it was spent` }); continue; }
+    if (until - t0 <= 0) { checks.push({ argv: c.argv, cwd: c.cwd, timeout_ms: c.timeout_ms, task_ids: c.task_ids, ...mark, executable: false, exit_code: null, ms: 0, timed_out: false, passed: null, not_finished: true, not_run: `the call's commands share a budget of ${spanMs} ms and it was spent` }); continue; }
     const allowed = Math.min(c.timeout_ms, until - t0);
     const r = await runCommand(c.argv, c.cwd, allowed, { keep: 'ends', register: 'check', activity: true }); // the ends and the failure section, as task.evaluate keeps
     const concurrent = beside ? beside(t0, Date.now()) : [];
@@ -364,7 +372,7 @@ async function merge(E, caller, args) {
         const older = [...landed].filter((id) => !listed.has(id)).map((id) => rows.current(E.store, 'task', id)).filter(Boolean);
         const reuse = INC.reuseFor(E, repo, into, out.head_sha, (await G.dirtyPaths(tree.path)).length === 0);
         const endSpan = EC.beginSpan(`integration ${base.id}`); // ADR 0061 section 4 (b): it ran beside the evaluations that overlapped it, and they beside it
-        try { out.checks = await require('./activity.cjs').within({ dir: E.dataDir, task_ids: [...landed], integration_id: base.id }, () => rerun(args.evaluate === false ? [] : [...tasks, ...older].filter((t) => landed.has(t.id)), tree.path, reuse, out.head_sha, (a, b) => EC.during(`integration ${base.id}`, a, b), extra, untilOf(t0call), E.store)); } finally { endSpan(); }
+        try { out.checks = await require('./activity.cjs').within({ dir: E.dataDir, task_ids: [...landed], integration_id: base.id }, () => rerun(args.evaluate === false ? [] : [...tasks, ...older].filter((t) => landed.has(t.id)), tree.path, reuse, out.head_sha, (a, b) => EC.during(`integration ${base.id}`, a, b), extra, claim ? { capMs: CL.PLAN_MERGE_CAP_MS } : untilOf(t0call), E.store)); } finally { endSpan(); }
         out.passed = require('./integration-checks.cjs').headPassed(out.checks);
         if (!stop) {
           if (!out.checks.length) out.error = { message: 'the merged tasks declare no acceptance commands, so nothing was re-run and nothing is proven' };
