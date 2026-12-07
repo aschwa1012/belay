@@ -21,7 +21,7 @@ const { S, str, int, num, bool, DEBUG, strs } = require('./tools-schema.cjs');
 const { ORCHESTRATOR } = require('./tools-orchestrator.cjs');
 
 // name -> { role, via, method }. `via` is 'core' (a dotted Core method), 'run' (a RunManager method),
-// 'compose' (a core write and its follow-up, compose.cjs) or 'briefing' (the one tool that composes two Core calls into { line, doc }).
+// 'compose' (a core write and its follow-up, compose.cjs) or 'git' (a read of the run's or a task's git state).
 const ROUTES = {
   memory_store: { role: 'both', via: 'core', method: 'memory.store' },
   memory_retrieve: { role: 'both', via: 'core', method: 'memory.get' },
@@ -34,7 +34,6 @@ const ROUTES = {
   memory_stats: { role: 'orchestrator', via: 'core', method: 'memory.stats' }, // likewise (the knowledge agent lists it by its own table)
   status: { role: 'orchestrator', via: 'core', method: 'status.get' }, // ADR 0010 amendment 14: not listed to a worker
   task_list: { role: 'both', via: 'core', method: 'task.list' },
-  briefing: { role: 'both', via: 'briefing', method: 'continuity.resumeLine+resumeDoc' },
   worker_spawn: { role: 'orchestrator', via: 'compose', method: 'spawn' }, // ADR 0058: the run manager's spawn, compact by default
   worker_message: { role: 'orchestrator', via: 'run', method: 'message' },
   worker_stop: { role: 'orchestrator', via: 'run', method: 'stop' },
@@ -147,11 +146,6 @@ const BOTH = [
     name: 'task_list',
     description: 'Tasks with their current lease holder and expiry, whether that holder\'s pid is alive, and the last checkpoint id and time.',
     inputSchema: S({ states: strs('open, assigned, released or done') }),
-  },
-  {
-    name: 'briefing',
-    description: 'Resume material rebuilt from the store: line (max 400 bytes) and doc (max 4096), anything a worker said labelled unverified. Give worker_id or task_id.',
-    inputSchema: S({ worker_id: str(), task_id: str() }),
   },
 ];
 
@@ -276,7 +270,7 @@ const { STAMPS, stampIn } = require('./tools-policy.cjs');
 const HARNESS_ONLY = { task_create: STAMPS, task_assign: STAMPS, fix_from_review: STAMPS, integrate: STAMPS, task_evaluate: ['trigger', 'cancel_key'], memory_store: ['task_id', 'turn', 'source', 'embed', 'body', 'worker_id'], worker_spawn: ['native_memory', 'tools', 'sandbox', 'max_budget_usd'] }; // worker_spawn: native_memory is the eval driver's lever (ADR 0024 amendment 3); tools is the built-in list, which only allowed_tools may narrow (amendment 4); sandbox is a Codex worker's sandbox mode and max_budget_usd a job worker's spend cap, both the harness's. permission_prompt and permit_wait_ms stay open: ADR 0020 decision 1 makes the permission channel optional per spawn, and decision 5 has the orchestrator answer its requests
 // Tools that take exactly the properties their schema names: memory_store's row is written from its arguments, so an
 // unnamed one (an id, a created_at, a vector and its model) would reach the core as if the harness had chosen it.
-const CLOSED = new Set(['memory_store', 'briefing', 'worker_pause', 'worker_resume', 'worker_stop', 'worker_message', 'worker_last_reply']); // a pause's caller is the adapter's own, so a `by` argument is refused by name
+const CLOSED = new Set(['memory_store', 'worker_pause', 'worker_resume', 'worker_stop', 'worker_message', 'worker_last_reply']); // a pause's caller is the adapter's own, so a `by` argument is refused by name
 // ADR 0043 decision 1: the knowledge agent's id, knowledge-<run>, is the harness's. A worker the orchestrator named
 // with that prefix would be taken for the agent (or block it), so a caller-chosen id with it is refused.
 const RESERVED_WORKER_PREFIX = KNOWLEDGE_PREFIX;

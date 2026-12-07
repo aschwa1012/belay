@@ -18,7 +18,6 @@ const task = require('./methods-task.cjs');
 const taskHold = require('./methods-task-hold.cjs');
 const continuity = require('./continuity.cjs');
 const status = require('./status.cjs');
-const diff = require('./methods-diff.cjs');
 const permission = require('./methods-permission.cjs');
 const search = require('./memory-search.cjs');
 const memoryIndex = require('./memory-index.cjs');
@@ -145,8 +144,7 @@ const METHODS = {
   // `belay memory embed --model <gguf id>` and the run start's wait: one bounded drain of a heavy embedder's backlog.
   'memory.drainHeavy': { roles: ['operator'], kind: 'write', fn: lazy('./heavy-drain.cjs', 'drainMethod') },
   'run.get': { roles: ALL, kind: 'read', fn: run.getRun },
-  // build step 4a: every run's current row, so a CLI with no run id argument (belay status,
-  // belay workers) has a way to find the current run at all.
+  // build step 4a: every run's current row, so a CLI with no run id argument (belay status) has a way to find the current run at all.
   'run.list': { roles: ALL, kind: 'read', fn: run.listRuns },
   // 0.4.0 (item J): the check commands whose outcome flipped on one tree; check-flake.record writes the rows inside task.evaluate's write.
   'check.flake': { roles: ALL, kind: 'read', fn: lazy('./check-flake.cjs', 'list') },
@@ -198,10 +196,6 @@ const METHODS = {
   'continuity.lastCheckpoint': { roles: ALL, kind: 'read', fn: continuity.lastCheckpoint },
   'continuity.resumeLine': { roles: ALL, kind: 'read', fn: continuity.resumeLine },
   'continuity.resumeDoc': { roles: ALL, kind: 'read', fn: continuity.resumeDoc },
-
-  // build step 4c: rows added, updated, superseded or expired since a mark the caller supplies
-  //. A read: no election, no write.
-  'store.diff': { roles: ALL, kind: 'read', fn: diff.diff },
 
   // build step 6d, ADR 0020 decision 2: the permission channel. `wait` is a third kind — dispatched
   // through the write path (index.cjs, since only kind 'read' takes the read path), so a worker with

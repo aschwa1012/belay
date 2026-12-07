@@ -30,7 +30,7 @@ test('read verbs exit within the bound against a wedged owner, with their full o
   const owner = await startWedged(dir);
   try {
     const baseline = {};
-    for (const verb of ['status', 'workers']) {
+    for (const verb of ['status', 'agents']) {
       // 7 runs: past the fifth dial, where the stall begins.
       for (let i = 0; i < 7; i += 1) {
         const t0 = Date.now();

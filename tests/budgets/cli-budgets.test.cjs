@@ -36,7 +36,7 @@ function cleanup(dir) {
 }
 
 // A sandbox that looks like a project root, so config discovery has somewhere to stop that is not the
-// home directory (the config-path/doctor/mcp-status cold-start fixture, as tests/cli/slice-3a.test.cjs
+// home directory (the config-path/doctor cold-start fixture, as tests/cli/slice-3a.test.cjs
 // used to plant it).
 function projectSandbox() {
   const dir = sandbox();
@@ -234,14 +234,13 @@ test('budgets: --help and a usage error add under 500 ms to the host floor, inte
   assertGate(result);
 });
 
-test('budgets: config path, doctor and mcp status each add under 500 ms to the host floor, interleaved', () => {
+test('budgets: config path, settings and doctor each add under 500 ms to the host floor, interleaved', () => {
   const result = interleaved({
     spawnFloor: makeSpawnFloor({ cwd: projDir }),
     commands: {
       config_path: () => timedCli(['config', 'path'], { cwd: projDir }, 0),
       settings: () => timedCli(['settings'], { cwd: projDir }, 0),
       doctor: () => timedCli(['doctor'], { cwd: projDir }, 0),
-      mcp_status: () => timedCli(['mcp', 'status'], { cwd: projDir }, 0),
     },
     n: N,
   });
@@ -249,12 +248,11 @@ test('budgets: config path, doctor and mcp status each add under 500 ms to the h
   assertGate(result);
 });
 
-test('budgets: status, workers, tasks, receipts, memory stats and reads (held --awaiting, a hybrid search among them), usage, briefing, logs (with --memory too), diff and memory menu (with --badge) each add under 500 ms to the host floor, interleaved, on a dead store', () => {
+test('budgets: status, tasks, receipts, memory stats and reads (held --awaiting, a hybrid search among them), logs (with --memory too) and memory menu (with --badge) each add under 500 ms to the host floor, interleaved, on a dead store', () => {
   const result = interleaved({
     spawnFloor: makeSpawnFloor(),
     commands: {
       status: () => timedCli(['status', '--data', dataDir], {}, 0, dataDir),
-      workers: () => timedCli(['workers', '--data', dataDir], {}, 0, dataDir),
       tasks: () => timedCli(['tasks', '--data', dataDir], {}, 0, dataDir),
       receipts: () => timedCli(['receipts', '--data', dataDir], {}, 0, dataDir),
       memory_stats: () => timedCli(['memory', 'stats', '--data', dataDir], {}, 0, dataDir),
@@ -267,11 +265,8 @@ test('budgets: status, workers, tasks, receipts, memory stats and reads (held --
       memory_timeline: () => timedCli(['memory', 'timeline', memoryId, '--data', dataDir], {}, 0, dataDir),
       memory_held_awaiting: () => timedCli(['memory', 'held', '--awaiting', '--data', dataDir], {}, 0, dataDir), // the panel's awaiting-notes read
       memory_export: () => timedCli(['memory', 'export', 'run-budgets', '--data', dataDir], {}, 0, dataDir),
-      usage: () => timedCli(['usage', 'run-budgets', '--by', 'worker', '--data', dataDir], {}, 0, dataDir),
-      briefing: () => timedCli(['briefing', 'w1', '--data', dataDir], {}, 0, dataDir),
       logs: () => timedCli(['logs', 'w1', '--tail', '5', '--data', dataDir], {}, 0, dataDir),
       logs_memory: () => timedCli(['logs', 'w1', '--tail', '5', '--memory', '--data', dataDir], {}, 0, dataDir),
-      diff: () => timedCli(['diff', '--data', dataDir], {}, 0, dataDir),
       // The panel's Memory menu facts and its badge-only count (ADR 0050 amendment 3): reads of the config, the cache and a store copy.
       memory_menu: () => timedCli(['memory', 'menu', '--data', dataDir], {}, 0, dataDir),
       memory_menu_badge: () => timedCli(['memory', 'menu', '--badge', '--data', dataDir], {}, 0, dataDir),
@@ -421,12 +416,12 @@ test('budgets: take-control and task assign each add under 500 ms to the host fl
 // against a 91 ms floor, which is the host noise the 500 ms bound exists for. The empty-directory
 // assertion below is kept.
 
-test('budgets: status and workers with no run id against a data dir with no store each add under 500 ms to the host floor, interleaved, creating nothing', () => {
+test('budgets: status and agents with no run id against a data dir with no store each add under 500 ms to the host floor, interleaved, creating nothing', () => {
   const result = interleaved({
     spawnFloor: makeSpawnFloor(),
     commands: {
       status: () => timedCli(['status', '--data', noStoreDir], {}, 0, noStoreDir),
-      workers: () => timedCli(['workers', '--data', noStoreDir], {}, 0, noStoreDir),
+      agents: () => timedCli(['agents', '--data', noStoreDir], {}, 0, noStoreDir),
     },
     n: N,
   });

@@ -1,7 +1,7 @@
 'use strict';
 require('../helpers/tmp.cjs'); // every test process gets its own spawn register and tmp cleanup (tests/helpers/tmp.cjs), however it is run
-// slice-3a.test.cjs — the acceptance criterion for CLI slice 3a: `config`, `init`, `doctor` and
-// `mcp status`, plus the dispatcher's help path. No experiment: this is an ordinary test file now,
+// slice-3a.test.cjs — the acceptance criterion for CLI slice 3a: `config`, `init` and
+// `doctor`, plus the dispatcher's help path. No experiment: this is an ordinary test file now,
 // and its own spawned-process budgets (ADR 0018 amendment 1) live in the sequential budget phase,
 // `tests/budgets/cli-budgets.test.cjs`, not here — this file keeps only the in-process usage gate.
 //
@@ -89,10 +89,11 @@ test('help lists every command with its mode, and exits 0', () => {
   for (const args of [['--help'], ['help'], []]) {
     const r = cli(args);
     assert.strictEqual(r.code, 0, `${JSON.stringify(args)} should exit 0, got ${r.code}: ${r.stderr}`);
-    for (const name of ['config', 'init', 'doctor', 'mcp']) {
+    for (const name of ['config', 'init', 'doctor']) {
       assert.match(r.stdout, new RegExp(`\\b${name}\\b`), `usage names ${name}`);
     }
     assert.match(r.stdout, /R read-only/, 'usage explains the connection modes');
+    assert.doesNotMatch(r.stdout, /^  (mcp|workers|usage|briefing|diff) /m, 'a removed command is not listed');
   }
 });
 
@@ -329,27 +330,5 @@ test('doctor on an unconfigured directory answers, rather than failing to run', 
     const j = parseJson(r.stdout || r.stderr, 'doctor');
     const checks = Array.isArray(j) ? j : j.checks;
     assert.ok(Array.isArray(checks) && checks.length > 0, 'a dead system is still a valid answer');
-  } finally { cleanup(dir); }
-});
-
-// ================================================================ mcp status (mode R)
-
-test('mcp status reports the five facts separately, never collapsed into one word', () => {
-  const dir = projectSandbox();
-  try {
-    const r = cli(['mcp', 'status', '--json'], { cwd: dir });
-    const j = parseJson(r.stdout || r.stderr, 'mcp status');
-    for (const fact of ['catalogued', 'registered', 'configured', 'reachable', 'healthy']) {
-      assert.ok(fact in j, `mcp status reports ${fact} as its own fact (command table §3)`);
-    }
-  } finally { cleanup(dir); }
-});
-
-test('mcp status is mode R: it creates no file', () => {
-  const dir = projectSandbox();
-  try {
-    const before = listFiles(dir);
-    cli(['mcp', 'status'], { cwd: dir });
-    assert.deepStrictEqual(listFiles(dir), before, 'a read-only command left a new file behind');
   } finally { cleanup(dir); }
 });

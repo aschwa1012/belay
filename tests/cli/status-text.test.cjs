@@ -1,8 +1,8 @@
 'use strict';
 require('../helpers/temp-root.cjs').enforceSafeTemp(process.env); // scratch never lands in an indexed folder, even for a bare `node file`
 // status-text.test.cjs — build step 4a-2, design item
-// 2(b): round-2 finding 2 noted that no test in the suite ever drives `belay status`/`belay workers`
-// without --json, so renderText, the workers table and the `(no workers)` line were never asserted.
+// 2(b): round-2 finding 2 noted that no test in the suite ever drives `belay status`
+// without --json, so renderText was never asserted.
 // This file drives the built CLI in text mode with the scaffolding of tests/cli/status.test.cjs and
 // tests/cli/stop-helpers.cjs, every planted process killed by exact pid and every elected owner shut
 // down in a finally.
@@ -16,10 +16,6 @@ const { openCore } = require('../../src/core/index.cjs');
 const { ROOT, CLI, sandbox, cleanup, listRecursive } = require('./stop-helpers.cjs');
 
 const RUNGS = ['configured', 'store-present', 'owner-alive', 'run-alive', 'worker-alive', 'worker-responsive'];
-const COLUMNS = [
-  'id', 'substrate', 'pid', 'state', 'pid_alive', 'mid_turn', 'turns',
-  'last_event_age_ms', 'input_tokens', 'output_tokens', 'cost_usd', 'death_established_by',
-];
 
 // A pid no process holds and none will be handed; an exited child's pid is reused within seconds (tests/helpers/dead-pid.cjs).
 const { deadPid } = require('../helpers/dead-pid.cjs');
@@ -30,9 +26,9 @@ function statusTextOf(runId, dataDir) {
 
 // Amendment A1, carried by the 4a-2 brief's design item
 // 2(b) into this file too ("every invocation bracketed by the listing comparison A1 fixed"): reading
-// never writes (invariant 6) is asserted around every belay status/workers invocation below, by the
+// never writes (invariant 6) is asserted around every belay status invocation below, by the
 // sorted list of relative NAMES only (immune to the owner's own background heartbeat/WAL churn), the
-// same comparison tests/cli/status.test.cjs's checkedStatusJson/checkedWorkersJson use.
+// same comparison tests/cli/status.test.cjs's checkedStatusJson uses.
 function withListingCheck(dataDir, label, fn) {
   const before = listRecursive(dataDir);
   const r = fn();
@@ -47,8 +43,8 @@ let deadAdapterPid = null;
 let ended = { ended_at: null, exit_reason: null };
 
 // Three run rows planted through a core opened as role orchestrator on the sandbox's data dir, then
-// shut down before any read below, so every belay status/workers invocation in this file takes the
-// copy path (invariant 6). Shared by both named tests, so it runs once for the file.
+// shut down before any read below, so every belay status invocation in this file takes the
+// copy path (invariant 6). Shared by the named tests, so it runs once for the file.
 before(async () => {
   dir = sandbox();
   dataDir = `${dir}/.belay`;
@@ -121,29 +117,6 @@ test('status text: an open row with a dead adapter pid reads not running, an end
     assert.match(lines[9], /^store: schema 3, last written by belay@\S+\+(?:[0-9a-f]{12}|unknown)$/, `${runId}: the store: line must name the stamp:\n${r.stdout}`);
     assert.strictEqual(lines.length, 10,`${runId}: unexpected extra lines:\n${r.stdout}`);
     assert.ok(!r.stdout.includes('null'), `${runId}: text output must name every fact, never print the literal "null":\n${r.stdout}`);
-  }
-});
-
-test('workers text: the table carries the twelve columns in order and an empty store prints (no workers)', () => {
-  const r = withListingCheck(dataDir, 'workers run-live', () => spawnSync(
-    process.execPath, [CLI, 'workers', 'run-live', '--data', dataDir], { cwd: ROOT, windowsHide: true, encoding: 'utf8' },
-  ));
-  assert.strictEqual(r.status, 0, `workers run-live: ${r.stdout} / ${r.stderr}`);
-  const lines = r.stdout.split(/\r?\n/).filter((l) => l.length > 0);
-  assert.deepStrictEqual(lines[0].trim().split(/\s{2,}/), COLUMNS, `header mismatch:\n${r.stdout}`);
-  assert.strictEqual(lines.length, 2, `expected the header plus exactly one planted worker row:\n${r.stdout}`);
-  assert.match(lines[1], /^w1\s/, `the worker row must start with the planted worker id w1:\n${r.stdout}`);
-
-  const emptyDir = sandbox();
-  const emptyDataDir = `${emptyDir}/.belay-empty`;
-  try {
-    const re = withListingCheck(emptyDataDir, 'workers (empty store)', () => spawnSync(
-      process.execPath, [CLI, 'workers', '--data', emptyDataDir], { cwd: ROOT, windowsHide: true, encoding: 'utf8' },
-    ));
-    assert.strictEqual(re.status, 0, `workers (empty store): ${re.stdout} / ${re.stderr}`);
-    assert.strictEqual(re.stdout, '(no workers)\n');
-  } finally {
-    cleanup(emptyDir);
   }
 });
 

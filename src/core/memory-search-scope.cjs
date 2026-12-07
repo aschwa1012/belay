@@ -23,7 +23,7 @@ function notesDefaults(E, caller, args, filter) {
 }
 
 // Whether the default search of run `runId` leaves out the run's own namespace (it goes to the project's notes: notesDefaults' own rule). A turn
-// row of such a run is read by the briefing, not by a default search, so a heavy tier does not embed it (ADR 0044 amendment of 2026-11-02).
+// row of such a run is read by the resume document, not by a default search, so a heavy tier does not embed it (ADR 0044 amendment of 2026-11-02).
 function defaultSearchSkipsRun(E, runId) {
   return notesDefaults(E, { run_id: runId, role: 'orchestrator' }, {}, {}).args.namespace === 'project';
 }

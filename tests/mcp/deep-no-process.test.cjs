@@ -1,5 +1,5 @@
 'use strict';
-// deep-no-process.test.cjs — an adapter asked only `initialize` and `tools/list` (what `belay mcp status --deep` asks) takes no process
+// deep-no-process.test.cjs — an adapter asked only `initialize` and `tools/list` (the first two calls of a client's capability check) takes no process
 // snapshot, so it starts no PowerShell and creates no snapshot TEMP: the creation-time probe for run.attach starts when the client sends
 // `notifications/initialized`, as an MCP client does before any tool call. A snapshot creates <TEMP>/belay-snapshot synchronously when it
 // starts its PowerShell (src/core/proc-identity.cjs snapshotEnv), so each adapter gets its own TEMP and the directory is the evidence;

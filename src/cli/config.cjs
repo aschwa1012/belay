@@ -7,9 +7,9 @@
 // the CLI cannot name, which is why `effective()` always returns a `source` and never a bare value.
 //
 // This is shared rather than copied into each `cmd-*.cjs` because discovery that differs between
-// `config`, `init`, `doctor` and `mcp status` is worse than no discovery at all: the operator would
+// `config`, `init` and `doctor` is worse than no discovery at all: the operator would
 // be told about a file that a different command did not read. The one-file-per-command ownership
-// rule in CLAUDE.md is about concurrent writers, not about duplicating a lookup four ways.
+// rule in CLAUDE.md is about concurrent writers, not about duplicating a lookup three ways.
 //
 // Nothing here imports src/core. A read path that reached the store would pull in the embedder,
 // which is 13.5 s cold (command table §5), and every slice-3a command has a 300 ms budget.

@@ -118,7 +118,7 @@ const permit = opts.permit ? createPermit({ openCore: openCoreOnce, caller: CALL
 
 // ADR 0039: this adapter's own creation time, for run.attach. The process snapshot it reads is started when the client says it is
 // initialized (an MCP client sends that before any tool call), never at load: an adapter asked only initialize and tools/list
-// (`belay mcp status --deep`) starts no process.
+// starts no process.
 let ownCreatedProbe = null;
 const ownCreatedNow = () => {
   if (!ownCreatedProbe) ownCreatedProbe = opts.role !== 'worker' ? require('../core/proc-identity.cjs').ownCreatedProbe(process.pid) : async () => null;
@@ -311,10 +311,6 @@ async function callTool(name, args) {
     return row;
   }
   if (route.via === 'compose') return COMPOSE[route.method](args); // ADR 0058: a core write and the follow-up the prompt asked for
-  if (route.via === 'briefing') {
-    const [line, doc] = await Promise.all([callCore('continuity.resumeLine', args), callCore('continuity.resumeDoc', args)]);
-    return { line, doc };
-  }
   if (route.via === 'git') { const G = require('./git-read.cjs'); return G.gitRead(args, { runWorktree: opts.worktree || null, taskWorktree: G.taskWorktreeVia(callCore) }); }
   if (route.via === 'run' && (name === 'worker_pause' || name === 'worker_resume')) return PAUSE_TOOLS[route.method](args); // pause-tools.cjs: the caller is this adapter's own CALLER
   if (route.via === 'run') {

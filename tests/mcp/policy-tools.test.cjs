@@ -49,7 +49,7 @@ test('the plan is on the orchestrator\'s task_create only; the worker listing is
   assert.ok(!JSON.stringify(worker).includes('policy'), 'no policy in a worker\'s listing');
   assert.ok(!worker.some((t) => ['task_create', 'task_assign', 'fix_from_review', 'integrate'].includes(t.name)));
   for (const t of ['task_create', 'task_assign', 'fix_from_review', 'integrate']) assert.strictEqual(tools.allows('worker', t), false, t);
-  assert.strictEqual(tools.listingBytes('worker'), 3557, 'the worker listing is byte for byte what 0.3.3 listed');
+  assert.strictEqual(tools.listingBytes('worker'), 3264, 'the worker listing is the 0.3.3 listing less the briefing tool (293 bytes)');
 });
 
 test('the orchestrator listing stays inside its 20,480 B cap, and the field costs what the commit says', () => {

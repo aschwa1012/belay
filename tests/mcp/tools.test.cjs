@@ -95,18 +95,6 @@ test('A8 task_list returns lease holder, expiry and whether that holder is alive
   });
 });
 
-test('A8 briefing returns line and doc, both inside their byte ceilings', async (t) => {
-  await withRole('orchestrator', t, async (a) => {
-    const b = assertOk(await a.call('briefing', { task_id: 'task-1' }), 'briefing');
-    has(b, ['line', 'doc'], 'briefing');
-    has(b.line, ['text', 'bytes', 'task_id', 'task_state', 'lease_id', 'checkpoint_id'], 'briefing line');
-    has(b.doc, ['text', 'bytes', 'sections'], 'briefing doc');
-    assert.ok(b.line.bytes <= 400, `resume line is ${b.line.bytes} bytes`);
-    assert.ok(b.doc.bytes <= 4096, `resume doc is ${b.doc.bytes} bytes`);
-    assert.ok(b.doc.sections.some((s) => /unverified/.test(s)), 'the doc labels what a worker merely said');
-  });
-});
-
 test('A8 the four worker tools return the process facts their proof columns name', async (t) => {
   await withRole('orchestrator', t, async (a, data) => {
     const w = assertOk(await a.call('worker_spawn', { substrate: 'claude-code', worktree: data, prompt: 'go', view: 'debug' }), 'worker_spawn');
@@ -280,7 +268,7 @@ test('no tool returns a bare status word', async (t) => {
     const calls = [
       ['memory_store', { text: 'x' }], ['memory_retrieve', { id: 'm' }], ['memory_search', { query: 'x' }],
       ['status', {}],
-      ['task_list', {}], ['briefing', { task_id: 't' }],
+      ['task_list', {}],
       ['worker_spawn', { substrate: 'codex', worktree: data, prompt: 'x' }],
       ['worker_message', { worker_id: 'w', text: 'x' }], ['worker_stop', { worker_id: 'w', mode: 'kill' }],
       ['worker_restart', { worker_id: 'w' }], ['task_create', { spec: 'x' }],

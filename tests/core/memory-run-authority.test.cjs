@@ -1,5 +1,5 @@
 'use strict';
-// memory-run-authority.test.cjs — the orchestrator's memory writes are bound to its own run and project, and a worker's briefing
+// memory-run-authority.test.cjs — the orchestrator's memory writes are bound to its own run and project, and a worker's resume document
 // reads only what a memory read may. Two live runs: ra (project pa, project_writes) and rb (project pb), neither a notes run.
 // Each refusal has its control: the same call inside the caller's own run still works.
 
@@ -8,7 +8,6 @@ const assert = require('node:assert');
 const H = require('./helpers.cjs');
 const { Store } = H.core('store.cjs');
 const { Engine } = H.core('engine.cjs');
-const tools = require('../../src/mcp/tools.cjs');
 
 const O = (run) => ({ role: 'orchestrator', run_id: run, pid: process.pid });
 const Wk = (run, id) => ({ role: 'worker', run_id: run, worker_id: id, pid: process.pid });
@@ -60,8 +59,8 @@ test('verify: an orchestrator cannot set the status of another run\'s row, so no
   assert.strictEqual(ok.project_copy && ok.project_copy.namespace, 'project/pa');
 });
 
-test('briefing: a worker\'s resumeDoc reads its own run, and refuses another run, another project and a lifecycle namespace', async () => {
-  const t = await call(O('ra'), 'task.create', { spec: 'ra task for briefing', acceptance: PASS });
+test('resume document: a worker\'s resumeDoc reads its own run, and refuses another run, another project and a lifecycle namespace', async () => {
+  const t = await call(O('ra'), 'task.create', { spec: 'ra task for resume', acceptance: PASS });
   await call(Wk('ra', 'wa'), 'memory.store', { text: 'SECRET-ra-row tagged to the task', tags: [t.id], embed: false });
   const wb = Wk('rb', 'wb');
   assert.strictEqual(await code(call(wb, 'memory.list', { namespace: 'run/ra' })), 'E_ROLE'); // the control: a memory read is refused
@@ -72,11 +71,6 @@ test('briefing: a worker\'s resumeDoc reads its own run, and refuses another run
   assert.ok(own.text.includes('SECRET-ra-row'));
   const viaProject = await call(Wk('ra', 'wa'), 'continuity.resumeDoc', { task_id: t.id, namespace: 'project' });
   assert.ok(viaProject.text.includes('(none)'));
-});
-
-test('briefing tool: the schema is closed, so a model cannot pass namespace', () => {
-  assert.doesNotThrow(() => tools.validateArgs('briefing', { task_id: 't' }, { role: 'worker' }));
-  assert.throws(() => tools.validateArgs('briefing', { task_id: 't', namespace: 'run/ra' }, { role: 'worker' }), (e) => e.code === 'E_ARGS' && e.detail && e.detail.field === 'namespace');
 });
 
 test('a run with no project reaches no project row: store, delete and verify are refused, its own run namespace is not', async () => {

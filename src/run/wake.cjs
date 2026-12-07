@@ -123,7 +123,7 @@ function diffWorkers({ prev, rows, runId, nowMs, graceMs, orphanGraceMs = graceM
 
 // ADR 0026 amendments 1 and 2 (proposed): the leases a death released, as facts. Each task is open, unless the dead worker's own
 // hand-back still lands (amendment 2), which the store will then show as released. The clauses, most to least informative.
-const POINTER = ' Its rows are in the store: task_list, briefing.';
+const POINTER = ' Its rows are in the store: task_list.';
 function releasedClauses(released) {
   const s = released.length > 1 ? 's' : '';
   return [` Released lease${s} ${released.map((r) => `${r.lease_id} on task ${r.task_id}`).join(', ')}; open unless its hand-back lands.`,

@@ -22,7 +22,7 @@ function orchestratorStreamPath(runId, dirOverride, cwd) {
   return { dir, stream_path: `${dir}/${STREAM_NAME}` };
 }
 
-// The run chosen exactly as `receipts`/`status`/`workers` choose it: the argument, else the run
+// The run chosen exactly as `receipts`/`status`/`agents` choose it: the argument, else the run
 // flagged alive, else the newest written row. `chosen` is null when there is none.
 async function chooseRun(core, runId) {
   const { runs } = await core.run.list({});

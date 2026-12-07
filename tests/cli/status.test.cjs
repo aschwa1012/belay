@@ -30,14 +30,8 @@ function statusJson(args, dataDir) {
   });
 }
 
-function workersJson(args, dataDir) {
-  return spawnSync(process.execPath, [CLI, 'workers', ...args, '--data', dataDir, '--json'], {
-    cwd: ROOT, windowsHide: true, encoding: 'utf8',
-  });
-}
-
 // Amendment A1: reading never writes
-// (invariant 6) is asserted around every status/workers invocation below, in every test, including the
+// (invariant 6) is asserted around every status invocation below, in every test, including the
 // cold-start timings and the reads taken after belay stop. Against a live owner the store's own
 // heartbeat and WAL checkpoint change memory.db's byte count and mtime once a second regardless of
 // whether anything reads it — the owner's own legitimate background write, not a read's — so the
@@ -67,13 +61,6 @@ function checkedLiveStatusJson(args, dataDir, label) {
     const lateOwner = j && j.verdict === 'degraded' && owner && owner.detail && owner.detail.timed_out === true;
     if (!lateOwner) return r;
   }
-  return r;
-}
-
-function checkedWorkersJson(args, dataDir, label) {
-  const before = listRecursive(dataDir);
-  const r = workersJson(args, dataDir);
-  assert.deepStrictEqual(listRecursive(dataDir), before, `${label}: workers changed the data dir listing`);
   return r;
 }
 
@@ -206,7 +193,7 @@ test('status: a live run reads alive, established by a bounded ping and pid chec
     assert.strictEqual(j.run_id_source, 'argument');
     assert.strictEqual(j.verdict, 'alive');
 
-    // An id naming no run at all: exit 1, like workers, tasks and diff.
+    // An id naming no run at all: exit 1, like tasks and agents.
     r = checkedStatusJson(['no-such-run'], dataDir, 'unknown run id read');
     assert.strictEqual(r.status, 1, `status no-such-run: ${r.stdout} / ${r.stderr}`);
     const e = JSON.parse(r.stderr).error;
@@ -242,11 +229,10 @@ test('status: a live run reads alive, established by a bounded ping and pid chec
   }
 });
 
-test('status and workers: the default-run selection prefers a run that is still alive over a newer one that has ended', async () => {
-  // Fix round (should-fix): the two-run fixture existed only in the workers test, so a mutation that
-  // makes cmd-status.cjs pick the OLDEST run, or that drops the alive-preference filter entirely, was
-  // invisible to this file. run.list orders by the row most recently WRITTEN, so a run-old-live row
-  // never ended must still be chosen over a run-new-dead row written after it, for both commands.
+test('status: the default-run selection prefers a run that is still alive over a newer one that has ended', async () => {
+  // A mutation that makes cmd-status.cjs pick the OLDEST run, or that drops the alive-preference filter entirely, must be seen here.
+  // run.list orders by the row most recently WRITTEN, so a run-old-live row never ended must still be chosen over a
+  // run-new-dead row written after it.
   const dir = sandbox();
   const dataDir = `${dir}/.belay`;
   const { openCore } = require('../../src/core/index.cjs');
@@ -282,11 +268,6 @@ test('status and workers: the default-run selection prefers a run that is still 
     assert.strictEqual(j.run_id_source, 'run.list');
     assert.strictEqual(j.run.id, 'run-old-live', 'status named the newest WRITTEN run instead of the live one');
     assert.strictEqual(j.run.alive, true, "run-old-live's own row is alive: never ended, adapter pid still alive");
-
-    const rw = checkedWorkersJson([], dataDir, 'workers default selection, mixed store');
-    assert.strictEqual(rw.status, 0, `workers: ${rw.stdout} / ${rw.stderr}`);
-    const jw = JSON.parse(rw.stdout);
-    assert.strictEqual(jw.run_id, 'run-old-live', 'workers named the newest WRITTEN run instead of the live one');
   } finally {
     // shutdownOwner() then close(), each guarded: whichever core actually won the in-process election
     // stops it directly, and the other's shutdownOwner() finds no live lock and no-ops (the same
@@ -298,139 +279,11 @@ test('status and workers: the default-run selection prefers a run that is still 
   }
 });
 
-test("workers: lists the run's worker rows with the two columns, filters to the run, and --all lists every run", async () => {
-  // Part 1: a live run's planted worker, carrying the two harness-derived columns.
-  {
-    const dir = sandbox();
-    const dataDir = `${dir}/.belay`;
-    const { specPath, runId, orchestratorDir } = makeSpec(dir, { poll_ms: 300, close_grace_ms: 2000 });
-    const gate = `${dir}/answer.gate`; // the turn ends when the planted worker is written, not after a timer
-    const env = { BELAY_CLAUDE_EXE: FAKE_CLAUDE, FAKE_ANSWER_GATE_FILE: gate };
-    const runCliProc = runCli(specPath, dataDir, env);
-    let core = null;
-    let plantedProc = null;
-    try {
-      core = await connectOrchestratorCore(dataDir, runId);
-      plantedProc = spawn(process.execPath, [FAKE_CLAUDE], {
-        cwd: dir, env: { ...process.env, FAKE_HANG: '1' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
-      });
-      const plantedPid = plantedProc.pid;
-      const workerWt = `${dir}/w1-wt`;
-      fs.mkdirSync(workerWt, { recursive: true });
-      await core.worker.write({
-        id: 'w1', substrate: 'claude-code', pid: plantedPid, pid_image: 'node.exe', state: 'running',
-        turns: 0, mid_turn: 1, started_at: Date.now(), worktree: workerWt,
-      });
-      fs.writeFileSync(gate, 'go');
-
-      const streamPath = `${orchestratorDir}/stream.jsonl`;
-      const gotResult = await waitForFileLine(streamPath, '"type":"result"', 15000);
-      assert.ok(gotResult, "the orchestrator's own first turn never ended");
-
-      const r = checkedWorkersJson([], dataDir, 'live run workers read');
-      assert.strictEqual(r.status, 0, `workers: ${r.stdout} / ${r.stderr}`);
-      const j = JSON.parse(r.stdout);
-      assert.strictEqual(j.run_id_source, 'run.list');
-      const w1 = j.workers.find((w) => w.id === 'w1');
-      assert.ok(w1, 'w1 missing from belay workers');
-      assert.strictEqual(w1.mid_turn, 1);
-      assert.strictEqual(w1.pid_alive, true);
-      assert.strictEqual(w1.death_established_by, null);
-
-      const stop = runStopSync(dataDir, runId);
-      assert.strictEqual(stop.status, 0, `stop: ${stop.stdout} / ${stop.stderr}`);
-      const exited = await waitForExit(runCliProc.proc, 30000);
-      assert.ok(exited, 'the CLI run did not exit after the stop');
-    } finally {
-      if (plantedProc && P.pidAlive(plantedProc.pid)) { try { require('../crash.cjs').crash(plantedProc); } catch { /* best effort */ } }
-      if (core) { try { await core.close(); } catch { /* best effort */ } }
-      if (runCliProc.proc.exitCode === null) { try { await P.killTree(runCliProc.proc); } catch { /* best effort */ } }
-      cleanup(dir);
-    }
-  }
-
-  // Part 2: two finished runs sharing a store — the default filter, --all, and an explicit older id.
-  {
-    const dir = sandbox();
-    const dataDir = `${dir}/.belay`;
-    const { openCore } = require('../../src/core/index.cjs');
-
-    async function plantFinishedWorker(runId, idSuffix) {
-      // A fixture over a finished run: an ended run takes no orchestrator write, so the run process (operator) reopens it for the
-      // write and ends it again.
-      const op = await openCore({ dataDir, caller: { role: 'operator', run_id: runId, pid: process.pid } });
-      const c = await openCore({ dataDir, caller: { role: 'orchestrator', run_id: runId, pid: process.pid } });
-      try {
-        await op.run.attach({ adapter_pid: process.pid });
-        await c.worker.write({ id: `w-${idSuffix}`, substrate: 'claude-code', pid: process.pid, pid_image: 'node.exe', state: 'stopped', turns: 1 });
-        await op.run.end({ exit_reason: 'fixture' });
-      } finally {
-        await c.close();
-        await op.shutdownOwner();
-        await op.close();
-      }
-    }
-
-    // Round-2 note: both belay run children are killed by exact pid tree in the finally below if they
-    // are still alive, so a waitForExit that times out never leaves a store owner behind and never
-    // skips cleanup(dir).
-    let runA = null;
-    let runB = null;
-    try {
-      const first = makeSpec(dir, { orchestrator_dir: `${dir}/orch-a` });
-      runA = runCli(first.specPath, dataDir, { BELAY_CLAUDE_EXE: FAKE_CLAUDE });
-      const exitedA = await waitForExit(runA.proc, 30000);
-      assert.ok(exitedA, 'the first plain fake run never exited');
-      await plantFinishedWorker(first.runId, 'a');
-
-      const second = makeSpec(dir, { orchestrator_dir: `${dir}/orch-b` });
-      runB = runCli(second.specPath, dataDir, { BELAY_CLAUDE_EXE: FAKE_CLAUDE });
-      const exitedB = await waitForExit(runB.proc, 30000);
-      assert.ok(exitedB, 'the second plain fake run never exited');
-      await plantFinishedWorker(second.runId, 'b');
-
-      let r = checkedWorkersJson([], dataDir, 'default-filter read');
-      assert.strictEqual(r.status, 0, `workers (default): ${r.stdout} / ${r.stderr}`);
-      let j = JSON.parse(r.stdout);
-      assert.strictEqual(j.run_id, second.runId, 'the default filter must name the newest run');
-      assert.strictEqual(j.workers.length, 1);
-      assert.strictEqual(j.workers[0].id, 'w-b');
-
-      r = checkedWorkersJson(['--all'], dataDir, '--all read');
-      assert.strictEqual(r.status, 0, `workers --all: ${r.stdout} / ${r.stderr}`);
-      j = JSON.parse(r.stdout);
-      assert.deepStrictEqual(j.workers.map((w) => w.id).sort(), ['w-a', 'w-b']);
-
-      r = checkedWorkersJson([first.runId], dataDir, 'explicit older run id read');
-      assert.strictEqual(r.status, 0, `workers <older>: ${r.stdout} / ${r.stderr}`);
-      j = JSON.parse(r.stdout);
-      assert.strictEqual(j.workers.length, 1);
-      assert.strictEqual(j.workers[0].id, 'w-a');
-    } finally {
-      if (runA && runA.proc.exitCode === null) { try { await P.killTree(runA.proc); } catch { /* best effort */ } }
-      if (runB && runB.proc.exitCode === null) { try { await P.killTree(runB.proc); } catch { /* best effort */ } }
-      cleanup(dir);
-    }
-  }
-
-  // Part 3: a store with no runs at all.
-  {
-    const dir = sandbox();
-    const dataDir = `${dir}/.belay-empty`;
-    const r = checkedWorkersJson([], dataDir, 'no-runs-at-all read');
-    assert.strictEqual(r.status, 0, `workers (empty): ${r.stdout} / ${r.stderr}`);
-    const j = JSON.parse(r.stdout);
-    assert.deepStrictEqual(j.workers, []);
-    cleanup(dir);
-  }
-});
-
-test('status and workers: no CLI path to either loads the embedder or the store module until a read needs it', () => {
+test('status: no CLI path to it loads the embedder or the store module until a read needs it', () => {
   // Requiring the dispatcher and each command module must not reach the embedder.
   const probe = `
     require(${JSON.stringify(CLI)});
     require(${JSON.stringify(`${ROOT}/src/cli/cmd-status.cjs`)});
-    require(${JSON.stringify(`${ROOT}/src/cli/cmd-workers.cjs`)});
     const hit = Object.keys(require.cache).filter(k => /src[\\\\/]core[\\\\/]embedder\\.cjs$/i.test(k));
     process.stdout.write(JSON.stringify(hit));
   `;
@@ -451,7 +304,7 @@ test('status and workers: no CLI path to either loads the embedder or the store 
     '',
   ].join('\n'));
   try {
-    for (const args of [['status'], ['workers']]) {
+    for (const args of [['status']]) {
       const dumpFile = path.join(dumpDir, `${args[0]}.json`);
       const beforeListing = listRecursive(dataDir);
       const r = spawnSync(process.execPath, [CLI, ...args, '--data', dataDir, '--json'], {
@@ -460,8 +313,8 @@ test('status and workers: no CLI path to either loads the embedder or the store 
       });
       assert.strictEqual(r.status, 0, `${args[0]}: ${r.stdout} / ${r.stderr}`);
       // Amendment A1: the cold-start timings and cache-dump reads are bracketed exactly like every
-      // other status/workers invocation in this file, by name only (see the comment above
-      // checkedStatusJson/checkedWorkersJson).
+      // other status invocation in this file, by name only (see the comment above
+      // checkedStatusJson).
       assert.deepStrictEqual(listRecursive(dataDir), beforeListing, `${args[0]} (cache-dump run) changed the data dir listing`);
       const cache = JSON.parse(fs.readFileSync(dumpFile, 'utf8'));
       const bad = cache.filter((k) => /embedder\.cjs$/i.test(k) || /@huggingface/i.test(k));

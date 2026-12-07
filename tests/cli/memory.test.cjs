@@ -4,7 +4,7 @@ process.env.BELAY_TEST_MODE = '1'; process.env.BELAY_TEST_SKIP_EMBEDDER_WARMUP =
 // memory.test.cjs — build step 4b, amended by the
 // orchestrator's Amendment section (B2, B3, B5). Drives the built CLI's `memory search` and
 // `memory stats` as subprocesses, with the scaffolding of tests/cli/status.test.cjs and
-// tests/cli/stop-helpers.cjs. `tasks`/`briefing` are tests/cli/observe.test.cjs's own file (B4).
+// tests/cli/stop-helpers.cjs. `tasks` is tests/cli/observe.test.cjs's own file (B4).
 
 const { test } = require('node:test');
 const assert = require('node:assert');

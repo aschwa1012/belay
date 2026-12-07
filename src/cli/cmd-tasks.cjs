@@ -84,7 +84,7 @@ async function run(ctx) {
   const found = C.discover(ctx.cwd);
   const dataDir = C.dataDirOf(found, ctx);
 
-  // Mode R: never created. The run selection is exactly cmd-status.cjs's and cmd-workers.cjs's own
+  // Mode R: never created. The run selection is exactly cmd-status.cjs's and cmd-agents.cjs's own
   // (build step 4a): the argument if given, else run.list()'s alive-preferring choice.
   const core = await openCore({ dataDir, caller: { role: 'operator', run_id: parsed.runId || 'cli', pid: process.pid } });
   try {

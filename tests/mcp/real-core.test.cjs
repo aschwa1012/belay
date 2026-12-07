@@ -88,7 +88,7 @@ test('the real core\'s refusal codes and details reach the model unchanged', asy
   assert.strictEqual(assign.structuredContent.error, 'E_WORKER_NOT_LIVE');
 });
 
-test('A8 against the real core: task_create, task_list and briefing', async (t) => {
+test('A8 against the real core: task_create and task_list', async (t) => {
   const data = sandboxDir('real-task');
   const a = real({ role: 'orchestrator', data });
   t.after(async () => { await a.close(); a.kill(); });
@@ -107,17 +107,6 @@ test('A8 against the real core: task_create, task_list and briefing', async (t) 
   const row = list.tasks[0];
   assert.strictEqual(row.id, c.id);
   for (const k of ['lease', 'holder_pid_alive', 'last_checkpoint_id']) assert.ok(!(k in row), `a listing row leaves out ${k} when it is null (an unassigned task has no lease)`);
-
-  const b = (await a.call('briefing', { task_id: c.id })).structuredContent;
-  assert.ok(b.line.bytes <= 400, `resume line is ${b.line.bytes} bytes`);
-  assert.ok(b.doc.bytes <= 4096, `resume doc is ${b.doc.bytes} bytes`);
-  assert.strictEqual(b.line.bytes, Buffer.byteLength(b.line.text, 'utf8'), 'the byte count is the text\'s own');
-  assert.strictEqual(b.line.task_state, 'open');
-  assert.match(b.line.text, new RegExp(c.id), 'the line names the task id');
-  assert.match(b.line.text, /Recover context: briefing task_id=/, 'the line says how to recover context: the briefing, not a search that finds nothing');
-  assert.match(b.doc.text, /unverified|stated by the worker/,
-    'the doc labels a worker\'s claim as a claim (ADR 0010 §3)');
-  console.log(`real briefing: line ${b.line.bytes} bytes, doc ${b.doc.bytes} bytes`);
 });
 
 test('A8 against the real core: the memory reads that need no embedder', async (t) => {
