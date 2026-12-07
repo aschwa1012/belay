@@ -17,8 +17,9 @@ const CLAUDE_TOOLS = ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash'];
 // enhances an authoritative orchestrator and does not restrict it: the prompt says to prefer belay's tools, and nothing
 // refuses the shell (a headless orchestrator's kill-by-name is refused by the PreToolUse hook, and its CLI calls are never
 // the operator: ADR 0045 decision 4). Headless launches are held to the list by checkSurface; interactive ones pass it and
-// record it as requested (ADR 0037 decision 5: the built-in list cannot be read there).
-const ORCHESTRATOR_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'];
+// record it as requested (ADR 0037 decision 5: the built-in list cannot be read there). SendMessage and ListAgents let it
+// message other Claude sessions; workers do not get them (CLAUDE_TOOLS above).
+const ORCHESTRATOR_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash', 'SendMessage', 'ListAgents'];
 // ADR 0024 decision 3 as replaced by amendment 1: no settings file is read except belay's own
 // `--settings`. ONE argv token, exactly the form the settings-sources probe measured; the two-token form
 // with an empty value was never measured. The worktree's CLAUDE.md arrives by instructions.cjs instead.

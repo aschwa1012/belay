@@ -303,13 +303,13 @@ async function orchestrate(sb, knob) {
   }
 }
 
-test('orchestrator: launched with --tools Read,Glob,Grep,Edit,Write,Bash, and its surface evidence names exactly those', async () => {
+test('orchestrator: launched with the six tools and the two messaging tools, and its surface evidence names exactly those', async () => {
   const sb = sandbox();
   try {
     const result = await orchestrate(sb, null);
-    assert.deepStrictEqual(result.orchestrator.surface.builtins, ['Bash', 'Edit', 'Glob', 'Grep', 'Read', 'Write'], JSON.stringify(result.orchestrator.surface));
+    assert.deepStrictEqual(result.orchestrator.surface.builtins, ['Bash', 'Edit', 'Glob', 'Grep', 'ListAgents', 'Read', 'SendMessage', 'Write'], JSON.stringify(result.orchestrator.surface));
     const argv = JSON.parse(fs.readFileSync(path.join(sb.data, 'orch', 'argv.json'), 'utf8')).spec.args;
-    assert.strictEqual(argv[argv.indexOf('--tools') + 1], 'Read,Glob,Grep,Edit,Write,Bash');
+    assert.strictEqual(argv[argv.indexOf('--tools') + 1], 'Read,Glob,Grep,Edit,Write,Bash,SendMessage,ListAgents');
   } finally { cleanup(sb.data); }
 });
 

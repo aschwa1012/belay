@@ -330,7 +330,7 @@ function orchestratorLaunchArgv(opts) {
     fwd(mcpJsonPath),
     '--settings',
     fwd(settingsPath),
-    '--tools', // ADR 0024 decisions 1 to 3, with ADR 0054's orchestrator list (the six).
+    '--tools', // ADR 0024 decisions 1 to 3, with the orchestrator's list (surface.cjs ORCHESTRATOR_TOOLS).
     S.ORCHESTRATOR_TOOLS.join(','),
     S.SETTING_SOURCES_ARG,
   ];

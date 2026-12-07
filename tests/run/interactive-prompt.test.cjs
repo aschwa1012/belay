@@ -112,7 +112,7 @@ test('interactive prompt: apart from six named ranges the twin equals orchestrat
   // "Your role" is the same in both but for the design bullet (a fifth named difference): the interactive orchestrator designs the run with the user, who answers; the headless one decides
   // alone, since nobody answers until its last message and a turn ended to wait for an answer ends the run. The memory bullet no longer names the run's end.
   const role = hs.get('## Your role').map((l) => l
-    .replace('You design the run yourself: in a headless run nobody answers until your last message, and a turn ended to wait for an answer ends the run. Decide how many workers, of which types, and how work and reviews map to them.', 'You design the run with the user: how many workers, of which types, and how work and reviews map to them.')
+    .replace('You design the run yourself: in a headless run the user answers nothing until your last message, and a turn ended to wait for an answer ends the run. Decide how many workers, of which types, and how work and reviews map to them.', 'You design the run with the user: how many workers, of which types, and how work and reviews map to them.')
     .replace('and name in your last message any that is not.', 'and tell the user when one is not.'));
   assert.notDeepStrictEqual(role, hs.get('## Your role'), 'the design bullet substitution applied');
   assert.deepStrictEqual(ts.get('## Your role'), role);
