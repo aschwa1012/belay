@@ -262,9 +262,21 @@ test('test-runner: shards of every size together cover each phase-1 file exactly
     const seen = slices.flat();
     assert.strictEqual(seen.length, all.length, `${count} shards: ${seen.length} file runs for ${all.length} files`);
     assert.deepStrictEqual([...seen].sort(), all, `${count} shards: some file ran twice or not at all`);
-    const sizes = slices.map((s) => s.length);
-    assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1, `${count} shards are uneven: ${sizes}`);
   }
+});
+
+test('test-runner: files are dealt by recorded time; an unrecorded file counts as the median and a gone one is ignored', () => {
+  const { dealFiles, loadTimings } = require('../../scripts/test-deal.cjs');
+  const timings = { 'a.cjs': 100, 'b.cjs': 60, 'c.cjs': 50, 'd.cjs': 40, 'e.cjs': 10, 'gone.cjs': 999 };
+  const files = ['a.cjs', 'b.cjs', 'c.cjs', 'd.cjs', 'e.cjs', 'new.cjs'];
+  const deal = dealFiles(files, 2, timings);
+  assert.deepStrictEqual(deal, [['a.cjs', 'e.cjs', 'new.cjs'], ['b.cjs', 'c.cjs', 'd.cjs']], 'longest first into the lighter shard; new.cjs counts 50, the median');
+  assert.deepStrictEqual(dealFiles([...files].reverse(), 2, timings), deal, 'the same shards whatever order the files are listed in');
+  assert.deepStrictEqual(dealFiles(files, 2, {}).flat().sort(), files, 'no timings at all still deals every file once');
+  const real = listFiles(PHASE1_GLOBS);
+  const recorded = loadTimings();
+  const loads = dealFiles(real, 7).map((s) => s.reduce((n, f) => n + (recorded[f] || 1), 0));
+  assert.ok(Math.max(...loads) / (loads.reduce((a, b) => a + b, 0) / 7) < 1.05, `the shards carry about equal recorded time: ${loads}`);
 });
 
 test('test-runner: the shard count in ci.yml is the matrix list, and the runner is given exactly that many shards', () => {
