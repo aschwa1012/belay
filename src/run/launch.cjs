@@ -254,7 +254,7 @@ function orchestratorAdapterArgs({ runId, dataDir, mcpPath, logPath = null, comp
   ];
   if (logPath) argv.push('--log', fwd(logPath));
   if (compactAt != null) argv.push('--compact-at', String(compactAt)); // ADR 0007 decision 3: the workers' lever
-  if (worktree) argv.push('--worktree', fwd(path.resolve(worktree))); // the run's worktree: the knowledge agent's cwd (ADR 0043 decision 1), git_read's default (ADR 0054)
+  if (worktree) argv.push('--worktree', fwd(path.resolve(worktree))); // the run's worktree: git_read's default (ADR 0054)
   if (agentDefaultsPath) argv.push('--agent-defaults', fwd(agentDefaultsPath)); // the config's per-agent-type defaults; absent when none are set
   if (permissionPrompt) argv.push('--permission-prompt'); // the run lever permission_prompt: the adapter lists the permission tools; absent when off
   return stopIdleOnDone ? [...argv, '--stop-idle-on-done'] : argv; // ADR 0058: the run lever stop_idle_on_done; absent when off
@@ -283,8 +283,7 @@ function assertOutsideDataDir(dir, dataDir) {
   return d;
 }
 
-// The adapter is told the run's worktree (`cwd`): the knowledge agent's cwd (ADR 0043 decision 1) and git_read's default
-// directory (ADR 0054 decision 2). `knowledgeAgent` is accepted from older callers and no longer changes the argv.
+// The adapter is told the run's worktree (`cwd`): git_read's default directory (ADR 0054 decision 2).
 function writeOrchestratorFiles({ dir, runId, dataDir, mcpPath, settingsPath, logPath = null, cwd = null, compactAt = null, agentDefaults = null, bind = null, stopIdleOnDone = false, permissionPrompt = false, killGuard = false }) {
   const outDir = assertOutsideDataDir(dir, dataDir);
   fs.mkdirSync(outDir, { recursive: true });

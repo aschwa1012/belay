@@ -35,7 +35,7 @@ test('module: the field is off the listing by default and on with queries, and n
   assert.deepStrictEqual(spawnOf(off).inputSchema.properties, rest, 'the other properties keep their order and text');
   assert.deepStrictEqual(spawnOf(off).inputSchema.required, spawnOf(on).inputSchema.required);
   assert.ok(tools.listingBytes('orchestrator', { queries: true }) - tools.listingBytes('orchestrator') > 100);
-  assert.ok(tools.listingBytes('orchestrator', { notes: true, knowledge: true, queries: true }) <= tools.BUDGET.orchestrator, 'everything on is inside the budget');
+  assert.ok(tools.listingBytes('orchestrator', { notes: true, queries: true }) <= tools.BUDGET.orchestrator, 'everything on is inside the budget');
   assert.strictEqual(hasQueries(tools.toolsFor('orchestrator', { notes: true })), false, 'the notes lever alone does not list it');
 });
 

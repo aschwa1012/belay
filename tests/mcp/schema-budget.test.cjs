@@ -18,7 +18,7 @@ const EXPECTED = {
     'worker_restart', 'task_create', 'task_assign', 'task_evaluate', 'task_worktree',
     'integrate', 'fix_from_review', 'task_cancel', 'memory_verify', 'git_read', 'worker_pause', 'worker_resume',
   ],
-  // ADR 0010 amendment 14: no lease_renew, checkpoint_write, status or memory_stats; the adapter renews the lease itself.
+  // ADR 0010 amendment 14: no lease_renew, checkpoint_write or status; the adapter renews the lease itself.
   worker: [
     'memory_store', 'memory_retrieve', 'memory_search', 'memory_timeline', 'memory_list', 'memory_delete',
     'task_list',

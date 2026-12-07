@@ -29,6 +29,7 @@ const unknownKey = (key) => { // a removed key says so; any other is unknown
   const ML = require('../core/memory-levers.cjs');
   const bare = key.replace(/^memory[.]/, '');
   if (key.startsWith('memory.') && ML.REFUSED_KEYS.includes(bare)) return ML.refusedMessage(bare);
+  if (key.startsWith('memory.') && ML.REFUSED_WHEN_ON_KEYS.includes(bare)) return `memory.${bare} was removed: set to false it is ignored, set to anything else a run refuses it; delete the key`;
   if (key.startsWith('memory.') && ML.IGNORED_KEYS.includes(bare)) return ML.ignoredMessage(bare);
   return `unknown key ${key}; the keys are ${SETTING_NAMES.join(', ')}`;
 };

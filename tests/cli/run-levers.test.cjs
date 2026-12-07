@@ -223,9 +223,20 @@ test('memory levers: parseLevers omits the block when absent or all-default, and
   assert.deepStrictEqual([dflt.held_visibility, dflt.held_breaker_count, dflt.held_breaker_share], ['withhold', 5, 0.2]);
   const held = parseLevers({ memory: { notes: false, held_visibility: 'warn', held_breaker_count: 500, held_breaker_share: 1 } }).memory_levers;
   assert.deepStrictEqual([held.held_visibility, held.held_breaker_count, held.held_breaker_share], ['warn', 500, 1]);
-  for (const k of ['capture', 'cost_ledger', 'first_message_index', 'bottle', 'wrapup', 'knowledge_agent']) {
+  for (const k of ['capture', 'cost_ledger', 'first_message_index', 'bottle', 'wrapup']) {
     assert.strictEqual(parseLevers({ memory: { [k]: true } }).memory_levers[k], true, k);
   }
+});
+
+test('memory levers: knowledge_agent is ignored with a warning when off, refused when on, in the spec and in the config', () => {
+  const off = parseLevers({ memory: { knowledge_agent: false } });
+  assert.ifError(off.error);
+  assert.strictEqual(off.memory_levers, undefined, 'the dropped key leaves the block at its defaults');
+  assert.match(off.memory_warnings[0], /memory\.knowledge_agent was removed and is ignored.*the spec/);
+  assert.match(parseLevers({ memory: { knowledge_agent: true } }).error, /memory\.knowledge_agent was removed and cannot be turned on/);
+  assert.match(parseLevers({}, { config: { path: 'C:/p/belay.config.json', memory: { knowledge_agent: true } } }).error, /memory\.knowledge_agent was removed/);
+  const cfg = parseLevers({}, { config: { path: 'C:/p/belay.config.json', memory: { knowledge_agent: false } } });
+  assert.match(cfg.memory_warnings[0], /memory\.knowledge_agent was removed and is ignored.*belay\.config\.json/);
 });
 
 test('memory levers: a removed key is ignored with a warning that names the key and where it was set', () => {
@@ -304,8 +315,8 @@ test('run: a bad memory block exits 2 before anything is created; a good one run
     const row = runRow(ok);
     assert.strictEqual(row.project, 'acme');
     assert.strictEqual(JSON.parse(row.memory_levers).capture, true);
-    // ADR 0054 decision 2 (intended): the adapter is always told the run's worktree, git_read's default, knowledge agent or not.
-    assert.strictEqual(adapterArgs(ok)[adapterArgs(ok).indexOf('--worktree') + 1], `${ok.dir}/wt`, 'the knowledge agent is off, and the adapter still gets the worktree');
+    // ADR 0054 decision 2 (intended): the adapter is always told the run's worktree, git_read's default.
+    assert.strictEqual(adapterArgs(ok)[adapterArgs(ok).indexOf('--worktree') + 1], `${ok.dir}/wt`, 'the adapter gets the worktree');
   } finally { cleanup(ok.dir); }
   const plain = go('hi\n', {});
   try {
@@ -318,12 +329,6 @@ test('run: a bad memory block exits 2 before anything is created; a good one run
     assert.strictEqual(JSON.parse(row.memory_levers).notes, true);
     assert.strictEqual(adapterArgs(plain)[adapterArgs(plain).indexOf('--worktree') + 1], `${plain.dir}/wt`, 'with the default levers the adapter still gets the worktree (ADR 0054)');
   } finally { cleanup(plain.dir); }
-  const ka = go('hi\n', { memory: { knowledge_agent: true } });
-  try {
-    assert.strictEqual(ka.status, 0, ka.stderr.slice(-600));
-    const a = adapterArgs(ka);
-    assert.strictEqual(a[a.indexOf('--worktree') + 1], `${ka.dir}/wt`, 'with the knowledge agent on, the adapter gets the worktree');
-  } finally { cleanup(ka.dir); }
 });
 
 // The belay adapter's argv in the orchestrator's mcp.json.

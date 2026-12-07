@@ -456,7 +456,6 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     standDown: (a) => require('./stand-down.cjs').standDown(manager, ctx, a), // a worker whose task moved or ended is told, and stopped if it will not take the notice (stand-down.cjs)
     wait, pause: PZ.pause, resume: PZ.resume,
     waitFacts: () => require('./wait-facts.cjs').byWorker(core, workers.values()), // the per-worker facts `status` carries (idle_without_task, queued_dropped, previous_row_dropped)
-    ask: (args) => MP.ask(manager, ctx, args), // ADR 0043 decision 1
     // Read-only handles for tests and for the CLI's own views. Neither writes.
     _worker: (id) => workers.get(id),
     // Which trees does this worker hold: its unreleased leases [{ lease_id, task_id, tree }], read from the store (lease-set.cjs); dropLease: a reassign or a cancel the adapter made.

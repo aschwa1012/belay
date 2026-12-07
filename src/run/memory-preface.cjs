@@ -349,14 +349,6 @@ async function preface(w, ctx, prompt) {
   return head + (emb.off ? '' : await memoryPreface(w, ctx, prompt, emb));
 }
 
-// ADR 0043 decision 1: the knowledge agent, only with its lever on. The module is built apart.
-async function ask(manager, ctx, args) {
-  const lv = await levers(ctx, null);
-  if (!lv.knowledge_agent) fail('E_LEVER_OFF', 'knowledge_ask needs the memory.knowledge_agent lever, and this run has it off', { lever: 'knowledge_agent' });
-  const mod = (ctx.modules && ctx.modules.knowledge) || require('./knowledge.cjs');
-  return mod.ask(manager, ctx, args || {});
-}
-
 // The jobs that finish a run's memory work (summaries, project copies, the ledger, wrap-ups): only when a
 // lever that feeds them is on. Called by shutdown once every worker's queue is drained.
 // `notes` is one: the run-end sweep applies the verdicts of review tasks that ended without a turn path to apply them (a close that began first). It plans only
@@ -373,4 +365,4 @@ async function runEnd(ctx) {
   }
 }
 
-module.exports = { spawnLevers, SPAWN_EMBED_MS, bottleRowIds, memoryPreface, relaunch, preface, contractTail, parserOpts, levers, ask, runEnd };
+module.exports = { spawnLevers, SPAWN_EMBED_MS, bottleRowIds, memoryPreface, relaunch, preface, contractTail, parserOpts, levers, runEnd };

@@ -320,7 +320,6 @@ async function run(ctx) {
           mcpToolTimeoutMs: parsed.mcp_tool_timeout_ms, pollMs: parsed.poll_ms, silentAfterMs: parsed.levers.silent_after_ms, // silentAfterMs: undefined unless the spec set it (orchestrator-silence.cjs: five minutes)
           closeGraceMs: parsed.close_grace_ms, compactAtTokens: parsed.levers.compact_at_tokens, stopIdleOnDone: !!parsed.levers.stop_idle_on_done, permissionPrompt: !!parsed.levers.permission_prompt, // ADR 0007 decision 3; ADR 0058; ADR 0020
           interactiveSurfaceMs: parsed.interactive_surface_ms, fullscreen: parsed.fullscreen,
-          knowledgeAgent: !!(parsed.levers.memory_levers && parsed.levers.memory_levers.knowledge_agent),
           policy: !!parsed.levers.policy_default, // the run's plan arms the policy watcher from the start: a plan-first run's first step is a build, before any turn end
           notes: !!(parsed.levers.memory_levers && parsed.levers.memory_levers.notes), // wave 4: the refuted-note wake reads receipts only for a notes run
           budgetWake: budget, // the budget pause's own wake, written past the run's hold; the headless orchestrator's cost feeds the guard

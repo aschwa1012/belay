@@ -51,7 +51,7 @@ function checkReview(v, where) {
   if ((isBuild || isReview) && v.share !== undefined && s.substrate === 'codex') throw err('E_ARGS', `${where}.share needs a Claude Code ${isBuild ? 'builder' : 'reviewer'}: a shared ${isBuild ? 'builder' : 'reviewer'} is handed each task's own tree, which a Codex worker cannot work in; drop share or the codex substrate`, { field: `${where}.share` });
   if (!AGENT_TYPES.includes(s.agent_type)) throw err('E_ARGS', `${where}.spawn.agent_type must be one of ${AGENT_TYPES.join(', ')}`, { field: `${where}.spawn.agent_type` });
   if (s.worker_id !== undefined && !isPathId(s.worker_id)) throw err('E_ARGS', `${where}.spawn.worker_id: ${pathIdMessage('worker_id', s.worker_id)}`, { field: `${where}.spawn.worker_id` });
-  if (s.worker_id !== undefined && isReservedWorkerId(s.worker_id)) throw err('E_ARGS', `${where}.spawn.worker_id: ids starting knowledge-, notereview-, scrub- or archreview- are reserved for belay's own workers`, { field: `${where}.spawn.worker_id`, reason: 'reserved' });
+  if (s.worker_id !== undefined && isReservedWorkerId(s.worker_id)) throw err('E_ARGS', `${where}.spawn.worker_id: ids starting notereview-, scrub- or archreview- are reserved for belay's own workers`, { field: `${where}.spawn.worker_id`, reason: 'reserved' });
   return { spawn: { agent_type: s.agent_type, ...(s.worker_id !== undefined ? { worker_id: s.worker_id } : {}), ...(s.substrate !== undefined ? { substrate: s.substrate } : {}) }, ...(v.share !== undefined ? { share: v.share } : {}) };
 }
 

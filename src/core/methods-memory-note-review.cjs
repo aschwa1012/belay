@@ -13,7 +13,7 @@
 // `refuted` sets refuted, both with the receipt `review:<ref>`, status_by harness, and the verdict, reason and cites go on the
 // note's body so a later reader can see why. The citation check is the one gate on meaning: a quote that is not in the reviewed
 // task's recorded evidence is `E_CITATION` and changes nothing. A writer never judges its own note, and neither does a worker
-// that held a lease on the note's task. A refuted note leaves the index, the corpus and a project search that filters status.
+// that held a lease on the note's task. A refuted note leaves the index and a project search that filters status.
 
 const { err } = require('./errors.cjs');
 const rows = require('./rows.cjs');

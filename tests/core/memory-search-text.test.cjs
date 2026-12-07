@@ -6,7 +6,6 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
-const fs = require('node:fs');
 const path = require('node:path');
 const { core, sandbox, cleanup, callerFor } = require('./helpers.cjs');
 
@@ -71,14 +70,8 @@ test('the tool description says what the flag is, not that false means not searc
   assert.match(d, /absence_established \(true only if both ran and none reached the relevance floor/);
 });
 
-test('the knowledge prompt and the index footer say the same', () => {
-  const knowledge = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'run', 'prompts', 'knowledge.md'), 'utf8');
-  assert.doesNotMatch(knowledge, /means the search did not fully run/);
-  for (const text of [FOOTER, knowledge]) {
-    assert.doesNotMatch(text, /not (yet|properly) searched|not searched properly/);
-    assert.match(text, /absence_established/);
-    assert.match(text, /modes_failed/);
-    assert.match(text, /normal/);
-  }
+test('the index footer says what the tool description says', () => {
+  assert.doesNotMatch(FOOTER, /not (yet|properly) searched|not searched properly/);
+  for (const word of ['absence_established', 'modes_failed', 'normal']) assert.match(FOOTER, new RegExp(word));
   assert.ok(Buffer.byteLength(FOOTER) <= 300, `the footer is ${Buffer.byteLength(FOOTER)} bytes`);
 });

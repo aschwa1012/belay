@@ -66,7 +66,7 @@ test('two concurrent spawns of W1 and w1 in one run: exactly one succeeds and th
   } finally { try { if (m) await m.shutdown(); } finally { try { await core.shutdownOwner(); } finally { await core.close(); cleanup(sb); } } }
 });
 
-test('a job or knowledge id whose directory the harness pre-created spawns, while the same for a model-named id is refused', async () => {
+test('a job id whose directory the harness pre-created spawns, while the same for a model-named id is refused', async () => {
   const sb = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-wid-job-'));
   const data = fwd(path.join(sb, 'data'));
   const worktree = fwd(path.join(sb, 'wt'));
@@ -77,7 +77,7 @@ test('a job or knowledge id whose directory the harness pre-created spawns, whil
   try {
     await core.run.attach({ adapter_pid: process.pid });
     m = createRunManager({ core, dataDir: data, runId, paths: { claudeExe: FAKE, codexExe: FAKE, userSettings: path.join(__dirname, 'fixtures', 'user-settings.json') } });
-    for (const id of ['archreview-lc-apply-lx4k2', 'scrub-r1-lx4k2', 'knowledge-r1']) {
+    for (const id of ['archreview-lc-apply-lx4k2', 'scrub-r1-lx4k2']) {
       fs.mkdirSync(path.join(data, 'workers', id), { recursive: true });
       const row = await m.spawn({ substrate: 'claude-code', worktree, prompt: 'go', worker_id: id });
       assert.strictEqual(row.id, id);

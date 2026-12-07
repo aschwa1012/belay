@@ -41,5 +41,5 @@ test('an empty or unreadable list or timeline answer is no shown field, and an e
   assert.ok(out.every((e) => e.shown === undefined));
   assert.strictEqual(SH.toolOf('mcp__belay__memory_list'), 'list');
   assert.strictEqual(SH.toolOf('memory_timeline'), 'timeline');
-  assert.strictEqual(SH.toolOf('mcp__belay__memory_stats'), null);
+  assert.strictEqual(SH.toolOf('mcp__belay__status'), null);
 });

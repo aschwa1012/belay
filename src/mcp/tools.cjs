@@ -8,13 +8,13 @@
 // Two places where ADR 0010 disagrees with itself or with src/core/api.md, resolved in favour of the
 // §2 table and the contract, and reported to the lead:
 //   - §5 prose says the worker role lists ten tools; the §2 table gave it twelve. ADR 0010 amendment 14 takes lease_renew,
-//     checkpoint_write, status and memory_stats off the worker listing: lease_release is its one own tool.
+//     checkpoint_write and status off the worker listing: lease_release is its one own tool.
 //   - §2 routes worker_stop to `run.stopWorker` or `run.kill` by mode; api.md §5 gives one RunManager
 //     method, `stop({ worker_id, mode, timeout_ms })`. The contract wins; `mode` is required.
 'use strict';
 
 const { isJobId } = require('../run/job-prefixes.cjs'); // pure
-const { KNOWLEDGE_PREFIX, isReservedWorkerId } = require('../core/reserved-ids.cjs'); // pure
+const { isReservedWorkerId } = require('../core/reserved-ids.cjs'); // pure
 const { isPathId, pathIdMessage } = require('../core/path-id.cjs'); // pure
 const NOTES = require('./tools-notes.cjs'); // ADR 0047: the listing of a worker whose run has the notes lever on
 const { S, str, int, num, bool, DEBUG, strs } = require('./tools-schema.cjs');
@@ -31,7 +31,6 @@ const ROUTES = {
   memory_verify: { role: 'orchestrator', via: 'core', method: 'memory.setStatus' },
   memory_list: { role: 'both', via: 'core', method: 'memory.list' },
   memory_delete: { role: 'both', via: 'core', method: 'memory.delete' },
-  memory_stats: { role: 'orchestrator', via: 'core', method: 'memory.stats' }, // likewise (the knowledge agent lists it by its own table)
   status: { role: 'orchestrator', via: 'core', method: 'status.get' }, // ADR 0010 amendment 14: not listed to a worker
   task_list: { role: 'both', via: 'core', method: 'task.list' },
   worker_spawn: { role: 'orchestrator', via: 'compose', method: 'spawn' }, // ADR 0058: the run manager's spawn, compact by default
@@ -69,9 +68,6 @@ const ROUTES = {
   permit: { role: 'worker', via: 'permit', method: 'permission.request+wait' },
   permission_list: { role: 'orchestrator', via: 'core', method: 'permission.list' },
   permission_decide: { role: 'orchestrator', via: 'core', method: 'permission.decide' },
-  // ADR 0043 decision 1: listed only when the run's knowledge_agent lever is on (toolsFor's knowledge option);
-  // with the lever off the manager refuses it E_LEVER_OFF, and the listing never mentions it.
-  knowledge_ask: { role: 'orchestrator', via: 'run', method: 'ask' },
   // ADR 0054 decision 2: belay runs these git reads with its own argv (git-read.cjs); the orchestrator's shell is the alternative.
   git_read: { role: 'orchestrator', via: 'git', method: 'gitRead' },
 };
@@ -133,11 +129,6 @@ const BOTH = [
     inputSchema: S({ id: str() }, ['id']),
   },
   {
-    name: 'memory_stats',
-    description: 'Row counts plus the owner pid, pipe and whether it answered.',
-    inputSchema: S({}),
-  },
-  {
     name: 'status',
     description: 'The liveness ladder: each rung, whether it held and what established it, the run, and this run\'s workers, each with pid_alive, last-event age, turns, tokens and cost. last_done: the done wake\'s result.',
     inputSchema: S({ deep: bool('Also query the substrate registry; slower'), done_full: bool('Closing report.'), steps_since: int('List policy steps after this seq: the last #seq you saw, 0 for all') }),
@@ -167,16 +158,8 @@ const WORKER = [
 
 const ROLES = ['orchestrator', 'worker'];
 
-// A worker's listing: the tools both roles share, and its own. status and memory_stats are the orchestrator's (ADR 0010 amendment 14).
+// A worker's listing: the tools both roles share, and its own. status is the orchestrator's (ADR 0010 amendment 14).
 const WORKER_LISTED = BOTH.filter((t) => ROUTES[t.name].role === 'both').concat(WORKER);
-
-// ADR 0043 decision 1. Not in ORCHESTRATOR: the listing carries it only for a run whose knowledge_agent lever is
-// on, so a run without the lever pays no byte for it. Workers never get it; a worker asks through its result.
-const KNOWLEDGE_TOOL = {
-  name: 'knowledge_ask',
-  description: 'Ask the run\'s knowledge agent about stored notes. Returns answer, cited ids with found and status, uncited_claims. Answers from notes only; unverified rows are marked.',
-  inputSchema: S({ question: str() }, ['question']),
-};
 
 // build step 6d, ADR 0020 decision 1: the worker adapter's own prompt tool, listed only for an
 // adapter launched with --permit (belay-mcp.cjs appends it to toolsFor's own listing, never through
@@ -189,19 +172,13 @@ const PERMIT_TOOL = {
   inputSchema: S({ tool_name: str(), input: { type: 'object' }, tool_use_id: str() }),
 };
 
-// ADR 0043 decision 1: the knowledge agent reads memory it did not write, the corpus among it, so its adapter (a
-// worker adapter whose argv worker id carries the reserved prefix, which only the harness can give) lists and allows
-// the memory read tools and nothing else: no store, no delete, no lease or checkpoint.
-// Tools the orchestrator is no longer offered: status carries what memory_stats gave and memory_search has order newest; the wake carries
+// Tools the orchestrator is no longer offered: memory_search has order newest; the wake carries
 // what worker_wait returned, and status and task_list are the check. A call is refused with the remedy.
-// Workers and the knowledge agent keep their own lists; the core methods stay for the CLI.
-const ORCHESTRATOR_RETIRED = ['memory_timeline', 'memory_list', 'memory_delete', 'memory_stats', 'worker_wait'];
-const KNOWLEDGE_READ_TOOLS = ['memory_retrieve', 'memory_search', 'memory_timeline', 'memory_list', 'memory_stats'];
-const isKnowledgeAgent = (role, workerId) => role === 'worker' && typeof workerId === 'string' && workerId.startsWith('knowledge-');
+// Workers keep their own list; the core methods stay for the CLI.
+const ORCHESTRATOR_RETIRED = ['memory_timeline', 'memory_list', 'memory_delete', 'worker_wait'];
 const isReviewJob = (role, workerId) => role === 'worker' && typeof workerId === 'string' && isJobId(workerId); // belay's read-only jobs (the note review job, the run-close scrubber and archive reviewer): it reads files and lists no belay tool
 
-// `knowledge` (orchestrator only) adds knowledge_ask; omitted or false, the listing is byte-for-byte what it was.
-// `workerId` (the adapter's argv) narrows the knowledge agent's listing to its read tools.
+// `workerId` (the adapter's argv) empties a read-only job's listing.
 // `queries` (orchestrator): whether task_create and worker_spawn list `memory_queries`. They feed the first-message index only, so a run with that lever
 // off (the default) is not shown the field; a call that carries it is still accepted (the schema of validateArgs is the full one).
 const withoutQueries = (list) => list.map((t) => {
@@ -210,18 +187,17 @@ const withoutQueries = (list) => list.map((t) => {
   return { ...t, inputSchema: { ...t.inputSchema, properties } };
 });
 
-function toolsFor(role, { knowledge = false, workerId = null, notes = false, queries = false, permissions = false } = {}) {
+function toolsFor(role, { workerId = null, notes = false, queries = false, permissions = false } = {}) {
   if (role === 'orchestrator') {
     const both = BOTH.filter((t) => !ORCHESTRATOR_RETIRED.includes(t.name)).map((t) => (t.name === 'task_list' ? ORCH_TASK_LIST : t));
     // permission_list and permission_decide: only for a run that turns the permission channel on (run lever permission_prompt).
     const own = permissions ? ORCHESTRATOR : ORCHESTRATOR.filter((t) => !PERMISSION_TOOLS.includes(t.name));
-    const all = knowledge ? both.concat(own, [KNOWLEDGE_TOOL]) : both.concat(own);
+    const all = both.concat(own);
     const base = queries ? all : withoutQueries(all);
     // A notes run: a project memory_store is a note, and memory_verify is gone (notes are disputed by memory_report, never by a status).
     return notes ? base.filter((t) => t.name !== 'memory_verify').map((t) => (t.name === 'memory_store' ? NOTES.memoryStoreNotes(t, 'orchestrator') : t)).concat([NOTES.SUMMARIES, NOTES.NOTE_REFUTATION, NOTES.MEMORY_REPORT]) : base;
   }
   if (isReviewJob(role, workerId)) return [];
-  if (isKnowledgeAgent(role, workerId)) return BOTH.filter((t) => KNOWLEDGE_READ_TOOLS.includes(t.name));
   if (role === 'worker') return notes ? NOTES.notesWorkerListing(WORKER_LISTED.map((t) => (t.name === 'memory_store' ? NOTES.memoryStoreNotes(t, 'worker') : t))) : WORKER_LISTED;
   throw Object.assign(new Error(`unknown role ${role}`), { code: 'E_ROLE' });
 }
@@ -239,7 +215,6 @@ const allows = (role, name, workerId = null, { notes = false } = {}) => {
   if (isReviewJob(role, workerId)) return false;
   if (notes && role === 'orchestrator' && name === 'memory_verify') return false;
   if (role === 'orchestrator' && ORCHESTRATOR_RETIRED.includes(name)) return false;
-  if (isKnowledgeAgent(role, workerId)) return KNOWLEDGE_READ_TOOLS.includes(name);
   const r = roleOf(name);
   return r === 'both' || r === role;
 };
@@ -248,7 +223,7 @@ const BUDGET = { orchestrator: 20480, worker: 7168, permit: 320 }; // ADR 0010 a
 const listingBytes = (role, opts) => Buffer.byteLength(JSON.stringify(toolsFor(role, opts)), 'utf8');
 
 const BY_NAME = new Map();
-for (const t of BOTH.concat(ORCHESTRATOR, WORKER, [KNOWLEDGE_TOOL, NOTES.NOTE_RESOLVE, NOTES.SUMMARIES, NOTES.NOTE_REFUTATION, NOTES.MEMORY_REPORT])) BY_NAME.set(t.name, t);
+for (const t of BOTH.concat(ORCHESTRATOR, WORKER, [NOTES.NOTE_RESOLVE, NOTES.SUMMARIES, NOTES.NOTE_REFUTATION, NOTES.MEMORY_REPORT])) BY_NAME.set(t.name, t);
 // `notes` (a notes run's worker adapter): lease_release is the schema that requires `notes`.
 // and memory_store is the schema that states a note's fields (the orchestrator's namespace text differs from a worker's).
 const schemaOf = (name, notes = false, role = 'worker') => {
@@ -271,9 +246,6 @@ const HARNESS_ONLY = { task_create: STAMPS, task_assign: STAMPS, fix_from_review
 // Tools that take exactly the properties their schema names: memory_store's row is written from its arguments, so an
 // unnamed one (an id, a created_at, a vector and its model) would reach the core as if the harness had chosen it.
 const CLOSED = new Set(['memory_store', 'worker_pause', 'worker_resume', 'worker_stop', 'worker_message', 'worker_last_reply']); // a pause's caller is the adapter's own, so a `by` argument is refused by name
-// ADR 0043 decision 1: the knowledge agent's id, knowledge-<run>, is the harness's. A worker the orchestrator named
-// with that prefix would be taken for the agent (or block it), so a caller-chosen id with it is refused.
-const RESERVED_WORKER_PREFIX = KNOWLEDGE_PREFIX;
 const MAX_IDS = 50;
 
 // The model is a boundary, so the required fields and the declared type of each named top-level
@@ -303,7 +275,7 @@ function validateArgs(name, args, { notes = false, role = 'worker' } = {}) {
   }
   if (Array.isArray(a.worker_ids) && a.worker_ids.some((x) => !isPathId(x))) bad(`${name}: worker_ids has an id that is not valid: use ${require('../core/path-id.cjs').PATH_ID_GRAMMAR}`, { tool: name, field: 'worker_ids', reason: 'bad_id' });
   if (name === 'worker_spawn' && typeof a.worker_id === 'string' && isReservedWorkerId(a.worker_id)) {
-    bad(`worker_spawn: worker ids starting ${RESERVED_WORKER_PREFIX}, notereview-, scrub- or archreview- are reserved for belay's own workers`, { tool: name, field: 'worker_id', reason: 'reserved', prefix: RESERVED_WORKER_PREFIX });
+    bad('worker_spawn: worker ids starting notereview-, scrub- or archreview- are reserved for belay\'s own workers', { tool: name, field: 'worker_id', reason: 'reserved' });
   }
   for (const k of schema.required || []) {
     if (a[k] === undefined || a[k] === null) bad(`${name} needs ${k}`, { tool: name, missing: k });
@@ -340,4 +312,4 @@ function validateArgs(name, args, { notes = false, role = 'worker' } = {}) {
   return a;
 }
 
-module.exports = { toolsFor, roleOf, routeOf, allows, schemaOf, validateArgs, ROUTES, ROLES, BUDGET, listingBytes, PERMIT_TOOL, permitBytes, HARNESS_ONLY, KNOWLEDGE_TOOL, KNOWLEDGE_READ_TOOLS, ORCHESTRATOR_RETIRED, RESERVED_WORKER_PREFIX };
+module.exports = { toolsFor, roleOf, routeOf, allows, schemaOf, validateArgs, ROUTES, ROLES, BUDGET, listingBytes, PERMIT_TOOL, permitBytes, HARNESS_ONLY, ORCHESTRATOR_RETIRED };

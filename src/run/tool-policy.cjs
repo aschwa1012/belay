@@ -75,7 +75,7 @@ const isSix = (list) => list.length === SIX.length && SIX.every((t) => list.incl
 
 // RunManager.spawn's whole tool decision. Returns { tools, allowedTools }: `tools` the narrowed --tools list (null for the
 // six, as surface.cjs narrowTools has it), `allowedTools` the --allowedTools list (null: the launch default) with the web
-// tools on the surface added. An explicit harness `tools` (the knowledge agent, the stage jobs) wins over the policy, and
+// tools on the surface added. An explicit harness `tools` (the stage jobs) wins over the policy, and
 // `allowed_tools` is still checked against the policy. Throws before anything is written: E_ARGS from resolve, and
 // E_SUBSTRATE for a Codex worker whose list is not the six (Codex has no built-in list to narrow, and a Codex researcher
 // would have a shell).

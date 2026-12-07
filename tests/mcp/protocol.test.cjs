@@ -393,7 +393,7 @@ test('a worker-role process closes its core on stdin end and exits 0', async () 
 });
 
 test('without BELAY_FAKE_CORE the adapter reaches the real core, not the fixture', async (t) => {
-  // The fixture and src/core answer memory_stats differently, so the row itself says which was
+  // The fixture and src/core answer status differently, so the row itself says which was
   // loaded. Previously this test asserted only that the fixture file existed, which was true either
   // way and proved nothing.
   assert.ok(fs.existsSync(FAKE), 'the fixture exists, so a fallback to it would be possible');

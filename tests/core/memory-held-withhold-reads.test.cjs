@@ -70,7 +70,6 @@ test('get and get_many answer that a held note exists and is withheld; the orche
   assert.strictEqual((await call('memory.get', orch, { id: held.id })).found, true);
   assert.strictEqual((await call('memory.get', callerFor('operator'), { id: held.id })).found, true);
   assert.strictEqual((await call('memory.get', worker('w2', WARN), { id: held.id })).found, true);
-  assert.strictEqual((await call('memory.get', worker('knowledge-1'), { id: held.id })).found, true, 'the knowledge agent answers the orchestrator');
 });
 
 test('a task reviewer whose brief lists the note\'s report still gets it; another worker does not', async () => {

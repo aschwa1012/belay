@@ -1,7 +1,7 @@
 'use strict';
 // memory-reach.cjs — which namespaces a caller may read and write (ADR 0040 §2, worker scope), and the `project`
 // alias they are named through (ADR 0041 §5). A read module: every statement is a SELECT, and it requires nothing
-// but the error module, so memory.index and memory.corpus can load it on the read path.
+// but the error module, so memory.index can load it on the read path.
 //
 // The store is machine-wide. Without a reach, a worker of one run could read another run's or another project's
 // memory, or plant a row there. A worker reaches its own run's namespace and its run's project, and nothing else;

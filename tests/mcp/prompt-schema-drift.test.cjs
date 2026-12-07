@@ -19,7 +19,7 @@ const L = require('../../src/cli/run-levers.cjs');
 
 const PROMPTS = path.join(__dirname, '..', '..', 'src', 'run', 'prompts');
 const BASE = tools.toolsFor('orchestrator');
-const ALL_ON = tools.toolsFor('orchestrator', { notes: true, knowledge: true, queries: true });
+const ALL_ON = tools.toolsFor('orchestrator', { notes: true, queries: true });
 const ALL_NAMES = new Set(ALL_ON.concat(BASE).map((t) => t.name));
 
 // Backticked words in a window that are not inputs of the tool before them: a tool that is not the orchestrator's (the worker's
@@ -162,13 +162,13 @@ test('tripwire: invented fields appended to a prompt are caught, in both prompts
 });
 
 test('A5 the largest orchestrator listing (every lever on) is pinned and inside the 20,480 byte budget', () => {
-  const bytes = tools.listingBytes('orchestrator', { notes: true, knowledge: true, queries: true });
+  const bytes = tools.listingBytes('orchestrator', { notes: true, queries: true });
   assert.ok(bytes <= tools.BUDGET.orchestrator, `everything-on orchestrator listing is ${bytes} bytes, over ${tools.BUDGET.orchestrator} by ${bytes - tools.BUDGET.orchestrator}`);
-  assert.strictEqual(bytes, 17682, 'the everything-on orchestrator listing size is pinned; change this with the ADR amendment that changes it (last: worker_wait retired and unlisted, -952 bytes, 18,927 before; status steps_since, +116 bytes, 18,811 before; ADR 0010 amendment 29, PROPOSED, the listings are this run: 18,768 before; amendment 28, PROPOSED, the four retired memory tools: 19,710 before; amendment 27, PROPOSED, the plan build share)');
+  assert.strictEqual(bytes, 17373, 'the everything-on orchestrator listing size is pinned; change this with the ADR amendment that changes it (last: knowledge_ask removed, -309 bytes, 17,682 before; worker_wait retired and unlisted, -952 bytes, 18,927 before; status steps_since, +116 bytes, 18,811 before; ADR 0010 amendment 29, PROPOSED, the listings are this run: 18,768 before; amendment 28, PROPOSED, the four retired memory tools: 19,710 before; amendment 27, PROPOSED, the plan build share)');
 });
 
 test('the everything-on listing with the permission channel is pinned and inside the budget (ADR 0010 amendment 16)', () => {
-  const bytes = tools.listingBytes('orchestrator', { notes: true, knowledge: true, queries: true, permissions: true });
+  const bytes = tools.listingBytes('orchestrator', { notes: true, queries: true, permissions: true });
   assert.ok(bytes <= tools.BUDGET.orchestrator, `permissions-on orchestrator listing is ${bytes} bytes, over ${tools.BUDGET.orchestrator} by ${bytes - tools.BUDGET.orchestrator}`);
-  assert.strictEqual(bytes, 18447, 'pinned; change this with the ADR amendment that changes it (last: worker_wait retired and unlisted, -952 bytes, 19,692 before; status steps_since, +116 bytes, 19,576 before; ADR 0010 amendment 29, PROPOSED, the listings are this run: 19,533 before; amendment 28, PROPOSED, the four retired memory tools: 20,475 before; amendment 27, PROPOSED, the plan build share)');
+  assert.strictEqual(bytes, 18138, 'pinned; change this with the ADR amendment that changes it (last: knowledge_ask removed, -309 bytes, 18,447 before; worker_wait retired and unlisted, -952 bytes, 19,692 before; status steps_since, +116 bytes, 19,576 before; ADR 0010 amendment 29, PROPOSED, the listings are this run: 19,533 before; amendment 28, PROPOSED, the four retired memory tools: 20,475 before; amendment 27, PROPOSED, the plan build share)');
 });

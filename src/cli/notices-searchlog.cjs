@@ -56,12 +56,12 @@ function searchLogState(run) {
   return lv && lv.search_log === true ? 'on' : 'off';
 }
 
-// The hint only helps a run whose memory searches could have failed: one with a memory lever that searches (notes, knowledge agent) on. With the log off
-// a search leaves no row, so "a search happened" cannot be read; the levers are the fact that can. A run with neither never searched memory, and the line is noise.
+// The hint only helps a run whose memory searches could have failed: one with the notes lever on. With the log off
+// a search leaves no row, so "a search happened" cannot be read; the lever is the fact that can. A run without it never searched memory, and the line is noise.
 function searchWasInPlay(run) {
   let lv = null;
   try { lv = typeof run.memory_levers === 'string' ? JSON.parse(run.memory_levers) : run.memory_levers; } catch { lv = null; }
-  return !!(lv && (lv.notes === true || lv.knowledge_agent === true));
+  return !!(lv && (lv.notes === true));
 }
 
 module.exports = { searchLogEvents, searchLogState, searchWasInPlay, SEARCH_LOG_OFF_FOOTER };

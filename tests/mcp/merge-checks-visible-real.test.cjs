@@ -37,7 +37,7 @@ test('the tool names the reason field and a locked run, and stays inside the lis
   const props = tools.toolsFor('orchestrator').find((x) => x.name === 'task_create').inputSchema.properties;
   assert.ok(props.merge_checks_reason, 'task_create takes merge_checks_reason');
   assert.match(props.merge_checks.description, /locked/);
-  assert.ok(tools.listingBytes('orchestrator', { notes: true, knowledge: true, queries: true, permissions: true }) <= tools.BUDGET.orchestrator);
+  assert.ok(tools.listingBytes('orchestrator', { notes: true, queries: true, permissions: true }) <= tools.BUDGET.orchestrator);
 });
 
 test('removing a spec-set check: refused without a reason (nothing changes), done with one, and status carries the checks, the count and the last reason', async (t) => {

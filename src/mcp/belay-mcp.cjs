@@ -149,8 +149,7 @@ function attachOnce(c) {
 const storeExists = () => {
   try { return fs.statSync(`${opts.dataDir}/memory.db`).isFile(); } catch { return false; }
 };
-// ADR 0043 decision 1: knowledge_ask is listed only when the run's knowledge_agent lever is on.
-// ADR 0041/0043: the run row this adapter's own run.attach returned carries the memory levers, so neither the
+// ADR 0041: the run row this adapter's own run.attach returned carries the memory levers, so neither the
 // gate (once attached) nor the run manager reads them again: a run at the defaults makes no extra core call.
 const attachedRun = () => (ATTACH && ATTACH.run) || null;
 const knowledgeListed = createKnowledgeGate({ role: opts.role, runId: opts.runId, storeExists, openCore: openCoreOnce, log: wlog, attachedRun });
@@ -279,7 +278,7 @@ async function callTool(name, args) {
   }
   if (opts.role === 'orchestrator' && ORCHESTRATOR_RETIRED.includes(name)) {
     const instead = name === 'worker_wait' ? 'end your turn; a wake carries each result, death, exception and digest; status (with steps_since for plan steps) and task_list are the check'
-      : name === 'memory_delete' ? 'nothing the orchestrator has deletes a memory row; in a notes run dispute a note with memory_report' : name === 'memory_stats' ? 'status carries the store\'s state' : 'memory_search with order newest lists entries';
+      : name === 'memory_delete' ? 'nothing the orchestrator has deletes a memory row; in a notes run dispute a note with memory_report' : 'memory_search with order newest lists entries';
     throw fail('E_ROLE', `${name} is no longer offered to the orchestrator: ${instead}`, { tool: name, role: opts.role });
   }
   if (!allows(opts.role, name, opts.workerId, { notes: notesOn })) {
@@ -356,8 +355,8 @@ async function handle(msg) {
   if (typeof method === 'string' && method.startsWith('notifications/')) return undefined;
   if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} });
   if (method === 'tools/list') {
-    const knowledge = await knowledgeListed(); // the one read of the run row; the notes lever comes from it
-    const list = toolsFor(opts.role, { knowledge, workerId: opts.workerId, notes: opts.role === 'worker' ? opts.notes : knowledgeListed.notes(), queries: knowledgeListed.queries(), permissions: !!opts.permissionPrompt }).concat(opts.permit ? [PERMIT_TOOL] : []);
+    await knowledgeListed(); // the one read of the run row; the notes lever comes from it
+    const list = toolsFor(opts.role, { workerId: opts.workerId, notes: opts.role === 'worker' ? opts.notes : knowledgeListed.notes(), queries: knowledgeListed.queries(), permissions: !!opts.permissionPrompt }).concat(opts.permit ? [PERMIT_TOOL] : []);
     return send({ jsonrpc: '2.0', id, result: { tools: list } });
   }
   if (method === 'tools/call') {

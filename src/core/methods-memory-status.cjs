@@ -174,8 +174,8 @@ async function setStatus(E, caller, args) {
 }
 
 // A copy outlives its run, so it must never keep a status its source has lost: a row refuted (or set back to
-// unverified) after it was verified would otherwise stay verified in the project namespace, and the index and
-// the corpus would go on serving it. Every row that names this one as its source (copy-of:<id>, written here or
+// unverified) after it was verified would otherwise stay verified in the project namespace, and the index
+// would go on serving it. Every row that names this one as its source (copy-of:<id>, written here or
 // by the run's summary copy) takes the same status and receipt, and each change is a project_write event.
 async function followCopies(E, caller, row, change, skipId) {
   const copies = E.store.p('SELECT id, namespace, status FROM memory_entries WHERE provenance = ? AND id <> ?').all(`${COPY_PREFIX}${row.id}`, row.id);

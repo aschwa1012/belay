@@ -1,10 +1,9 @@
 // fake-core-knowledge.cjs — the stand-in core of fake-core.cjs plus a run.get that answers the run's memory
-// levers, for the adapter's knowledge_ask listing gate (ADR 0043 decision 1). Used only through BELAY_FAKE_CORE.
+// levers, for the adapter's notes and first-message-index listing gate. Used only through BELAY_FAKE_CORE.
 //   BELAY_FAKE_LEVERS     JSON of the run row's memory_levers (absent: the row has none)
 //   BELAY_FAKE_RUNGET     'fail' makes run.get reject; 'hang' makes it never answer
 //   BELAY_FAKE_COUNT_FILE a line is appended here for every run.get, so a test can count the reads
-// Its run.attach row carries the same levers, as the real one does. Its run manager answers `ask` by echoing the
-// question and naming the levers and worktree it was created with, so the route can be proved without a worker.
+// Its run.attach row carries the same levers, as the real one does.
 'use strict';
 
 const fs = require('node:fs');
@@ -27,13 +26,4 @@ async function openCore(opts) {
   return core;
 }
 
-function createRunManager(args) {
-  const manager = base.createRunManager(args);
-  manager.ask = async (a) => ({
-    answer: `echo: ${a.question}`, cited: [], uncited_claims: false, worker_id: `knowledge-${args.runId}`, turn: 1, waited_ms: 1,
-    manager_levers: args.memoryLevers || null, manager_worktree: args.worktree || null,
-  });
-  return manager;
-}
-
-module.exports = { openCore, createRunManager, CoreError: base.CoreError };
+module.exports = { openCore, createRunManager: base.createRunManager, CoreError: base.CoreError };
