@@ -5,7 +5,7 @@
 
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
-const { core, sandbox, cleanup, callerFor } = require('./helpers.cjs');
+const { core, sandbox, cleanup, callerFor, storeLevers } = require('./helpers.cjs');
 
 const { Store } = core('store.cjs');
 const { Engine } = core('engine.cjs');
@@ -21,7 +21,8 @@ before(async () => {
   dir = sandbox();
   store = new Store(`${dir}/memory.db`, { stamp: true });
   E = new Engine({ dataDir: dir, store, getEmbedder: null, owner: null, establishedBy: 'test' });
-  await call('run.attach', proj, { adapter_pid: process.pid, project: 'acme', memory_levers: JSON.stringify({ project: 'acme', project_writes: true, notes: false }) });
+  await call('run.attach', proj, { adapter_pid: process.pid, project: 'acme', memory_levers: JSON.stringify({ project: 'acme', notes: false }) });
+  storeLevers(store, 'r-copy', { project_writes: true }); // an older run's row: the lever was removed, so attach would refuse it
 });
 after(() => { store.close(); cleanup(dir); });
 

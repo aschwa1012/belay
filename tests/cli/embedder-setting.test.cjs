@@ -87,15 +87,15 @@ test('the run record and the receipt agree: the resolved mode is recorded on its
   assert.ok(!a.memory_levers && !a.memory_sources, 'a config that sets only this lever makes no memory_levers');
   assert.deepStrictEqual(attachMemory(a), { memory_levers: null, project: null, memory_notice: 'memory_project_unset' }, 'and the run row carries none, as explicit nulls (and the launch notice)');
   // with another lever set, memory_levers exists, has no on_embedder_failure, and the source names the winner
-  const b = parseLevers({ on_embedder_failure: 'required' }, { config: cfg({ on_embedder_failure: 'keyword', capture: true }) });
+  const b = parseLevers({ on_embedder_failure: 'required' }, { config: cfg({ on_embedder_failure: 'keyword', alpha: 0.7 }) });
   assert.strictEqual(b.on_embedder_failure, 'required');
-  assert.strictEqual(b.memory_levers.capture, true);
+  assert.strictEqual(b.memory_levers.alpha, 0.7);
   assert.ok(!('on_embedder_failure' in b.memory_levers));
   assert.ok(!('on_embedder_failure' in JSON.parse(attachMemory(b).memory_levers)));
   assert.strictEqual(b.memory_sources.on_embedder_failure, 'spec');
   // config alone wins over the default and is its own source
-  const c = parseLevers({ memory: { capture: true } }, { config: cfg({ on_embedder_failure: 'keyword' }) });
+  const c = parseLevers({ memory: { alpha: 0.7 } }, { config: cfg({ on_embedder_failure: 'keyword' }) });
   assert.strictEqual(c.on_embedder_failure, 'keyword');
   assert.strictEqual(c.memory_sources.on_embedder_failure, 'cfg/belay.config.json');
-  assert.strictEqual(parseLevers({ memory: { capture: true } }).memory_sources.on_embedder_failure, 'default');
+  assert.strictEqual(parseLevers({ memory: { alpha: 0.7 } }).memory_sources.on_embedder_failure, 'default');
 });

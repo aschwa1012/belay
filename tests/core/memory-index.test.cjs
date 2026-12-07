@@ -92,18 +92,13 @@ test('R17 matches by path prefix on a directory, and by folder for an owned file
   assert.deepStrictEqual(new Set(ids(r).slice(2)), new Set([lookalike, elsewhere]));
 });
 
-test('R17 matches a real summary body: looked_at and done.files_modified, as the summariser writes them', async () => {
-  const { summarise } = require('../../src/run/summarise.cjs');
+test('R17 matches an older summary body: looked_at and done.files_modified', async () => {
   const ns = fresh();
   const t = await call('task.create', { spec: 'summary paths', files_owned: ['src/mcp'] });
-  const bodyOf = async (obs) => {
-    const s = await summarise({ task: { spec: 'x', state: 'done' }, observations: obs, checkpoints: [], handoff: {} }, { kind: 'mechanical' });
-    return JSON.stringify({ v: 1, ...s.fields, generator: s.generator });
-  };
-  const read = await bodyOf([{ body: { files_read: ['src/mcp/belay-mcp.cjs'], files_modified: [] } }]);
-  const wrote = await bodyOf([{ body: { files_read: [], files_modified: ['src/mcp/tools.cjs'] } }]);
-  const none = await bodyOf([{ body: { files_read: ['guides/x.md'], files_modified: ['notes/y.md'] } }]);
-  assert.ok(!('files_modified' in JSON.parse(read)), 'the summariser writes no top-level files_modified');
+  const bodyOf = (looked, modified) => JSON.stringify({ v: 1, looked_at: looked, done: { files_modified: modified } });
+  const read = bodyOf(['src/mcp/belay-mcp.cjs'], []);
+  const wrote = bodyOf([], ['src/mcp/tools.cjs']);
+  const none = bodyOf(['guides/x.md'], ['notes/y.md']);
   const other = await row(ns, 'a summary elsewhere', { body: none }, { created_at: 9000 });
   const r1 = await row(ns, 'a summary that read the folder', { body: read }, { created_at: 10 });
   const r2 = await row(ns, 'a summary that changed the folder', { body: wrote }, { created_at: 20 });
@@ -234,16 +229,12 @@ test('the module requires nothing that reaches the embedder', () => {
   assert.deepStrictEqual(reqs.sort(), ['./errors.cjs', './fit-budget.cjs', './memory-index-notes.cjs', './memory-reach.cjs', './memory-relevance.cjs', './memory-rows.cjs', './memory-withhold.cjs', './rows.cjs', './search-tier.cjs']);
 });
 
-test('a worktree-relative observation path under files_owned ranks in tier 1; an absolute one does not', async () => {
-  const { buildObservation } = require('../../src/run/observe.cjs');
+test('a worktree-relative path in an older observation body under files_owned ranks in tier 1; an absolute one does not', async () => {
   const ns = fresh();
   const t = await call('task.create', { spec: 'relative', files_owned: ['src/relpath'] });
-  const obs = (file) => buildObservation({ turn: 1, events: [
-    { kind: 'tool_use', tool: 'Edit', args: { file_path: file }, tool_use_id: 'e' },
-    { kind: 'tool_result', tool: 'Edit', tool_use_id: 'e', is_error: false, files: [file] },
-  ], final_text: '', worktree: 'C:/tmp/wt' }).body;
+  const obs = (file) => ({ files_read: [], files_modified: [file] });
   const absolute = await row(ns, 'outside the worktree', { body: JSON.stringify(obs('C:/other/src/relpath/m.cjs')) }, { created_at: 900 });
-  const relative = await row(ns, 'inside the worktree', { body: JSON.stringify(obs('C:\\tmp\\wt\\src\\relpath\\m.cjs')) }, { created_at: 10 });
+  const relative = await row(ns, 'inside the worktree', { body: JSON.stringify(obs('src/relpath/m.cjs')) }, { created_at: 10 });
   const r = await call('memory.index', { namespaces: [ns], task_id: t.id });
   assert.deepStrictEqual(ids(r), [relative, absolute]);
 });

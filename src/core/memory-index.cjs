@@ -57,8 +57,8 @@ function underOwned(file, owned) {
   });
 }
 
-// The files a row's body names. An observation body (observe.cjs) carries files_modified and files_read at the
-// top level; a summary body (summarise.cjs) carries looked_at and done.files_modified. Both shapes count.
+// The files a row's body names. An observation body (a row an older run wrote) carries files_modified and files_read at the
+// top level; a summary body (likewise) carries looked_at and done.files_modified. Both shapes count.
 function touchedFiles(body) {
   if (!body || typeof body !== 'object') return [];
   const out = [];

@@ -264,7 +264,7 @@ async function store(E, caller, args) {
 }
 
 // ADR 0057 decision 8 (C8): the default namespace is the run's scratch. A model's write there, in a run with a project whose rows are not promoted
-// (project_writes off), is told so in the answer, with the way to keep a lesson; every other write answers the row alone, as before.
+// (every run now; only an older stored run can still promote), is told so in the answer, with the way to keep a lesson; every other write answers the row alone, as before.
 function withLasting(E, caller, namespace, row) {
   if (!caller || (caller.role !== 'worker' && caller.role !== 'orchestrator') || caller.channel === 'harness') return row;
   if (namespace !== `run/${caller.run_id}` || !projectOf(E, caller)) return row;

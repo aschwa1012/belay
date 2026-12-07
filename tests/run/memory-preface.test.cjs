@@ -85,7 +85,7 @@ test('levers off: the first message is the resume line then the prompt, byte for
   for (const core of [
     createFakeCore({ runId: 'run-fake', resumeLineText: RL }),                          // a test double with no run.get
     memoryCore({ levers: null }),                                                         // a run row with no memory block
-    memoryCore({ levers: { capture: true, first_message_index: false }, rows: ['a'] }),   // other levers on, this one off
+    memoryCore({ levers: { alpha: 0.7, first_message_index: false }, rows: ['a'] }),     // other levers set, this one off
   ]) {
     await run(core, async (m, sb) => {
       const recv = path.join(sb.data, 'recv.jsonl');
@@ -240,24 +240,14 @@ test('a relaunch shows a row that appeared since, after the relaunch text', asyn
   });
 });
 
-test('the capture lever reaches the parser; off, the parser keeps no capture state', async () => {
-  for (const [levers, want] of [[{ capture: true }, true], [null, false]]) {
-    const core = memoryCore({ levers });
-    await run(core, async (m, sb) => {
-      await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: PROMPT, worker_id: 'wc' });
-      assert.strictEqual(m._worker('wc').parser.capture !== null, want);
-    });
-  }
-});
-
 test('runEnd: does nothing with the job levers off; calls atRunEnd when one is on; a failure never throws', async () => {
   let called = 0;
   const jobs = { atRunEnd: async () => { called += 1; } };
-  await MP.runEnd({ core: memoryCore({ levers: { first_message_index: true, capture: true } }), runId: 'r', modules: { jobs } });
+  await MP.runEnd({ core: memoryCore({ levers: { first_message_index: true } }), runId: 'r', modules: { jobs } });
   assert.strictEqual(called, 0);
   await MP.runEnd({ core: memoryCore({ levers: { cost_ledger: true } }), runId: 'r', modules: { jobs } });
   assert.strictEqual(called, 1);
-  const ctx = { core: memoryCore({ levers: { wrapup: true } }), runId: 'r', modules: { jobs: { atRunEnd: async () => { throw Object.assign(new Error('boom'), { code: 'E_X' }); } } } };
+  const ctx = { core: memoryCore({ levers: { cost_ledger: true } }), runId: 'r', modules: { jobs: { atRunEnd: async () => { throw Object.assign(new Error('boom'), { code: 'E_X' }); } } } };
   await MP.runEnd(ctx);
   assert.strictEqual(ctx.runEndError.code, 'E_X');
 });

@@ -13,7 +13,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { core, sandbox, cleanup } = require('./helpers.cjs');
+const { core, sandbox, cleanup, storeLevers } = require('./helpers.cjs');
 
 const { Store } = core('store.cjs');
 const { Engine } = core('engine.cjs');
@@ -42,7 +42,8 @@ before(async () => {
   store = new Store(`${dir}/memory.db`, { stamp: true });
   const getEmbedder = async () => ({ embed: async () => ({ embedding: [1, 0], embedding_model: 'fake', embedding_revision: 'r', dim: 2 }) });
   E = new Engine({ dataDir: dir, store, getEmbedder, owner: null, establishedBy: 'test' });
-  await call('run.attach', orch, { adapter_pid: process.pid, project: 'acme', memory_levers: JSON.stringify({ project: 'acme', project_writes: true, notes: false }) });
+  await call('run.attach', orch, { adapter_pid: process.pid, project: 'acme', memory_levers: JSON.stringify({ project: 'acme', notes: false }) });
+  storeLevers(store, 'r1', { project_writes: true }); // an older run's row: the lever was removed, so attach would refuse it
   await call('run.attach', { ...orch, run_id: 'r2' }, { adapter_pid: process.pid });
 });
 after(() => { store.close(); cleanup(dir); });

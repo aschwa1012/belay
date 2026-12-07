@@ -111,8 +111,8 @@ test('N5b: with only the notes lever on, a reviewer\'s turn end applies its conf
   const ctx = ctxFor(null);
   await NR.reviewTail(ctx, { id: 'rv-5b', taskId: r.id });
   assert.strictEqual(rowOf(w.notes[0]).status || 'unverified', 'unverified');
-  // The worker's turn_end, as the manager plans it: summaries off, capture off, no project writes, so only notes asks for work.
-  const lv = { ...LV, summaries: 'off', capture: false, observations: false, project_writes: false, cost_ledger: false, wrapup: false };
+  // The worker's turn_end, as the manager plans it: no usage ledger, so only notes asks for work.
+  const lv = { ...LV, cost_ledger: false };
   const wk = { id: 'rv-5b', taskId: r.id, substrate: 'claude-code', turns: 1, costUsd: 0, pid: process.pid, memoryQueue: null };
   const e = { kind: 'turn_end', text: 'done' };
   const c2 = { ...ctx, memoryLevers: lv };

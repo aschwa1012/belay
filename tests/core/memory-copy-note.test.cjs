@@ -6,6 +6,7 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 const { setup, PROJECT } = require('./lifecycle-env.cjs');
+const { storeLevers } = require('./helpers.cjs');
 
 let T;
 after(() => T.close());
@@ -15,7 +16,8 @@ const orch = () => T.who.tool('apply') && { ...T.who.tool('apply'), run_id: RUN 
 
 before(async () => {
   T = await setup();
-  await T.call(orch(), 'run.attach', { adapter_pid: process.pid, project: PROJECT, memory_levers: JSON.stringify({ project: PROJECT, notes: false, project_writes: true }) });
+  await T.call(orch(), 'run.attach', { adapter_pid: process.pid, project: PROJECT, memory_levers: JSON.stringify({ project: PROJECT, notes: false }) });
+  storeLevers(T.store, RUN, { project_writes: true }); // an older run's row: the lever was removed, so attach would refuse it
 });
 
 async function verifyRunRowWithText(text) {

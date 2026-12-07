@@ -32,7 +32,7 @@ test('run.attach refuses bad memory_levers and project with E_ARGS and writes no
   const count = (await orch.run.get()).epochs.length;
   for (const args of [{ memory_levers: 'not json' }, { memory_levers: '[1]' }, { memory_levers: 'null' }, { memory_levers: { a: 1 } },
     { memory_levers: '{"bogus":1}' }, { memory_levers: '{"alpha":5}' }, { memory_levers: '{"observations":true}' },
-    { memory_levers: '{"project":"acme","project_writes":true,"redact":false}', project: 'acme' },
+    { memory_levers: '{"project":"acme","notes":true,"redact":false}', project: 'acme' },
     { project: 'Upper' }, { project: '' }, { project: 7 }, { project: 'x'.repeat(65) }]) {
     await assert.rejects(orch.run.attach({ adapter_pid: process.pid, ...args }), (e) => e.code === 'E_ARGS', JSON.stringify(args));
   }
@@ -40,7 +40,7 @@ test('run.attach refuses bad memory_levers and project with E_ARGS and writes no
 });
 
 test('run.attach records the levers and project, and a later attach without the keys inherits them', async () => {
-  const given = JSON.stringify({ capture: true, project: 'acme' });
+  const given = JSON.stringify({ alpha: 0.7, project: 'acme' });
   const resolved = { ...require('../../src/core/memory-levers.cjs').parseMemoryBlock(JSON.parse(given)).value };
   const text = JSON.stringify(resolved); // stored resolved: every lever, not the partial block
   const { run } = await orch.run.attach({ adapter_pid: process.pid, memory_levers: given, project: 'acme' });
@@ -64,16 +64,17 @@ test('run.attach records the levers and project, and a later attach without the 
 
 test('a stored run row that still holds a removed key is read without error and without that key', () => {
   const { leversOfRow } = require('../../src/run/memory-levers.cjs');
-  const stored = JSON.stringify({ project: 'acme', capture: true, native_memory: 'C:/mem', handback_question: true, rules: true, notes_reflection: true, note_review: false });
+  // The six levers of the memory before notes are among them: dropped whatever their values, never refused.
+  const stored = JSON.stringify({ project: 'acme', alpha: 0.7, native_memory: 'C:/mem', handback_question: true, rules: true, notes_reflection: true, note_review: false, capture: true, observations: true, summaries: 'mechanical', wrapup: true, project_writes: true, turn_rows: true });
   const lv = leversOfRow({ memory_levers: stored });
-  assert.strictEqual(lv.capture, true, 'the other levers of the row are kept');
+  assert.strictEqual(lv.alpha, 0.7, 'the other levers of the row are kept');
   assert.strictEqual(lv.project, 'acme');
-  for (const k of ['native_memory', 'handback_question', 'rules', 'notes_reflection', 'note_review']) assert.ok(!(k in lv), k);
+  for (const k of ['native_memory', 'handback_question', 'rules', 'notes_reflection', 'note_review', 'capture', 'observations', 'summaries', 'wrapup', 'project_writes', 'turn_rows']) assert.ok(!(k in lv), k);
   assert.ok(require('../../src/core/memory-levers.cjs').parseMemoryBlock(JSON.parse(stored)).error, 'a spec or a launch carrying the same block is refused');
 });
 
 test('an invalid stored block is still the defaults, as before', () => {
   const { leversOfRow, DEFAULTS } = require('../../src/run/memory-levers.cjs');
-  assert.deepStrictEqual(leversOfRow({ memory_levers: JSON.stringify({ observations: true }) }), DEFAULTS);
+  assert.deepStrictEqual(leversOfRow({ memory_levers: JSON.stringify({ alpha: 5 }) }), DEFAULTS);
   assert.deepStrictEqual(leversOfRow({ memory_levers: '{not json' }), DEFAULTS);
 });

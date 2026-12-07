@@ -193,27 +193,20 @@ test('template: the shipped orchestrator prompt has both placeholders and the fo
 
 test('memory levers: parseLevers omits the block when absent or all-default, and refuses each bad key and each missing prerequisite', () => {
   assert.deepStrictEqual(parseLevers({ memory: {} }), parseLevers({}));
-  assert.deepStrictEqual(parseLevers({ memory: { redact: true, alpha: 0.5, summaries: 'off' } }), parseLevers({}));
-  const ok = parseLevers({ memory: { capture: true, observations: true, project: 'acme', notes: false, project_writes: true, summaries: 'mechanical', index_bytes: 4096 } });
+  assert.deepStrictEqual(parseLevers({ memory: { redact: true, alpha: 0.5 } }), parseLevers({}));
+  const ok = parseLevers({ memory: { project: 'acme', notes: false, index_bytes: 4096 } });
   assert.strictEqual(ok.memory_levers.project, 'acme');
-  assert.strictEqual(ok.memory_levers.summaries, 'mechanical');
+  assert.strictEqual(ok.memory_levers.index_bytes, 4096);
   assert.strictEqual(ok.memory_levers.redact, true, 'defaults are filled in');
   const bad = [
     [{ colour: 1 }, /memory\.colour is not a known memory lever/],
     [{ redact: 'yes' }, /memory\.redact must be true or false/],
     [{ alpha: 1.5 }, /memory\.alpha/], [{ alpha: '0.5' }, /memory\.alpha/],
-    [{ summaries: 'full' }, /memory\.summaries must be one of off, mechanical/],
     [{ project: 'Bad Name' }, /memory\.project/], [{ project: '' }, /memory\.project/], [{ project: 'x'.repeat(65) }, /memory\.project/],
     [{ index_bytes: 4097 }, /memory\.index_bytes/], [{ index_bytes: 0 }, /memory\.index_bytes/], [{ index_bytes: 1.5 }, /memory\.index_bytes/],
-    [{ observations: true }, /memory\.observations needs memory\.capture/],
-    [{ project_writes: true }, /memory\.project_writes needs memory\.project/],
-    [{ project: 'acme', project_writes: true, redact: false }, /memory\.redact false cannot be combined with memory\.project_writes true/],
-    [{ project: 'acme', project_writes: true }, /memory\.project_writes cannot be combined with memory\.notes.*notes: false/],
-    [{ project: 'acme', notes: true, project_writes: true }, /memory\.project_writes cannot be combined with memory\.notes/],
     [{ held_visibility: 'hide' }, /memory\.held_visibility must be one of withhold, warn/],
     [{ held_breaker_count: 0 }, /memory\.held_breaker_count/], [{ held_breaker_count: 501 }, /memory\.held_breaker_count/], [{ held_breaker_count: 1.5 }, /memory\.held_breaker_count/],
     [{ held_breaker_share: 0 }, /memory\.held_breaker_share/], [{ held_breaker_share: 1.01 }, /memory\.held_breaker_share/], [{ held_breaker_share: '0.2' }, /memory\.held_breaker_share/],
-    [{ capture: true, summaries: 'mechanical' }, /memory\.summaries "mechanical" needs memory\.observations/],
   ];
   for (const [block, re] of bad) assert.match(parseLevers({ memory: block }).error, re, JSON.stringify(block));
   assert.match(parseLevers({ memory: [] }).error, /memory must be an object/);
@@ -222,8 +215,22 @@ test('memory levers: parseLevers omits the block when absent or all-default, and
   assert.deepStrictEqual([dflt.held_visibility, dflt.held_breaker_count, dflt.held_breaker_share], ['withhold', 5, 0.2]);
   const held = parseLevers({ memory: { notes: false, held_visibility: 'warn', held_breaker_count: 500, held_breaker_share: 1 } }).memory_levers;
   assert.deepStrictEqual([held.held_visibility, held.held_breaker_count, held.held_breaker_share], ['warn', 500, 1]);
-  for (const k of ['capture', 'cost_ledger', 'first_message_index', 'wrapup']) {
+  for (const k of ['cost_ledger', 'first_message_index']) {
     assert.strictEqual(parseLevers({ memory: { [k]: true } }).memory_levers[k], true, k);
+  }
+});
+
+test('memory levers: the six levers of the memory before notes are ignored with a warning when off, refused when on (notes replace them), in the spec and in the config', () => {
+  const OFF = { capture: false, observations: false, summaries: 'off', wrapup: false, project_writes: false, turn_rows: false };
+  const ON = { capture: true, observations: true, summaries: 'mechanical', wrapup: true, project_writes: true, turn_rows: true };
+  for (const k of Object.keys(OFF)) {
+    const off = parseLevers({ memory: { [k]: OFF[k] } });
+    assert.ifError(off.error);
+    assert.strictEqual(off.memory_levers, undefined, 'the dropped key leaves the block at its defaults');
+    assert.match(off.memory_warnings[0], new RegExp(`memory\\.${k} was removed and is ignored.*the spec`));
+    assert.match(parseLevers({ memory: { [k]: ON[k] } }).error, new RegExp(`memory\\.${k} was removed and cannot be turned on; notes replace it`));
+    assert.match(parseLevers({}, { config: { path: 'C:/p/belay.config.json', memory: { [k]: ON[k] } } }).error, new RegExp(`memory\\.${k} was removed`));
+    assert.match(parseLevers({}, { config: { path: 'C:/p/belay.config.json', memory: { [k]: OFF[k] } } }).memory_warnings[0], new RegExp(`memory\\.${k} was removed and is ignored.*belay\\.config\\.json`));
   }
 });
 
@@ -302,23 +309,23 @@ test('run: a bad memory block exits 2 before anything is created; a good one run
   const bad = go('hi\n', { memory: { observations: true } });
   try {
     assert.strictEqual(bad.status, 2, bad.stderr);
-    assert.match(bad.stderr + bad.stdout, /memory\.observations needs memory\.capture/);
+    assert.match(bad.stderr + bad.stdout, /memory\.observations was removed and cannot be turned on/);
     assert.ok(!fs.existsSync(`${bad.dir}/.belay`));
   } finally { cleanup(bad.dir); }
-  const raw = go('hi\n', { memory: { project: 'acme', project_writes: true, redact: false } });
+  const raw = go('hi\n', { memory: { project: 'acme', notes: true, redact: false } });
   try {
     assert.strictEqual(raw.status, 2, raw.stderr);
-    assert.match(raw.stderr + raw.stdout, /memory\.redact false cannot be combined with memory\.project_writes true/);
+    assert.match(raw.stderr + raw.stdout, /memory\.redact false cannot be combined with memory\.notes true/);
     assert.ok(!fs.existsSync(`${raw.dir}/.belay`));
   } finally { cleanup(raw.dir); }
-  const ok = go('hi\n', { memory: { capture: true, project: 'acme' } });
+  const ok = go('hi\n', { memory: { alpha: 0.7, project: 'acme' } });
   try {
     assert.strictEqual(ok.status, 0, ok.stderr.slice(-600));
     const rc = JSON.parse(ok.stdout);
-    assert.strictEqual(rc.levers.memory_levers.capture, true);
+    assert.strictEqual(rc.levers.memory_levers.alpha, 0.7);
     const row = runRow(ok);
     assert.strictEqual(row.project, 'acme');
-    assert.strictEqual(JSON.parse(row.memory_levers).capture, true);
+    assert.strictEqual(JSON.parse(row.memory_levers).alpha, 0.7);
     // ADR 0054 decision 2 (intended): the adapter is always told the run's worktree, git_read's default.
     assert.strictEqual(adapterArgs(ok)[adapterArgs(ok).indexOf('--worktree') + 1], `${ok.dir}/wt`, 'the adapter gets the worktree');
   } finally { cleanup(ok.dir); }
@@ -327,7 +334,7 @@ test('run: a bad memory block exits 2 before anything is created; a good one run
     assert.strictEqual(plain.status, 0, plain.stderr.slice(-600));
     const rc = JSON.parse(plain.stdout);
     assert.strictEqual(rc.levers.memory_levers.notes, true, 'no block: notes are on with a derived project');
-    assert.deepStrictEqual([rc.levers.memory_project.derived, rc.levers.memory_levers.turn_rows], [true, false]);
+    assert.strictEqual(rc.levers.memory_project.derived, true);
     const row = runRow(plain);
     assert.strictEqual(row.project, rc.levers.memory_project.name);
     assert.strictEqual(JSON.parse(row.memory_levers).notes, true);

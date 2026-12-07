@@ -19,10 +19,10 @@ const { TIMED_OUT } = require('../../src/run/orchestrator-interactive.cjs');
 const { DEFAULTS } = require('../../src/run/memory-levers.cjs');
 
 const RUN = 'late-write-1';
-const BASE = { ...DEFAULTS, capture: true, observations: true, summaries: 'mechanical', wrapup: true };
+const BASE = { ...DEFAULTS, cost_ledger: true };
 const leversFor = (notes) => (notes ? { ...BASE, notes: true, project: 'p' } : BASE);
 
-// `belay run`'s core is the owner; a done task and its dead worker give the run-end jobs something to write. With notes on, an
+// `belay run`'s core is the owner; a done task and its dead worker give the run-end jobs something to read. With notes on, an
 // ended review task gives the sweep a hand-back to apply.
 // Every owner, core and directory registers its teardown right after it is created; a setup that fails midway tears down what it made.
 async function setup(notes) {
@@ -77,7 +77,7 @@ function stalled(op, state, target) {
   const wrap = (group) => Object.fromEntries(Object.entries(view[group]).map(([name, fn]) => [name, async (a) => {
     const id = `${group}.${name}`;
     state.calls.push({ call: id, afterShutdown: state.shutDown });
-    const hit = id === target || (target === 'sweep.verdicts' && id === 'memory.noteVerdicts');
+    const hit = id === target || (target === 'review.verdicts' && id === 'memory.noteVerdicts');
     if (hit) { state.reached(); await held; }
     return fn(a);
   }]));
@@ -86,7 +86,7 @@ function stalled(op, state, target) {
 }
 
 for (const notes of [false, true]) {
-  const targets = ['task.list', 'worker.list', 'memory.events', ...(notes ? ['sweep.verdicts'] : [])];
+  const targets = ['task.list', 'worker.list', ...(notes ? ['review.verdicts'] : [])];
   for (const target of targets) {
     test(`legacy: a run-end job cut by the fast close (notes ${notes ? 'on' : 'off'}) while ${target} stalls writes nothing once the owner is shut down, and elects no stray owner`, async () => {
       const { dir, op } = await setup(notes);

@@ -63,22 +63,19 @@ function recentSection(w, turns) {
   return keep.length ? [head, ...keep, ''].join('\n') : '';
 }
 
-// `ctx` is optional: without it the turn-rows lever is not known, and the document gets the stream's last turns.
-async function restartFirstText(w, branch, { core, ctx, hold }) {
+async function restartFirstText(w, branch, { core, hold }) {
   if (branch === 'resume') {
     const rl = w.taskId ? await core.continuity.resumeLine({ task_id: w.taskId }).catch(() => null) : null;
     return ((w.lostNote || LT.toldAndHoldsNothing(w)) && !w.taskId ? 'You were interrupted and resumed.' : 'You were interrupted and resumed. Continue from where you left off.') + (rl && rl.text ? '\n\n' + rl.text : '');
   }
   const noTask = (!!w.lostNote || LT.toldAndHoldsNothing(w)) && !w.taskId; // it lost its task: the core resolves a worker id through the worker row, which still names it, so nothing is keyed on the worker
   const key = w.taskId ? { task_id: w.taskId } : { worker_id: w.id };
-  const lv = ctx ? await require('./memory-preface.cjs').levers(ctx, w) : null;
   if (!noTask) {
     try {
       const doc = await core.continuity.resumeDoc(key);
       if (doc && doc.text) {
-        // With turn rows off the document's rows section is empty; the worker's own last turns, read from the tail of its stream file, stand in.
-        const turns = lv && lv.turn_rows ? [] : recentTurns(w);
-        const recent = recentSection(w, turns);
+        // The document holds no rows of turns; the worker's own last turns, read from the tail of its stream file, stand in.
+        const recent = recentSection(w, recentTurns(w));
         fs.writeFileSync(L.fwd(path.join(w.dir, 'resume.md')), doc.text + recent);
       }
     } catch (e) {

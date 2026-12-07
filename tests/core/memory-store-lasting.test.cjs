@@ -5,7 +5,7 @@
 
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
-const { core, sandbox, cleanup, callerFor } = require('./helpers.cjs');
+const { core, sandbox, cleanup, callerFor, storeLevers } = require('./helpers.cjs');
 
 const { Store } = core('store.cjs');
 const { Engine } = core('engine.cjs');
@@ -22,7 +22,8 @@ before(async () => {
   const attach = (k, block, project) => E.handle('run.attach', { caller: who(k), adapter_pid: process.pid, ...(project ? { project } : {}), memory_levers: JSON.stringify(block) });
   await attach('notes', { project: 'acme', notes: true }, 'acme');
   await attach('plain', { project: 'acme', notes: false }, 'acme');
-  await attach('promoted', { project: 'acme', notes: false, project_writes: true }, 'acme');
+  await attach('promoted', { project: 'acme', notes: false }, 'acme');
+  storeLevers(store, RUNS.promoted, { project_writes: true }); // an older run's row: the lever was removed, so attach would refuse it
   await attach('bare', {});
 });
 after(() => { store.close(); cleanup(dir); });

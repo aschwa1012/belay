@@ -1,5 +1,5 @@
 'use strict';
-// Not a legacy test: it tests the review step; capture and cost_ledger are set only to build the run row.
+// Not a legacy test: it tests the review step; cost_ledger is set only to build the run row.
 require('../helpers/tmp.cjs');
 // policy-review.test.cjs — the review step (ADR 0072 decision 1, decision 4) and the budget rule (ADR 0075 decision 1) against the REAL core
 // and, where a worker is spawned, the REAL run manager over the fake claude executable. The review of a done work goes to the plan's worker or
@@ -68,7 +68,7 @@ test('the orchestrator making the review between the claim and the step: the cla
 });
 
 test('review by spawn: the manager launches the plan\'s reviewer, the lease it holds is the step\'s, the claim names it and turn 1, and the log joins that turn\'s cost', async () => {
-  const e = await env('review-spawned', { memory_levers: JSON.stringify({ capture: true, cost_ledger: true }) });
+  const e = await env('review-spawned', { memory_levers: JSON.stringify({ cost_ledger: true }) });
   try {
     const { work } = await workDone(e, { review: { spawn: { agent_type: 'reviewer', worker_id: 'rev-1' } }, ...REST });
     const m = e.manager();

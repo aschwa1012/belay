@@ -12,20 +12,14 @@ const DEFAULTS = Object.freeze({
   on_embedder_failure: DEFAULT_MODE,
   redact: true,
   alpha: 0.5,
-  capture: false,
-  observations: false,
-  summaries: 'off',
   project: null,
-  project_writes: false,
   cost_ledger: false,
-  turn_rows: false, // the harness writes a turn row (the worker's last text of each turn) only when true; notes do not read them
   first_message_index: false, // the lever as a block states it; an unstated one follows `notes` (parseMemoryBlock), so the index is on with notes and off without
   index_bytes: 1600,
   index_min_relevance: 0.45, // provisional (research 2026-11-09, nano cosine): the floor of the SEARCH-LINE leg: a note is listed when its best cosine to the task's memory_queries lines is at least this and within 0.05 of the best such note. 0 turns the whole bar off (rank order up to the cap)
   index_min_relevance_spec: 0.6, // provisional: the floor of the SPEC leg when the task has search lines: a note whose cosine to the whole task spec is at least this is listed whatever the lines say. 0 turns that leg's bar off
   index_spec_only_floor: 0.55, // provisional: the floor when the task has NO search lines: the cosine to the whole task spec. 0 turns that bar off
   index_max_notes: 3, // the most notes the first-message index lists, inside index_bytes
-  wrapup: false,
   // ADR 0047: notes workers mean to share. Every behaviour below sits behind `notes`.
   notes: false, // the lever as a block states it; an unstated `notes` resolves ON when the block has a project and keeps redaction (resolveNotes), so a run with no memory.project behaves as before. This is the one default: the run side re-exports it
   notes_match_threshold: 0.8, // operator 2026-10-15 from the planted-duplicate study (offline/duplicates): valid only for the embedder it was measured on (voyage-4-nano q4, 1024); re-measure if the embedder changes
@@ -65,10 +59,8 @@ const DEFAULTS = Object.freeze({
   notes_sink: 'off', // off | record | penalty: record writes a note_chance fact per delivered note at task end; penalty records the same, its rank shift is not built yet (the index has a no-op seam, memory-index-rank.cjs sinkFactor)
 });
 
-const BOOLEAN_KEYS = ['redact', 'capture', 'observations', 'project_writes', 'cost_ledger',
-  'turn_rows', 'first_message_index', 'wrapup', 'notes', 'archive_review_auto'];
+const BOOLEAN_KEYS = ['redact', 'cost_ledger', 'first_message_index', 'notes', 'archive_review_auto'];
 const MODEL_RE = /^claude-(haiku|sonnet|opus)-5-5$/; // a Claude 5.5 model id: the only models the roster allows (ADR 0021 amendments 5 and 6)
-const SUMMARIES = ['off', 'mechanical'];
 const SCRUB_ACTIONS = ['off', 'propose', 'apply'];
 const SINKS = ['off', 'record', 'penalty'];
 const PROFILE_VALUES = [...RP.PROFILE_NAMES, RP.CUSTOM];
@@ -139,12 +131,15 @@ function boundedInt(v, max) {
 // silently run without what it asked for); every other removed key is IGNORED, with a warning that names it, so an older spec or
 // config keeps working. A stored run row is read with `stored: true`: both kinds are dropped, never refused, and never warned.
 const REFUSED_KEYS = Object.freeze(['native_memory', 'handback_question']);
-const IGNORED_KEYS = Object.freeze(['rules', 'notes_reflection', 'notes_lesson_question', 'notes_overflow_line', 'notes_trust_wording', 'note_review', 'note_review_model', 'note_review_cost_cap_usd', 'knowledge_agent', 'bottle', 'bottle_bytes']);
+// The six levers of the memory that came before notes (per-turn rows, mechanical summaries, wrap-ups, the move of a worker's rows into the project).
+const OLD_MEMORY_KEYS = Object.freeze(['capture', 'observations', 'summaries', 'wrapup', 'project_writes', 'turn_rows']);
+const IGNORED_KEYS = Object.freeze(['rules', 'notes_reflection', 'notes_lesson_question', 'notes_overflow_line', 'notes_trust_wording', 'note_review', 'note_review_model', 'note_review_cost_cap_usd', 'knowledge_agent', 'bottle', 'bottle_bytes', ...OLD_MEMORY_KEYS]);
 // A removed lever that did something when it was on: an off value is ignored like any removed key, an on value is refused (not stored rows).
-const REFUSED_WHEN_ON_KEYS = Object.freeze(['knowledge_agent', 'bottle']);
+const REFUSED_WHEN_ON_KEYS = Object.freeze(['knowledge_agent', 'bottle', ...OLD_MEMORY_KEYS]);
+const offValue = (k) => (k === 'summaries' ? 'off' : false); // what a removed lever said when it was off
 const refusedMessage = (k, prefix = 'memory.') => `${prefix}${k} was removed (it was an eval-only key nothing sets): delete the key`;
 const ignoredMessage = (k, prefix = 'memory.') => `${prefix}${k} was removed and is ignored: delete the key`;
-const refusedOnMessage = (k, prefix = 'memory.') => `${prefix}${k} was removed and cannot be turned on: delete the key`;
+const refusedOnMessage = (k, prefix = 'memory.') => `${prefix}${k} was removed and cannot be turned on${OLD_MEMORY_KEYS.includes(k) ? '; notes replace it' : ''}: delete the key`;
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
 // Returns { value } (every key present, defaults filled) or { error } naming the key. `undefined` and null
@@ -158,7 +153,7 @@ function parseMemoryBlock(block, opts = {}) {
   if ([...REFUSED_KEYS, ...IGNORED_KEYS].some((k) => has(block, k))) {
     const bad = REFUSED_KEYS.find((k) => has(block, k));
     if (bad && !opts.stored) return { error: refusedMessage(bad) };
-    const on = REFUSED_WHEN_ON_KEYS.find((k) => has(block, k) && block[k] !== false);
+    const on = REFUSED_WHEN_ON_KEYS.find((k) => has(block, k) && block[k] !== offValue(k));
     if (on && !opts.stored) return { error: refusedOnMessage(on) };
     ignored = IGNORED_KEYS.filter((k) => has(block, k));
     const copy = { ...block };
@@ -182,7 +177,6 @@ function parseMemoryBlock(block, opts = {}) {
   if (typeof v.alpha !== 'number' || !Number.isFinite(v.alpha) || v.alpha < 0 || v.alpha > 1) {
     return { error: 'memory.alpha must be a number from 0 to 1' };
   }
-  if (!SUMMARIES.includes(v.summaries)) return { error: `memory.summaries must be one of ${SUMMARIES.join(', ')}` };
   if (v.project !== null && !(typeof v.project === 'string' && PROJECT_RE.test(v.project))) {
     return { error: 'memory.project must be null or match ^[a-z0-9][a-z0-9._-]{0,63}$' };
   }
@@ -190,15 +184,6 @@ function parseMemoryBlock(block, opts = {}) {
   if (typeof v.index_min_relevance !== 'number' || !(v.index_min_relevance >= 0 && v.index_min_relevance <= 1)) return { error: 'memory.index_min_relevance must be a number from 0 to 1' };
   for (const k of ['index_min_relevance_spec', 'index_spec_only_floor']) if (typeof v[k] !== 'number' || !(v[k] >= 0 && v[k] <= 1)) return { error: `memory.${k} must be a number from 0 to 1` };
   if (!boundedInt(v.index_max_notes, 20)) return { error: 'memory.index_max_notes must be an integer from 1 to 20' };
-  if (v.observations && !v.capture) return { error: 'memory.observations needs memory.capture' };
-  if (v.project_writes && v.project === null) return { error: 'memory.project_writes needs memory.project' };
-  // A project namespace outlives the run and is read by every later one, so it never takes unredacted text.
-  // ADR 0047 amendment (2026-10-22): a project write by a worker or the orchestrator is a note, so the two harness routes into the project that
-  // bypass the notes path (promotion at task end, the copy made when a run row is verified) cannot be on beside it. A stored row is read as written.
-  if (v.project_writes && v.notes && !opts.stored) return { error: 'memory.project_writes cannot be combined with memory.notes (on by default with a project): notes are the only project writes; set notes: false to keep project_writes' };
-  if (v.project_writes && v.redact === false) {
-    return { error: 'memory.redact false cannot be combined with memory.project_writes true: the project namespace outlives the run and must never hold unredacted text' };
-  }
   if (typeof v.notes_match_threshold !== 'number' || !(v.notes_match_threshold > 0 && v.notes_match_threshold <= 1)) return { error: 'memory.notes_match_threshold must be a number above 0 and at most 1' };
   if (!SCRUB_ACTIONS.includes(v.scrub_action)) return { error: `memory.scrub_action must be one of ${SCRUB_ACTIONS.join(', ')}` };
   if (!boundedInt(v.scrub_max_items, 500)) return { error: 'memory.scrub_max_items must be an integer from 1 to 500' };
@@ -237,7 +222,6 @@ function parseMemoryBlock(block, opts = {}) {
   if (typeof v.vram_headroom_gb !== 'number' || !(v.vram_headroom_gb >= 0 && v.vram_headroom_gb <= 16)) return { error: 'memory.vram_headroom_gb must be a number from 0 to 16' };
   if (!HEAVY_FAILURE.includes(v.on_heavy_failure)) return { error: `memory.on_heavy_failure must be one of ${HEAVY_FAILURE.join(', ')}` };
   if (!HEAVY_BEHIND.includes(v.on_heavy_behind)) return { error: `memory.on_heavy_behind must be one of ${HEAVY_BEHIND.join(', ')}` };
-  if (v.summaries === 'mechanical' && !v.observations) return { error: 'memory.summaries "mechanical" needs memory.observations' };
   return ignored.length && !opts.stored ? { value: v, ignored } : { value: v };
 }
 
@@ -256,7 +240,6 @@ const OVERRIDES = {
   // the aliases stop (required) and continue (keyword) are handled by the parser, not listed in values
   on_embedder_failure: { type: 'enum', values: MODES },
   alpha: { type: 'number', min: 0, max: 1 },
-  summaries: { type: 'enum', values: SUMMARIES },
   project: { type: 'string', nullable: true },
   index_bytes: { type: 'integer', min: 1, max: INDEX_BYTES_MAX },
   index_min_relevance: { type: 'number', min: 0, max: 1 },
@@ -301,4 +284,4 @@ function specOf(key) {
 
 const TYPES = Object.freeze(Object.fromEntries(Object.keys(DEFAULTS).map((k) => [k, specOf(k)])));
 
-module.exports = { ROUTING_TYPE_RE, ROUTING_MAX, REFUSED_KEYS, IGNORED_KEYS, REFUSED_WHEN_ON_KEYS, refusedMessage, ignoredMessage, refusedOnMessage, DEFAULTS, defaultLevers, TYPES, MODE_VALUES, parseMemoryBlock, isDefault };
+module.exports = { ROUTING_TYPE_RE, ROUTING_MAX, REFUSED_KEYS, IGNORED_KEYS, REFUSED_WHEN_ON_KEYS, OLD_MEMORY_KEYS, offValue, refusedMessage, ignoredMessage, refusedOnMessage, DEFAULTS, defaultLevers, TYPES, MODE_VALUES, parseMemoryBlock, isDefault };

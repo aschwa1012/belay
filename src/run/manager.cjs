@@ -141,7 +141,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     // where it ended, so a previous process's tools/list never passes this one's ready check.
     if (w.adapterLogPath) rotateWireLog(w.adapterLogPath);
     w.adapterLogBytes = w.adapterLogPath ? (fs.statSync(w.adapterLogPath, { throwIfNoEntry: false }) || { size: 0 }).size : 0;
-    w.parser = createParser(w.substrate, MP.parserOpts(ctx));
+    w.parser = createParser(w.substrate);
     const child = AL.guardSpawn(w.id, () => P.spawnWorker({
       // ADR 0016: `cwd` goes to `buildEnv` too, so `PWD` agrees with the real working directory. 6d:
       // MCP_TOOL_TIMEOUT is set only with permission_prompt, always outside permit_wait_ms's own bound.
@@ -338,7 +338,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
       if (d.branch === 'replace') {
         w.sessionId = null;
         require('./cost-carry.cjs').fresh(w); // a fresh session's total starts at zero: what the earlier sessions reported stays in the row
-        w.parser = createParser(w.substrate, MP.parserOpts(ctx));
+        w.parser = createParser(w.substrate);
       }
       if (onFirstText) onFirstText(firstText); if (!skipDeadPidKill) await LG.refuseIfPaused(ctx.core, ctx.runId, w, { restart: true }); // a run pause landing during the awaits above; a resume (skipDeadPidKill) runs while the run is still paused
 
