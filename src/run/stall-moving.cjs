@@ -51,14 +51,20 @@ function evalMoves(t, c) {
 }
 
 const stepBound = (s) => (CHECK_STEPS.test(String(s.step)) ? CHECK_MS : STEP_MS);
+// A merge the plan makes may run its commands for the sum of their own timeouts, longer than CHECK_MS: while the owner records one of its checks as running
+// (the activity file, stamped every 2 s, so the owner is alive and the check is running now), the merge and the step that made it move, for as long as
+// that command is within its own timeout (carried on the item; the kill follows it within KILL_SLACK_MS). An item with no timeout is bound by CHECK_MS.
+const KILL_SLACK_MS = 60000;
+const checkBound = (i) => (Number.isFinite(i.timeout_ms) && i.timeout_ms > 0 ? i.timeout_ms + KILL_SLACK_MS : CHECK_MS);
+const checkRuns = (c, ok) => c.activity().some((i) => i.kind === 'integration_check' && (Number.isFinite(i.since) ? c.age(i.since) : i.ms) < checkBound(i) && ok(i));
 function stepMoves(s, c) {
   if (!s.claimant_pid || !c.pidAlive(Number(s.claimant_pid))) return false; // a claim with no live claimant is a dead one's
-  return c.now === undefined || (Number.isFinite(num(s.at)) && c.age(num(s.at)) < stepBound(s));
+  return c.now === undefined || (Number.isFinite(num(s.at)) && c.age(num(s.at)) < stepBound(s)) || (CHECK_STEPS.test(String(s.step)) && checkRuns(c, (i) => Array.isArray(i.task_ids) && i.task_ids.some((id) => c.runIds.has(id))));
 }
 function mergeMoves(i, c) {
   if (i.owner_pid != null && !c.pidAlive(Number(i.owner_pid))) return false;
   const at = [num(i.written_at), num(i.at)].find(Number.isFinite);
-  return c.now === undefined || at === undefined || c.age(at) < CHECK_MS;
+  return c.now === undefined || at === undefined || c.age(at) < CHECK_MS || checkRuns(c, (a) => a.integration_id === i.id);
 }
 
 // What is left of "moving" once nothing moves, named for the wake: the tasks and rows no other reading explains.

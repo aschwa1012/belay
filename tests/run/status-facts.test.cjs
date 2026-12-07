@@ -88,9 +88,10 @@ test('an evaluation in progress and a merge in progress show what runs and for h
     assert.match(RW.evaluationOf(x, snap, none).text, /released 2m10s ago, no evaluation result yet; no check recorded as running/);
     let end;
     ACT.within({ dir, task_ids: ['ev'] }, () => { end = ACT.begin(['node', '--test', 'tests/a.test.cjs'], dir); });
-    ACT.within({ dir, task_ids: ['mg'], integration_id: 'iM' }, () => { ACT.begin(['npm', 'test'], dir); });
+    ACT.within({ dir, task_ids: ['mg'], integration_id: 'iM' }, () => { ACT.begin(['npm', 'test'], dir, 7777); });
     const act = ACT.read(dir, Date.now());
     assert.strictEqual(act.owner_pid, process.pid);
+    assert.strictEqual(act.items.find((i) => i.command === 'npm test').timeout_ms, 7777, 'a recorded check reads back with the time it is allowed (the stall check bounds it by that)');
     assert.match(RW.evaluationOf(x, snap, act).text, /node --test tests\/a\.test\.cjs was running for \ds \(owner last seen \ds ago\)/);
     assert.match(RW.mergingOf(m, snap, act).text, /merge row written .*; npm test was running for \ds \(owner last seen \ds ago\)/);
     assert.deepStrictEqual([ACT.read(dir, Date.now() + 60000).items.length, ACT.read(dir, Date.now() + 60000).stale], [0, true], 'a file nobody has stamped for 10 s names nothing');
@@ -104,6 +105,19 @@ test('an evaluation in progress and a merge in progress show what runs and for h
     const stale = ACT.read(dir, Date.now());
     assert.deepStrictEqual([stale.items.length, stale.stale], [0, true], 'a dead owner\'s file says nothing runs (liveness is derived)');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a step and a merge older than any check budget are not "not proven running" while a check of theirs is recorded as running', () => {
+  const old = 1e12 - 45 * 60000;
+  const snap = snapOf([task('mg', { state: 'done' })], {
+    integrations: [{ id: 'iM', run_id: RUN, state: 'merging', task_ids: ['mg'], into_branch: 'belay/integrate/run1', written_at: old, owner_pid: process.pid }],
+    steps: [{ seq: 2, run_id: RUN, step: 'integrate', task_id: 'mg', outcome: 'started', claimant_pid: process.pid, at: old }],
+  });
+  const item = { kind: 'integration_check', task_ids: ['mg'], integration_id: 'iM', command: 'npm test', ms: 5 * 60000, last_seen_ms: 1000 };
+  const live = RW.belayNow(snap, { items: [item] }, new Map());
+  assert.ok(!/not proven running/.test(live.line) && live.steps.every((s) => !s.unproven), live.line);
+  const none = RW.belayNow(snap, { items: [] }, new Map());
+  assert.ok(/not proven running/.test(none.line) && none.steps.every((s) => s.unproven), none.line);
 });
 
 test('a hand-back whose evaluation ended with no result says so, not "evaluating"', () => {

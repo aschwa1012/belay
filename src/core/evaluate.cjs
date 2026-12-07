@@ -102,7 +102,7 @@ function runCommand(argvGiven, cwd, timeoutMs, { env, tail = TAIL, onChild, keep
     }
     if (onChild) onChild(child);
     let unregister = () => {};
-    const endActivity = activity ? require('./activity.cjs').begin(argvGiven, cwd) : () => {}; // what the owner is running now, for a reader (activity.cjs)
+    const endActivity = activity ? require('./activity.cjs').begin(argvGiven, cwd, timeoutMs) : () => {}; // what the owner is running now, for a reader (activity.cjs)
     if (register && child.pid) {
       try { unregister = require('./check-register.cjs').begin(child, register, spawnedAt, 'a worker-controlled command'); } catch (e) {
         endActivity();

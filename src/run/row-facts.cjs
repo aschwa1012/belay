@@ -68,18 +68,20 @@ function annotate(taskRows, snap, act, blocked, { detail = false } = {}) {
 function belayNow(snap, act, blocked) {
   const items = [];
   const { runId, now } = snap;
-  const age = (ms) => (ms > UNPROVEN_MS ? `${dur(ms)} ago, not proven running: older than any check's budget` : `${dur(ms)} ago`);
+  // A plan's merge may run its commands for the sum of their own timeouts: while the owner's activity file records one of its checks as running, the row is proven by that.
+  const age = (ms, live = false) => (ms > UNPROVEN_MS && !live ? `${dur(ms)} ago, not proven running: older than any check's budget` : `${dur(ms)} ago`);
   for (const s of snap.steps) {
     if (s.run_id !== runId || s.outcome !== 'started') continue;
     if (s.claimant_pid && !pidAlive(s.claimant_pid)) continue; // a dead claimant's claim is swept, not running
     const ms = Math.max(0, now - Number(s.at));
-    items.push({ kind: 'step', task_id: s.task_id || null, ms, ...(ms > UNPROVEN_MS ? { unproven: true } : {}), text: `step ${s.step}${s.task_id ? ` for task ${short(s.task_id)}` : ''} (claimed ${age(ms)}${s.claimant_pid ? ', claimant pid alive' : ''})` });
+    const live = /integrate|checks|merge/.test(String(s.step)) && !!s.task_id && act.items.some((c) => c.kind === 'integration_check' && arr(c.task_ids).includes(s.task_id));
+    items.push({ kind: 'step', task_id: s.task_id || null, ms, ...(ms > UNPROVEN_MS && !live ? { unproven: true } : {}), text: `step ${s.step}${s.task_id ? ` for task ${short(s.task_id)}` : ''} (claimed ${age(ms, live)}${s.claimant_pid ? ', claimant pid alive' : ''})` });
   }
   for (const i of snap.integrations) {
     if (i.run_id !== runId || i.state !== 'merging' || (i.owner_pid != null && !pidAlive(Number(i.owner_pid)))) continue;
     const run = act.items.filter((c) => c.integration_id === i.id)[0];
     const ms = Math.max(0, now - Number(i.written_at || i.at || now));
-    items.push({ kind: 'merge', integration_id: i.id, ms, ...(ms > UNPROVEN_MS ? { unproven: true } : {}), text: `merging ${arr(i.task_ids).slice(0, 3).map(short).join(', ')}${arr(i.task_ids).length > 3 ? ' ...' : ''} into ${i.into_branch} (merge row written ${age(ms)}, owner pid alive)${run ? `, ${run.command} for ${dur(run.ms)} (${seen(run)})` : ''}` });
+    items.push({ kind: 'merge', integration_id: i.id, ms, ...(ms > UNPROVEN_MS && !run ? { unproven: true } : {}), text: `merging ${arr(i.task_ids).slice(0, 3).map(short).join(', ')}${arr(i.task_ids).length > 3 ? ' ...' : ''} into ${i.into_branch} (merge row written ${age(ms, !!run)}, owner pid alive)${run ? `, ${run.command} for ${dur(run.ms)} (${seen(run)})` : ''}` });
   }
   for (const x of snap.tasks) {
     if (x.run_id !== runId || isReview(x)) continue;

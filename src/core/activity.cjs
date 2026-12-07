@@ -6,9 +6,9 @@
 // fact only while the pid it names is alive (invariant 4): a reader that finds that pid gone reads it as nothing, and says so.
 //   within({ dir, task_ids, integration_id }, fn): everything `fn` awaits runs its commands under that context (AsyncLocalStorage), so
 //     the three places that run commands (an evaluation, an integration's checks, a user-branch merge's checks) each wrap one call.
-//   begin(argv, cwd) -> end(): called by runCommand for a `check` child; a no-op outside any context, and never throws: a progress marker
+//   begin(argv, cwd, timeoutMs) -> end(): called by runCommand for a `check` child, with the time that command is allowed; a no-op outside any context, and never throws: a progress marker
 //     must not fail a check.
-//   read(dataDir, now) -> { items: [{ kind, task_ids, integration_id, command, ms }], owner_pid, owner_alive, stale } with no file: items [].
+//   read(dataDir, now) -> { items: [{ kind, task_ids, integration_id, command, ms, timeout_ms }], owner_pid, owner_alive, stale } with no file: items [].
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -37,13 +37,13 @@ function flush(dir) {
   } catch { /* the marker is a convenience; the check runs without it */ }
 }
 
-function begin(argv, cwd) {
+function begin(argv, cwd, timeoutMs) {
   const ctx = store.getStore();
   if (!ctx) return () => {};
   try {
     const id = `${process.pid}-${++counter}`;
     if (!live.has(ctx.dir)) live.set(ctx.dir, new Map());
-    live.get(ctx.dir).set(id, { id, kind: ctx.integration_id ? 'integration_check' : 'evaluation_check', task_ids: ctx.task_ids || [], integration_id: ctx.integration_id || null, argv: Array.isArray(argv) ? argv.map((a) => String(a).slice(0, 200)).slice(0, 40) : [], cwd: cwd ? String(cwd) : null, since: Date.now() });
+    live.get(ctx.dir).set(id, { id, kind: ctx.integration_id ? 'integration_check' : 'evaluation_check', task_ids: ctx.task_ids || [], integration_id: ctx.integration_id || null, argv: Array.isArray(argv) ? argv.map((a) => String(a).slice(0, 200)).slice(0, 40) : [], cwd: cwd ? String(cwd) : null, since: Date.now(), ...(Number.isFinite(timeoutMs) && timeoutMs > 0 ? { timeout_ms: timeoutMs } : {}) });
     flush(ctx.dir);
     if (!timer) { timer = setInterval(restamp, STAMP_MS); if (timer.unref) timer.unref(); }
     return () => { const m = live.get(ctx.dir); if (m) { m.delete(id); flush(ctx.dir); } };
@@ -57,7 +57,7 @@ function read(dataDir, now = Date.now(), alive = require('./lock.cjs').pidAlive)
   const owner_alive = pid == null ? false : !!alive(pid);
   const fresh = Number.isFinite(doc.updated_at) && now - doc.updated_at <= FRESH_MS;
   if (!owner_alive || !fresh) return { items: [], owner_pid: pid, owner_alive, stale: true }; // a dead owner's file, or one nobody stamps, says nothing is running
-  const items = (Array.isArray(doc.items) ? doc.items : []).filter((i) => i && Number.isFinite(i.since)).map((i) => ({ kind: i.kind, task_ids: Array.isArray(i.task_ids) ? i.task_ids : [], integration_id: i.integration_id || null, command: FC.commandLine(i.argv, 100), ms: Math.max(0, now - i.since), since: i.since, last_seen_ms: Math.max(0, now - doc.updated_at) }));
+  const items = (Array.isArray(doc.items) ? doc.items : []).filter((i) => i && Number.isFinite(i.since)).map((i) => ({ kind: i.kind, task_ids: Array.isArray(i.task_ids) ? i.task_ids : [], integration_id: i.integration_id || null, command: FC.commandLine(i.argv, 100), ms: Math.max(0, now - i.since), since: i.since, timeout_ms: Number.isFinite(i.timeout_ms) && i.timeout_ms > 0 ? i.timeout_ms : null, last_seen_ms: Math.max(0, now - doc.updated_at) }));
   return { items, owner_pid: pid, owner_alive, stale: false };
 }
 
