@@ -118,49 +118,26 @@ test('logs: --memory is a known flag and the usage text names it', () => {
   } finally { cleanup(dir); }
 });
 
-test('notices: each wrap-up shows once, in time order with the other events, carrying its key, text and the event it came from; none when the ledger has none', async () => {
+test('notices: the wrap-ups an older run wrote are in the ledger and not listed', async () => {
   const dir = sandbox();
   const dataDir = `${dir}/.belay`;
   try {
-    const p = await plant(dataDir);
+    await plant(dataDir);
     const j = JSON.parse(cli('notices', [RUN], dataDir).stdout);
-    const wraps = j.events.filter((e) => e.kind === 'memory_wrapup');
-    assert.deepStrictEqual(wraps.map((e) => e.key), ['task:t-1', 'run']);
-    assert.strictEqual(wraps[0].text, 'task t-1 done, 2 files, summary mem-x');
-    assert.strictEqual(wraps[0].task_id, 't-1');
-    assert.strictEqual(wraps[0].source, `memory_event ${p.wrap.id}`);
-    assert.strictEqual(wraps[0].ok, true);
-    assert.strictEqual(j.events.filter((e) => e.source === `memory_event ${p.ev.id}`).length, 0, 'only wrap-ups, not every ledger event');
-    // A second read shows the same two, not four: the view is a pure read of the ledger.
-    const again = JSON.parse(cli('notices', [RUN], dataDir).stdout);
-    assert.strictEqual(again.events.filter((e) => e.kind === 'memory_wrapup').length, 2);
-    // The store refuses a second wrap-up for a key, so nothing could show twice.
-    const orch = await openCore({ dataDir, caller: { role: 'orchestrator', run_id: RUN, pid: process.pid }, embed: false });
-    try {
-      await assert.rejects(orch.memory.recordEvent({ kind: 'wrapup', key: 'run', message: 'again' }), (e) => e.code === 'E_EXISTS');
-    } finally { await orch.shutdownOwner(); await orch.close(); }
-    const text = spawnSync(process.execPath, [CLI, 'notices', RUN, '--data', dataDir], { cwd: ROOT, windowsHide: true, encoding: 'utf8' });
-    assert.match(text.stdout, /memory_wrapup\s+key task:t-1 task t-1 done/);
-  } finally { cleanup(dir); }
-
-  const dir2 = sandbox();
-  try {
-    const orch = await openCore({ dataDir: `${dir2}/.belay`, caller: { role: 'orchestrator', run_id: RUN, pid: process.pid }, embed: false });
-    try { await orch.run.attach({ adapter_pid: process.pid }); } finally { await orch.shutdownOwner(); await orch.close(); }
-    const j = JSON.parse(cli('notices', [RUN], `${dir2}/.belay`).stdout);
     assert.deepStrictEqual(j.events.filter((e) => e.kind === 'memory_wrapup'), []);
-  } finally { cleanup(dir2); }
+  } finally { cleanup(dir); }
 });
 
-test('notices: a failed wrap-up shows its code instead of text', () => {
+test('notices: a run-end give-up record shows its code, once per key; other wrap-ups and kinds are not listed', () => {
   const N = require('../../src/cli/cmd-notices.cjs');
   const out = N.wrapupEvents([
-    { id: 'me-1', kind: 'wrapup', key: 'run', ok: 0, code: 'E_SUMMARY_OVER_BUDGET', written_at: 5 },
-    { id: 'me-2', kind: 'wrapup', key: 'run', ok: 1, message: 'dup', written_at: 6 },
-    { id: 'me-3', kind: 'observation', key: null, ok: 1, written_at: 7 },
+    { id: 'me-1', kind: 'wrapup', key: 'run:gave-up', ok: 0, code: 'E_TIMEOUT', written_at: 5 },
+    { id: 'me-2', kind: 'wrapup', key: 'run:gave-up', ok: 0, code: 'E_TIMEOUT', written_at: 6 },
+    { id: 'me-3', kind: 'wrapup', key: 'run', ok: 1, message: 'an older run\'s wrap-up', written_at: 7 },
+    { id: 'me-4', kind: 'observation', key: null, ok: 1, written_at: 8 },
   ], 'r');
-  assert.strictEqual(out.length, 1, 'a repeated key and a non-wrap-up kind are dropped');
-  assert.deepStrictEqual([out[0].ok, out[0].code, out[0].ts], [false, 'E_SUMMARY_OVER_BUDGET', 5]);
+  assert.strictEqual(out.length, 1);
+  assert.deepStrictEqual([out[0].ok, out[0].code, out[0].ts], [false, 'E_TIMEOUT', 5]);
 });
 
 test('doctor memory-index: absent before any owner has built the index, present after, unsupported when the owner recorded no FTS5; always read from a copy', async () => {

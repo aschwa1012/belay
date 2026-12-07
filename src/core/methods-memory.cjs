@@ -263,13 +263,12 @@ async function store(E, caller, args) {
   return unembedded && out && out.has_embedding === false ? { ...out, embedded: false, embedder_failure: unembedded, note: 'stored without a vector (on_embedder_failure keyword): found by keyword search only' } : out;
 }
 
-// ADR 0057 decision 8 (C8): the default namespace is the run's scratch. A model's write there, in a run with a project whose rows are not promoted
-// (every run now; only an older stored run can still promote), is told so in the answer, with the way to keep a lesson; every other write answers the row alone, as before.
+// ADR 0057 decision 8 (C8): the default namespace is the run's scratch. A model's write there, in a run with a project (no run's scratch is moved
+// into it any more), is told so in the answer, with the way to keep a lesson; every other write answers the row alone, as before.
 function withLasting(E, caller, namespace, row) {
   if (!caller || (caller.role !== 'worker' && caller.role !== 'orchestrator') || caller.channel === 'harness') return row;
   if (namespace !== `run/${caller.run_id}` || !projectOf(E, caller)) return row;
   const lv = leversOf(E, caller);
-  if (lv && lv.project_writes === true) return row;
   const keep = lv && lv.notes === true ? '; to keep a lesson for later runs, write it to namespace project as a note (kind, title, when, basis)' : '';
   return { ...row, lasting: false, note: `${namespace} is this run's scratch and later runs do not read it${keep}` };
 }

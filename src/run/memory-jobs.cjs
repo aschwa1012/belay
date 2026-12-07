@@ -11,7 +11,6 @@ const { sentUnknown, tokensOf } = require('./usage-write-helpers.cjs');
 
 const RUN_END_BOUND_MS = 5000; // atRunEnd's whole budget, the give-up record included
 const GIVE_UP_MS = 500;
-const LIST_MAX = 500; // memory.list's page bound
 const ENDED_TASK = new Set(['released', 'done', 'cancelled']); // cancelled: ADR 0058, task.cancel
 const NEW_PROCESS = 'delta-of-cumulative (new process)';
 
@@ -26,17 +25,10 @@ const STATE = new WeakMap();
 function stateOf(ctx) {
   let s = STATE.get(ctx);
   if (!s) {
-    s = { inflight: new Map(), promoteDone: new Set(), reviewSeen: new Set() };
+    s = { reviewSeen: new Set() };
     STATE.set(ctx, s);
   }
   return s;
-}
-// One in-flight promise per key: a second caller shares the first's outcome instead of racing it.
-function once(s, key, fn) {
-  if (s.inflight.has(key)) return s.inflight.get(key);
-  const p = Promise.resolve().then(fn).finally(() => s.inflight.delete(key));
-  s.inflight.set(key, p);
-  return p;
 }
 
 // ctx.memoryLevers is handed in by the manager's creator (the adapter's attach row) or set by memory-preface's
@@ -107,31 +99,6 @@ async function usageJob(J, snap) {
     if (unknown) { t.lastTurn = snap.turn; if (c.advance) c.advance(); }
     await failure(J, 'usage', { worker_id: snap.workerId, task_id: snap.taskId || undefined, message: `usage row for turn ${snap.turn} ${unknown ? 'outcome unknown (sent, not re-sent)' : 'not written'}: ${(e && e.message) || e}`.slice(0, 300) }, e, sent);
   }
-}
-
-// ---- what reaches the project (ADR 0044 decision 2) -----------------------------------------------------
-// A worker's own rows move there when its task ends: `memory.promote` changes the namespace and keeps the id, and core decides which
-// rows qualify and records each move. This only names the candidates: the task's rows in the run, by this worker.
-// No lever reaches this any more (project_writes was removed); it goes with memory.promote.
-async function ensurePromote(J, taskId, workerId) {
-  const { s } = J;
-  const key = `${taskId}|${workerId}`;
-  if (!workerId || s.promoteDone.has(key)) return null;
-  return once(s, 'promote:' + key, async () => {
-    if (s.promoteDone.has(key)) return null;
-    let sent = false;
-    try {
-      const got = await call(J, () => J.core.memory.list({ filter: { task_id: taskId, written_by: `worker:${workerId}` }, view: 'index', order: 'newest', limit: LIST_MAX }));
-      const ids = ((got && got.rows) || []).map((r) => r.id);
-      s.promoteDone.add(key);
-      if (!ids.length) return null;
-      return await call(J, () => { sent = true; return J.core.memory.promote({ ids, to: 'project', task_id: taskId, worker_id: workerId }); });
-    } catch (e) {
-      s.promoteDone.add(key);
-      await failure(J, 'project_write', { worker_id: workerId, task_id: taskId, key: `promote:${taskId}|${workerId}` }, e, sent);
-      return null;
-    }
-  });
 }
 
 // ---- entry points ---------------------------------------------------------------------------------------

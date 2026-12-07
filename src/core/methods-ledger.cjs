@@ -64,8 +64,8 @@ function eventOut(r) {
 // (run, key): the store's partial unique index decides, so the loser gets E_EXISTS naming the winner.
 async function recordEvent(E, caller, args) { return recordEventSync(E, caller, args); }
 
-// The same write with no await in it, so a caller already inside a store transaction (memory.promote) records its
-// event in that transaction: the move and its receipt commit together or not at all.
+// The same write with no await in it, so a caller already inside a store transaction records its
+// event in that transaction: the write and its receipt commit together or not at all.
 // `opts.prescrubbed` (never reachable from a request: only a caller in this process passes it) skips the message scrub, for a message
 // that is structured JSON whose free text the caller already scrubbed (the search log): a scrub over the whole string would break it.
 function recordEventSync(E, caller, args, opts = {}) {

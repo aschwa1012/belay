@@ -166,7 +166,7 @@ function liveTarget(E, caller, pending, project, x, i) {
 }
 
 // Moves a pending note into the project: a row already there with the same text is E_EXISTS naming it and what it is.
-// The namespace's model binding is carried over as memory.promote does.
+// The namespace's model binding is carried over to the new namespace.
 function release(E, r, project) {
   const ns = projectNs(project);
   const dup = E.store.p('SELECT id, type FROM memory_entries WHERE namespace = ? AND text_hash = ? AND id != ?').get(ns, r.text_hash, r.id);

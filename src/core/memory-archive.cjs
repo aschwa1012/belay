@@ -11,7 +11,7 @@ const HISTORY_KEEP = 50; // delivery entries kept on the kept note, newest; the 
 const MERGED_KEEP = 20;
 const EVENT_KINDS = ['note_chance', 'index_injected']; // a chance is the richer record, so it is read first and wins a tie
 
-// The namespace's model binding is carried to the new namespace as memory.promote does, so a search of it still works.
+// The namespace's model binding is carried to the new namespace, so a search of it still works.
 function bindNamespace(E, ns, row) {
   if (!row.embedding_model) return;
   const m = E.store.p('SELECT embedding_model, dim FROM namespace_models WHERE namespace = ?').get(ns);
