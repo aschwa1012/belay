@@ -30,8 +30,9 @@ function derive({ all, integrations, steps }, answer) {
   const newest = integrations.filter((i) => i.run_id === runId && i.into_branch === own).reduce((a, b) => (!a || Number(b.began_seq ?? b.seq) > Number(a.began_seq ?? a.seq) ? b : a), null);
   const shouldFix = DONE.shouldFixOf(all, tasks, byId, true);
   const mine = Array.isArray(answer.workers) ? answer.workers.filter((w) => w.run_id === runId) : null;
-  const cost = mine ? mine.reduce((s, w) => s + (Number(w.cost_usd) || 0), 0) : answer.last_done.workers_cost_usd;
-  const summary = DS.summaryOf({ runId, all, byId, tasks, shouldFix, integrates, extra: { cost_usd: cost } });
+  const WC = require('../core/worker-cost.cjs');
+  const cost = mine ? DS.pricedCost(mine) : answer.last_done.workers_cost_usd; // a Codex worker's cost is not reported: it is not in the sum, and is counted beside it
+  const summary = DS.summaryOf({ runId, all, byId, tasks, shouldFix, integrates, extra: { cost_usd: cost, ...(mine ? { unpriced: WC.unpriced(mine) } : { unpriced: answer.last_done.workers_not_priced || null }) } });
   return DR.reportOf({ summary, runId, all, byId, tasks, shouldFix, newest: integrates ? newest : null, own, steps, run: answer.run, integrations });
 }
 

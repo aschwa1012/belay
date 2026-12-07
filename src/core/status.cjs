@@ -194,7 +194,7 @@ async function get(E, caller, args = {}) {
       id: w.id, run_id: w.run_id, substrate: w.substrate, ...(w.agent_type ? { agent_type: w.agent_type } : {}), tasks_done: tasksDone.get(w.id) || 0, state: w.state, pid: w.pid, pid_alive: rowPidAlive(w),
       session_id: w.session_id, task_id: workerTasks.has(w.id) ? workerTasks.get(w.id) : w.task_id,
       last_event_age_ms: w.last_event_at == null ? null : Date.now() - Number(w.last_event_at),
-      turns: w.turns, input_tokens: w.input_tokens, output_tokens: w.output_tokens, cost_usd: w.cost_usd, ...CE.statusFigures(w), ...require('./inflight-cost.cjs').workerFigures(inFlightPub, w),
+      turns: w.turns, input_tokens: w.input_tokens, output_tokens: w.output_tokens, ...(w.substrate === 'codex' ? { cache_read_tokens: w.cache_read_tokens } : {}), cost_usd: w.substrate === 'codex' ? null : w.cost_usd, ...CE.statusFigures(w), ...require('./inflight-cost.cjs').workerFigures(inFlightPub, w),
       // build step 4a: status.get's own projection lacked these two, though worker.list carried both.
       mid_turn: w.mid_turn, death_established_by: w.death_established_by, stopped_by: w.stopped_by == null ? null : w.stopped_by, ...(w.silent_since != null && w.state === 'running' ? { silent_since: w.silent_since, silent_kind: w.silent_kind || null } : {}),
       ...(w.model_fallback ? { model_fallback: w.model_fallback } : {}),

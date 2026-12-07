@@ -131,7 +131,8 @@ function workerRow(w, tasksById, dataDir, { now, pending, leaseTaskOf = new Map(
   // A Codex stream is not Claude Code's: what it carries is not parsed here, so its context is not recorded.
   const scan = claude && streamPath ? scanTail(streamPath) : { exists: false, result: null, result_ts_ms: null, error: null, skipped: claude ? 'no stream path for this worker id' : 'a Codex stream is not Claude Code\'s and is not parsed' };
   const ctx = contextOf(scan);
-  const rowCost = w.cost_usd != null ? Number(w.cost_usd) : null;
+  const WC = require('../core/worker-cost.cjs');
+  const rowCost = WC.reported(w); // a Codex row's cost is not reported, whatever an older row holds
   return {
     id: w.id, ...require('./agents-cost.cjs').roleFor(w, w.task_id ? tasksById.get(w.task_id) : null), substrate: nn(w.substrate),
     task: D.currentTask(w, tasksById, leaseTaskOf),
@@ -140,7 +141,7 @@ function workerRow(w, tasksById, dataDir, { now, pending, leaseTaskOf = new Map(
     ...(w.model_fallback ? { model_fallback: w.model_fallback } : {}),
     state: nn(w.state), ...(w.stopped_by ? { stopped_by: w.stopped_by } : {}), context_tokens: ctx.context_tokens, context_window: ctx.context_window, context_pct: ctx.context_pct,
     window_source: ctx.context_window != null ? 'own result line' : null,
-    cost_estimated: !!w.cost_source, cost_usd: rowCost, cost_source: rowCost == null ? null : 'worker row cost_usd', ...estimatedCost(w, rowCost), ...require('../core/inflight-cost.cjs').workerFigures(inFlight, w),
+    cost_estimated: !!w.cost_source, cost_usd: rowCost, ...(WC.note(w) ? { cost_note: WC.note(w) } : {}), cost_source: rowCost == null ? null : 'worker row cost_usd', ...estimatedCost(w, rowCost), ...require('../core/inflight-cost.cjs').workerFigures(inFlight, w),
     ...D.workerDisplay(w, { pending: pending.has(w.id), stall: stallAge(w, dataDir, now), now }), cache: D.cacheOf(scan, now), ...require('./belay-facts.cjs').doingOf(w, streamPath, now, doingBytes),
     stream_path: streamPath, stream_exists: !!scan.exists, stream_error: scan.error, result_ts_ms: scan.result_ts_ms,
   };

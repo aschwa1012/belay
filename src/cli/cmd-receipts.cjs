@@ -6,6 +6,7 @@
 // never 0. Every string a row supplies passes through clean() before it reaches the text output.
 
 const C = require('./config.cjs');
+const WC = require('../core/worker-cost.cjs');
 const { openCore } = require('../core/index.cjs');
 const { WORKER_STATES } = require('../core/schema.cjs');
 const RCK = require('./run-checks.cjs'); // ADR 0069: the integrate calls' own checks
@@ -82,7 +83,7 @@ function costParts(w) {
   const est = e && typeof e.usd === 'number' ? e.usd : null;
   return {
     cost_estimate: nn(w.cost_estimate), cost_source: nn(w.cost_source), cost_estimated_usd: est,
-    cost_combined_usd: w.cost_usd == null && est == null ? null : Number(w.cost_usd || 0) + (est || 0),
+    cost_combined_usd: WC.reported(w) == null && est == null ? null : Number(WC.reported(w) || 0) + (est || 0),
   };
 }
 
@@ -93,7 +94,7 @@ function workerView(w, tasksById, dataDir, since = null, inFlight = null) { // a
     id: w.id, substrate: nn(w.substrate), state: nn(w.state), model: nn(w.model), turns: nn(w.turns),
     input_tokens: nn(w.input_tokens), output_tokens: nn(w.output_tokens),
     cache_read_tokens: nn(w.cache_read_tokens), cache_creation_tokens: nn(w.cache_creation_tokens),
-    cost_usd: nn(w.cost_usd), ...costParts(w), ...require('../core/inflight-cost.cjs').workerFigures(inFlight, w), tool_calls: nn(w.tool_calls),
+    cost_usd: nn(WC.reported(w)), ...(WC.note(w) ? { cost_note: WC.note(w) } : {}), ...costParts(w), ...require('../core/inflight-cost.cjs').workerFigures(inFlight, w), tool_calls: nn(w.tool_calls),
     ...wall(w.started_at, w.exited_at),
     exit_code: nn(w.exit_code), base_sha: nn(w.base_sha), head_sha: nn(w.head_sha), task,
     ...(w.model_fallback ? { model_fallback: w.model_fallback } : {}),
@@ -174,6 +175,7 @@ const wallText = (a) => (a.live ? 'live' : (a.wall_ms === null ? 'not recorded' 
 // A worker with messages no result line reported shows reported, estimated and the sum, each labelled.
 function costNote(w) {
   const live = w.cost_in_flight_usd == null ? '' : ` + ${money(w.cost_in_flight_usd)} ${w.cost_in_flight_source}${w.cost_in_flight_partial ? ` (partial: ${w.cost_in_flight_partial_why || 'stream not yet read to its end'})` : ''}`; // a turn that has not ended: not in the reported figure
+  if (w.cost_note) return ` (${w.cost_note})${live}`; // a Codex worker: tokens, no dollars
   if (!w.cost_source) return live;
   const e = w.cost_estimate;
   const n = e && typeof e.messages === 'number' ? e.messages : 0;
@@ -265,7 +267,7 @@ function renderText(rc) {
   ];
   for (const w of rc.workers) {
     lines.push(`worker ${v(w.id)}  ${w.substrate == null ? '' : clean(w.substrate)}  state ${v(w.state)}  exit ${v(w.exit_code)}`);
-    lines.push(`  model ${w.model == null && w.state === 'starting' ? 'not yet known (starting)' : v(w.model)}  turns ${v(w.turns)}  wall ${wallText(w)}  cost ${money(w.cost_usd)}${w.cost_source ? ' reported' : ''}${costNote(w)}  tools ${v(w.tool_calls)}`);
+    lines.push(`  model ${w.model == null && w.state === 'starting' ? 'not yet known (starting)' : v(w.model)}  turns ${v(w.turns)}  wall ${wallText(w)}  cost ${w.cost_note ? 'not priced' : money(w.cost_usd)}${w.cost_source ? ' reported' : ''}${costNote(w)}  tools ${v(w.tool_calls)}`);
     lines.push(tokensLine(w));
     if (w.model_fallback) lines.push(`  ${require('../core/model-switch.cjs').line('', w.model_fallback)}`);
     if (w.compactions) lines.push(`  compactions ${w.compactions.count} (harness ${w.compactions.harness}, auto ${w.compactions.auto})  last ${v(w.compactions.last_pre_tokens)} -> ${v(w.compactions.last_post_tokens)} tokens  max hook ${w.compactions.max_hook_bytes} B`);
