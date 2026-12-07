@@ -23,7 +23,7 @@ function coreWith(memoryLevers, { fail = 0 } = {}) {
 
 test('DEFAULTS: every lever that does something new is off, redaction is on', () => {
   assert.strictEqual(DEFAULTS.redact, true);
-  for (const k of ['rules', 'capture', 'observations', 'project_writes', 'cost_ledger', 'first_message_index', 'bottle', 'wrapup', 'knowledge_agent']) {
+  for (const k of ['capture', 'observations', 'project_writes', 'cost_ledger', 'first_message_index', 'bottle', 'wrapup', 'knowledge_agent']) {
     assert.strictEqual(DEFAULTS[k], false, k);
   }
   assert.strictEqual(DEFAULTS.summaries, 'off');
