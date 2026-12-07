@@ -173,7 +173,7 @@ async function runInteractiveOrchestrator({ core, runId, dataDir, spec, onAttach
     agentDefaults: spec.agentDefaults || null, bind, stopIdleOnDone: !!spec.stopIdleOnDone, permissionPrompt: !!spec.permissionPrompt, // ADR 0058
   });
   fs.writeFileSync(path.join(written.dir, 'prompt.txt'), promptText);
-  const instructions = I.snapshotInstructions(worktree, written.dir);
+  const instructions = require('./run-instructions.cjs').forOrchestrator({ dataDir, runId, worktree, dir: written.dir });
   const systemPromptFile = writeSystemPrompt(written.dir, instructions, promptText);
   const sessionId = crypto.randomUUID();
   const debugFile = fwd(path.join(written.dir, 'claude-debug.log'));
