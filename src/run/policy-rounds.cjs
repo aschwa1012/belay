@@ -189,7 +189,8 @@ function mergeAction(i, rf, planFor) {
   const P = fixingPlan(w, planFor);
   if (!P) return null;
   const root = rootOf(w, rf.byId);
-  const base = { kind: conflict ? 'conflict' : 'checks', integration: i, task: w, root, rev: P.rev, cause: conflict ? 'integrate conflict' : 'integration checks failed' };
+  const batch = [...new Set((Array.isArray(i.merged) ? i.merged : []).filter((m) => m && m.by_this_call === true).map((m) => rootIdOf(rf, m.task_id)))]; // the works this call landed together
+  const base = { kind: conflict ? 'conflict' : 'checks', integration: i, task: w, root, rev: P.rev, batch, cause: conflict ? 'integrate conflict' : 'integration checks failed' };
   // Already answered: a merge fix (fix_conflict, fix_checks) was claimed for THIS integration and its fix is out or done (and the retry follows it). Its round is the one
   // that spent the cap, so the same conflict must not read as one the cap stops; the cap is for a NEW conflict or failure after the fix. Not answered once the fix is
   // cancelled, or has been out longer than ANSWER_MAX_MS without finishing.
@@ -279,7 +280,9 @@ function mergeSpec(m, runId) {
     return `Integrate conflict: task ${m.task.id} conflicts with ${branch}${files ? ` in ${files}` : ''}. In your worktree, merge or rebase ${branch} into your branch and resolve the conflicts, run your checks, commit, and release.`;
   }
   const bad = (Array.isArray(i.checks) ? i.checks : []).filter((c) => c && c.passed === false).map((c) => `${Array.isArray(c.argv) ? require('../core/check-dedup.cjs').label(c.argv, 120) : '?'}${c.exit_code != null ? ` exit ${c.exit_code}` : ''}`); // a worker must be able to RUN the command: the whole line, cut in the middle past its limit (the short form is for wakes and the digest)
-  return `Integration checks failed on the merged head (${branch}, with task ${m.task.id} and the other merged work in it), not necessarily in your own tree: ${clean(bad.join('; ') || 'no check ran', 500)}. In your worktree, first merge ${branch} into your branch (that reproduces the failure), make those checks pass, commit, and release.`;
+  const b = Array.isArray(m.batch) ? m.batch : [];
+  const together = b.length > 1 ? ` This merge landed ${b.length} works together (${b.slice(0, 20).join(', ')}${b.length > 20 ? `, and ${b.length - 20} more` : ''}): the failure may come from any of them, so look at what each changed.` : '';
+  return `Integration checks failed on the merged head (${branch}, with task ${m.task.id} and the other merged work in it), not necessarily in your own tree: ${clean(bad.join('; ') || 'no check ran', 500)}.${together} In your worktree, first merge ${branch} into your branch (that reproduces the failure), make those checks pass, commit, and release.`;
 }
 
 // The run's release_failed events (an evaluation that ended with no result), each with the task it was for; [] when there is no ledger read or it fails.

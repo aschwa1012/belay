@@ -59,10 +59,11 @@ for (const n of [2, 3]) {
       const builders = {};
       for (const id of ids) { builders[id] = await buildDone(e, id, `from ${id}\n`); await holds(e, id); }
       const out = await x.tick();
-      assert.deepStrictEqual(pairs(out), ids.map((id) => [id, 'integrate', 'done']), 'the merges are taken one after another');
-      const rows = e.raw("SELECT id, state FROM integration WHERE seq IN (SELECT MAX(seq) FROM integration GROUP BY id) ORDER BY seq");
-      assert.deepStrictEqual(rows.map((r) => r.state), ['evaluated', ...ids.slice(1).map(() => 'conflict')], 'the first lands, the others conflict on the same lines');
-      const fixes = pairs(await x.tick()).filter((p) => p[1] === 'fix_conflict');
+      assert.deepStrictEqual(pairs(out).filter((p) => p[1] === 'integrate'), [['p1', 'integrate', 'done'], ['p2', 'integrate', 'done'], ...(n === 3 ? [['p3', 'integrate', 'skipped']] : [])], 'every merge due is one call, which stops at the first conflict: the work after it waits for the next call');
+      const first = e.raw("SELECT id, state FROM integration WHERE seq IN (SELECT MAX(seq) FROM integration GROUP BY id) ORDER BY seq");
+      assert.deepStrictEqual(first.map((r) => r.state), ['conflict'], 'one call: p1 lands and p2 conflicts on the same lines');
+      const fixes = [];
+      for (let i = 0; i < 3 && fixes.length < n - 1; i++) fixes.push(...pairs(await x.tick()).filter((p) => p[1] === 'fix_conflict')); // p3 conflicts in the next call
       assert.deepStrictEqual(fixes, ids.slice(1).map((id) => [id, 'fix_conflict', 'done']), 'each conflict is a round for its own builder');
       for (const id of ids.slice(1)) {
         const fix = e.raw('SELECT DISTINCT id FROM task WHERE repairs = ?', id);

@@ -19,7 +19,7 @@ test('holds: a review over A and B merges each on its own claim, and the done wa
   const e = s.exec();
   const out = await e.tick();
   assert.deepStrictEqual(pairs(out), [['integrate', 'A', 'done'], ['integrate', 'B', 'done']]);
-  assert.deepStrictEqual(s.calls.filter((c) => c.m === 'integration.merge').map((c) => c.args), [{ task_ids: ['A'] }, { task_ids: ['B'] }], 'one merge per covered task');
+  assert.deepStrictEqual(s.calls.filter((c) => c.m === 'integration.merge').map((c) => c.args), [{ task_ids: ['A', 'B'] }], 'one merge call for the covered tasks, each claim finished on its own');
   assert.deepStrictEqual((await e.tick()).steps, [], 'level-triggered: both triggers are taken');
   s.noneStarted();
   A.integration = { state: 'merged', passed: true }; B.integration = { state: 'merged', passed: true };
