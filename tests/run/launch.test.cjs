@@ -45,21 +45,20 @@ test('Claude Code launch argv is the ADR 0001 §1 table, always strict', () => {
   assert.deepEqual(argv, [
     '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--name', 'belay-w1', '--model', 'claude-sonnet-5-5',
-    '--strict-mcp-config', '--mcp-config', 'C:/d/workers/w1/mcp.json',
     '--settings', 'C:/d/workers/w1/settings.json',
     // ADR 0024 decisions 1 and 3: the positive tool list and the restricted setting sources, on
     // every launch, right after --settings.
     '--tools', 'Read,Edit,Write,Glob,Grep,Bash', '--setting-sources=',
     '--allowedTools', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash', 'mcp__belay',
     '--permission-mode', 'auto',
+    '--strict-mcp-config', '--mcp-config', 'C:/d/workers/w1/mcp.json', // belay's configuration is the last one
   ]);
-  assert.ok(argv.includes('--strict-mcp-config'), 'workers are never launched non-strict (ADR 0001 §8)');
 });
 
 test('Claude Code resume appends --resume and keeps everything else', () => {
   const argv = L.claudeLaunchArgv({ workerId: 'w1', mcpJsonPath: 'm', settingsPath: 's', resumeSessionId: 'sess-1' });
   assert.deepEqual(argv.slice(-2), ['--resume', 'sess-1']);
-  assert.ok(argv.includes('--strict-mcp-config'));
+  assert.deepEqual(argv.slice(-5, -2), ['--strict-mcp-config', '--mcp-config', 'm'], "belay's configuration is the last one on a resume too");
 });
 
 test('Codex launch argv carries -C, -s and the four -c overrides, with the prompt last', () => {

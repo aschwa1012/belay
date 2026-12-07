@@ -72,6 +72,29 @@ test('spawn: a first init with an extra tool fails E_NO_READY naming it, and the
   }
 });
 
+test("spawn: belay tools that are not the adapter's own listing fail E_NO_READY naming both sides", async () => {
+  const sb = sandbox();
+  const core = createFakeCore();
+  const m = mgr(sb, core);
+  process.env.FAKE_SURFACE = 'foreign-belay';
+  try {
+    await assert.rejects(
+      () => m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-stranger' }),
+      (e) => {
+        assert.equal(e.code, 'E_NO_READY');
+        assert.match(e.detail.reason, /not the adapter's own listing/);
+        assert.match(e.detail.reason, /unexpected: mcp__belay__stranger_tool/);
+        assert.match(e.detail.reason, /missing: [^;]*mcp__belay__lease_release/);
+        return true;
+      }
+    );
+  } finally {
+    clearKnobs();
+    await m.shutdown();
+    cleanup(sb.data);
+  }
+});
+
 // ------------------------------------------------------------------------- (s9)
 
 test("restart: a resumed init with a user plugin fails the relaunch naming it", async () => {

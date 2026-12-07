@@ -55,7 +55,8 @@ test('launch: permissionPromptTool appends the prompt-tool pair after the permis
   assert.deepStrictEqual(withFlag.slice(modeIdx, modeIdx + 4), ['--permission-mode', 'auto', '--permission-prompt-tool', 'mcp__belay__permit']);
 
   const withResume = L.claudeLaunchArgv({ workerId: 'w1', mcpJsonPath: 'm', settingsPath: 's', permissionPromptTool: true, resumeSessionId: 'sess-1' });
-  assert.deepStrictEqual(withResume.slice(-4), ['--permission-prompt-tool', 'mcp__belay__permit', '--resume', 'sess-1']);
+  assert.deepStrictEqual(withResume.slice(-2), ['--resume', 'sess-1']);
+  assert.ok(withResume.includes('--permission-prompt-tool') && withResume.indexOf('--permission-prompt-tool') < withResume.indexOf('--mcp-config'));
 
   const argsWithoutPermit = L.workerAdapterArgs({ workerId: 'w1', runId: 'r1', dataDir: 'C:/d', mcpPath: 'C:/b/belay-mcp.cjs' });
   assert.ok(!argsWithoutPermit.includes('--permit'));
