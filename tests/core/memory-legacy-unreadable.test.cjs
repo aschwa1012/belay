@@ -1,6 +1,6 @@
 'use strict';
 // memory-legacy-unreadable.test.cjs — in a run with notes on, a worker and the orchestrator cannot read a row of project/<p> that is not a note, on any
-// route (search in all three modes, list, timeline, get, get_many, corpus); the operator's reads and a notes-off run's are unchanged; no read writes
+// route (search in all three modes, list, timeline, get, get_many); the operator's reads and a notes-off run's are unchanged; no read writes
 // (ADR 0047 amendment of 2026-10-22, decision 4).
 
 const { test, before, after } = require('node:test');
@@ -27,7 +27,7 @@ const T0 = Date.now() - 60000;
 function legacy(env, type, text, k, created) {
   const v = new Array(64).fill(0); v[k] = 1;
   const r = env.store.storeIn({ namespace: 'project/acme', worker_id: 'old', type, text, title: text.slice(0, 40), embedding: v, embedding_model: 'fake', embedding_revision: 'r', dim: 64, run_id: 'r-old', source: type === 'import' ? 'import' : 'model', written_by: 'harness', created_at: created });
-  env.store.db.prepare("UPDATE memory_entries SET status = 'verified' WHERE id = ?").run(r.id); // the corpus lists verified rows
+  env.store.db.prepare("UPDATE memory_entries SET status = 'verified' WHERE id = ?").run(r.id); // a legacy row may be verified
   return r.id;
 }
 const vec = (k) => { const v = new Array(64).fill(0); v[k] = 1; return v; };
@@ -88,10 +88,3 @@ test('LG4: a run with notes off reads its legacy rows as before', async () => {
   assert.ok((await Y.call('memory.search', Y.orch, { namespaces: ['project/acme'], query: 'legacyterm', mode: 'keyword' })).results.some((r) => r.id === id));
 });
 
-test('LG5: the knowledge agent\'s corpus leaves the verified legacy rows out in a notes run, and keeps them with notes off', async () => {
-  const on = await X.call('memory.corpus', X.orch, { project: 'acme' });
-  assert.ok(!ids.slice(0, 3).some((id) => on.row_ids.includes(id)));
-  assert.strictEqual((await X.call('memory.corpus', X.operator, { project: 'acme' })).row_ids.filter((id) => ids.includes(id)).length, 3, 'the operator corpus keeps them');
-  const off = await Y.call('memory.corpus', Y.orch, { project: 'acme' });
-  assert.ok(off.row_ids.includes(ids[3]));
-});

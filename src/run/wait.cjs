@@ -36,8 +36,8 @@ const { dropped, priorRow } = require('./wait-facts.cjs');
 function createWait({ workers, get, core = null }) {
   // ADR 0015 §1. Blocks until one of the named workers (or any worker this manager launched)
   // finishes a turn or dies, or the timeout passes. It is the same shape as `spawn`'s wait for the ready
-  // event, pointed at the next event instead. It is an internal method of the run manager: the knowledge
-  // agent and belay's own jobs call it, and no MCP tool does (the orchestrator waits by the wake).
+  // event, pointed at the next event instead. It is an internal method of the run manager: belay's own
+  // jobs call it, and no MCP tool does (the orchestrator waits by the wake).
   // Everything it returns is derived — the event, what established it, the exit code or the checkpoint —
   // never a row's claim. A timeout is a result (`timed_out: true`), not an error.
   return async function wait({ worker_ids = null, timeout_ms = DEFAULT_WAIT_MS } = {}) {

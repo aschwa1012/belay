@@ -1,23 +1,21 @@
 'use strict';
-// knowledge-gate.cjs — ADR 0043 decision 1: whether the orchestrator adapter lists `knowledge_ask`. The tool is
-// listed only when the run's `knowledge_agent` lever is on, so the adapter reads the run row once, at its first
-// `tools/list`, through the core's own bounded read, and keeps the answer for the life of the process.
+// knowledge-gate.cjs — what the orchestrator adapter reads from the run row before it lists its tools: whether the run has the notes lever
+// on (memory_summaries and the note tools are listed only then) and the first_message_index lever (task_create and worker_spawn list
+// `memory_queries` only then). The adapter reads the run row once, at its first `tools/list`, through the core's own bounded read, and
+// keeps the answer for the life of the process.
 //
-// The gate never creates anything: no store means no run row means no tool, and no core is opened for it. A read
-// that fails or runs past its bound answers "not listed" and says so on both channels, and is not cached, so the
-// next `tools/list` asks again. The lever is also enforced where the question is answered (the run manager
-// refuses E_LEVER_OFF), so a missed listing costs the orchestrator a tool, never a lever.
+// The gate never creates anything: no store means no run row means nothing to read, and no core is opened for it. A read that fails or
+// runs past its bound lists the defaults and says so on both channels, and is not cached, so the next `tools/list` asks again.
 //
-// The read is the one core call the levers cost a run at the defaults, and ADR 0043 decision 1 places it here:
-// Claude Code lists the tools at startup, before the orchestrator calls anything, so the run row is not yet in
-// the adapter's hands and the listing cannot wait for it. Once the adapter's own run.attach has returned the row
-// (`attachedRun`), the gate answers from it and reads nothing.
+// The read is the one core call the levers cost a run at the defaults: Claude Code lists the tools at startup, before the orchestrator
+// calls anything, so the run row is not yet in the adapter's hands and the listing cannot wait for it. Once the adapter's own run.attach
+// has returned the row (`attachedRun`), the gate answers from it and reads nothing.
 
 const DEFAULT_BOUND_MS = 3000;
 
 function createKnowledgeGate({ role, runId, storeExists, openCore, log, boundMs = DEFAULT_BOUND_MS, attachedRun = () => null }) {
-  let answer = null; // true or false once a read has answered; null until then
-  let notes = false; // ADR 0047: the same read also answers whether the run has the notes lever on
+  let answer = null; // true once a read has answered; null until then
+  let notes = false; // ADR 0047: whether the run has the notes lever on
   let indexOn = false; // and the first_message_index lever: the orchestrator's task_create and worker_spawn list memory_queries only then
   let inflight = null;
 
@@ -27,7 +25,7 @@ function createKnowledgeGate({ role, runId, storeExists, openCore, log, boundMs 
     const levers = await leversFor(core, runId);
     notes = levers.notes === true;
     indexOn = levers.first_message_index === true;
-    return levers.knowledge_agent === true;
+    return true;
   }
 
   function bounded() {
@@ -45,9 +43,9 @@ function createKnowledgeGate({ role, runId, storeExists, openCore, log, boundMs 
     const row = attachedRun();
     if (row) {
       const lv = require('../run/memory-levers.cjs').leversOfRow(row);
-      answer = lv.knowledge_agent === true;
       notes = lv.notes === true;
       indexOn = lv.first_message_index === true;
+      answer = true;
       return answer;
     }
     if (!storeExists()) return false;
@@ -55,7 +53,7 @@ function createKnowledgeGate({ role, runId, storeExists, openCore, log, boundMs 
       inflight = bounded()
         .then((v) => { answer = v; return v; })
         .catch((e) => {
-          const line = `knowledge_ask is not listed: the run's levers could not be read: ${e && e.message}`;
+          const line = `the run's levers could not be read, so the default tools are listed: ${e && e.message}`;
           log('!!', line);
           process.stderr.write(`belay-mcp: ${line}\n`);
           return false;

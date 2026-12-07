@@ -1,7 +1,7 @@
 'use strict';
 // memory-refute-withheld.test.cjs — across the two halves of ADR 0047 amendment of 2026-10-22: a reviewer's or the orchestrator's `refuted` on a note is a
-// report (the note is held, its status is left), and a held note is withheld from a worker of a later run, as a refuted note was before. The orchestrator,
-// the operator and the knowledge agent still see it.
+// report (the note is held, its status is left), and a held note is withheld from a worker of a later run, as a refuted note was before. The orchestrator
+// and the operator still see it.
 
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');

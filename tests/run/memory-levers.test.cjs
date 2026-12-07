@@ -23,9 +23,10 @@ function coreWith(memoryLevers, { fail = 0 } = {}) {
 
 test('DEFAULTS: every lever that does something new is off, redaction is on', () => {
   assert.strictEqual(DEFAULTS.redact, true);
-  for (const k of ['capture', 'observations', 'project_writes', 'cost_ledger', 'first_message_index', 'bottle', 'wrapup', 'knowledge_agent']) {
+  for (const k of ['capture', 'observations', 'project_writes', 'cost_ledger', 'first_message_index', 'bottle', 'wrapup']) {
     assert.strictEqual(DEFAULTS[k], false, k);
   }
+  assert.ok(!('knowledge_agent' in DEFAULTS));
   assert.strictEqual(DEFAULTS.summaries, 'off');
   assert.strictEqual(DEFAULTS.project, null);
   assert.ok(Object.isFrozen(DEFAULTS));
@@ -55,6 +56,16 @@ test('leversFor: a partial stored block is filled with defaults, an unreadable o
   const flaky = coreWith(JSON.stringify({ bottle: true }), { fail: 1 });
   await assert.rejects(leversFor(flaky, 'r'), /owner busy/);
   assert.strictEqual((await leversFor(flaky, 'r')).bottle, true, 'the failure was not cached');
+});
+
+test('a stored row that holds the removed knowledge_agent key, on or off, is read without it and never refused', async () => {
+  for (const v of [false, true]) {
+    assert.deepStrictEqual(await leversFor(coreWith(JSON.stringify({ ...DEFAULTS, knowledge_agent: v, capture: true })), 'r'), { ...DEFAULTS, capture: true }, String(v));
+  }
+  assert.strictEqual(parseMemoryBlock({ knowledge_agent: true }).error.includes('knowledge_agent'), true, 'a spec or config that sets it on is refused');
+  assert.deepStrictEqual(parseMemoryBlock({ knowledge_agent: false }).ignored, ['knowledge_agent'], 'off is accepted and named');
+  const { resolveRouting } = require('../../src/core/retrieval-routing.cjs');
+  assert.doesNotThrow(() => resolveRouting({ levers: { ...DEFAULTS, knowledge_agent: true }, agentTypes: ['coder'] }), 'a raw stored block reaches the routing resolver');
 });
 
 test('leversFor: a runId other than the core\'s own run is refused, not answered with the caller\'s levers', async () => {

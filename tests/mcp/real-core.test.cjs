@@ -111,7 +111,7 @@ test('A8 against the real core: task_create and task_list', async (t) => {
 
 test('A8 against the real core: the memory reads that need no embedder', async (t) => {
   const data = sandboxDir('real-mem');
-  // memory_list, memory_delete and memory_stats are no longer the orchestrator's; a worker adapter still reaches list and delete.
+  // memory_list and memory_delete are no longer the orchestrator's; a worker adapter still reaches list and delete.
   const a = real({ role: 'worker', data, workerId: 'wk-mem' });
   t.after(async () => { await a.close(); a.kill(); });
   await a.initialize();
@@ -124,9 +124,9 @@ test('A8 against the real core: the memory reads that need no embedder', async (
   const orch = real({ role: 'orchestrator', data });
   t.after(async () => { await orch.close(); orch.kill(); });
   await orch.initialize();
-  const gone = await orch.call('memory_stats', {});
+  const gone = await orch.call('memory_list', {});
   assert.strictEqual(gone.isError, true);
-  assert.match(gone.structuredContent.message, /^memory_stats is no longer offered to the orchestrator/);
+  assert.match(gone.structuredContent.message, /^memory_list is no longer offered to the orchestrator/);
 });
 
 test('a worker-role adapter carries its argv identity into the real core and never elects', async (t) => {
@@ -149,9 +149,8 @@ test('a worker-role adapter carries its argv identity into the real core and nev
   // Reads still answer from a copy with no owner alive.
   assert.strictEqual((await a.call('memory_list', {})).isError, false, 'a read answers with no owner');
   assert.strictEqual((await a.call('task_list', {})).isError, false);
-  const st = await a.call('status', {}); // ADR 0010 amendment 14: status and memory_stats are the orchestrator's
+  const st = await a.call('status', {}); // ADR 0010 amendment 14: status is the orchestrator's
   assert.strictEqual(st.structuredContent.error, 'E_ROLE');
-  assert.strictEqual((await a.call('memory_stats', {})).structuredContent.error, 'E_ROLE');
 
   // Role gating is enforced by the adapter's listing and again by the core; the adapter's E_ROLE
   // comes first, so a worker never reaches an orchestrator method at all.

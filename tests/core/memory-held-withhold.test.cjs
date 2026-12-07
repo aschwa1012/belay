@@ -1,7 +1,7 @@
 'use strict';
 // memory-held-withhold.test.cjs — ADR 0047 amendments (2026-10-22, widened 2026-10-25): under memory.held_visibility 'withhold' (the default) a
-// worker does not see a note under a hold of kind wrong, superseded or duplicate until it is settled; 'warn' keeps today's display; the orchestrator, the
-// knowledge agent and the operator always see it. A read filter: the reads below change no row.
+// worker does not see a note under a hold of kind wrong, superseded or duplicate until it is settled; 'warn' keeps today's display; the orchestrator and the
+// operator always see it. A read filter: the reads below change no row.
 
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
@@ -59,7 +59,7 @@ test('withhold: a worker does not see a note held on a report; every other reade
   hold(id);
   assert.deepStrictEqual(await seen(worker(RUNS.withhold), id), NONE);
   assert.deepStrictEqual(await seen(orch(RUNS.withhold), id), ALL);
-  assert.deepStrictEqual(await seen(callerFor('worker', { run_id: RUNS.withhold, worker_id: 'knowledge-1' }), id), ALL);
+  assert.deepStrictEqual(await seen(callerFor('worker', { run_id: RUNS.withhold, worker_id: 'knowledge-1' }), id), NONE, 'no worker id is exempt');
   assert.deepStrictEqual((await seen(callerFor('operator'), id)).slice(1), [true, true]); // the operator's CLI reads search and list
   assert.strictEqual(G.withholds(E, worker(RUNS.withhold)), true);
 });

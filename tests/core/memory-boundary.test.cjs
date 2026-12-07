@@ -125,7 +125,6 @@ test('BD8: a notes run reaches exactly the resolved levers\' project, whatever i
     await assert.rejects(X.call('memory.list', w, { namespaces: [ns] }), (e) => e.code === 'E_ROLE', `worker read ${ns}`);
     await assert.rejects(X.call('memory.store', w, { namespace: ns, title: 't', text: 'x', kind: 'lesson', when: 'w', basis: 'inferred' }), (e) => e.code === 'E_ROLE', `worker write ${ns}`);
   }
-  await assert.rejects(X.call('memory.corpus', o, { project: 'zzz' }), (e) => e.code === 'E_ROLE');
   assert.strictEqual(count(), before, 'nothing was written');
   const mine = await X.call('memory.store', o, { namespace: 'project', ...X.note('K31') });
   assert.strictEqual(mine.namespace, 'project/acme', 'the alias resolves to the levers\' project');

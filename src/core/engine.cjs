@@ -62,9 +62,8 @@ const METHODS = {
   'memory.list': { roles: ALL, kind: 'read', fn: search.list },
   'memory.timeline': { roles: ALL, kind: 'read', fn: search.timeline },
   'memory.get_many': { roles: ALL, kind: 'read', fn: search.getMany },
-  // ADR 0042 §2: the bounded first-message index; ADR 0043 §1: the knowledge agent's corpus (module built apart).
+  // ADR 0042 §2: the bounded first-message index.
   'memory.index': { roles: ALL, kind: 'read', fn: memoryIndex.index },
-  'memory.corpus': { roles: ALL, kind: 'read', fn: lazy('./memory-corpus.cjs', 'corpus') },
   'memory.setStatus': { roles: ORCH_OR_OPERATOR, kind: 'write', fn: lazy('./methods-memory-status.cjs', 'setStatus') },
   'memory.promote': { roles: ORCH_OR_OPERATOR, kind: 'write', fn: lazy('./methods-memory-promote.cjs', 'promote') },
   // ADR 0047 decision 4: settles the pending notes a hand-back returned; the writer's own, or the orchestrator's or operator's.
@@ -215,7 +214,7 @@ const METHODS = {
 };
 
 // The methods that read or write memory rows and are refused when the run's memory is off.
-const MEMORY_OFF_REFUSED = new Set(['memory.store', 'memory.delete', 'memory.search', 'memory.get', 'memory.list', 'memory.timeline', 'memory.get_many', 'memory.setStatus', 'memory.promote', 'memory.noteResolve', 'memory.embedNote', 'memory.corpus', 'memory.summaries']);
+const MEMORY_OFF_REFUSED = new Set(['memory.store', 'memory.delete', 'memory.search', 'memory.get', 'memory.list', 'memory.timeline', 'memory.get_many', 'memory.setStatus', 'memory.promote', 'memory.noteResolve', 'memory.embedNote', 'memory.summaries']);
 
 const METHOD_NAMES = Object.keys(METHODS);
 const READ_METHODS = new Set(METHOD_NAMES.filter(m => METHODS[m].kind === 'read'));

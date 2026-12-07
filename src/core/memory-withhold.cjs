@@ -7,7 +7,7 @@
 // Who is withheld FROM is the recipient, never a request field. A worker's own tool call is its recipient; the run manager's injected
 // index is built through the harness core for a worker it spawned, and memory.index marks that recipient with a symbol property
 // (WITHHOLD_FOR) that no wire message can carry. Duplicate matching at a hand-back marks MATCHING: it decides, it delivers nothing.
-// The orchestrator, the knowledge agent and the operator are never withheld from.
+// The orchestrator and the operator are never withheld from.
 
 const rows = require('./rows.cjs');
 
@@ -20,7 +20,7 @@ function recipientOf(E, caller) {
   let who = null;
   if (typeof caller[WITHHOLD_FOR] === 'string') who = caller[WITHHOLD_FOR];
   else if (caller.role === 'worker' && caller.channel !== 'harness') who = typeof caller.worker_id === 'string' ? caller.worker_id : '';
-  if (who === null || who.startsWith('knowledge-')) return null;
+  if (who === null) return null;
   try {
     const run = rows.current(E.store, 'run', caller.run_id);
     const raw = run ? run.memory_levers : null;

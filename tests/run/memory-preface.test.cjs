@@ -250,21 +250,6 @@ test('the capture lever reaches the parser; off, the parser keeps no capture sta
   }
 });
 
-test('ask: lever off is E_LEVER_OFF and loads nothing; on, it hands the manager to the knowledge module', async () => {
-  const off = memoryCore({ levers: null });
-  await run(off, async (m) => {
-    await assert.rejects(m.ask({ question: 'why?' }), (e) => e.code === 'E_LEVER_OFF');
-  });
-  const ctx = { core: memoryCore({ levers: { knowledge_agent: true } }), runId: 'run-fake', modules: {} };
-  const seen = [];
-  ctx.modules.knowledge = { ask: async (manager, c, a) => { seen.push([manager, c, a]); return { answer: 'because' }; } };
-  const manager = { name: 'm' };
-  assert.deepStrictEqual(await MP.ask(manager, ctx, { question: 'why?' }), { answer: 'because' });
-  assert.strictEqual(seen[0][0], manager);
-  assert.strictEqual(seen[0][1], ctx);
-  assert.deepStrictEqual(seen[0][2], { question: 'why?' });
-});
-
 test('runEnd: does nothing with the job levers off; calls atRunEnd when one is on; a failure never throws', async () => {
   let called = 0;
   const jobs = { atRunEnd: async () => { called += 1; } };

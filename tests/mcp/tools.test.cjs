@@ -44,14 +44,14 @@ test('A8 the memory tools return the rows their proof columns name', async (t) =
     has(s, ['results', 'scanned', 'model', 'dim'], 'memory_search');
     has(s.results[0], ['id', 'score', 'worker_id', 'tags', 'provenance'], 'memory_search result');
 
-    // memory_list, memory_delete and memory_stats are no longer the orchestrator's: a call is refused by name (the worker keeps list and delete, below).
-    for (const name of ['memory_list', 'memory_delete', 'memory_stats', 'memory_timeline']) {
+    // memory_list, memory_delete and memory_timeline are no longer the orchestrator's: a call is refused by name (the worker keeps list and delete, below).
+    for (const name of ['memory_list', 'memory_delete', 'memory_timeline']) {
       const r = await a.call(name, name === 'memory_delete' ? { id: 'mem-1' } : name === 'memory_timeline' ? { anchor_id: 'mem-1' } : {});
       assert.strictEqual(r.isError, true, name);
       assert.strictEqual(r.structuredContent.error, 'E_ROLE', name);
       assert.match(r.structuredContent.message, new RegExp(`^${name} is no longer offered to the orchestrator`), name);
       // the remedy named is one that works: delete has none for the orchestrator, and the others name the tool or status that gives what they gave
-      const remedy = { memory_delete: /nothing the orchestrator has deletes a memory row/, memory_stats: /status carries/, memory_list: /memory_search with order newest/, memory_timeline: /memory_search with order newest/ }[name];
+      const remedy = { memory_delete: /nothing the orchestrator has deletes a memory row/, memory_list: /memory_search with order newest/, memory_timeline: /memory_search with order newest/ }[name];
       assert.match(r.structuredContent.message, remedy, name);
     }
     const del = await a.call('memory_delete', { id: 'mem-1' });
@@ -306,16 +306,16 @@ test('S11 worker_spawn takes effort: five levels in the listing, a bad level ref
   });
 });
 
-test('worker_spawn refuses a caller-chosen id with the knowledge agent prefix, at the boundary', async (t) => {
+test('worker_spawn refuses a caller-chosen id with a job prefix, at the boundary; knowledge- is an ordinary id', async (t) => {
   const tools = require('../../src/mcp/tools.cjs');
   const base = { substrate: 'claude-code', worktree: '/w', prompt: 'x' };
-  for (const id of ['knowledge-run-1', 'knowledge-']) {
+  for (const id of ['scrub-run-1', 'archreview-']) {
     assert.throws(() => tools.validateArgs('worker_spawn', { ...base, worker_id: id }),
       (e) => e.code === 'E_ARGS' && e.detail.field === 'worker_id' && e.detail.reason === 'reserved' && /are reserved for belay's own workers/.test(e.message), id);
   }
-  for (const id of ['w1', 'my-knowledge-1', 'Knowledge-x']) assert.doesNotThrow(() => tools.validateArgs('worker_spawn', { ...base, worker_id: id }), id);
+  for (const id of ['w1', 'knowledge-run-1', 'my-scrub-1']) assert.doesNotThrow(() => tools.validateArgs('worker_spawn', { ...base, worker_id: id }), id);
   await withRole('orchestrator', t, async (a, data) => {
-    const r = await a.call('worker_spawn', { substrate: 'claude-code', worktree: data, prompt: 'x', worker_id: 'knowledge-run-x' });
+    const r = await a.call('worker_spawn', { substrate: 'claude-code', worktree: data, prompt: 'x', worker_id: 'scrub-run-x' });
     assert.strictEqual(r.isError, true);
     assert.strictEqual(r.structuredContent.error, 'E_ARGS');
     assert.strictEqual(r.structuredContent.detail.field, 'worker_id');

@@ -80,7 +80,7 @@ const sameDir = (a, b) => {
   return typeof a === 'string' && typeof b === 'string' && a !== '' && n(a) === n(b);
 };
 
-// ADR 0024 decisions 1 and 3: a launch may narrow the built-in list (the knowledge agent reads only), never widen it past
+// ADR 0024 decisions 1 and 3: a launch may narrow the built-in list (a read-only job narrows it), never widen it past
 // the six; ADR 0054 decision 4 admits WebFetch and WebSearch beside them, for an agent type whose list names them.
 // Returns null for exactly the six, or the list; anything else is refused before any file or row exists.
 function narrowTools(tools) {

@@ -104,10 +104,10 @@ test('notices through the CLI: a log of many clean searches is filtered in SQL, 
   } finally { cleanup(dir); }
 });
 
-test('searchWasInPlay: only a run with the notes or knowledge-agent lever on can have searched memory', () => {
+test('searchWasInPlay: only a run with the notes lever on can have searched memory', () => {
   const { searchWasInPlay } = require('../../src/cli/notices-searchlog.cjs');
   assert.strictEqual(searchWasInPlay({ memory_levers: '{"notes":true}' }), true);
-  assert.strictEqual(searchWasInPlay({ memory_levers: { knowledge_agent: true } }), true);
+  assert.strictEqual(searchWasInPlay({ memory_levers: { knowledge_agent: true } }), false);
   for (const lv of [null, '{}', '{"bottle":true}', 'not json']) assert.strictEqual(searchWasInPlay({ memory_levers: lv }), false);
 });
 

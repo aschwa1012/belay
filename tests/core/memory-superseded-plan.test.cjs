@@ -1,5 +1,5 @@
 'use strict';
-// memory-superseded-plan.test.cjs — the superseded predicate of memory.search, memory.index and memory.corpus
+// memory-superseded-plan.test.cjs — the superseded predicate of memory.search and memory.index
 // (NOT EXISTS a row of the same namespace that supersedes this one) must look the newer row up by
 // ix_entries_supersedes. On ix_entries_ns_created it scans the namespace once per outer row, which made a
 // 9,500-row namespace's count take minutes. The SQL is captured from the modules themselves, so the test checks
@@ -63,8 +63,4 @@ test('memory.search (keyword, so its count and its FTS query both run) looks sup
 
 test('memory.index looks superseding rows up by ix_entries_supersedes', async () => {
   assertSupersedesIndex(await capture(() => call('memory.index', { namespaces: ['project/plan'] })), 'memory.index');
-});
-
-test('memory.corpus looks superseding rows up by ix_entries_supersedes', async () => {
-  assertSupersedesIndex(await capture(() => call('memory.corpus', { project: 'plan' })), 'memory.corpus');
 });

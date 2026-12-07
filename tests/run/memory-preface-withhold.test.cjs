@@ -53,8 +53,6 @@ test('a worker\'s injected index leaves out a note held on a report; the orchest
     assert.ok(own.row_ids.includes(f.held) && own.row_ids.includes(f.dup));
     const warned = await MP.memoryPreface({ id: 'w-new', taskId: null }, w.ctx, PROMPT);
     assert.ok(warned.includes(w.held), 'warn keeps today\'s display');
-    const knowledge = await f.E.handle('memory.index', { caller: f.harness, query: PROMPT, worker_id: 'knowledge-1' });
-    assert.ok(knowledge.row_ids.includes(f.held), 'the knowledge agent answers the orchestrator and sees it');
   }, [() => f.store.close(), () => w.store.close(), () => cleanup(f.dir), () => cleanup(w.dir)]);
 });
 

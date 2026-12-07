@@ -104,6 +104,7 @@ test('settings: a refused memory write exits 2, quotes the message and leaves th
       [['memory.project', 'Bad Name'], /memory\.project must be null or match/],
       [['memory.nope', 'true'], /unknown key memory\.nope/],
       [['memory.rules', 'true'], /memory\.rules was removed and is ignored/],
+      [['memory.knowledge_agent', 'true'], /memory\.knowledge_agent was removed: set to false it is ignored/],
     ];
     for (const [args, re] of refusals) {
       const r = cli(dir, ['settings', ...args]);

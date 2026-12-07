@@ -54,7 +54,7 @@ function resolveRouting({ levers, agentTypes = [], gpu = false } = {}) {
   if (levers !== undefined && (levers === null || typeof levers !== 'object' || Array.isArray(levers))) throw err('E_ARGS', 'levers must be the merged, parsed memory levers object', { reason: 'levers' });
   // The caller's block is validated again, whatever its origin: a raw row or a hand-built block must not place a heavy
   // embedder on the CPU, take a reranker as the embedder or carry a lever of the wrong type. assertUsable below is the second line.
-  const parsed = parseMemoryBlock(levers || undefined);
+  const parsed = parseMemoryBlock(levers || undefined, { stored: true }); // a run row's block may still hold a removed key: dropped, never refused
   if (parsed.error) throw err(parsed.code === 'E_MODEL' ? 'E_MODEL' : 'E_ARGS', parsed.error, { reason: 'levers' });
   const m = parsed.value;
   if (!Array.isArray(agentTypes) || agentTypes.some((t) => typeof t !== 'string' || !ROUTING_TYPE_RE.test(t))) throw err('E_ARGS', 'agentTypes must be a list of agent type names (lower-case letters, digits, - or _)', { agentTypes });

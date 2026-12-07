@@ -72,7 +72,7 @@ test('harness guard: an operator on the harness channel may write only job rows 
     const row = (id, extra = {}) => ({ id, substrate: 'claude-code', pid: process.pid, state: 'running', last_event_at: Date.now(), ...extra });
     for (const r of ['r1', 'r2']) await E.handle('run.attach', { caller: callerFor('operator', { run_id: r }), adapter_pid: process.pid });
     for (const id of ['scrub-r1-a', 'archreview-r1-a', 'notereview-t1']) assert.strictEqual((await E.handle('worker.write', { caller: h('r1'), ...row(id) })).id, id, id);
-    for (const id of ['w-ordinary', 'scrubber', 'knowledge-x']) await assert.rejects(E.handle('worker.write', { caller: h('r1'), ...row(id) }), (e) => e.code === 'E_ROLE', id);
+    for (const id of ['w-ordinary', 'scrubber', 'worker-x']) await assert.rejects(E.handle('worker.write', { caller: h('r1'), ...row(id) }), (e) => e.code === 'E_ROLE', id);
     await assert.rejects(E.handle('worker.write', { caller: h('r1'), ...row('scrub-r2-a', { run_id: 'r2' }) }), (e) => e.code === 'E_ROLE', 'another run named in the row');
     await assert.rejects(E.handle('worker.write', { caller: h('r2'), ...row('scrub-r1-a') }), (e) => e.code === 'E_ROLE', 'a job row that belongs to another run');
     await assert.rejects(E.handle('continuity.checkpoint', { caller: h('r1'), worker_id: 'scrub-r1-a', summary: 'x' }), (e) => e.code === 'E_ROLE', 'no checkpoint grant');

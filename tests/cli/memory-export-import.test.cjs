@@ -440,8 +440,7 @@ test('REAL export then import: superseded and refuted rows do not come back live
     const c = await openCore({ dataDir, caller: { ...caller, role: 'operator' } });
     try {
       const ix = await c.memory.index({ namespaces: ['run/run-q'] });
-      const co = await c.memory.corpus({});
-      return { index: ix.row_ids.length, corpus: co.row_ids.length };
+      return { index: ix.row_ids.length };
     } finally { await c.close(); }
   };
   try {
@@ -453,7 +452,7 @@ test('REAL export then import: superseded and refuted rows do not come back live
       const r = await c.memory.store({ namespace: ns, text: 'summary that was wrong', type: 'summary', embed: false });
       await c.memory.setStatus({ id: r.id, status: 'refuted', receipt: 'test:it was wrong' });
     } finally { await c.shutdownOwner(); await c.close(); }
-    assert.deepStrictEqual(await lasting(src), { index: 1, corpus: 1 });
+    assert.deepStrictEqual(await lasting(src), { index: 1 });
     for (const [file, extra] of [['live.jsonl', []], ['all.jsonl', ['--all']]]) {
       const out = spawnSync(process.execPath, [CLI, 'memory', 'export', 'run-q', '--out', `${dir}/${file}`, '--data', src, ...extra], { cwd: ROOT, windowsHide: true, encoding: 'utf8' });
       assert.strictEqual(out.status, 0, out.stderr);
@@ -463,10 +462,10 @@ test('REAL export then import: superseded and refuted rows do not come back live
     assert.strictEqual(imp.status, 0, `${imp.stdout} / ${imp.stderr}`);
     const got = JSON.parse(imp.stdout);
     assert.deepStrictEqual([got.inserted, got.skipped], [1, { refuted: 1, superseded: 1 }], 'only the one live row is written');
-    assert.deepStrictEqual(await lasting(dst), { index: 0, corpus: 0 }, 'an imported row is a claim until it is verified here');
+    assert.deepStrictEqual(await lasting(dst), { index: 0 }, 'an imported row is a claim until it is verified here');
     const v = spawnSync(process.execPath, [CLI, 'memory', 'verify', got.rows[0].id, '--status', 'verified', '--receipt', 'test:checked by hand', '--data', dst], { cwd: ROOT, windowsHide: true, encoding: 'utf8' });
     assert.strictEqual(v.status, 0, `${v.stdout} / ${v.stderr}`);
-    assert.deepStrictEqual(await lasting(dst), { index: 1, corpus: 1 }, 'verified, it is lasting, as the source row was');
+    assert.deepStrictEqual(await lasting(dst), { index: 1 }, 'verified, it is lasting, as the source row was');
   } finally { cleanup(dir); }
 });
 

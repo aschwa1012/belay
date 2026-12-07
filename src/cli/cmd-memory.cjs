@@ -251,7 +251,7 @@ function unnamedNamespaces(items, opts) {
 // One row's store arguments, or the reason it cannot be one. Status, ids, times, supersedes, ttl and the
 // export's provenance fields are not carried: an imported row is a new row of this store, unverified until
 // it is verified here. Its type is always 'imported' (the file's own type is kept in body.imported_type) and its
-// source 'import', so no line of a file reaches the index or the corpus as a decision or a summary until someone
+// source 'import', so no line of a file reaches the index as a decision or a summary until someone
 // verifies it here (ADR 0043 §3).
 function importArgs(row, line, opts, sha) {
   const bad = (field, why) => ({ error: { code: 'E_ARGS', message: `${field} ${why}` } });

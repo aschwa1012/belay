@@ -28,7 +28,6 @@ const DEFAULTS = Object.freeze({
   bottle: false,
   bottle_bytes: 65536,
   wrapup: false,
-  knowledge_agent: false,
   // ADR 0047: notes workers mean to share. Every behaviour below sits behind `notes`.
   notes: false, // the lever as a block states it; an unstated `notes` resolves ON when the block has a project and keeps redaction (resolveNotes), so a run with no memory.project behaves as before. This is the one default: the run side re-exports it
   notes_match_threshold: 0.8, // operator 2026-10-15 from the planted-duplicate study (offline/duplicates): valid only for the embedder it was measured on (voyage-4-nano q4, 1024); re-measure if the embedder changes
@@ -69,7 +68,7 @@ const DEFAULTS = Object.freeze({
 });
 
 const BOOLEAN_KEYS = ['redact', 'capture', 'observations', 'project_writes', 'cost_ledger',
-  'turn_rows', 'first_message_index', 'bottle', 'wrapup', 'knowledge_agent', 'notes', 'archive_review_auto'];
+  'turn_rows', 'first_message_index', 'bottle', 'wrapup', 'notes', 'archive_review_auto'];
 const MODEL_RE = /^claude-(haiku|sonnet|opus)-5-5$/; // a Claude 5.5 model id: the only models the roster allows (ADR 0021 amendments 5 and 6)
 const SUMMARIES = ['off', 'mechanical'];
 const SCRUB_ACTIONS = ['off', 'propose', 'apply'];
@@ -143,9 +142,12 @@ function boundedInt(v, max) {
 // silently run without what it asked for); every other removed key is IGNORED, with a warning that names it, so an older spec or
 // config keeps working. A stored run row is read with `stored: true`: both kinds are dropped, never refused, and never warned.
 const REFUSED_KEYS = Object.freeze(['native_memory', 'handback_question']);
-const IGNORED_KEYS = Object.freeze(['rules', 'notes_reflection', 'notes_lesson_question', 'notes_overflow_line', 'notes_trust_wording', 'note_review', 'note_review_model', 'note_review_cost_cap_usd']);
+const IGNORED_KEYS = Object.freeze(['rules', 'notes_reflection', 'notes_lesson_question', 'notes_overflow_line', 'notes_trust_wording', 'note_review', 'note_review_model', 'note_review_cost_cap_usd', 'knowledge_agent']);
+// A removed lever that did something when it was on: an off value is ignored like any removed key, an on value is refused (not stored rows).
+const REFUSED_WHEN_ON_KEYS = Object.freeze(['knowledge_agent']);
 const refusedMessage = (k, prefix = 'memory.') => `${prefix}${k} was removed (it was an eval-only key nothing sets): delete the key`;
 const ignoredMessage = (k, prefix = 'memory.') => `${prefix}${k} was removed and is ignored: delete the key`;
+const refusedOnMessage = (k, prefix = 'memory.') => `${prefix}${k} was removed and cannot be turned on: delete the key`;
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
 // Returns { value } (every key present, defaults filled) or { error } naming the key. `undefined` and null
@@ -159,6 +161,8 @@ function parseMemoryBlock(block, opts = {}) {
   if ([...REFUSED_KEYS, ...IGNORED_KEYS].some((k) => has(block, k))) {
     const bad = REFUSED_KEYS.find((k) => has(block, k));
     if (bad && !opts.stored) return { error: refusedMessage(bad) };
+    const on = REFUSED_WHEN_ON_KEYS.find((k) => has(block, k) && block[k] !== false);
+    if (on && !opts.stored) return { error: refusedOnMessage(on) };
     ignored = IGNORED_KEYS.filter((k) => has(block, k));
     const copy = { ...block };
     for (const k of [...REFUSED_KEYS, ...IGNORED_KEYS]) delete copy[k];
@@ -302,4 +306,4 @@ function specOf(key) {
 
 const TYPES = Object.freeze(Object.fromEntries(Object.keys(DEFAULTS).map((k) => [k, specOf(k)])));
 
-module.exports = { ROUTING_TYPE_RE, ROUTING_MAX, REFUSED_KEYS, IGNORED_KEYS, refusedMessage, ignoredMessage, DEFAULTS, defaultLevers, TYPES, MODE_VALUES, parseMemoryBlock, isDefault };
+module.exports = { ROUTING_TYPE_RE, ROUTING_MAX, REFUSED_KEYS, IGNORED_KEYS, REFUSED_WHEN_ON_KEYS, refusedMessage, ignoredMessage, refusedOnMessage, DEFAULTS, defaultLevers, TYPES, MODE_VALUES, parseMemoryBlock, isDefault };

@@ -247,7 +247,7 @@ test('permission_list and permission_decide: listed for the orchestrator after t
   assert.ok(REAL_TOOLS.listingBytes('orchestrator', { permissions: true }) <= REAL_TOOLS.BUDGET.orchestrator);
   // Wording audit (8a): a run that does not turn the permission channel on (run lever permission_prompt) is not shown them.
   assert.ok(!REAL_TOOLS.toolsFor('orchestrator').some((x) => x.name.startsWith('permission_')));
-  assert.ok(!REAL_TOOLS.toolsFor('orchestrator', { notes: true, knowledge: true, queries: true }).some((x) => x.name.startsWith('permission_')));
+  assert.ok(!REAL_TOOLS.toolsFor('orchestrator', { notes: true, queries: true }).some((x) => x.name.startsWith('permission_')));
 
   const data = sandboxDir('permit-n');
   const a = launch({ role: 'orchestrator', data }); // fake core, default

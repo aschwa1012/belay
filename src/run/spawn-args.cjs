@@ -23,8 +23,8 @@ const checkMemoryQueries = (list) => MQ.check(list, 'spawn', fail);
 
 // NTFS is case-insensitive, so W1 and w1 share one directory, and another run's row of the same id would be restated. A caller-named id is fresh only when no row in the
 // store has it (any state, any run, compared without case) and no directory holds it. A restart, resume or adopt of the same row never comes through spawn.
-// A job or knowledge worker's id is the harness's: the model cannot name one (tools.cjs refuses the prefixes), and the harness makes the worker's directory (the corpus, the stage files) before the spawn.
-const harnessOwned = (id) => isJobId(id) || id.startsWith('knowledge-');
+// A job worker's id is the harness's: the model cannot name one (tools.cjs refuses the prefixes), and the harness makes the worker's directory (the stage files) before the spawn.
+const harnessOwned = (id) => isJobId(id);
 // One exception: this run's own stopped or dead worker of the exact same id has no live process, and the product re-spawns such an id in place (the row is restated, the directory reused).
 // Returns true when it made the id's directory: a fresh named id is reserved the same way a generated one is, so a named spawn and a generated one cannot both take it.
 async function checkIdFree(core, dataDir, id, runId) {
