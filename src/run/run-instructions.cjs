@@ -13,7 +13,7 @@ const I = require('./instructions.cjs');
 
 const NAMES = ['CLAUDE.md', 'CLAUDE.local.md'];
 const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
-const base = (dataDir, runId) => path.join(dataDir, `instructions-${String(runId).replace(/[^\w.-]/g, '_')}`);
+const { base, readFrozen, summary, statusLine } = require('../core/frozen-instructions-view.cjs'); // the read side, which `belay status` loads too
 
 // One file of the project folder: its bytes, or why it gives none. A symbolic link is refused as in instructions.cjs.
 function readPart(projectDir, name) {
@@ -43,13 +43,6 @@ function fixRunInstructions({ dataDir, runId, projectDir }) {
   } catch (e) { return { ok: false, reason: (e && e.message) || String(e) }; }
 }
 
-function readFrozen(dataDir, runId) {
-  try {
-    const rec = JSON.parse(fs.readFileSync(`${base(dataDir, runId)}.json`, 'utf8'));
-    return rec && Array.isArray(rec.parts) ? { rec, file: `${base(dataDir, runId)}.md` } : null;
-  } catch { return null; }
-}
-
 // A spawn: the frozen text into the worker's own data dir (the file every launch passes), or why there is none. null when the
 // project folder had neither file (nothing unreadable): the caller keeps the older rules, the tree's or the trusted commit's copy.
 function copyFrozen(frozen, dir) {
@@ -63,13 +56,6 @@ function copyFrozen(frozen, dir) {
   if (!bytes || sha256(bytes) !== rec.sha256) return { path: null, reason: 'the frozen run instructions are missing or changed since run start, so none were copied', parts: [], source: 'run start' };
   return { ...I.writeCopy(bytes, dir), parts, source: 'run start' };
 }
-
-// For `belay status`: what every worker of the run gets, or null for a run with no frozen record.
-function summary(dataDir, runId) {
-  const f = runId ? readFrozen(dataDir, runId) : null;
-  return f ? { parts: f.rec.parts.map((p) => p.name), reason: f.rec.reason || null, absent: !!f.rec.absent } : null;
-}
-const statusLine = (s) => (s ? `instructions: ${s.absent ? 'none in the project folder, so each Claude Code agent uses the CLAUDE.md of its own tree or commit, as before' : s.parts.length ? `${s.parts.join(' and ')} from the project folder, frozen at run start, for every Claude Code agent` : `none (${s.reason})`}` : null);
 
 // An orchestrator launch: the same frozen text, else its own copy of the project folder's CLAUDE.md as before.
 function forOrchestrator({ dataDir, runId, worktree, dir }) {
