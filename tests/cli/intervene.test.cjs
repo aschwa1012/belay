@@ -372,9 +372,8 @@ test('take-control and task assign: the lease is stamped with the task\'s run, n
     assert.strictEqual(rc.run_id, t.run_id);
     assert.strictEqual(rc.run_id_source, 'task row');
 
-    const diff = await core.store.diff({ since_ms: 0, run_id: t.run_id });
-    const leaseIds = [...diff.tables.lease.added, ...diff.tables.lease.updated].map((l) => l.id);
-    assert.ok(leaseIds.includes(rc.new_lease.id), `store.diff for run ${t.run_id} must list the new lease; got ${JSON.stringify(diff.tables.lease)}`);
+    const held = await core.task.get({ task_id: t.id });
+    assert.strictEqual(held.lease && held.lease.id, rc.new_lease.id, 'the task row names the new lease, which belongs to its run');
   } finally {
     const stop = runStopSync(dataDir, runId);
     if (stop.status !== 0) process.emitWarning(`cleanup stop failed: ${stop.stdout} / ${stop.stderr}`);

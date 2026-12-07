@@ -35,19 +35,15 @@ async function leased(runId, workerId) {
   return { c, t, lease };
 }
 
-const leaseRows = async (c, leaseId, since) => {
-  const d = await c.store.diff({ since_ms: since });
-  return [...d.tables.lease.added, ...d.tables.lease.updated].filter((r) => r.id === leaseId);
-};
+const leaseRows = async (c, leaseId) => require('../../src/core/rows.cjs').history(cores[0].owner.engine.store, 'lease', leaseId); // cores[0] is the in-process owner
 
 test('the first dead row releases the worker\'s lease as holder_dead, reopens its task and names it on the row', async () => {
-  const since = Date.now() - 1;
   const { c, t, lease } = await leased('run-dead', 'wd');
   const row = await c.worker.write({ id: 'wd', state: 'dead', pid: deadPid(), exit_code: 1, death_established_by: 'exit-event' });
   assert.deepStrictEqual(row.leases_released, [{ lease_id: lease.id, task_id: t.id }]);
   const task = await c.task.get({ task_id: t.id });
   assert.deepStrictEqual([task.state, task.lease, task.holds_files], ['open', null, true], 'open, unleased, and the task still holds its paths');
-  const last = (await leaseRows(c, lease.id, since)).pop();
+  const last = (await leaseRows(c, lease.id)).pop();
   assert.deepStrictEqual([last.released_reason, last.released_at != null], ['holder_dead', true]);
   // Assignable at once to another worker, no expiry waited out.
   await c.worker.write(live('wd2'));
@@ -111,13 +107,12 @@ const workerCore = async (runId, workerId) => {
 const deadRow = (id) => ({ id, state: 'dead', pid: deadPid(), exit_code: 1, death_established_by: 'exit-event' });
 
 test('a hand-back that reaches the core after its holder\'s dead row is accepted as a release, and the receipt says why', async () => {
-  const since = Date.now() - 1;
   const { c, t, lease } = await leased('run-late', 'wl');
   const w = await workerCore('run-late', 'wl');
   await c.worker.write(deadRow('wl')); // the interleaving: the death lands first, the adapter's release after it
-  const before = await leaseRows(c, lease.id, since);
+  const before = await leaseRows(c, lease.id);
   const out = await w.lease.release({ lease_id: lease.id, result: { summary: 'did it' } });
-  const after = await leaseRows(c, lease.id, since);
+  const after = await leaseRows(c, lease.id);
   assert.deepStrictEqual(after.map((r) => [r.seq, r.released_at, r.released_reason]), before.map((r) => [r.seq, r.released_at, r.released_reason]), 'the lease row is not written again: its death release stands');
   assert.deepStrictEqual([out.state, out.handoff.result, out.handoff.lease_id, out.lease_released_by], ['released', { summary: 'did it' }, lease.id, 'holder_dead']);
   assert.match(out.note, /already released when its holder wl died/);

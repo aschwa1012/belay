@@ -1,7 +1,7 @@
 'use strict';
 require('../helpers/tmp.cjs');
 // relaunch-text-pin.test.cjs — a worker that lost nothing reads, byte for byte, the first text it read before belay named lost tasks. The fixture
-// (tests/fixtures/relaunch-texts/base-311e10ad5.json) holds every relaunch first text as the code before that change wrote it, with ids, paths and
+// (tests/fixtures/relaunch-texts/base-311e10ad5.json) holds every relaunch first text as the code before that change wrote it (less the resume line's dropped "Recover context" tail), with ids, paths and
 // long numbers normalised: a resume between turns, a restart, a restart holding two tasks, the replace branch, a resume after a mid-turn park and a
 // Codex resume turn. Real core and run manager, the fake executables. FULL equality, not a prefix.
 

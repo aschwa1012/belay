@@ -1,6 +1,6 @@
 'use strict';
 require('../helpers/temp-root.cjs').enforceSafeTemp(process.env); // scratch never lands in an indexed folder, even for a bare `node file`
-// memory-views.test.cjs — ADR 0043 decision 3, the read-only memory views: additive `belay diff` fields,
+// memory-views.test.cjs — ADR 0043 decision 3, the read-only memory views:
 // `belay logs --memory`, a wrap-up in `belay notices`, and the doctor's `memory-index` rung. Everything runs
 // the built CLI as a subprocess against a sandbox store planted through the core; nothing here touches the
 // repository's own store. The three doctor states are planted by writing the `meta` marker the way an owner
@@ -68,45 +68,6 @@ function markVerified(dataDir, id) {
   try { db.prepare("UPDATE memory_entries SET status = 'verified', status_receipt = 'test:planted', status_by = 'operator', status_at = ?, updated_at = ? WHERE id = ?").run(Date.now(), Date.now(), id); }
   finally { db.close(); }
 }
-
-test('diff: additive memory_ledger with counts by type and status and the ledger rows since the mark; counts.memory and tables are unchanged in shape', async () => {
-  const dir = sandbox();
-  const dataDir = `${dir}/.belay`;
-  try {
-    const p = await plant(dataDir);
-    const r = cli('diff', [RUN, '--since', String(p.markMs)], dataDir);
-    assert.strictEqual(r.status, 0, r.stderr);
-    const j = JSON.parse(r.stdout);
-    assert.deepStrictEqual(Object.keys(j.counts.memory).sort(), ['added', 'expired', 'superseded', 'updated'], 'counts.memory keeps its four keys');
-    assert.ok(!('memory_event' in j.tables) && !('usage' in j.tables), 'the ledger tables are not added to tables');
-    const m = j.memory_ledger;
-    assert.deepStrictEqual(m.by_type, { finding: 1, observation: 1 }, 'the row from before the mark is not counted');
-    assert.deepStrictEqual(m.by_status, { unverified: 1, verified: 1 });
-    assert.strictEqual(m.events.count, 3);
-    assert.deepStrictEqual(m.events.rows.map((e) => e.id), [p.ev.id, p.wrap.id, p.run.id]);
-    assert.deepStrictEqual(m.events.rows[0].row_ids, [p.b.id], 'row_ids come back parsed');
-    assert.strictEqual(m.events.truncated, false);
-    assert.strictEqual(m.usage.count, 1);
-    assert.strictEqual(m.usage.rows[0].id, p.usage.id);
-    // A mark after everything: empty, not absent.
-    const later = JSON.parse(cli('diff', [RUN, '--since', String(Date.now() + 1000)], dataDir).stdout).memory_ledger;
-    assert.deepStrictEqual(later.by_type, {});
-    assert.strictEqual(later.events.count, 0);
-    assert.strictEqual(later.usage.count, 0);
-  } finally { cleanup(dir); }
-});
-
-test('diff: a store with no memory.db answers an empty ledger and creates no file', async () => {
-  const dir = sandbox();
-  const dataDir = `${dir}/.belay`;
-  try {
-    const r = cli('diff', ['--all'], dataDir);
-    assert.strictEqual(r.status, 0, r.stderr);
-    const m = JSON.parse(r.stdout).memory_ledger;
-    assert.deepStrictEqual(m, { by_type: {}, by_status: {}, events: { count: 0, truncated: false, rows: [] }, usage: { count: 0, truncated: false, rows: [] } });
-    assert.deepStrictEqual(listDir(dataDir), []);
-  } finally { cleanup(dir); }
-});
 
 test('logs --memory: the worker\'s own rows (index view) and events, ordered by time after the tail; other workers\' items and the default form are untouched; reading writes nothing', async () => {
   const dir = sandbox();

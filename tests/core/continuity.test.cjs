@@ -1,5 +1,5 @@
 'use strict';
-// continuity.test.cjs — the two briefing artefacts and their byte budgets (api.md §3, ADR 0007 §2, §7).
+// continuity.test.cjs — the two resume artefacts and their byte budgets (api.md §3, ADR 0007 §2, §7).
 // Both are derived from rows only, both label worker-stated content as stated and unverified, and
 // neither may exceed its budget measured with Buffer.byteLength.
 
@@ -42,7 +42,7 @@ after(async () => {
   ]);
 });
 
-test('resumeLine names the task, its state, the lease and the briefing, inside 400 bytes', async () => {
+test('resumeLine names the task, its state and the lease, inside 400 bytes', async () => {
   const l = await orch.continuity.resumeLine({ task_id: taskId });
   assert.ok(l.bytes <= LINE_MAX, `${l.bytes} bytes exceeds the ${LINE_MAX}-byte hook budget`);
   assert.strictEqual(l.bytes, Buffer.byteLength(l.text, 'utf8'));
@@ -52,7 +52,7 @@ test('resumeLine names the task, its state, the lease and the briefing, inside 4
   assert.ok(l.text.includes(taskId));
   assert.ok(l.text.includes('assigned'));
   assert.ok(l.text.includes(leaseId));
-  assert.ok(l.text.endsWith(`Recover context: briefing task_id=${taskId}.`), 'a resume points to the briefing, which holds the context');
+  assert.strictEqual(l.text, `task ${taskId} state=assigned lease=${leaseId}.`, 'the line carries no pointer to a tool that does not exist');
   assert.ok(!l.text.includes('memory_search') && !l.text.includes('No worker-stated'), 'no search that cannot succeed, no claim about a checkpoint nobody asks for');
   assert.strictEqual(l.checkpoint_id, null, 'no checkpoint exists yet');
 });
@@ -77,7 +77,7 @@ test('a worker-stated next step is carried and labelled, and an overlong one is 
   l = await orch.continuity.resumeLine({ task_id: taskId });
   assert.ok(l.bytes <= LINE_MAX, `${l.bytes} bytes: an overlong claim must be truncated, never allowed to overflow`);
   assert.ok(l.text.includes('xxxxx'));
-  assert.ok(l.text.endsWith(`briefing task_id=${taskId}.`), 'truncation trims the claim, not the pointer to the briefing');
+  assert.ok(l.text.startsWith(`task ${taskId} state=assigned lease=${leaseId}.`) && l.bytes > 300, 'truncation trims the claim, never the head');
 });
 
 test('multi-byte text never splits a character or overflows the budget', async () => {

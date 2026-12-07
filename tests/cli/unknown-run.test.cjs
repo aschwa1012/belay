@@ -1,6 +1,6 @@
 'use strict';
 process.env.BELAY_TEST_MODE = '1'; process.env.BELAY_TEST_SKIP_EMBEDDER_WARMUP = '1';
-// unknown-run.test.cjs — workers, tasks, diff and usage refuse a run id with no run row, as receipts does
+// unknown-run.test.cjs — tasks refuses a run id with no run row, as receipts does
 // (exit 1, the fact and the next step), instead of answering an empty result with exit 0. The built CLI is
 // spawned on an empty sandbox with no store; the data dir listing is compared before and after.
 
@@ -9,7 +9,7 @@ const assert = require('node:assert');
 const { spawnSync } = require('node:child_process');
 const { ROOT, CLI, sandbox, cleanup, listRecursive } = require('./stop-helpers.cjs');
 
-for (const cmd of ['workers', 'tasks', 'diff', 'usage', 'receipts']) {
+for (const cmd of ['tasks', 'receipts']) {
   test(`${cmd}: an unknown run id is refused with exit 1 and a next step`, () => {
     const dir = sandbox();
     const dataDir = `${dir}/.belay`;

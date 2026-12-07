@@ -1,6 +1,6 @@
 'use strict';
 // memory-summaries.cjs — ADR 0047 decision 1: with the `notes` lever on, a run summary is written to `summary/<project>`,
-// where the index and the default search never look, and is found on demand by this lookup. The briefing on resume
+// where the index and the default search never look, and is found on demand by this lookup. The resume document on resume
 // (continuity.resumeDoc) reads the same `find`. A read: every statement is a SELECT, and nothing here needs the embedder.
 //
 // `files` are matched worktree-relative: a summary matches when a file it records (the files it modified or looked

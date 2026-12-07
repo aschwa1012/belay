@@ -181,7 +181,7 @@ function assignTx(E, caller, args, { checkOnly, identity, state }) {
 
 
     // Build step 6a-2, design item 1: a lease belongs to its task's run, never the caller's — an
-    // operator writing from the CLI (run_id 'cli') must not produce a lease no run's store.diff can see.
+    // operator writing from the CLI (run_id 'cli') must not produce a lease its run cannot see.
     const t = Date.now(), by = E.writtenBy(caller);
     const lease = rows.append(E.store, 'lease', {
       id: rows.newId(), task_id: args.task_id, run_id: ownerRun, holder: args.worker_id,

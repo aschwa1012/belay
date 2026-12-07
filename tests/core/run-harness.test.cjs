@@ -18,7 +18,6 @@ const HF = require('../../src/cli/run-harness-facts.cjs');
 const RH = require('../../src/core/run-harness.cjs');
 
 const SHA = 'a'.repeat(64);
-const { descriptorOf } = require('../../src/cli/cmd-diff.cjs');
 const open = (dir, role, run) => openCore({ dataDir: `${dir}/data`, caller: { role, run_id: run, pid: process.pid }, embed: false });
 
 test('the run process states the facts, the build comes from the stamp, and a later epoch carries them under its own build', async () => {
@@ -108,13 +107,6 @@ test('belay receipts prints the build on the run line, in text and in JSON; a ru
     assert.ok(out.stdout.split(String.fromCharCode(10)).map((l) => l.replace(String.fromCharCode(13), "")).includes(want), out.stdout);
     assert.match(RH.line(null), /^not recorded$/);
   } finally { cleanup(dir); }
-});
-
-test('belay diff names a build change between epochs on the run descriptor', () => {
-  const h = (build) => JSON.stringify({ build });
-  assert.strictEqual(descriptorOf('run', { epoch: 1, harness: h('belay@0.3.2+aaaaaaaaaaaa') }), 'epoch 1 build belay@0.3.2+aaaaaaaaaaaa');
-  assert.strictEqual(descriptorOf('run', { epoch: 2, harness: h('belay@0.3.3+bbbbbbbbbbbb') }), 'epoch 2 build belay@0.3.3+bbbbbbbbbbbb');
-  assert.strictEqual(descriptorOf('run', { epoch: 3, harness: null }), 'epoch 3', 'a row from before the column');
 });
 
 test('when the store owner and the run process are different builds the line labels each; a marker the core would refuse is left out, not sent', async () => {

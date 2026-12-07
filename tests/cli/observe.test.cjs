@@ -1,8 +1,8 @@
 'use strict';
 require('../helpers/tmp.cjs'); // a plain `node --test` of this file keeps its temp dirs out of the real temp dir
 // observe.test.cjs — build step 4b, amended by the
-// orchestrator's Amendment section (B1, B3, B4, B5). Drives the built CLI's `tasks` and `briefing`
-// as subprocesses, with the scaffolding of tests/cli/status.test.cjs and tests/cli/stop-helpers.cjs.
+// orchestrator's Amendment section (B1, B3, B4, B5). Drives the built CLI's `tasks`
+// as a subprocess, with the scaffolding of tests/cli/status.test.cjs and tests/cli/stop-helpers.cjs.
 // `memory search`/`memory stats` are tests/cli/memory.test.cjs's own file (B4).
 
 const { test } = require('node:test');
@@ -17,9 +17,6 @@ const { ROOT, CLI, sandbox, cleanup, listRecursive } = require('./stop-helpers.c
 
 function tasksJson(args, dataDir) {
   return spawnSync(process.execPath, [CLI, 'tasks', ...args, '--data', dataDir, '--json'], { cwd: ROOT, windowsHide: true, encoding: 'utf8' });
-}
-function briefingJson(args, dataDir) {
-  return spawnSync(process.execPath, [CLI, 'briefing', ...args, '--data', dataDir, '--json'], { cwd: ROOT, windowsHide: true, encoding: 'utf8' });
 }
 
 // B3: reading never writes, asserted by the sorted NAME listing (immune to an owner's own background
@@ -36,8 +33,7 @@ const vec = (seed) => Array.from({ length: 384 }, (_, i) => (((i + seed) % 7) + 
 // B5's planting recipe, exactly as tests/core/methods.test.cjs plants rows: run.attach, worker.write
 // (state running, this test's own live pid), task.create twice (the second depends_on the first),
 // task.assign of the first to the worker, continuity.checkpoint (source 'harness' since the caller is
-// orchestrator), and three memory.store rows with a supplied 384-float embedding. The unassigned second
-// task is what `belay briefing --task <id>` prints with no lease.
+// orchestrator), and three memory.store rows with a supplied 384-float embedding.
 async function plant(dataDir, runId, pid) {
   const core = await openCore({ dataDir, caller: { role: 'orchestrator', run_id: runId, pid: process.pid } });
   try {
@@ -128,64 +124,13 @@ test("tasks: lists the run's tasks with lease, holder liveness, checkpoint age a
   cleanup(dir);
 });
 
-// ================================================================ briefing
-
-test('briefing: prints the resume line under 400 bytes and the document under 4,096 bytes for a worker and for a task, names the unverified section, and an unknown id is E_NOT_FOUND with exit 1', async () => {
-  const dir = sandbox();
-  const dataDir = `${dir}/.belay`;
-  const { t1, t2 } = await plant(dataDir, 'run-c', process.pid);
-
-  const rWorker = checked(() => briefingJson(['w1'], dataDir), dataDir, 'briefing w1');
-  assert.strictEqual(rWorker.status, 0, `briefing w1: ${rWorker.stdout} / ${rWorker.stderr}`);
-  const jWorker = JSON.parse(rWorker.stdout);
-  assert.deepStrictEqual(jWorker.selector, { worker_id: 'w1' });
-  assert.ok(jWorker.line.bytes <= 400, `line.bytes ${jWorker.line.bytes} exceeds 400`);
-  assert.ok(jWorker.doc.bytes <= 4096, `doc.bytes ${jWorker.doc.bytes} exceeds 4096`);
-  assert.strictEqual(jWorker.line.task_id, t1.id, "briefing w1 must resolve through the worker's own lease");
-  assert.ok(jWorker.doc.sections.some((s) => /unverified/i.test(s)), `no section names 'unverified': ${JSON.stringify(jWorker.doc.sections)}`);
-  // Blocking finding: the memory section must carry the rows planted in the task's OWN run namespace
-  // (run/run-c), not read as empty because the CLI asked the placeholder namespace run/cli.
-  const memSection = (jWorker.doc.text.split(/## recent memory rows tagged[^\n]*\n/)[1] || '').trim();
-  assert.ok(!/^\(none\)/.test(memSection), `the memory section must show the planted rows, not '(none)': ${jWorker.doc.text}`);
-  assert.match(memSection, /note \d about task/, `expected a planted memory row line: ${memSection}`);
-
-  const rTask = checked(() => briefingJson(['--task', t2.id], dataDir), dataDir, 'briefing --task t2');
-  assert.strictEqual(rTask.status, 0, `briefing --task: ${rTask.stdout} / ${rTask.stderr}`);
-  const jTask = JSON.parse(rTask.stdout);
-  assert.deepStrictEqual(jTask.selector, { task_id: t2.id });
-  assert.strictEqual(jTask.line.lease_id, null, 'the unassigned task must carry no lease id');
-  assert.ok(jTask.doc.sections.some((s) => /unverified/i.test(s)));
-
-  // Text mode: the line, a blank line, then the document, with the unverified heading present.
-  const rText = checked(
-    () => spawnSync(process.execPath, [CLI, 'briefing', 'w1', '--data', dataDir], { cwd: ROOT, windowsHide: true, encoding: 'utf8' }),
-    dataDir, 'briefing w1 (text)',
-  );
-  assert.strictEqual(rText.status, 0, `briefing w1 text: ${rText.stdout} / ${rText.stderr}`);
-  const lines = rText.stdout.split(/\r?\n/);
-  assert.strictEqual(lines[0], jWorker.line.text, 'the first line must be the resume line');
-  assert.strictEqual(lines[1], '', 'the second line must be blank');
-  assert.match(rText.stdout, /unverified/i);
-
-  const rUnknownWorker = checked(() => briefingJson(['no-such-worker'], dataDir), dataDir, 'briefing unknown worker');
-  assert.strictEqual(rUnknownWorker.status, 1, `unknown worker: ${rUnknownWorker.stdout} / ${rUnknownWorker.stderr}`);
-  assert.strictEqual(JSON.parse(rUnknownWorker.stderr).error.code, 'E_NOT_FOUND');
-
-  const rUnknownTask = checked(() => briefingJson(['--task', 'no-such-task'], dataDir), dataDir, 'briefing unknown task');
-  assert.strictEqual(rUnknownTask.status, 1, `unknown task: ${rUnknownTask.stdout} / ${rUnknownTask.stderr}`);
-  assert.strictEqual(JSON.parse(rUnknownTask.stderr).error.code, 'E_NOT_FOUND');
-
-  cleanup(dir);
-});
-
 // ================================================================ import graph and cold start
 
-test('tasks, memory and briefing: no CLI path to any of them loads the embedder', async () => {
+test('tasks and memory: no CLI path to either loads the embedder', async () => {
   const probe = `
     require(${JSON.stringify(CLI)});
     require(${JSON.stringify(`${ROOT}/src/cli/cmd-tasks.cjs`)});
     require(${JSON.stringify(`${ROOT}/src/cli/cmd-memory.cjs`)});
-    require(${JSON.stringify(`${ROOT}/src/cli/cmd-briefing.cjs`)});
     const hit = Object.keys(require.cache).filter(k => /src[\\\\/]core[\\\\/]embedder\\.cjs$/i.test(k));
     process.stdout.write(JSON.stringify(hit));
   `;
@@ -207,7 +152,7 @@ test('tasks, memory and briefing: no CLI path to any of them loads the embedder'
     '',
   ].join('\n'));
   try {
-    for (const args of [['tasks'], ['memory', 'stats'], ['briefing', 'w1']]) {
+    for (const args of [['tasks'], ['memory', 'stats']]) {
       const dumpFile = path.join(dumpDir, `${args.join('-')}.json`);
       const beforeListing = listRecursive(dataDir);
       const r = spawnSync(process.execPath, [CLI, ...args, '--data', dataDir, '--json'], {

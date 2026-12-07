@@ -67,7 +67,7 @@ test('the closing wake, record and report: Codex workers are left out of the dol
   assert.doesNotMatch(DS.textOf({ ...base, workers_cost_usd: 0.13 }, opts), /Codex/, 'no Codex worker: the text is what it was');
 });
 
-test('status and belay workers: a Codex row that says 0 is null (and carries its cached tokens); a Claude Code zero stays 0', async () => {
+test('status and belay agents: a Codex row that says 0 is null (and carries its cached tokens); a Claude Code zero stays 0', async () => {
   const dir = H.sandbox(), dataDir = `${dir}/.belay`;
   try {
     const core = await openCore({ dataDir, caller: { role: 'orchestrator', run_id: 'run-wk', pid: process.pid } });
@@ -83,13 +83,13 @@ test('status and belay workers: a Codex row that says 0 is null (and carries its
       assert.strictEqual(st.find((w) => w.id === 'cc').cost_usd, 0);
       assert.ok(!('cache_read_tokens' in st.find((w) => w.id === 'cc')), 'a Claude Code entry keeps its shape');
     } finally { await core.shutdownOwner(); await core.close(); }
-    const run = (extra) => spawnSync(process.execPath, [H.CLI, 'workers', '--all', ...extra, '--data', dataDir], { cwd: H.ROOT, windowsHide: true, encoding: 'utf8' }).stdout;
-    const j = JSON.parse(run(['--json'])).workers;
+    const run = (extra) => spawnSync(process.execPath, [H.CLI, 'agents', ...extra, '--data', dataDir], { cwd: H.ROOT, windowsHide: true, encoding: 'utf8' }).stdout;
+    const j = JSON.parse(run(['--json'])).agents;
     assert.strictEqual(j.find((w) => w.id === 'cx').cost_usd, null);
     assert.strictEqual(j.find((w) => w.id === 'cc').cost_usd, 0);
-    const lines = run([]).split('\n');
-    assert.match(lines.find((l) => l.startsWith('cx')), /not priced/);
-    assert.doesNotMatch(lines.find((l) => l.startsWith('cc')), /not priced/);
+    const text = run([]);
+    assert.match(text, /^cx[^\n]*\n[^\n]*\n[^\n]*cost not priced/m);
+    assert.match(text, /^cc[^\n]*\n[^\n]*\n[^\n]*cost \$0\.0000/m);
   } finally { H.cleanup(dir); }
 });
 

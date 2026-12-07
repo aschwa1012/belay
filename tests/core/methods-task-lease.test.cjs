@@ -12,6 +12,7 @@ const { core, sandbox, cleanup, callerFor, deadPid, sleep } = require('./helpers
 
 const { openCore } = core('index.cjs');
 const { teardown } = require('../helpers/teardown.cjs');
+const { snapshot } = require('../helpers/table-snapshot.cjs');
 
 let dir, orch, worker, operator, wid = 'w1';
 
@@ -146,7 +147,7 @@ test('task.assign refuses a done task with E_TASK_DONE and writes nothing', asyn
   const t = await orch.task.create({ spec: 'finished work', acceptance: { commands: [{ argv: [process.execPath, '-e', 'process.exit(0)'] }] } });
   await orch.task.assign({ task_id: t.id, worker_id: wid });
   assert.strictEqual((await orch.task.evaluate({ task_id: t.id, worktree: dir })).state, 'done');
-  const snap = async () => JSON.stringify((await orch.store.diff({ since_ms: 0 })).tables);
+  const snap = async () => snapshot(orch);
   const before = await snap();
   await assert.rejects(orch.task.assign({ task_id: t.id, worker_id: wid }), e => {
     assert.strictEqual(e.code, 'E_TASK_DONE');

@@ -22,7 +22,7 @@ function harness(task, manager = {}) {
     calls.push([m, a]);
     if (m === 'task.assign') return { task: { id: a.task_id, spec: 'do it', state: 'assigned', ...task }, new_lease: { id: 'L1' } };
     if (m === 'task.get') return { id: a.task_id, state: 'assigned', lease: { id: 'L1' } };
-    if (m === 'continuity.resumeLine') return { text: a.first === true ? `task ${a.task_id} lease=L1.` : `task ${a.task_id} state=assigned lease=L1. Recover context: briefing task_id=${a.task_id}.` };
+    if (m === 'continuity.resumeLine') return { text: a.first === true ? `task ${a.task_id} lease=L1.` : `task ${a.task_id} state=assigned lease=L1.` };
     throw new Error(`unexpected ${m}`);
   };
   const mgr = { _worker: () => ({}), message: async (a) => { sent.push(a.text); return { worker_id: a.worker_id, channel: 'stdin', bytes: 1 }; }, ...manager };

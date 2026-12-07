@@ -5,6 +5,7 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 const { core, sandbox, cleanup, callerFor } = require('./helpers.cjs');
+const { snapshot } = require('../helpers/table-snapshot.cjs');
 
 const { openCore } = core('index.cjs');
 
@@ -25,7 +26,7 @@ after(async () => {
 test('worker.write refuses a non-numeric started_at with E_ARGS and writes nothing', async () => {
   await orch.worker.write({ id: 'w-s1', substrate: 'claude-code', pid: process.pid, state: 'starting', turns: 0, started_at: Date.now() });
   const seq = (await orch.worker.get({ worker_id: 'w-s1' })).seq;
-  const snap = JSON.stringify((await orch.store.diff({ since_ms: 0 })).tables);
+  const snap = snapshot(orch);
 
   for (const bad of ['soon', '1700000000000', 1.5, NaN, Infinity, true, {}]) {
     await assert.rejects(
@@ -41,7 +42,7 @@ test('worker.write refuses a non-numeric started_at with E_ARGS and writes nothi
   }
 
   assert.strictEqual((await orch.worker.get({ worker_id: 'w-s1' })).seq, seq, 'a refused write must not append');
-  assert.strictEqual(JSON.stringify((await orch.store.diff({ since_ms: 0 })).tables), snap, 'the store must be unchanged');
+  assert.strictEqual(snapshot(orch), snap, 'the store must be unchanged');
 });
 
 test('worker.write refuses a bad started_at on a first write and leaves no row', async () => {
@@ -77,7 +78,7 @@ test('worker.write caps the echoed bad started_at at 80 characters', async () =>
 test('worker.write refuses an unsafe integer started_at with E_ARGS and leaves the store readable', async () => {
   await orch.worker.write({ id: 'w-u1', substrate: 'claude-code', pid: process.pid, state: 'starting', turns: 0 });
   const seq = (await orch.worker.get({ worker_id: 'w-u1' })).seq;
-  const snap = JSON.stringify((await orch.store.diff({ since_ms: 0 })).tables);
+  const snap = snapshot(orch);
 
   for (const bad of [2 ** 53, 2 ** 53 + 2, -(2 ** 53 + 2), 1e300, Number.MAX_VALUE]) {
     await assert.rejects(
@@ -93,7 +94,7 @@ test('worker.write refuses an unsafe integer started_at with E_ARGS and leaves t
   }
 
   assert.strictEqual((await orch.worker.get({ worker_id: 'w-u1' })).seq, seq, 'a refused write must not append');
-  assert.strictEqual(JSON.stringify((await orch.store.diff({ since_ms: 0 })).tables), snap, 'the store must be unchanged');
+  assert.strictEqual(snapshot(orch), snap, 'the store must be unchanged');
   assert.ok(Array.isArray((await orch.worker.list({})).workers));
 });
 

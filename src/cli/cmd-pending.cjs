@@ -1,6 +1,6 @@
 'use strict';
 // cmd-pending.cjs — build step 6d, design item 5, ADR
-// 0020 decision 4. CLI slice, mode R: `belay pending [--all]`, the shape of cmd-workers.cjs. The
+// 0020 decision 4. CLI slice, mode R: `belay pending [--all]`, the shape of cmd-agents.cjs. The
 // contract is in src/cli/belay.cjs: run(ctx) -> { code, text, json }, never printing, never calling
 // process.exit.
 

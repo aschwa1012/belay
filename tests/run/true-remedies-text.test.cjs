@@ -86,7 +86,7 @@ test('a lease move that waits too long names tools that exist', async () => {
   try {
     await assert.rejects(LM.hold('true-remedies-key', 'the second move'), (e) => {
       assert.strictEqual(e.code, 'E_BUSY');
-      assert.match(e.message, /\(status and task_list; from the CLI, belay workers and belay tasks\); once it ends, retry$/);
+      assert.match(e.message, /\(status and task_list; from the CLI, belay agents and belay tasks\); once it ends, retry$/);
       assert.doesNotMatch(e.message, /worker_list/);
       return true;
     });
@@ -95,7 +95,7 @@ test('a lease move that waits too long names tools that exist', async () => {
   for (const n of ['status', 'task_list']) assert.ok(names.includes(n), `${n} is an orchestrator tool`);
   assert.ok(!names.includes('worker_list'));
   const src = fs.readFileSync(path.join(__dirname, '../../src/cli/belay.cjs'), 'utf8');
-  for (const c of ['workers', 'tasks']) assert.match(src, new RegExp(`^  ${c}:\\s+\\{ mode: 'R', module: './cmd-${c}\\.cjs'`, 'm'), `belay ${c} is a command`);
+  for (const c of ['agents', 'tasks']) assert.match(src, new RegExp(`^  ${c}:\\s+\\{ mode: 'R', module: './cmd-${c}\\.cjs'`, 'm'), `belay ${c} is a command`);
 });
 
 test('the multi-task review rule says a task left out leaves the whole review unjudged, and the core does that', async () => {

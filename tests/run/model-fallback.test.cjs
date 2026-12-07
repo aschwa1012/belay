@@ -52,7 +52,7 @@ test('the line is one short sentence naming both models', () => {
   assert.equal(l, 'worker w1: model switched: opus-5-5 -> opus-4-8 (refusal fallback) at 2026-11-08T05:00:00.000Z');
 });
 
-test('a worker whose session is moved to another model has the fact on its row, in status, workers and receipts', async () => {
+test('a worker whose session is moved to another model has the fact on its row, in status, agents and receipts', async () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-model-fb-'));
   const worktree = fwd(path.join(d, 'wt'));
   fs.mkdirSync(worktree, { recursive: true });
@@ -72,7 +72,7 @@ test('a worker whose session is moved to another model has the fact on its row, 
     assert.equal(row.model_fallback.to, 'fake-model-b');
     assert.equal(row.model, 'fake-model-b', 'the row names the model the session runs on now');
     const cli = (...a) => spawnSync(process.execPath, [CLI, ...a, '--data', `${fwd(d)}/.belay`], { encoding: 'utf8', windowsHide: true }).stdout;
-    for (const cmd of ['status', 'workers', 'receipts']) {
+    for (const cmd of ['status', 'agents', 'receipts']) {
       assert.match(cli(cmd), /model switched: fake-model-a -> fake-model-b \(refusal fallback\)/, `belay ${cmd} did not show the switch`);
     }
   } finally {

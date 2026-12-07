@@ -14,8 +14,7 @@
 //
 // The 300 ms cold-start budget (command table §5) is why nothing here spawns. A substrate binary is
 // checked by stat, and the evidence says so in as many words: this establishes that a file is on
-// disk at the path the launch table names, not that it runs. `belay mcp status --deep` is the
-// command that pays a process to find out whether something answers.
+// disk at the path the launch table names, not that it runs.
 
 const fs = require('node:fs');
 

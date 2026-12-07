@@ -1,6 +1,6 @@
 'use strict';
 require('../helpers/tmp.cjs'); // a plain `node --test` of this file keeps its temp dirs out of the real temp dir
-// logs-diff.test.cjs — build steps 4c and 4c-2. Drives the built CLI's `logs` and `diff` as subprocesses,
+// logs-diff.test.cjs — build steps 4c and 4c-2. Drives the built CLI's `logs` as a subprocess,
 // with the scaffolding of tests/cli/observe.test.cjs and tests/cli/stop-helpers.cjs. Every invocation is
 // bracketed by a recursive listing of the data dir that must be identical before and after; every
 // planted or spawned process is killed by exact pid in a `finally`.
@@ -17,9 +17,6 @@ const { ROOT, CLI, sandbox, cleanup, listRecursive, waitForExit, waitUntil } = r
 
 function logsJson(args, dataDir) {
   return spawnSync(process.execPath, [CLI, 'logs', ...args, '--data', dataDir, '--json'], { cwd: ROOT, windowsHide: true, encoding: 'utf8' });
-}
-function diffJson(args, dataDir) {
-  return spawnSync(process.execPath, [CLI, 'diff', ...args, '--data', dataDir, '--json'], { cwd: ROOT, windowsHide: true, encoding: 'utf8' });
 }
 
 // B3/observe.test.cjs's own pattern: reading never writes, asserted by the sorted NAME listing.
@@ -43,8 +40,6 @@ function waitForHeader(state, timeoutMs = 60000) {
   return waitUntil(() => (/^worker /m.test(state.out) ? true : null), timeoutMs, 20);
 }
 
-const vec = (seed) => Array.from({ length: 384 }, (_, i) => (((i + seed) % 7) + 1) / 10);
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 async function plantWorker(dataDir, runId, workerId, pid) {
   const core = await openCore({ dataDir, caller: { role: 'orchestrator', run_id: runId, pid: process.pid } });
@@ -312,117 +307,12 @@ test('logs -f: a line written between the tail read and the first follow poll is
   }
 });
 
-// ================================================================ diff
-
-async function plantForDiff(dataDir, runId) {
-  const core = await openCore({ dataDir, caller: { role: 'orchestrator', run_id: runId, pid: process.pid } });
-  try {
-    const { run: runRow } = await core.run.attach({ adapter_pid: process.pid });
-    const workerId = `${runId}-w1`;
-    await core.worker.write({ id: workerId, substrate: 'claude-code', pid: process.pid, state: 'starting', started_at: Date.now() });
-    const t = await core.task.create({ spec: `task for ${runId}` });
-    const rowA = await core.memory.store({ namespace: `run/${runId}`, text: 'row A before mark', embedding: vec(0), embedding_model: 'fixture', dim: 384 });
-    await sleep(20);
-    const markMs = Date.now();
-    await sleep(20);
-    await core.worker.write({ id: workerId, state: 'running' });
-    await core.task.assign({ task_id: t.id, worker_id: workerId });
-    await core.continuity.checkpoint({ task_id: t.id, worker_id: workerId, turn: 1, files_touched: ['a.txt'] });
-    await core.memory.store({ namespace: `run/${runId}`, text: 'row B supersedes A', embedding: vec(1), embedding_model: 'fixture', dim: 384, supersedes: rowA.id });
-    await core.memory.store({ namespace: `run/${runId}`, text: 'row C expires fast', embedding: vec(2), embedding_model: 'fixture', dim: 384, ttl_seconds: 0.001 });
-    await sleep(40);
-    return { run: runRow, markMs };
-  } finally {
-    await core.shutdownOwner();
-    await core.close();
-  }
-}
-
-test('diff: with no --since reports what was written since the run started, --since narrows it, --all with no --since reports from the epoch, and every class prints', async () => {
-  const dir = sandbox();
-  const dataDir = `${dir}/.belay`;
-  try {
-    const { run: run1, markMs: mark1 } = await plantForDiff(dataDir, 'run-diff-1');
-    const { run: run2 } = await plantForDiff(dataDir, 'run-diff-2');
-    const rDefault = checked(() => diffJson([run1.id], dataDir), dataDir, 'diff run-diff-1 (default mark)');
-    assert.strictEqual(rDefault.status, 0, `diff run-diff-1: ${rDefault.stdout} / ${rDefault.stderr}`);
-    const jDefault = JSON.parse(rDefault.stdout);
-    assert.strictEqual(jDefault.since_source, 'run started_at');
-    assert.strictEqual(jDefault.since_ms, run1.started_at);
-    assert.strictEqual(jDefault.run_id_source, 'argument');
-    assert.strictEqual(jDefault.counts.memory.superseded, 1);
-    assert.strictEqual(jDefault.counts.memory.expired, 1);
-    const rNarrow = checked(() => diffJson([run1.id, '--since', String(mark1)], dataDir), dataDir, 'diff run-diff-1 --since mark1');
-    const jNarrow = JSON.parse(rNarrow.stdout);
-    assert.strictEqual(jNarrow.since_source, 'argument');
-    assert.strictEqual(jNarrow.since_ms, mark1);
-    assert.deepStrictEqual(jNarrow.counts.task, { added: 0, updated: 1 }, 'the task was created before the mark, only its assignment lands after');
-    assert.deepStrictEqual(jNarrow.counts.worker, { added: 0, updated: 1 });
-    const iso = new Date(mark1).toISOString(); // must resolve to the same millisecond value
-    const rNarrowIso = checked(() => diffJson([run1.id, '--since', iso], dataDir), dataDir, 'diff run-diff-1 --since (ISO)');
-    const jNarrowIso = JSON.parse(rNarrowIso.stdout);
-    assert.strictEqual(jNarrowIso.since_ms, mark1);
-    assert.deepStrictEqual(jNarrowIso.counts.task, jNarrow.counts.task);
-    const rAll = checked(() => diffJson(['--all'], dataDir), dataDir, 'diff --all');
-    const jAll = JSON.parse(rAll.stdout);
-    assert.strictEqual(jAll.since_source, 'epoch');
-    assert.strictEqual(jAll.since_ms, 0);
-    assert.strictEqual(jAll.run_id, null);
-    assert.strictEqual(jAll.run_id_source, 'all');
-    assert.ok(jAll.counts.task.added >= 2, 'both runs\' tasks must be named under --all');
-    // Text output: every class the fixture produced must print.
-    const rText = checked(() => spawnSync(process.execPath, [CLI, 'diff', run1.id, '--data', dataDir], { cwd: ROOT, windowsHide: true, encoding: 'utf8' }), dataDir, 'diff run-diff-1 (text, default mark)');
-    assert.strictEqual(rText.status, 0);
-    assert.match(rText.stdout, /^added seq \d+ id /m);
-    assert.match(rText.stdout, /^updated seq \d+ id /m);
-    assert.match(rText.stdout, /^superseded /m);
-    assert.match(rText.stdout, /^expired /m);
-    // No changes: a mark after this run's only write, and no memory rows at all.
-    const core3 = await openCore({ dataDir, caller: { role: 'orchestrator', run_id: 'run-diff-3', pid: process.pid } });
-    let run3Id;
-    try {
-      const { run: run3 } = await core3.run.attach({ adapter_pid: process.pid });
-      run3Id = run3.id;
-    } finally {
-      await core3.shutdownOwner();
-      await core3.close();
-    }
-    await sleep(20);
-    const rNoChanges = checked(() => diffJson([run3Id, '--since', String(Date.now())], dataDir), dataDir, 'diff no changes');
-    const jNoChanges = JSON.parse(rNoChanges.stdout);
-    assert.deepStrictEqual(jNoChanges.counts.task, { added: 0, updated: 0 });
-    const rNoChangesText = spawnSync(process.execPath, [CLI, 'diff', run3Id, '--since', String(Date.now()), '--data', dataDir], { cwd: ROOT, windowsHide: true, encoding: 'utf8' });
-    assert.match(rNoChangesText.stdout, /^\(no changes since \d+\)$/m);
-    void run2;
-  } finally {
-    cleanup(dir);
-  }
-});
-
-// --since is a non-negative integer of digits or an ISO 8601 timestamp; anything else is a usage error
-// naming the argument, never a silent 2001 date or an exit-1 runtime error (FINDINGS.json line 36).
-test('diff: --since 1.5, -5, 1e22 and a bare word are usage errors, exit 2, naming the argument', async () => {
-  const dir = sandbox();
-  const dataDir = `${dir}/.belay`;
-  try {
-    for (const bad of ['1.5', '-5', '1e22', 'garbage']) {
-      const r = checked(() => diffJson(['--since', bad], dataDir), dataDir, `diff --since ${bad}`);
-      assert.strictEqual(r.status, 2, `--since ${bad}: expected exit 2, got ${r.status}: ${r.stdout} / ${r.stderr}`);
-      const j = JSON.parse(r.stderr);
-      assert.ok(String(j.error).includes(bad), `the usage error must name the argument ${bad}: ${j.error}`);
-    }
-  } finally {
-    cleanup(dir);
-  }
-});
-
 // ================================================================ import graph
 
-test('logs and diff: no CLI path to either loads the embedder', () => {
+test('logs: no CLI path to it loads the embedder', () => {
   const probe = `
     require(${JSON.stringify(CLI)});
     require(${JSON.stringify(`${ROOT}/src/cli/cmd-logs.cjs`)});
-    require(${JSON.stringify(`${ROOT}/src/cli/cmd-diff.cjs`)});
     const hit = Object.keys(require.cache).filter(k => /src[\\\\/]core[\\\\/]embedder\\.cjs$/i.test(k));
     process.stdout.write(JSON.stringify(hit));
   `;

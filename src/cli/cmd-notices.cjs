@@ -53,7 +53,7 @@ function usageError(message) {
   return { code: 2, text: `belay notices: ${message}\n\n${USAGE}`, json: { error: message } };
 }
 
-// An epoch millisecond integer or an ISO 8601 timestamp, as `belay diff --since` takes it.
+// An epoch millisecond integer or an ISO 8601 timestamp.
 function parseSince(raw) {
   if (/^\d+$/.test(raw)) return Number(raw);
   const t = Date.parse(raw);

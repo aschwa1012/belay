@@ -1,5 +1,5 @@
 'use strict';
-// continuity.cjs — checkpoints and the two derived briefing artefacts (api.md §3, ADR 0007 §1, §2).
+// continuity.cjs — checkpoints and the two derived resume artefacts (api.md §3, ADR 0007 §1, §2).
 //
 // Everything here is derived from rows. Nothing is carried across runs, nothing is hand-written, and
 // what a worker said is always labelled as what a worker said: AC-3 measured a fresh worker treating a
@@ -84,7 +84,7 @@ function resolveTask(E, args) {
     }
     throw err('E_NOT_FOUND', `worker ${args.worker_id} has no task on its current row and holds no unreleased lease`, { worker_id: args.worker_id });
   }
-  throw err('E_ARGS', 'a briefing needs either a worker_id or a task_id');
+  throw err('E_ARGS', 'a resume line or document needs either a worker_id or a task_id');
 }
 
 function leaseAndCheckpoints(E, taskId) {
@@ -105,21 +105,20 @@ async function resumeLine(E, caller, args) {
   const next = c.worker && c.worker.stated ? c.worker.stated.next_step : null;
 
   // A first assignment (`first: true`) has nothing to recover: only the task and its lease. Any other caller is a resume
-  // (compaction, restart, pause), and the briefing holds the spec, acceptance and lease.
+  // (compaction, restart, pause), and the resume document holds the spec, acceptance and lease.
   if (args && args.first === true) {
     const text = `task ${task.id} lease=${leaseId || 'none'}.`;
     return { text, bytes: Buffer.byteLength(text, 'utf8'), task_id: task.id, task_state: task.state, lease_id: leaseId, checkpoint_id: c.worker ? c.worker.id : (c.any ? c.any.id : null) };
   }
   const head = `task ${task.id} state=${task.state} lease=${leaseId || 'none'}.`;
-  const tail = ` Recover context: briefing task_id=${task.id}.`;
-  const fixed = Buffer.byteLength(head, 'utf8') + Buffer.byteLength(tail, 'utf8');
+  const fixed = Buffer.byteLength(head, 'utf8');
   let mid = '';
   if (next && String(next).trim()) {
     const prefix = ' Next step (stated by the worker, unverified): ';
     const room = LINE_MAX - fixed - Buffer.byteLength(prefix, 'utf8') - 1;
     mid = room > 8 ? prefix + truncBytes(String(next).replace(/\s+/g, ' ').trim(), room) : '';
   }
-  let text = head + mid + tail;
+  let text = head + mid;
   if (Buffer.byteLength(text, 'utf8') > LINE_MAX) text = truncBytes(text, LINE_MAX);
 
   return {
@@ -172,7 +171,7 @@ async function resumeDoc(E, caller, args) {
     ? mem.map(r => `- [${r.worker_id}] ${String(r.text).replace(/\s+/g, ' ').slice(0, 160)}`).join('\n')
     : '(none)'));
 
-  // ADR 0047 decision 1: with the notes lever on, summaries are not in the project or the search; the briefing reads
+  // ADR 0047 decision 1: with the notes lever on, summaries are not in the project or the search; the resume document reads
   // the same on-demand lookup `memory.summaries` answers, for this task, newest first.
   try {
     const M = require('./methods-memory.cjs');
@@ -184,7 +183,7 @@ async function resumeDoc(E, caller, args) {
         ? found.map(r => `- ${r.id} [${r.worker_id || 'worker'}, run ${r.run_id || '?'}] ${r.title}`).join('\n')
         : '(none)'));
     }
-  } catch { /* the briefing never fails for want of a summary */ }
+  } catch { /* the resume document never fails for want of a summary */ }
 
   // The three orientation rules are part of the header, not a section, so they are never the thing that
   // truncation drops: a worker that has lost them goes looking for a roster it cannot have and ends up

@@ -39,11 +39,6 @@
         "min": 306,
         "median": 387,
         "over_floor_ms": 54
-      },
-      "mcp_status": {
-        "min": 229,
-        "median": 331,
-        "over_floor_ms": -23
       }
     }
   },
@@ -58,11 +53,6 @@
         "min": 224,
         "median": 262,
         "over_floor_ms": 64
-      },
-      "workers": {
-        "min": 226,
-        "median": 251,
-        "over_floor_ms": 66
       },
       "tasks": {
         "min": 224,
@@ -79,20 +69,10 @@
         "median": 257,
         "over_floor_ms": 64
       },
-      "briefing": {
-        "min": 236,
-        "median": 265,
-        "over_floor_ms": 76
-      },
       "logs": {
         "min": 222,
         "median": 232,
         "over_floor_ms": 62
-      },
-      "diff": {
-        "min": 226,
-        "median": 233,
-        "over_floor_ms": 66
       }
     }
   },
@@ -155,11 +135,6 @@
         "min": 230,
         "median": 287,
         "over_floor_ms": 67
-      },
-      "workers": {
-        "min": 218,
-        "median": 226,
-        "over_floor_ms": 55
       }
     }
   }

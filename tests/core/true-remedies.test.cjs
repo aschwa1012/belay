@@ -121,10 +121,9 @@ test('fix_from_review with follow_up and worker_id: worker_id is ignored, the fo
 test('a worker cannot read the lease history, is told to list with task_list, and has no tool that reads one task', async () => {
   const w = await worker('lister');
   const refused = await rejectsCode(w.task.list({ leased_to: 'lister' }), 'E_ROLE');
-  assert.match(refused.message, /a worker lists its tasks with task_list \(no argument\) and reads one with briefing \(task_id\)$/);
+  assert.match(refused.message, /a worker lists its tasks with task_list \(no argument\)$/);
   assert.doesNotMatch(refused.message, /task_get/);
   assert.ok(Array.isArray((await w.task.list({})).tasks), 'task_list with no argument works');
   const names = tools.toolsFor('worker').map((x) => x.name);
-  assert.ok(names.includes('task_list') && names.includes('briefing') && !names.includes('task_get'), names.join(','));
-  assert.ok(tools.toolsFor('worker').find((x) => x.name === 'briefing').inputSchema.properties.task_id, 'briefing takes a task_id (tests/mcp/true-remedies-briefing.test.cjs calls it through the adapter)');
+  assert.ok(names.includes('task_list') && !names.includes('task_get') && !names.includes('briefing'), names.join(','));
 });

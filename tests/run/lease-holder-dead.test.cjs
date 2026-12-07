@@ -153,7 +153,7 @@ test('a death wake that released leases keeps its clause and its pointer under t
     const text = wakeText(ev(by, n));
     assert.ok(Buffer.byteLength(text, 'utf8') <= 221, `${Buffer.byteLength(text, 'utf8')} bytes: ${text}`);
     assert.match(text, want);
-    assert.match(text, /Its rows are in the store: task_list, briefing\.$/);
+    assert.match(text, /Its rows are in the store: task_list\.$/);
   }
   assert.ok(!wakeText(ev(long, 1)).includes('established by'), 'the long head gives way, the pointer stays');
 });
