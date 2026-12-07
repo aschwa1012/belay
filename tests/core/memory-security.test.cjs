@@ -13,7 +13,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { core, sandbox, cleanup, storeLevers } = require('./helpers.cjs');
+const { core, sandbox, cleanup } = require('./helpers.cjs');
 
 const { Store } = core('store.cjs');
 const { Engine } = core('engine.cjs');
@@ -43,7 +43,6 @@ before(async () => {
   const getEmbedder = async () => ({ embed: async () => ({ embedding: [1, 0], embedding_model: 'fake', embedding_revision: 'r', dim: 2 }) });
   E = new Engine({ dataDir: dir, store, getEmbedder, owner: null, establishedBy: 'test' });
   await call('run.attach', orch, { adapter_pid: process.pid, project: 'acme', memory_levers: JSON.stringify({ project: 'acme', notes: false }) });
-  storeLevers(store, 'r1', { project_writes: true }); // an older run's row: the lever was removed, so attach would refuse it
   await call('run.attach', { ...orch, run_id: 'r2' }, { adapter_pid: process.pid });
 });
 after(() => { store.close(); cleanup(dir); });
@@ -130,14 +129,6 @@ test('a write into a project namespace is scrubbed even when the run\'s redact l
   assert.strictEqual(dbRow(run.id).text, secret, 'the run namespace keeps the lever\'s choice');
   const p = await call('memory.store', roff, { namespace: 'project', text: secret, embed: false });
   assert.doesNotMatch(dbRow(p.id).text, new RegExp(`${awsId}|${['gh', 'p_'].join('')}a{36}`));
-});
-
-test('a verified copy into the project is scrubbed, whatever the source row holds', async () => {
-  const src = await call('memory.store', orch, { text: `the token is ghp_${'b'.repeat(36)}`, embed: false });
-  store.p('UPDATE memory_entries SET text = ? WHERE id = ?').run(`the token is ghp_${'b'.repeat(36)}`, src.id); // as a redact-off run wrote it
-  const out = await call('memory.setStatus', orch, { id: src.id, status: 'verified', receipt: 'test:checked' });
-  assert.strictEqual(out.project_copy.ok, true, JSON.stringify(out.project_copy));
-  assert.doesNotMatch(dbRow(out.project_copy.id).text, /ghp_b{36}/);
 });
 
 test('a commit receipt is checked in the row\'s run worktree when one is known; test: is labelled a claim', async (t) => {

@@ -22,8 +22,8 @@
 //                       the retrieval failures the run row records (the pin's notices, a failed reranker warm-up, the heavy fallback in force): what failed, the profile served, the next step
 //   search_semantic_failed, search_rerank_failed, search_keyword_failed, search_heavy_behind_failed, search_heavy_embed_failed, search_refused_failed
 //                       a stage of the run's searches that failed, or a search refused, as the search log records it (src/cli/notices-searchlog.cjs): count, first and last time, what belay did, the next step; none when the search_log lever is off
-//   memory_wrapup       a wrap-up memory_event of the run (ADR 0043 decision 2): one per task and one per run, once
-//                       each because the store refuses a second (run, key)
+//   memory_wrapup       the run-end give-up record (a wrapup memory_event keyed run:gave-up): the run's end
+//                       stopped before it finished; the wrap-ups an older run wrote are not listed
 //   scrub_alarm         the run-close scrub took more notes out of sight (holds and archiving relations) than is normal (scrub_alarm_holds): look before the archive reviewer runs
 //   scrub_owed          items the run-close scrub did not reach (a crash, a timeout, a cost over the cap or the item cap); the next scrub takes them first
 //   stage_overrun       a run-close scrub or archive review that spent its cost cap: nothing was applied, the next attempt takes half the items, and the line names the lever to raise
@@ -217,13 +217,13 @@ function runEvents(run) {
   return out;
 }
 
-// ADR 0043 decision 2. One notice per wrap-up event, keyed by the event's key: the store's partial unique
-// index already allows one per (run, key), and the key set here keeps a hand-planted duplicate from showing twice.
+// ADR 0043 decision 2. The run-end give-up record (a `wrapup` event keyed run:gave-up) is the only wrap-up event listed: the per-task and
+// per-run wrap-ups an older run wrote stay in the store and are not shown. One notice per key, so a hand-planted duplicate shows once.
 function wrapupEvents(events, runId) {
   const seen = new Set();
   const out = [];
   for (const e of events) {
-    if (e.kind !== 'wrapup') continue;
+    if (e.kind !== 'wrapup' || e.key !== 'run:gave-up') continue;
     const key = e.key ?? e.id;
     if (seen.has(key)) continue;
     seen.add(key);

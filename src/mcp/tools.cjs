@@ -78,7 +78,7 @@ const BOTH = [
     description: 'Store one entry. Returns the row written: id, action, namespace, worker id.',
     inputSchema: S({
       text: str('One self-contained statement'),
-      namespace: str('Default: this run only; later runs see it only with project_writes on'),
+      namespace: str('Default: this run only; later runs do not read it'),
       type: { type: 'string', enum: ['fact', 'episode', 'procedure'] },
       tags: strs(),
       provenance: str('Source, e.g. a path'),

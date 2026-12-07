@@ -1,6 +1,6 @@
 'use strict';
 // memory-run-authority.test.cjs — the orchestrator's memory writes are bound to its own run and project, and a worker's resume document
-// reads only what a memory read may. Two live runs: ra (project pa, an older run's row with project_writes) and rb (project pb), neither a notes run.
+// reads only what a memory read may. Two live runs: ra (project pa) and rb (project pb), neither a notes run.
 // Each refusal has its control: the same call inside the caller's own run still works.
 
 const { test, before, after } = require('node:test');
@@ -23,7 +23,6 @@ before(async () => {
   store = new Store(`${dir}/memory.db`, { stamp: true });
   E = new Engine({ dataDir: dir, store, getEmbedder: null, owner: null, establishedBy: 'test' });
   await call(O('ra'), 'run.attach', { adapter_pid: process.pid, project: 'pa', memory_levers: JSON.stringify({ project: 'pa', notes: false }) });
-  H.storeLevers(store, 'ra', { project_writes: true }); // an older run's row: the lever was removed, so attach would refuse it
   await call(O('rb'), 'run.attach', { adapter_pid: process.pid, project: 'pb', memory_levers: JSON.stringify({ project: 'pb', notes: false }) });
 });
 after(() => { try { store.close(); } catch { /* closed */ } H.cleanup(dir); });
@@ -50,14 +49,13 @@ test('delete: an orchestrator deletes its own run\'s rows, not another project\'
   assert.ok(!exists(mine.id));
 });
 
-test('verify: an orchestrator cannot set the status of another run\'s row, so no copy lands in that run\'s project', async () => {
+test('verify: an orchestrator cannot set the status of another run\'s row, and its own run\'s can', async () => {
   const w = await call(Wk('ra', 'wa'), 'memory.store', { text: 'ra worker finding to verify', embed: false });
   assert.strictEqual(await code(call(O('rb'), 'memory.setStatus', { id: w.id, status: 'verified', receipt: 'test:t' })), 'E_ROLE');
   assert.strictEqual(store.p('SELECT status FROM memory_entries WHERE id = ?').get(w.id).status || 'unverified', 'unverified');
-  assert.strictEqual(store.p("SELECT COUNT(*) AS n FROM memory_entries WHERE provenance = ?").get(`copy-of:${w.id}`).n, 0);
-  // control: ra's own orchestrator verifies it, and the project copy is made
+  // control: ra's own orchestrator verifies it
   const ok = await call(O('ra'), 'memory.setStatus', { id: w.id, status: 'verified', receipt: 'test:t' });
-  assert.strictEqual(ok.project_copy && ok.project_copy.namespace, 'project/pa');
+  assert.strictEqual(ok.status, 'verified');
 });
 
 test('resume document: a worker\'s resumeDoc reads its own run, and refuses another run, another project and a lifecycle namespace', async () => {

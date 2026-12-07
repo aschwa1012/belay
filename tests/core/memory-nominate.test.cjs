@@ -198,7 +198,7 @@ test('nomination is harness-only and needs notes; a note already nominated, prom
   assert.strictEqual(rows, 1);
 });
 
-test('memory.promote: operator only, needs a nomination, and an approval needs a drafted rule', async () => {
+test('memory.notePromote: operator only, needs a nomination, and an approval needs a drafted rule', async () => {
   const n = mk(k => [sight(`b${k}`, 'rB', 'w2'), sight(`c${k}`, 'rA', 'w3')]);
   await nominate();
   const dec = { note_id: n, decision: 'approve', reason: 'ok' };
