@@ -37,7 +37,7 @@ test('holds / refuted / holds with should-fix: the first merges at once, the sec
   const s = store({ tasks: [A, B, C, R], workers });
   const e = s.exec();
   assert.deepStrictEqual(pairs(await e.tick()), [['fix', 'B', 'done'], ['integrate', 'A', 'done'], ['integrate', 'C', 'done']], JSON.stringify(s.exceptions()));
-  assert.deepStrictEqual(s.calls.filter((c) => c.m === 'integration.merge').map((c) => c.args), [{ task_ids: ['A'] }, { task_ids: ['C'] }], 'the held works merge at once; the refuted one is not merged');
+  assert.deepStrictEqual(s.calls.filter((c) => c.m === 'integration.merge').map((c) => c.args), [{ task_ids: ['A', 'C'] }], 'the held works merge at once in one call; the refuted one is not merged');
   assert.deepStrictEqual(s.calls.filter((c) => c.m === 'task.fixFromReview' && !c.args.follow_up).map((c) => c.args), [{ review_id: 'R', repairs: 'B' }], 'one fix, for the refuted task only');
   assert.deepStrictEqual(s.calls.filter((c) => c.m === 'task.assign').map((c) => c.args), [{ task_id: 'F-B', worker_id: 'b2' }], 'to B\'s own builder');
   assert.deepStrictEqual(s.calls.filter((c) => c.m === 'task.fixFromReview' && c.args.follow_up), [], 'a follow-up follows a merged work: none is made in the pass that merges C');
