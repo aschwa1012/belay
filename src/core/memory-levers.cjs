@@ -25,8 +25,6 @@ const DEFAULTS = Object.freeze({
   index_min_relevance_spec: 0.6, // provisional: the floor of the SPEC leg when the task has search lines: a note whose cosine to the whole task spec is at least this is listed whatever the lines say. 0 turns that leg's bar off
   index_spec_only_floor: 0.55, // provisional: the floor when the task has NO search lines: the cosine to the whole task spec. 0 turns that bar off
   index_max_notes: 3, // the most notes the first-message index lists, inside index_bytes
-  bottle: false,
-  bottle_bytes: 65536,
   wrapup: false,
   // ADR 0047: notes workers mean to share. Every behaviour below sits behind `notes`.
   notes: false, // the lever as a block states it; an unstated `notes` resolves ON when the block has a project and keeps redaction (resolveNotes), so a run with no memory.project behaves as before. This is the one default: the run side re-exports it
@@ -68,7 +66,7 @@ const DEFAULTS = Object.freeze({
 });
 
 const BOOLEAN_KEYS = ['redact', 'capture', 'observations', 'project_writes', 'cost_ledger',
-  'turn_rows', 'first_message_index', 'bottle', 'wrapup', 'notes', 'archive_review_auto'];
+  'turn_rows', 'first_message_index', 'wrapup', 'notes', 'archive_review_auto'];
 const MODEL_RE = /^claude-(haiku|sonnet|opus)-5-5$/; // a Claude 5.5 model id: the only models the roster allows (ADR 0021 amendments 5 and 6)
 const SUMMARIES = ['off', 'mechanical'];
 const SCRUB_ACTIONS = ['off', 'propose', 'apply'];
@@ -81,7 +79,6 @@ const ROUTING_TYPE_RE = /^[a-z][a-z0-9_-]{0,31}$/; // the main keys are orchestr
 const HELD_VIS = ['withhold', 'warn'];
 const PROJECT_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const INDEX_BYTES_MAX = 4096; // ADR 0042 decision 2
-const BOTTLE_BYTES_MAX = 262144; // ADR 0042 decision 4
 
 // The routing map: { <agent type>: <profile name> | { embedder, reranker? } }, or null. Returns { msg, code? } or null.
 function routingProblem(r) {
@@ -142,9 +139,9 @@ function boundedInt(v, max) {
 // silently run without what it asked for); every other removed key is IGNORED, with a warning that names it, so an older spec or
 // config keeps working. A stored run row is read with `stored: true`: both kinds are dropped, never refused, and never warned.
 const REFUSED_KEYS = Object.freeze(['native_memory', 'handback_question']);
-const IGNORED_KEYS = Object.freeze(['rules', 'notes_reflection', 'notes_lesson_question', 'notes_overflow_line', 'notes_trust_wording', 'note_review', 'note_review_model', 'note_review_cost_cap_usd', 'knowledge_agent']);
+const IGNORED_KEYS = Object.freeze(['rules', 'notes_reflection', 'notes_lesson_question', 'notes_overflow_line', 'notes_trust_wording', 'note_review', 'note_review_model', 'note_review_cost_cap_usd', 'knowledge_agent', 'bottle', 'bottle_bytes']);
 // A removed lever that did something when it was on: an off value is ignored like any removed key, an on value is refused (not stored rows).
-const REFUSED_WHEN_ON_KEYS = Object.freeze(['knowledge_agent']);
+const REFUSED_WHEN_ON_KEYS = Object.freeze(['knowledge_agent', 'bottle']);
 const refusedMessage = (k, prefix = 'memory.') => `${prefix}${k} was removed (it was an eval-only key nothing sets): delete the key`;
 const ignoredMessage = (k, prefix = 'memory.') => `${prefix}${k} was removed and is ignored: delete the key`;
 const refusedOnMessage = (k, prefix = 'memory.') => `${prefix}${k} was removed and cannot be turned on: delete the key`;
@@ -193,7 +190,6 @@ function parseMemoryBlock(block, opts = {}) {
   if (typeof v.index_min_relevance !== 'number' || !(v.index_min_relevance >= 0 && v.index_min_relevance <= 1)) return { error: 'memory.index_min_relevance must be a number from 0 to 1' };
   for (const k of ['index_min_relevance_spec', 'index_spec_only_floor']) if (typeof v[k] !== 'number' || !(v[k] >= 0 && v[k] <= 1)) return { error: `memory.${k} must be a number from 0 to 1` };
   if (!boundedInt(v.index_max_notes, 20)) return { error: 'memory.index_max_notes must be an integer from 1 to 20' };
-  if (!boundedInt(v.bottle_bytes, BOTTLE_BYTES_MAX)) return { error: `memory.bottle_bytes must be an integer from 1 to ${BOTTLE_BYTES_MAX}` };
   if (v.observations && !v.capture) return { error: 'memory.observations needs memory.capture' };
   if (v.project_writes && v.project === null) return { error: 'memory.project_writes needs memory.project' };
   // A project namespace outlives the run and is read by every later one, so it never takes unredacted text.
@@ -267,7 +263,6 @@ const OVERRIDES = {
   index_min_relevance_spec: { type: 'number', min: 0, max: 1 },
   index_spec_only_floor: { type: 'number', min: 0, max: 1 },
   index_max_notes: { type: 'integer', min: 1, max: 20 },
-  bottle_bytes: { type: 'integer', min: 1, max: BOTTLE_BYTES_MAX },
   notes_match_threshold: { type: 'number', min: 0, max: 1, minExclusive: true },
   notes_match_n: { type: 'integer', min: 1, max: 10 },
   scrub_action: { type: 'enum', values: SCRUB_ACTIONS },

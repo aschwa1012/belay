@@ -205,7 +205,6 @@ test('memory levers: parseLevers omits the block when absent or all-default, and
     [{ summaries: 'full' }, /memory\.summaries must be one of off, mechanical/],
     [{ project: 'Bad Name' }, /memory\.project/], [{ project: '' }, /memory\.project/], [{ project: 'x'.repeat(65) }, /memory\.project/],
     [{ index_bytes: 4097 }, /memory\.index_bytes/], [{ index_bytes: 0 }, /memory\.index_bytes/], [{ index_bytes: 1.5 }, /memory\.index_bytes/],
-    [{ bottle_bytes: 262145 }, /memory\.bottle_bytes/],
     [{ observations: true }, /memory\.observations needs memory\.capture/],
     [{ project_writes: true }, /memory\.project_writes needs memory\.project/],
     [{ project: 'acme', project_writes: true, redact: false }, /memory\.redact false cannot be combined with memory\.project_writes true/],
@@ -223,20 +222,25 @@ test('memory levers: parseLevers omits the block when absent or all-default, and
   assert.deepStrictEqual([dflt.held_visibility, dflt.held_breaker_count, dflt.held_breaker_share], ['withhold', 5, 0.2]);
   const held = parseLevers({ memory: { notes: false, held_visibility: 'warn', held_breaker_count: 500, held_breaker_share: 1 } }).memory_levers;
   assert.deepStrictEqual([held.held_visibility, held.held_breaker_count, held.held_breaker_share], ['warn', 500, 1]);
-  for (const k of ['capture', 'cost_ledger', 'first_message_index', 'bottle', 'wrapup']) {
+  for (const k of ['capture', 'cost_ledger', 'first_message_index', 'wrapup']) {
     assert.strictEqual(parseLevers({ memory: { [k]: true } }).memory_levers[k], true, k);
   }
 });
 
-test('memory levers: knowledge_agent is ignored with a warning when off, refused when on, in the spec and in the config', () => {
-  const off = parseLevers({ memory: { knowledge_agent: false } });
-  assert.ifError(off.error);
-  assert.strictEqual(off.memory_levers, undefined, 'the dropped key leaves the block at its defaults');
-  assert.match(off.memory_warnings[0], /memory\.knowledge_agent was removed and is ignored.*the spec/);
-  assert.match(parseLevers({ memory: { knowledge_agent: true } }).error, /memory\.knowledge_agent was removed and cannot be turned on/);
-  assert.match(parseLevers({}, { config: { path: 'C:/p/belay.config.json', memory: { knowledge_agent: true } } }).error, /memory\.knowledge_agent was removed/);
-  const cfg = parseLevers({}, { config: { path: 'C:/p/belay.config.json', memory: { knowledge_agent: false } } });
-  assert.match(cfg.memory_warnings[0], /memory\.knowledge_agent was removed and is ignored.*belay\.config\.json/);
+test('memory levers: knowledge_agent and bottle are ignored with a warning when off, refused when on, in the spec and in the config', () => {
+  for (const k of ['knowledge_agent', 'bottle']) {
+    const off = parseLevers({ memory: { [k]: false } });
+    assert.ifError(off.error);
+    assert.strictEqual(off.memory_levers, undefined, 'the dropped key leaves the block at its defaults');
+    assert.match(off.memory_warnings[0], new RegExp(`memory\\.${k} was removed and is ignored.*the spec`));
+    assert.match(parseLevers({ memory: { [k]: true } }).error, new RegExp(`memory\\.${k} was removed and cannot be turned on`));
+    assert.match(parseLevers({}, { config: { path: 'C:/p/belay.config.json', memory: { [k]: true } } }).error, new RegExp(`memory\\.${k} was removed`));
+    const cfg = parseLevers({}, { config: { path: 'C:/p/belay.config.json', memory: { [k]: false } } });
+    assert.match(cfg.memory_warnings[0], new RegExp(`memory\\.${k} was removed and is ignored.*belay\\.config\\.json`));
+  }
+  const bytes = parseLevers({ memory: { bottle_bytes: 1000 } });
+  assert.ifError(bytes.error);
+  assert.match(bytes.memory_warnings[0], /memory\.bottle_bytes was removed and is ignored/);
 });
 
 test('memory levers: a removed key is ignored with a warning that names the key and where it was set', () => {

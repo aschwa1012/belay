@@ -108,7 +108,7 @@ test('searchWasInPlay: only a run with the notes lever on can have searched memo
   const { searchWasInPlay } = require('../../src/cli/notices-searchlog.cjs');
   assert.strictEqual(searchWasInPlay({ memory_levers: '{"notes":true}' }), true);
   assert.strictEqual(searchWasInPlay({ memory_levers: { knowledge_agent: true } }), false);
-  for (const lv of [null, '{}', '{"bottle":true}', 'not json']) assert.strictEqual(searchWasInPlay({ memory_levers: lv }), false);
+  for (const lv of [null, '{}', '{"wrapup":true}', 'not json']) assert.strictEqual(searchWasInPlay({ memory_levers: lv }), false);
 });
 
 test('notices through the CLI: a run with no memory lever on prints no search_log hint, and the json field still says off', async () => {

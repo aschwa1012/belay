@@ -173,9 +173,8 @@ function swallow(w, e, ctx) {
   return true;
 }
 
-function sendRaw(w, text, ctx, kind = 'compact') {
+function sendRaw(w, text) {
   w.child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } }) + '\n');
-  require('./sent-log.cjs').record(w, ctx, kind, text); // ADR 0042 decision 4: a no-op with memory.bottle off
   return w.parser.noteStdinWrite();
 }
 const live = (w, ctx) => w.child && w.child.stdin && !w.child.stdin.destroyed && !w.settled && !w.stopRequested
@@ -202,7 +201,7 @@ function drainQueued(w, ctx, turnStarted) {
   if (!turnStarted || !live(w, ctx)) { dropQueued(w, 'the worker could not take a message when the compaction ended'); return; }
   const q = s.queue.splice(0);
   const text = q.map((m) => m.text).join('\n\n');
-  turnStarted(w, ctx, () => sendRaw(w, text, ctx, 'message'));
+  turnStarted(w, ctx, () => sendRaw(w, text));
   logQueue(w, { event: 'delivered', count: q.length, bytes: Buffer.byteLength(text, 'utf8') });
 }
 
@@ -270,7 +269,7 @@ async function afterTurn(w, e, ctx, turnStarted) {
   turnStarted(w, ctx, () => {
     const text = `/compact ${INSTRUCTIONS}`;
     s.sent += 1;
-    const idx = sendRaw(w, text, ctx);
+    const idx = sendRaw(w, text);
     s.sentIdx.add(idx);
     s.inflight = { at: Date.now(), idx, pre_ctx: tokens, boundary: false };
     return Buffer.byteLength(text, 'utf8');

@@ -104,7 +104,7 @@ test('legacy: levers off: stdin bytes, memory store calls and rows equal the bas
     'explicit defaults': memoryCore({ levers: DEFAULTS, resumeLineText: RL }),
     // Levers that exist but feed nothing on the turn path: capture alone has no consumer, and the others act elsewhere.
     'capture only': memoryCore({ levers: { capture: true }, resumeLineText: RL }),
-    'delivery levers only': memoryCore({ levers: { first_message_index: false, bottle: true }, resumeLineText: RL }),
+    'delivery levers only': memoryCore({ levers: { first_message_index: false }, resumeLineText: RL }),
   };
   for (const [name, core] of Object.entries(variants)) {
     const got = await runScript(core);

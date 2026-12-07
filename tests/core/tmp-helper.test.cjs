@@ -144,7 +144,7 @@ test('guard facts: the guard prints them under its first line for a leftover the
 test('a targeted run of a temp-making test file leaves the temp dir it was given empty', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-targeted-'));
   try {
-    const file = path.join(__dirname, '..', 'run', 'bottle.test.cjs');
+    const file = path.join(__dirname, '..', 'run', 'exe-discovery.test.cjs');
     const env = { ...process.env, TEMP: tmp, TMP: tmp, TMPDIR: tmp };
     delete env.BELAY_TEST_TMP_ISOLATE;
     delete env.BELAY_SPAWN_REGISTRY;

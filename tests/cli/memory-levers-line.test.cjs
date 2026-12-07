@@ -21,7 +21,7 @@ test('memory levers: turning notes off is named, and so is a config-style lever,
   const text = line({ alpha: 0.7, profile: 'cpu-fast' });
   assert.match(text, /alpha 0\.7/);
   assert.ok(!text.includes('{'), text);
-  assert.ok(!/notes|index_bytes|bottle/.test(text), text);
+  assert.ok(!/notes|index_bytes/.test(text), text);
 });
 
 test('memory levers: the project is named on its own, and the block itself keeps every lever', () => {
