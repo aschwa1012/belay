@@ -30,7 +30,21 @@ function handMergedFix(t, byId) {
 }
 
 // -> the summary object. `a`: { runId, all (every task row), byId, tasks (the run's tasks that are not cancelled), shouldFix: [{ id, n }], integrates, extra }.
-// `extra` (read by the caller): { spawned, cost_usd, missing: [what could not be read] }.
+// `extra` (read by the caller): { spawned, cost_usd, unpriced, missing: [what could not be read] }.
+// The workers' cost is what their substrates reported: a Codex worker reports tokens, not dollars, so it is no part of the sum (null when every worker is Codex)
+// and is counted apart. `ws`: worker rows or status worker entries.
+function pricedCost(ws) {
+  const rows = ws || [];
+  const claude = rows.filter((w) => w.substrate !== 'codex');
+  if (!claude.length && rows.length) return null;
+  return claude.reduce((s, w) => s + (Number(w.cost_usd) || 0), 0);
+}
+// { workers, tokens, unrecorded? } of the Codex workers left out of the cost, or null when none. `unrecorded` is how many of those workers recorded no tokens, so `tokens` leaves them out
+// (present only when there is one). Takes either the tally of worker-cost.cjs `unpriced` or this shape back from a record.
+function notPriced(u) {
+  if (!u || !(u.workers > 0)) return null;
+  return { workers: u.workers, tokens: u.tokens != null ? u.tokens : (u.input_tokens || 0) + (u.cache_read_tokens || 0) + (u.output_tokens || 0), ...(u.unrecorded > 0 ? { unrecorded: u.unrecorded } : {}) };
+}
 function summaryOf(a) {
   const { runId, all, byId, tasks, shouldFix = [], integrates, extra = {} } = a;
   const works = tasks.filter((t) => !isReview(t) && !t.repairs);
@@ -88,6 +102,7 @@ function summaryOf(a) {
 
     agents: { builders: builders.size, reviewers: reviewers.size, spawned: extra.spawned != null ? extra.spawned : null },
     workers_cost_usd: extra.cost_usd != null ? Math.round(extra.cost_usd * 100) / 100 : null, // the workers' cost; the orchestrator's is written when the run ends
+    ...(notPriced(extra.unpriced) ? { workers_not_priced: notPriced(extra.unpriced) } : {}), // Codex workers report tokens, not dollars: left out of the cost above and counted here
     ...(extra.missing && extra.missing.length ? { unread: extra.missing } : {}),
     plan_merges: integrates,
     ...(extra.merge_checks && extra.merge_checks.changes > 0 ? { merge_checks: { changes: extra.merge_checks.changes, removed: extra.merge_checks.removed, note: extra.merge_checks.text, last: extra.merge_checks.last } } : {}), // changed during the run: the count, what was removed and the last reason (merge-checks-log.cjs doneNote)
@@ -130,7 +145,8 @@ function textOf(s, { own, sha, checks, integrates, finished = 0, ref = null, poi
   const sf = s.should_fix_open;
   const ag = s.agents;
   const spawned = ag.spawned != null ? String(ag.spawned) : `${ag.builders + ag.reviewers}+`;
-  const cost = s.workers_cost_usd != null ? `, workers $${s.workers_cost_usd.toFixed(2)}` : ', cost unread';
+  const np = s.workers_not_priced ? s.workers_not_priced.workers : 0;
+  const cost = s.workers_cost_usd != null ? `, workers $${s.workers_cost_usd.toFixed(2)}${np ? ` + ${np} Codex not priced` : ''}` : np ? `, workers not priced (${np} Codex)` : ', cost unread';
   const rv = s.reviews;
   const mcN = s.merge_checks ? s.merge_checks.changes : 0, mcRemoved = s.merge_checks ? s.merge_checks.removed : 0;
   const nmIds = nm.map((x) => x.id);
@@ -190,7 +206,8 @@ async function extraOf(core, runId) {
   try {
     const ws = (((await core.worker.list({})) || {}).workers || []).filter((w) => w.run_id === runId);
     extra.spawned = ws.length;
-    extra.cost_usd = ws.reduce((s, w) => s + (Number(w.cost_usd) || 0), 0);
+    extra.cost_usd = pricedCost(ws);
+    extra.unpriced = require('../core/worker-cost.cjs').unpriced(ws);
   } catch { extra.missing.push('workers'); }
   try { // the merge checks' changes (merge-checks-log.cjs): none for a run that never changed them
     const L = require('../core/merge-checks-log.cjs');
@@ -201,4 +218,4 @@ async function extraOf(core, runId) {
   return extra;
 }
 
-module.exports = { summaryOf, textOf, extraOf, idsText, handMergedFix, BODY_MAX };
+module.exports = { summaryOf, textOf, extraOf, idsText, handMergedFix, pricedCost, BODY_MAX };

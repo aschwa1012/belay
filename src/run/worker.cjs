@@ -46,7 +46,7 @@ function newWorkerRecord({ id, substrate, worktree, dataDir, taskId, model, allo
     streamPath: L.fwd(path.join(dir, 'stream.jsonl')), stderrPath: L.fwd(path.join(dir, 'stderr.txt')),
     parser: createParser(substrate), child: null, pid: null, sessionId: null, state: 'starting',
     startedAt: now(), readyAt: null, exitedAt: null, exitCode: null, exitSignal: null,
-    turns: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, costBase: 0, lastEventAt: null, contextTokens: null,
+    turns: 0, inputTokens: 0, outputTokens: 0, costUsd: substrate === 'codex' ? null : 0, costBase: 0, lastEventAt: null, contextTokens: null,
     digest: [], filesTouched: new Set(), stderr: '', argvHash: null, lastAssistantText: '',
     lastCheckpointId: null, lastTurnUsage: null, turnEnded: false, stopRequested: false, settled: false,
     readyWaiters: [], turnWaiters: [], exitWaiters: [], queue: Promise.resolve(), launches: 0,
@@ -138,8 +138,8 @@ async function adopt({ core, workerId, dataDir, runId }) {
   w.turns = row.turns || 0;
   w.inputTokens = row.input_tokens || 0;
   w.outputTokens = row.output_tokens || 0;
-  w.costUsd = row.cost_usd || 0;
-  w.adoptedLedger = { cost: w.costUsd, turns: w.turns }; // what the usage ledger already holds for this worker
+  w.costUsd = row.substrate === 'codex' ? null : (row.cost_usd || 0); // Codex reports tokens, not dollars: an older row's 0 is not a recorded cost
+  w.adoptedLedger = { cost: w.costUsd || 0, turns: w.turns }; // what the usage ledger already holds for this worker
   w.stoppedBy = row.stopped_by || null;
   w.costSaved = row.cost_saved || 0; // the session total the substrate saved at the last graceful exit (cost-carry.cjs)
   w.costBase = row.cost_base || 0; // reported cost of the lives before this session (a fresh session's total starts at zero)

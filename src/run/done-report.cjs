@@ -122,7 +122,7 @@ function reportOf(a) {
     not_merged_count: nm.length,
     // A follow-up the orchestrator asked for past max_follow_ups that nothing answered: the review, the task its findings are on, and the unmerged task on that branch that holds it back.
     ...(openRequests.length ? { follow_up_requests_open: { count: openRequests.length, listed: openRequests.slice(0, 5).map((x) => ({ review: name(x.review), task: name(x.task), ...(x.blocking_task_id ? { blocking_task_id: name(x.blocking_task_id) } : {}) })) } } : {}),
-    cost: { workers_usd: s.workers_cost_usd, ...orchestratorOf(run) },
+    cost: { workers_usd: s.workers_cost_usd, ...(s.workers_not_priced ? { workers_not_priced: s.workers_not_priced } : {}), ...orchestratorOf(run) },
   };
   let room = REPORT_MAX - LIVE_RESERVE - bytes(base) - 200;
   const out = [];

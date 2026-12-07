@@ -71,10 +71,10 @@ async function plant(dataDir, runId, { ended = true, bare = false, liveWorker = 
     const t2 = await orch.task.create({ spec: 'second task', acceptance: FAIL });
     await orch.task.evaluate({ task_id: t2.id, worktree: dataDir.replace(/\/[^/]*$/, '') });
     if (liveWorker) {
-      await orch.worker.write({ id: w2, substrate: 'codex', pid: process.pid, state: 'running', started_at: t0, task_id: t2.id });
+      await orch.worker.write({ id: w2, substrate: 'claude-code', pid: process.pid, state: 'running', started_at: t0, task_id: t2.id });
     } else {
       await orch.worker.write({
-        id: w2, substrate: 'codex', pid: process.pid, state: 'running', started_at: t0,
+        id: w2, substrate: 'claude-code', pid: process.pid, state: 'running', started_at: t0,
       });
       await orch.worker.write({
         id: w2, state: 'dead', exited_at: t0 + 10000, exit_code: 1, task_id: t2.id,
@@ -136,7 +136,7 @@ test('receipts: an ended run prints the orchestrator line, each worker, and the 
   assert.match(lines[1], /^  started .*  ended .*  exit_reason idle$/);
   assert.match(r.stdout, /^orchestrator  model opus-5\.5  turns 9  wall \d+ms  cost \$1\.5  \(orchestrator tool calls: no column\)\n  in 90  out 80  cache-read 70  cache-create 60$/m);
   assert.match(r.stdout, /^worker w1  claude-code  state stopped  exit 0\n  model sonnet-5\.5  turns 5  wall 42000ms  cost \$0\.25  tools 17\n  in 1000  out 200  cache-read 5000  cache-create 300$/m);
-  assert.match(r.stdout, /^worker w2  codex  state dead  exit 1/m);
+  assert.match(r.stdout, /^worker w2  claude-code  state dead  exit 1/m);
   assert.match(r.stdout, /checks command:pass \d+ms/);
   assert.match(r.stdout, /checks command:fail \d+ms/);
   assert.match(r.stdout, /^  handoff "holds"  by w1  at \d{4}-\d\d-\d\dT[^\n]*\n    summary the change holds up/m);
@@ -187,7 +187,7 @@ test('receipts: --json carries every field of design item 2, null where a column
   assert.deepStrictEqual(Object.keys(j.unassigned_tasks[0]).sort(), ['check_history', 'checks', 'id', 'state']);
   assert.ok('owner' in j);
   const text = receipts(['run-b'], dataDir, { json: false }).stdout;
-  assert.match(text, /^worker w2  codex .*\n.*\n  in not recorded  out not recorded/m);
+  assert.match(text, /^worker w2  claude-code .*\n.*\n  in not recorded  out not recorded/m);
 }));
 
 test('receipts: a live worker and a live run have wall_ms null and live true', guarded(async (dir, dataDir) => {
@@ -312,9 +312,9 @@ test('receipts: totals skip nulls and count them under not_recorded', guarded(as
     const md = `${money}/.belay`;
     await withOwner(md, 'run-m', 'orchestrator', async (orch) => {
       await orch.run.attach({ adapter_pid: process.pid });
-      await orch.worker.write({ id: 'a', substrate: 'codex', pid: process.pid, state: 'running', started_at: 1 });
+      await orch.worker.write({ id: 'a', substrate: 'claude-code', pid: process.pid, state: 'running', started_at: 1 });
       await orch.worker.write({ id: 'a', state: 'dead', exited_at: 2, cost_usd: 0.1 });
-      await orch.worker.write({ id: 'b', substrate: 'codex', pid: process.pid, state: 'running', started_at: 1 });
+      await orch.worker.write({ id: 'b', substrate: 'claude-code', pid: process.pid, state: 'running', started_at: 1 });
       await orch.worker.write({ id: 'b', state: 'dead', exited_at: 2, cost_usd: 0.2 });
       await orch.run.end({ exit_reason: 'idle', usage: { orch_cost_usd: 1e-7 } });
     });
@@ -337,6 +337,30 @@ test('receipts: totals skip nulls and count them under not_recorded', guarded(as
   } finally { cleanup(empty); }
 }));
 
+test('receipts: a Codex row beside a Claude Code row is not priced, shows its tokens or says they were not recorded, and leaves the dollar total exact', guarded(async (dir, dataDir) => {
+  await withOwner(dataDir, 'run-cx', 'orchestrator', async (orch) => {
+    await orch.run.attach({ adapter_pid: process.pid });
+    await orch.worker.write({ id: 'cc', substrate: 'claude-code', pid: process.pid, state: 'running', started_at: 1 });
+    await orch.worker.write({ id: 'cc', state: 'dead', exited_at: 2, cost_usd: 0.25, input_tokens: 10, output_tokens: 5 });
+    // Rows as an older store holds them: a Codex row that says 0 dollars, with its tokens (cx1) and without any (cx2).
+    await orch.worker.write({ id: 'cx1', substrate: 'codex', pid: process.pid, state: 'running', started_at: 1 });
+    await orch.worker.write({ id: 'cx1', state: 'dead', exited_at: 2, cost_usd: 0, input_tokens: 20, output_tokens: 20, cache_read_tokens: 100 });
+    await orch.worker.write({ id: 'cx2', substrate: 'codex', pid: process.pid, state: 'running', started_at: 1 });
+    await orch.worker.write({ id: 'cx2', state: 'dead', exited_at: 2, cost_usd: 0 });
+    await orch.run.end({ exit_reason: 'idle' });
+  });
+  const j = JSON.parse(receipts([], dataDir).stdout);
+  const cx1 = j.workers.find((w) => w.id === 'cx1'), cx2 = j.workers.find((w) => w.id === 'cx2');
+  assert.strictEqual(cx1.cost_usd, null, 'a Codex row that says 0 is not a recorded cost');
+  assert.match(cx1.cost_note, /20 input, 100 cached/);
+  assert.match(cx2.cost_note, /tokens not recorded/, 'columns never recorded are not zeros');
+  assert.strictEqual(j.totals.cost_usd, 0.25, 'the Claude Code dollars, exact');
+  assert.strictEqual(j.totals.not_recorded.cost_usd, 3, 'the two Codex workers and the orchestrator carried no dollars');
+  const text = receipts([], dataDir, { json: false }).stdout;
+  assert.match(text, /cost not priced \(Codex reports tokens/);
+  assert.match(text, /^  model .*  cost \$0\.25  /m);
+}));
+
 test('receipts: a forgotten worker is still a receipt, printed as forgotten and counted in the totals', guarded(async (dir, dataDir) => {
   await plant(dataDir, 'run-k', { forget: true });
   const j = JSON.parse(receipts([], dataDir).stdout);
@@ -347,7 +371,7 @@ test('receipts: a forgotten worker is still a receipt, printed as forgotten and 
   assert.strictEqual(j.workers.length, 2);
   assert.strictEqual(j.totals.agents, 3);
   assert.strictEqual(j.totals.cost_usd, 1.5 + 0.25 + 0.05);
-  assert.match(receipts([], dataDir, { json: false }).stdout, /^worker w2  codex  state forgotten/m);
+  assert.match(receipts([], dataDir, { json: false }).stdout, /^worker w2  claude-code  state forgotten/m);
 }));
 
 test('receipts: text from the store cannot forge a line', guarded(async (dir, dataDir) => {

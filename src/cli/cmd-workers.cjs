@@ -36,7 +36,7 @@ const COLUMNS = [
 
 function renderText(workers) {
   if (!workers.length) return '(no workers)\n';
-  const cell = (w, c) => (w[c] === null || w[c] === undefined ? '' : String(w[c]));
+  const cell = (w, c) => (w[c] === null || w[c] === undefined ? (c === 'cost_usd' && w.substrate === 'codex' ? 'not priced' : '') : String(w[c]));
   const widths = COLUMNS.map(c => Math.max(c.length, ...workers.map(w => cell(w, c).length)));
   const line = vals => vals.map((v, i) => String(v).padEnd(widths[i])).join('  ');
   const lines = [line(COLUMNS)];
@@ -75,7 +75,8 @@ async function run(ctx) {
         } else runIdSource = 'none';
       }
       const { workers: everyWorker } = await core.worker.list({});
-      const workers = parsed.all ? everyWorker : (runId ? everyWorker.filter(w => w.run_id === runId) : []);
+      const picked = parsed.all ? everyWorker : (runId ? everyWorker.filter(w => w.run_id === runId) : []);
+      const workers = picked.map(w => (w.substrate === 'codex' ? { ...w, cost_usd: null } : w)); // a Codex row's cost is not reported, whatever an older row holds (worker-cost.cjs)
       const owner = core.ownerInfo();
       const receipt = {
         run_id: parsed.all ? null : (runId || null),
