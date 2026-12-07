@@ -58,7 +58,7 @@ function checkSchema(db, dbPath) {
 // The commit of the checkout this code runs from, read from .git files, never by spawning git. A worktree
 // has `.git` as a file naming its gitdir; a ref is a loose file or a line in packed-refs. A published
 // package has no .git, so package.json's `gitHead` (npm writes one) is tried, then 'unknown'. Cost: three
-// to five small file reads, once per owner start; nothing on any call path.
+// to five small file reads, once per owner start, and once per process that reads a copy (store-copy.cjs); cached.
 function readCommit(root = ROOT) {
   try {
     let gitDir = path.join(root, '.git');

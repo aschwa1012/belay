@@ -144,8 +144,7 @@ class Client {
       const { withCopy, closeAtExit } = require('./copy-read.cjs');
       return await withCopy(this.dataDir, async (dbPath, how) => {
         if (how !== 'copy') return null;
-        const { Store } = require('./store.cjs');
-        const store = new Store(dbPath);
+        const store = require('./store-copy.cjs').openCopy(dbPath);
         closeAtExit(dbPath, () => store.close());
         try { return this._endedRun({ store }); } finally { try { store.close(); } catch { /* throwaway copy */ } }
       });

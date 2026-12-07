@@ -56,9 +56,9 @@ function target(ctx, dataDir, opts) {
 function readInto(dataDir, opts, emit) {
   const src = path.join(dataDir, 'memory.db');
   if (!fs.existsSync(src)) return Promise.resolve({ table_absent: true });
-  const { Store } = require('../core/store.cjs');
+  const { openCopy } = require('../core/store-copy.cjs');
   return withCopy(dataDir, async (dbPath) => {
-    const store = new Store(dbPath);
+    const store = openCopy(dbPath);
     closeAtExit(dbPath, () => store.close());
     try {
       const where = ["kind IN ('search', 'index')"], params = [];

@@ -8,8 +8,8 @@
 // database *with its sidecars* and reading the copy was the only strategy that measured correct.
 //
 // The copy lives in the OS temp dir and is deleted afterwards, so nothing lands in the data dir. The
-// copy is opened read-write on purpose: recovering the copied WAL is what makes the read current, and
-// a store missing tables self-heals in the throwaway rather than throwing at prepare time.
+// copy is opened by store-copy.cjs: read-only when this build stamped it (the read-only open still recovers the
+// copied WAL), read-write otherwise, so an older store self-heals in the throwaway rather than throwing at prepare time.
 
 const fs = require('node:fs');
 const os = require('node:os');

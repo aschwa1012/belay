@@ -86,9 +86,9 @@ function modelsInUse(levers, live = {}) {
 async function withStore(dataDir, fn) {
   if (!fs.existsSync(path.join(dataDir, 'memory.db'))) return fn(null);
   const { withCopy, closeAtExit } = require('./copy-read.cjs');
-  const { Store } = require('./store.cjs');
+  const { openCopy } = require('./store-copy.cjs');
   return withCopy(dataDir, async (dbPath) => {
-    const store = new Store(dbPath);
+    const store = openCopy(dbPath);
     closeAtExit(dbPath, () => store.close());
     try { return await fn(store); } finally { try { store.close(); } catch { /* a throwaway copy */ } }
   });
