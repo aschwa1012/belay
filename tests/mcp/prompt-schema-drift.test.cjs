@@ -132,18 +132,12 @@ for (const f of ['orchestrator.md', 'orchestrator-interactive.md']) {
   });
 }
 
-test('memory-rules.md (spliced in at {{memory_rules}}) names only tools and fields the listing has', () => {
-  const ps = check('memory-rules.md', read('memory-rules.md'), BASE);
-  assert.ok(has(ps, 'memory_retrieve', 'ids'), 'the extraction finds memory_retrieve.ids');
-});
-
 test('the memory-lever text names only tools and fields the matching listing has', () => {
   const ps = check('MEMORY_USE_NOTES', L.MEMORY_USE_NOTES, ALL_ON);
   for (const [t, k] of [['memory_search', 'query'], ['memory_store', 'namespace'], ['memory_store', 'kind'], ['memory_store', 'title'], ['memory_store', 'when'], ['memory_store', 'basis']]) {
     assert.ok(has(ps, t, k), `the extraction finds ${t}.${k}`);
   }
   check('MEMORY_REPORT_LINE', L.MEMORY_REPORT_LINE, ALL_ON);
-  check('MEMORY_VERIFY_RULE', L.MEMORY_VERIFY_RULE, BASE);
   assert.ok(has(check('MEMORY_QUERIES_LINE', L.MEMORY_QUERIES_LINE, ALL_ON, 'worker_spawn'), 'worker_spawn', 'memory_queries'));
 });
 

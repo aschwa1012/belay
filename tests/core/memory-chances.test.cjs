@@ -12,7 +12,7 @@ const { Engine } = core('engine.cjs');
 const L = core('memory-levers.cjs');
 
 let dir, store, E;
-const RUN = 'rc-rec', OFF = 'rc-off', PEN = 'rc-pen', RFL = 'rc-rfl';
+const RUN = 'rc-rec', OFF = 'rc-off', PEN = 'rc-pen';
 const orch = (run) => callerFor('orchestrator', { run_id: run });
 const worker = (id, run) => callerFor('worker', { run_id: run, worker_id: id });
 const call = (run, method, args = {}) => E.handle(method, { caller: orch(run), ...args });
@@ -22,9 +22,9 @@ before(async () => {
   dir = sandbox();
   store = new Store(`${dir}/memory.db`, { stamp: true });
   E = new Engine({ dataDir: dir, store, getEmbedder: null, owner: null, establishedBy: 'test' });
-  const levers = { [RUN]: { ...base, notes_sink: 'record' }, [OFF]: base, [PEN]: { ...base, notes_sink: 'penalty' }, [RFL]: { ...base, notes_sink: 'record', notes_reflection: true } };
+  const levers = { [RUN]: { ...base, notes_sink: 'record' }, [OFF]: base, [PEN]: { ...base, notes_sink: 'penalty' } };
   for (const run of Object.keys(levers)) await call(run, 'run.attach', { adapter_pid: process.pid, project: 'acme', memory_levers: JSON.stringify(levers[run]) });
-  for (const [id, run] of [['w1', RUN], ['w2', RUN], ['woff', OFF], ['wpen', PEN], ['wrf', RFL], ['wa', RUN], ['wb', RUN]]) {
+  for (const [id, run] of [['w1', RUN], ['w2', RUN], ['woff', OFF], ['wpen', PEN], ['wa', RUN], ['wb', RUN]]) {
     await call(run, 'worker.write', { id, substrate: 'claude-code', pid: process.pid, state: 'running', session_id: `s-${id}`, last_event_at: Date.now(), model: 'claude-test-1' });
   }
 });

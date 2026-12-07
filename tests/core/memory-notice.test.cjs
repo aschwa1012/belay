@@ -54,7 +54,7 @@ test('a run row with notes on suppresses the config notice; one with none or off
 });
 
 test('from a discovered config: no file, an empty file and a file with a project', () => {
-  for (const found of [{ found: false }, { found: true, config: {} }, { found: true, config: { memory: { rules: true } } }]) assert.strictEqual(N.noticeForConfig(found), null, 'a run derives the project from the git remote or the folder');
+  for (const found of [{ found: false }, { found: true, config: {} }, { found: true, config: { memory: { alpha: 0.7 } } }]) assert.strictEqual(N.noticeForConfig(found), null, 'a run derives the project from the git remote or the folder');
   assert.strictEqual(N.noticeForConfig({ found: true, config: { memory: { redact: false } } }).code, N.REDACT_CODE, 'redaction off: nothing is derived');
   assert.strictEqual(N.noticeForConfig({ found: true, config: { memory: { project: 'acme' } } }), null);
 });

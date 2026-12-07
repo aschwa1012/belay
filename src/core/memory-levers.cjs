@@ -11,7 +11,6 @@ const DEFAULTS = Object.freeze({
   // ADR 0034 amendment 1: what the run does when the embedder fails: required (pause loudly, the default), keyword or off.
   on_embedder_failure: DEFAULT_MODE,
   redact: true,
-  rules: false,
   alpha: 0.5,
   capture: false,
   observations: false,
@@ -30,18 +29,14 @@ const DEFAULTS = Object.freeze({
   bottle_bytes: 65536,
   wrapup: false,
   knowledge_agent: false,
-  // ADR 0047: notes workers mean to share. Every behaviour below sits behind `notes`; the other four tune it.
+  // ADR 0047: notes workers mean to share. Every behaviour below sits behind `notes`.
   notes: false, // the lever as a block states it; an unstated `notes` resolves ON when the block has a project and keeps redaction (resolveNotes), so a run with no memory.project behaves as before. This is the one default: the run side re-exports it
   notes_match_threshold: 0.8, // operator 2026-10-15 from the planted-duplicate study (offline/duplicates): valid only for the embedder it was measured on (voyage-4-nano q4, 1024); re-measure if the embedder changes
   notes_match_n: 3, // provisional: at most this many matches are returned for a pending note
-  notes_reflection: false, // write ablation: a second end-of-task question as its own turn after the hand-back
-  notes_lesson_question: false, // write ablation: the question aimed at lessons learned
-  notes_overflow_line: false, // ADR 0047 decision 6: one neutral line counting the path and term notes the index could not hold; off until measured
   // The scrubber's write side (the lifecycle): off refuses, propose writes proposals and applies nothing, apply writes holds.
   scrub_action: 'propose',
   scrub_max_items: 40, // entries in one scrub hand-back
   scrub_alarm_holds: 20, // more holds than this from one scrub raise the alarm field (the call still succeeds)
-  notes_trust_wording: false, // ADR 0047 decision 6: basis, evidence and review status instead of "unverified"; off until the harm arms have run
   // The run-close stages (the Haiku scrubber and the Opus archive reviewer). Caps are real: the recorded cost is the binding check.
   scrub_wall_s: 300, // the scrubber's wall cap in seconds
   scrub_cost_cap_usd: 0.1, // the scrubber's cost cap in dollars: passed to the substrate as its budget; a scrub that recorded more applies nothing and its items are owed
@@ -66,9 +61,6 @@ const DEFAULTS = Object.freeze({
   search_log: false, // the search log (ADR 0050): it keeps each search's query text in the store, so it is off for users; belay's own eval and pilot configs turn it on
   search_log_cap_mb: 500, // the search log's size cap; the oldest runs are pruned first
   vram_headroom_gb: 0.75, // kept free above the summed measured peaks of the routing's GPU models (the probe)
-  // Eval-only (0.3.2 memory eval), off by default; the run spec takes them as top-level keys, not inside `memory`.
-  native_memory: null, // an absolute folder: every Claude Code worker of the run gets Claude Code's own auto-memory there (never the orchestrator)
-  handback_question: false, // with notes off: the hand-back question, once, to the roles a notes contract would reach
   // ADR 0047 amendment (2026-10-22): a note reported wrong is withheld from workers until it is reviewed; a run that disputes too many stops withholding.
   held_visibility: 'withhold', // withhold | warn: warn shows a held note to a worker with its warning line, as before
   held_breaker_count: 5, // the most notes one run's reports may withhold (bounded further by held_breaker_share)
@@ -76,8 +68,8 @@ const DEFAULTS = Object.freeze({
   notes_sink: 'off', // off | record | penalty: record writes a note_chance fact per delivered note at task end; penalty records the same, its rank shift is not built yet (the index has a no-op seam, memory-index-rank.cjs sinkFactor)
 });
 
-const BOOLEAN_KEYS = ['redact', 'rules', 'capture', 'observations', 'project_writes', 'cost_ledger',
-  'turn_rows', 'first_message_index', 'bottle', 'wrapup', 'knowledge_agent', 'notes', 'notes_reflection', 'notes_lesson_question', 'notes_overflow_line', 'notes_trust_wording', 'archive_review_auto'];
+const BOOLEAN_KEYS = ['redact', 'capture', 'observations', 'project_writes', 'cost_ledger',
+  'turn_rows', 'first_message_index', 'bottle', 'wrapup', 'knowledge_agent', 'notes', 'archive_review_auto'];
 const MODEL_RE = /^claude-(haiku|sonnet|opus)-5-5$/; // a Claude 5.5 model id: the only models the roster allows (ADR 0021 amendments 5 and 6)
 const SUMMARIES = ['off', 'mechanical'];
 const SCRUB_ACTIONS = ['off', 'propose', 'apply'];
@@ -147,26 +139,29 @@ function boundedInt(v, max) {
   return typeof v === 'number' && Number.isSafeInteger(v) && v >= 1 && v <= max;
 }
 
-// The levers of the removed note-review job. A report that a note is wrong now holds the note for the archive review, so there is no job
-// to configure. `note_review: false` is still accepted, as the only value left, and has no effect; a true value, or a model or a cost cap
-// of any value, is refused with the message below. A run row written before the removal is read with `stored: true`: the three keys are
-// dropped, never refused, so an older run's other levers are not lost.
-const RETIRED_KEYS = Object.freeze(['note_review', 'note_review_model', 'note_review_cost_cap_usd']);
-const RETIRED = Object.freeze(Object.fromEntries(RETIRED_KEYS.map((k) => [k, `memory.${k} was removed (2026-10-21): a report that a note is wrong now holds the note at once for the archive review (belay memory review); there is no note-review job to configure. Delete the key.`])));
+// Keys that once were levers and nothing sets any more. An eval-only key is REFUSED (a spec or config naming it is a mistake that would
+// silently run without what it asked for); every other removed key is IGNORED, with a warning that names it, so an older spec or
+// config keeps working. A stored run row is read with `stored: true`: both kinds are dropped, never refused, and never warned.
+const REFUSED_KEYS = Object.freeze(['native_memory', 'handback_question']);
+const IGNORED_KEYS = Object.freeze(['rules', 'notes_reflection', 'notes_lesson_question', 'notes_overflow_line', 'notes_trust_wording', 'note_review', 'note_review_model', 'note_review_cost_cap_usd']);
+const refusedMessage = (k, prefix = 'memory.') => `${prefix}${k} was removed (it was an eval-only key nothing sets): delete the key`;
+const ignoredMessage = (k, prefix = 'memory.') => `${prefix}${k} was removed and is ignored: delete the key`;
+const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
 // Returns { value } (every key present, defaults filled) or { error } naming the key. `undefined` and null
-// both mean "no block". Unknown keys, wrong types and a lever whose prerequisite is off are refused.
-// `opts.stored`: the block is a stored run row's, so the removed note-review keys are dropped, whatever their values.
+// both mean "no block". Unknown keys, wrong types and a lever whose prerequisite is off are refused. A removed key (above) is refused or
+// dropped; `ignored` names the dropped ones, present only when there are some.
+// `opts.stored`: the block is a stored run row's, so every removed key is dropped, whatever its value.
 function parseMemoryBlock(block, opts = {}) {
   if (block === undefined || block === null) return { value: defaultLevers() };
   if (typeof block !== 'object' || Array.isArray(block)) return { error: 'memory must be an object' };
-  if (RETIRED_KEYS.some((k) => Object.prototype.hasOwnProperty.call(block, k))) {
+  let ignored = [];
+  if ([...REFUSED_KEYS, ...IGNORED_KEYS].some((k) => has(block, k))) {
+    const bad = REFUSED_KEYS.find((k) => has(block, k));
+    if (bad && !opts.stored) return { error: refusedMessage(bad) };
+    ignored = IGNORED_KEYS.filter((k) => has(block, k));
     const copy = { ...block };
-    for (const k of RETIRED_KEYS) {
-      if (!Object.prototype.hasOwnProperty.call(copy, k)) continue;
-      if (!opts.stored && (k !== 'note_review' || copy[k] !== false)) return { error: RETIRED[k] };
-      delete copy[k];
-    }
+    for (const k of [...REFUSED_KEYS, ...IGNORED_KEYS]) delete copy[k];
     block = copy;
   }
   for (const key of Object.keys(block)) {
@@ -212,12 +207,10 @@ function parseMemoryBlock(block, opts = {}) {
   if (v.notes && v.project === null) return { error: 'memory.notes needs memory.project: notes live in the project namespace' };
   // Notes outlive the run in the project namespace, so they never take unredacted text.
   if (v.notes && v.redact === false) return { error: 'memory.redact false cannot be combined with memory.notes true: the project namespace outlives the run and must never hold unredacted text' };
-  for (const k of ['notes_reflection', 'notes_lesson_question', 'notes_overflow_line', 'notes_trust_wording', 'archive_review_auto']) if (v[k] && !v.notes) return { error: `memory.${k} needs memory.notes` };
+  if (v.archive_review_auto && !v.notes) return { error: 'memory.archive_review_auto needs memory.notes' };
   for (const [k, max] of [['scrub_wall_s', 3600], ['review_wall_s', 7200], ['review_min_held', 500], ['review_max_age_runs', 1000]]) if (!boundedInt(v[k], max)) return { error: `memory.${k} must be an integer from 1 to ${max}` };
   for (const [k, max] of [['scrub_cost_cap_usd', 5], ['review_cost_cap_usd', 20]]) if (typeof v[k] !== 'number' || !(v[k] > 0 && v[k] <= max)) return { error: `memory.${k} must be a number above 0 and at most ${max}` };
   for (const k of ['scrub_model', 'archive_review_model']) if (typeof v[k] !== 'string' || !MODEL_RE.test(v[k])) return { error: `memory.${k} must be a Claude 5.5 model id (claude-haiku-5-5, claude-sonnet-5-5 or claude-opus-5-5)` };
-  if (v.native_memory !== null && (typeof v.native_memory !== 'string' || !v.native_memory)) return { error: 'memory.native_memory must be null or an absolute directory path' };
-  if (typeof v.handback_question !== 'boolean') return { error: 'memory.handback_question must be true or false' };
   if (!HELD_VIS.includes(v.held_visibility)) return { error: `memory.held_visibility must be one of ${HELD_VIS.join(', ')}` };
   if (!boundedInt(v.held_breaker_count, 500)) return { error: 'memory.held_breaker_count must be an integer from 1 to 500' };
   if (typeof v.held_breaker_share !== 'number' || !(v.held_breaker_share > 0 && v.held_breaker_share <= 1)) return { error: 'memory.held_breaker_share must be a number above 0 and at most 1' };
@@ -245,7 +238,7 @@ function parseMemoryBlock(block, opts = {}) {
   if (!HEAVY_FAILURE.includes(v.on_heavy_failure)) return { error: `memory.on_heavy_failure must be one of ${HEAVY_FAILURE.join(', ')}` };
   if (!HEAVY_BEHIND.includes(v.on_heavy_behind)) return { error: `memory.on_heavy_behind must be one of ${HEAVY_BEHIND.join(', ')}` };
   if (v.summaries === 'mechanical' && !v.observations) return { error: 'memory.summaries "mechanical" needs memory.observations' };
-  return { value: v };
+  return ignored.length && !opts.stored ? { value: v, ignored } : { value: v };
 }
 
 function isDefault(levers) {
@@ -309,7 +302,4 @@ function specOf(key) {
 
 const TYPES = Object.freeze(Object.fromEntries(Object.keys(DEFAULTS).map((k) => [k, specOf(k)])));
 
-// Run-spec keys only: never a project default, so the config file's memory block and `belay settings` refuse them.
-const EVAL_ONLY = Object.freeze(['native_memory', 'handback_question']);
-
-module.exports = { ROUTING_TYPE_RE, ROUTING_MAX, EVAL_ONLY, RETIRED, RETIRED_KEYS, DEFAULTS, defaultLevers, TYPES, MODE_VALUES, parseMemoryBlock, isDefault };
+module.exports = { ROUTING_TYPE_RE, ROUTING_MAX, REFUSED_KEYS, IGNORED_KEYS, refusedMessage, ignoredMessage, DEFAULTS, defaultLevers, TYPES, MODE_VALUES, parseMemoryBlock, isDefault };

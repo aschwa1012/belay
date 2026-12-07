@@ -18,7 +18,6 @@ test('a partial block with a project is stored resolved, notes true; a block wit
     const stored = JSON.parse(row.memory_levers);
     assert.strictEqual(stored.notes, notes, JSON.stringify(block));
     assert.strictEqual(typeof stored.scrub_cost_cap_usd, 'number', 'every lever is stored, not the partial block');
-    for (const k of ['native_memory', 'handback_question']) assert.ok(!(k in stored), `${k}: an eval-only lever the block did not name is not stored`);
     assert.strictEqual(require('../../src/run/memory-levers.cjs').leversOfRow(row).notes, stored.notes, 'run manager and core agree');
   }
 });
@@ -36,10 +35,10 @@ test('run.attach records the launch notice code on the run row, refuses an unkno
   await assert.rejects(attach({ memory_notice: 'made-up' }), (e) => e.code === 'E_ARGS');
 });
 
-test('an eval-only lever the block names is stored as given', async () => {
+test('run.attach refuses a removed eval-only key by name and stores a block without an ignored one', async () => {
   const who = callerFor('orchestrator', { run_id: 'pe1' });
-  await T.call(who, 'run.attach', { adapter_pid: process.pid, memory_levers: JSON.stringify({ handback_question: true }) });
+  await assert.rejects(T.call(who, 'run.attach', { adapter_pid: process.pid, memory_levers: JSON.stringify({ handback_question: true }) }), (e) => e.code === 'E_ARGS' && /memory.handback_question was removed/.test(e.message));
+  await T.call(who, 'run.attach', { adapter_pid: process.pid, memory_levers: JSON.stringify({ rules: true, capture: true }) });
   const stored = JSON.parse((await T.call(who, 'run.get', {})).run.memory_levers);
-  assert.strictEqual(stored.handback_question, true);
-  assert.ok(!('native_memory' in stored), 'the one it did not name stays out');
+  assert.ok(!('rules' in stored) && stored.capture === true);
 });

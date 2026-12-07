@@ -413,21 +413,15 @@ async function releaseNow(E, caller, args) {
     const task = rows.current(E.store, 'task', l.task_id);
     if (!task) throw err('E_NOT_FOUND', `lease ${l.id} names task ${l.task_id}, which has no row in this store`, { lease_id: l.id, task_id: l.task_id });
     // ADR 0025 amendment 1: a release never un-earns `done`, and cannot replace the verdict it rests on.
-    if (task.state === 'done' && args.result !== undefined) throw err('E_ARGS', `lease.release: task ${task.id} is done and its hand-back stands: it cannot be replaced, and a done task cannot be assigned again${prep && prep.lv && prep.lv.notes_reflection ? '; to add your notes, call lease_release again with the notes and no result' : ''}`, { task_id: task.id });
+    if (task.state === 'done' && args.result !== undefined) throw err('E_ARGS', `lease.release: task ${task.id} is done and its hand-back stands: it cannot be replaced, and a done task cannot be assigned again`, { task_id: task.id });
     const t = Date.now(), by = E.writtenBy(caller), late = LHD.isLateHandback(caller, l, task); // late: the holder's death released it first
     const stood = caller.role === 'worker' && task.state !== 'done' && (l.released_at == null || late) ? require('./handoff-check.cjs').requireFields(task, args) : null; // the task's own declared fields, before anything is written; a stand-down's reason
     if (dropped && l.released_at != null && !late) {
       // A second call on a released lease carries only notes, and they are dropped: nothing is written.
       return { ...task, last_checkpoint_id: (rows.lastCheckpoint(E.store, l.task_id) || {}).id || null, released_reason: args.reason || null, ...dropped };
     }
-    if (prep && l.released_at != null && !late) {
-      // A second call on a released lease only adds notes (the reflection turn): the release stands as it was written.
-      if (args.result !== undefined) throw err('E_ARGS', `lease.release: lease ${l.id} was already released, so a second call may carry notes but not a new result. ${task.state === 'done' ? `Task ${task.id} is done and its hand-back stands; a done task cannot be assigned again` : 'The orchestrator can take a new hand-back by assigning this task to you again (task_assign)'}`, { lease_id: l.id });
-      NM.claimAfterRelease(E, caller, prep, l, task.id); // only with memory.notes_reflection, once per lease
-      return { ...task, last_checkpoint_id: (rows.lastCheckpoint(E.store, l.task_id) || {}).id || null, released_reason: args.reason || null, ...NM.commit(E, caller, prep, { task_id: task.id }) };
-    }
-    // Audit D44: with notes off nothing above handles a second call, and the release below would append another released
-    // row and replace the hand-back it stands on. A released lease is released once; only the notes-only calls above return.
+    // Audit D44: nothing above handles a second call, and the release below would append another released
+    // row and replace the hand-back it stands on. A released lease is released once; only the dropped-notes call above returns.
     if (l.released_at != null && !late) {
       throw err('E_ARGS', `lease.release: lease ${l.id} was already released at ${l.released_at}, so a second release would replace its hand-back; nothing was written. ${task.state === 'done' ? `Task ${task.id} is done and its hand-back stands; a done task cannot be assigned again` : 'The orchestrator can take a new hand-back by assigning this task to you again (task_assign)'}`, { lease_id: l.id, released_at: l.released_at });
     }

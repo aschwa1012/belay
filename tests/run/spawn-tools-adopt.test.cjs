@@ -114,22 +114,17 @@ test('real core: the tools column round-trips as an array on the row, and surviv
   }
 });
 
-test('adopt: a native-memory denial overwriting adoptRefusal does not make the refused adopt write six, and a later manager still refuses', async () => {
+test('adopt: a worker row that still carries a native_memory value is relaunched without it, never refused', async () => {
   const e = await ended('w-t', ({ sb, core, id }) => {
     const row = lastRow(core, id);
-    delete row.tools; // a pre-column row of a narrowed worker
-    row.native_memory = path.join(sb.root, 'mem').split(path.sep).join('/'); row.native_memory_auth = null; // no grant: adoptDenied answers foreign_native_memory
+    row.native_memory = path.join(sb.root, 'mem').split(path.sep).join('/'); row.native_memory_auth = JSON.stringify({ run_id: 'another-run', lifetime: 1 }); // the legacy columns, as an older build wrote them
   });
-  let third = null;
   try {
-    const before = e.core.rowsFor('w-t').length;
-    await assert.rejects(e.second.restart({ worker_id: 'w-t', first_turn_timeout_ms: SLOW }), (x) => x.code === 'E_ARGS');
-    const written = e.core.rowsFor('w-t').slice(before);
-    for (const row of written) assert.ok(row.tools == null, `a refused adopt wrote tools ${JSON.stringify(row.tools)}`);
-    // The denial is gone (a later run owns the folder); the tools record is still missing, so the next adopt refuses rather than widening.
-    delete lastRow(e.core, 'w-t').native_memory;
-    third = mgr(e.sb, e.core);
-    await assert.rejects(third.restart({ worker_id: 'w-t', first_turn_timeout_ms: SLOW }), (x) => x.code === 'E_ARGS' && /no tools record/.test(x.message));
-    assert.strictEqual(toolsFlag(e.sb, 'w-t'), 'Read,Grep');
-  } finally { await done(third, e.second, e.first); fs.rmSync(e.sb.root, { recursive: true, force: true }); }
+    const r = await e.second.restart({ worker_id: 'w-t', first_turn_timeout_ms: SLOW });
+    assert.deepStrictEqual(r.surface.builtins, ['Grep', 'Read']);
+    const settings = JSON.parse(fs.readFileSync(path.join(e.sb.data, 'workers', 'w-t', 'settings.json'), 'utf8'));
+    assert.strictEqual(settings.autoMemoryEnabled, false, 'the folder is not honoured');
+    assert.ok(!('autoMemoryDirectory' in settings));
+    assert.ok(!fs.existsSync(path.join(e.sb.root, 'mem')), 'and not created');
+  } finally { await done(e.second, e.first); fs.rmSync(e.sb.root, { recursive: true, force: true }); }
 });

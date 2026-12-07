@@ -21,7 +21,7 @@ const { appendDead } = require('./lease-holder-dead.cjs'); // ADR 0026 amendment
 const { EFFORT_LEVELS } = require('./effort-levels.cjs');
 const { isPathId, pathIdMessage } = require('./path-id.cjs');
 const MN = require('./memory-notice.cjs'); // pure too
-const { parseMemoryBlock, EVAL_ONLY } = require('./memory-levers.cjs'); // pure: no requires, so the read path stays light
+const { parseMemoryBlock } = require('./memory-levers.cjs'); // pure: no requires, so the read path stays light
 
 const PROJECT_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const fwd = (p) => String(p).replace(/\\/g, '/');
@@ -105,9 +105,7 @@ async function attach(E, caller, args) {
     }
     const checked = parseMemoryBlock(parsed);
     if (checked.error) throw err('E_ARGS', `run.attach memory_levers is not a valid memory block: ${checked.error}`, { memory_levers: args.memory_levers });
-    const resolved = { ...checked.value };
-    for (const k of EVAL_ONLY) if (!Object.prototype.hasOwnProperty.call(parsed, k)) delete resolved[k]; // an eval-only lever the block did not name is not recorded: a run without them keeps the row it always had
-    resolvedLevers = JSON.stringify(resolved); // resolve once: the core readers and the run manager then read the same levers
+    resolvedLevers = JSON.stringify(checked.value); // resolve once: the core readers and the run manager then read the same levers
   }
   const noticeGiven = args.memory_notice !== undefined;
   if (noticeGiven && args.memory_notice !== null && !MN.CODES.includes(args.memory_notice)) {

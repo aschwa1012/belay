@@ -63,21 +63,6 @@ test('an adopted worker is relaunched with --notes and the contract when the run
   }
 });
 
-test('a levers read that fails at spawn refuses a Claude Code worker, naming the code, and leaves no record', async () => {
-  // The eval-only native_memory and handback_question levers are unknown when the run row cannot be read, so the spawn is refused rather
-  // than run without them (eval-levers.test.cjs). The worker-level receipt for a failed read is covered by the two tests below.
-  const sb = sandbox();
-  const core = levers(createFakeCore({ runId: 'run-fake' }), async () => { throw Object.assign(new Error('run row unreadable'), { code: 'E_OWNER_LOST' }); });
-  const m = mgr(sb, core);
-  try {
-    await assert.rejects(m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'do it', worker_id: 'wf' }), (e) => e.code === 'E_LEVERS_UNREAD' && /run row unreadable/.test(e.message));
-    assert.strictEqual(m._worker('wf'), undefined);
-  } finally {
-    try { await m.shutdown(); } catch { /* best effort */ }
-    fs.rmSync(sb.root, { recursive: true, force: true });
-  }
-});
-
 test('a failed levers read is named on the worker', async () => {
   const w = {};
   const got = await MP.levers({ core: { run: { get: async () => { throw Object.assign(new Error('run row unreadable'), { code: 'E_OWNER_LOST' }); } } }, runId: 'r' }, w);

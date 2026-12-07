@@ -142,18 +142,17 @@ function readEnabledPluginNames(settingsPath) {
 }
 
 // ADR 0024: a caller that passes `cwd` gets the hygiene block merged in; one that does not is unchanged.
-function workerSettings(pluginNames, { cwd, nativeMemory = null, extraDirs = null } = {}) {
+function workerSettings(pluginNames, { cwd, extraDirs = null } = {}) {
   const enabledPlugins = {};
   for (const n of pluginNames || []) enabledPlugins[n] = false;
   // No Co-Authored-By trailer and no "Generated with" line on a commit or a pull request, whatever a model's habit: `attribution`
   // (commit and pr empty) is the current key and `includeCoAuthoredBy` the deprecated one that Claude Code still reads (2.1.321).
   const noAttribution = { attribution: { commit: '', pr: '' }, includeCoAuthoredBy: false };
   if (!cwd) return { enabledPlugins, ...noAttribution };
-  return { enabledPlugins, ...noAttribution, ...S.hygieneSettings(cwd, { nativeMemory, extraDirs }) };
+  return { enabledPlugins, ...noAttribution, ...S.hygieneSettings(cwd, { extraDirs }) };
 }
 
-function writeWorkerFiles({ dir, workerId, runId, dataDir, mcpPath, settingsPath, logPath = null, permit = false, permitWaitMs = null, cwd = null, compactAt = null, notes = false, nativeMemory = null, bind = null, extraDirs = null }) {
-  if (nativeMemory != null) nativeMemory = require('./native-memory.cjs').prepareFolder(nativeMemory); // ADR 0024 amendment 3: eval-only; resolved, checked on disk before and after it is created
+function writeWorkerFiles({ dir, workerId, runId, dataDir, mcpPath, settingsPath, logPath = null, permit = false, permitWaitMs = null, cwd = null, compactAt = null, notes = false, bind = null, extraDirs = null }) {
   fs.mkdirSync(dir, { recursive: true });
   const mcpJsonPath = fwd(path.join(dir, 'mcp.json'));
   const workerSettingsPath = fwd(path.join(dir, 'settings.json'));
@@ -163,7 +162,7 @@ function writeWorkerFiles({ dir, workerId, runId, dataDir, mcpPath, settingsPath
   );
   const plugins = readPluginConfig(settingsPath);
   const hooks = { ...(CP.hooksBlock({ dir, compactAt }) || {}), ...guardHooks({ push: true }) }; // the guard hook always, with the worker flag, which turns on the push and stash checks (ADR 0085 and 0087: a worker, not the orchestrator); the compaction hooks only with the lever on
-  fs.writeFileSync(workerSettingsPath, JSON.stringify({ ...workerSettings(plugins.names, { cwd, nativeMemory, extraDirs }), hooks }, null, 2) + '\n');
+  fs.writeFileSync(workerSettingsPath, JSON.stringify({ ...workerSettings(plugins.names, { cwd, extraDirs }), hooks }, null, 2) + '\n');
   return { mcpJsonPath, settingsPath: workerSettingsPath, plugins };
 }
 

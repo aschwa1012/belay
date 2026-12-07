@@ -189,7 +189,7 @@ test('template: the shipped orchestrator prompt has both placeholders and the fo
   assert.deepStrictEqual(done.substituted, { max_fix_rounds: 2, fix_cutoff_rule: 1 });
 });
 
-// ---- ADR 0041 decision 1 and ADR 0040 decision 6: the spec's `memory` block and the {{memory_rules}} placeholder ----
+// ---- ADR 0041 decision 1: the spec's `memory` block ----
 
 test('memory levers: parseLevers omits the block when absent or all-default, and refuses each bad key and each missing prerequisite', () => {
   assert.deepStrictEqual(parseLevers({ memory: {} }), parseLevers({}));
@@ -228,44 +228,48 @@ test('memory levers: parseLevers omits the block when absent or all-default, and
   }
 });
 
-test('memory levers: the rules placeholder is empty with rules off (byte-identical) and holds the trimmed rules text with rules on', () => {
-  const rulesFile = `${fwd(os.tmpdir())}/belay-rules-${process.pid}.md`;
-  fs.writeFileSync(rulesFile, '\n  Memory rules:\n  - one\n');
-  try {
-    const prompt = 'line 16\nline 17 end.{{memory_rules}}\nline 18\n';
-    const off = substituteLevers(prompt, parseLevers({ memory: { capture: true } }), 0);
-    assert.strictEqual(off.text, 'line 16\nline 17 end.\nline 18\n');
-    assert.deepStrictEqual(off.substituted, { max_fix_rounds: 0, fix_cutoff_rule: 0 }, 'no memory_rules count with rules off');
-    assert.strictEqual(substituteLevers(prompt, parseLevers({}), 0).text, off.text, 'the same as a run with no block');
-
-    const on = parseLevers({ memory: { rules: true } }, { rulesFile });
-    assert.ok(!('rules_text' in JSON.parse(JSON.stringify(on))), 'the rules text is not part of the receipt');
-    const sub = substituteLevers(prompt, on, 0);
-    assert.strictEqual(sub.text, 'line 16\nline 17 end.\n  Memory rules:\n  - one\nline 18\n');
-    assert.strictEqual(sub.substituted.memory_rules, 1);
-    const crlf = substituteLevers(prompt.replace(/\n/g, '\r\n'), on, 0).text;
-    assert.ok(!/[^\r]\n/.test(crlf), 'a CRLF prompt gets CRLF rules');
-    assert.ok(crlf.includes('end.\r\n  Memory rules:\r\n  - one\r\nline 18'));
-
-    const missing = parseLevers({ memory: { rules: true } }, { rulesFile: `${rulesFile}.absent` });
-    assert.match(missing.error, /memory\.rules is true but the rules text could not be read/);
-  } finally { fs.rmSync(rulesFile, { force: true }); }
+test('memory levers: a removed key is ignored with a warning that names the key and where it was set', () => {
+  const l = parseLevers({ memory: { rules: true, notes_reflection: true, alpha: 0.7 } });
+  assert.ifError(l.error);
+  assert.strictEqual(l.memory_levers.alpha, 0.7);
+  assert.ok(!('rules' in l.memory_levers) && !('notes_reflection' in l.memory_levers));
+  assert.match(l.memory_warnings[0], /memory.rules was removed and is ignored.*the spec/);
+  assert.match(l.memory_warnings[1], /memory.notes_reflection was removed and is ignored/);
+  const cfg = parseLevers({}, { config: { path: 'C:/p/belay.config.json', memory: { note_review: false } } });
+  assert.ifError(cfg.error);
+  assert.match(cfg.memory_warnings[0], /memory.note_review was removed and is ignored.*belay.config.json/);
+  assert.strictEqual(parseLevers({ memory: { alpha: 0.7 } }).memory_warnings, undefined, 'no warning without a removed key');
 });
 
-test('memory levers: the shipped prompts take the shipped rules text, and off is the placeholder-free prompt', () => {
-  const real = `${ROOT}/src/run/prompts/memory-rules.md`;
-  for (const name of ['orchestrator.md', 'orchestrator-interactive.md']) {
-    const text = fs.readFileSync(`${ROOT}/src/run/prompts/${name}`, 'utf8');
-    const off = substituteLevers(text, parseLevers({}), 600000).text;
-    assert.ok(!off.includes('{{'), `${name}: no placeholder left`);
-    if (!fs.existsSync(real)) continue;
-    const lv = parseLevers({ memory: { rules: true } });
-    assert.ok(!lv.error, lv.error);
-    const on = substituteLevers(text, lv, 600000).text;
-    assert.ok(on.length > off.length && on.includes('Memory rules'), name);
-    assert.ok(!on.includes('{{'), `${name}: no placeholder left with rules on`);
+test('memory levers: an eval-only key is refused by name, in the spec block and in the config', () => {
+  for (const k of ['native_memory', 'handback_question']) {
+    assert.match(parseLevers({ memory: { [k]: k === 'native_memory' ? 'C:/x' : true } }).error, new RegExp(`memory\.${k} was removed`));
+    assert.match(parseLevers({}, { config: { path: 'C:/p/c.json', memory: { [k]: true } } }).error, new RegExp(`memory\.${k} was removed.*C:/p/c\.json`));
   }
-  if (!fs.existsSync(real)) assert.match(parseLevers({ memory: { rules: true } }).error, /could not be read/);
+});
+
+test('memory: null inherits nothing from the config, and a bad memory block is refused whatever sits beside it', () => {
+  const config = { path: '/p/belay.config.json', memory: { project: 'demo', first_message_index: true } };
+  const plain = parseLevers({ memory: null, on_embedder_failure: 'stop' }, { config });
+  assert.equal(plain.error, undefined);
+  assert.equal(plain.memory_levers, undefined, 'every lever at its default: nothing recorded');
+  assert.equal(parseLevers({ memory: {} }, { config }).memory_levers.project, 'demo', 'an empty block still inherits');
+  for (const memory of [false, [], 7, 'x']) assert.match(String(parseLevers({ memory }).error), /memory must be an object/, JSON.stringify(memory));
+  assert.equal(parseLevers({}).memory_levers, undefined, 'a spec with no memory block records none');
+});
+
+test('run: a removed top-level eval key refuses the spec before anything is created, and a removed memory key only warns', () => {
+  const refused = go('hi\n', { native_memory: 'C:/x' });
+  try {
+    assert.strictEqual(refused.status, 2, refused.stderr);
+    assert.match(refused.stderr + refused.stdout, /native_memory was removed/);
+    assert.ok(!fs.existsSync(`${refused.dir}/.belay`));
+  } finally { cleanup(refused.dir); }
+  const warned = go('hi\n', { memory: { rules: true } }, { NO_JSON: '1' });
+  try {
+    assert.strictEqual(warned.status, 0, warned.stderr);
+    assert.match(warned.stderr, /belay: warning: memory.rules was removed and is ignored/);
+  } finally { cleanup(warned.dir); }
 });
 
 // The last run row of a finished run, read from a copy of the store (reading never writes to the live file).

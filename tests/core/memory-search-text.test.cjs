@@ -71,16 +71,14 @@ test('the tool description says what the flag is, not that false means not searc
   assert.match(d, /absence_established \(true only if both ran and none reached the relevance floor/);
 });
 
-test('the rules text and the index footer say the same', () => {
-  const rules = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'run', 'prompts', 'memory-rules.md'), 'utf8');
+test('the knowledge prompt and the index footer say the same', () => {
   const knowledge = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'run', 'prompts', 'knowledge.md'), 'utf8');
   assert.doesNotMatch(knowledge, /means the search did not fully run/);
-  for (const text of [rules, FOOTER, knowledge]) {
+  for (const text of [FOOTER, knowledge]) {
     assert.doesNotMatch(text, /not (yet|properly) searched|not searched properly/);
     assert.match(text, /absence_established/);
     assert.match(text, /modes_failed/);
     assert.match(text, /normal/);
   }
   assert.ok(Buffer.byteLength(FOOTER) <= 300, `the footer is ${Buffer.byteLength(FOOTER)} bytes`);
-  assert.ok(Buffer.byteLength(rules) <= 1200);
 });

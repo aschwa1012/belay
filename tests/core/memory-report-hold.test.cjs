@@ -10,12 +10,11 @@ const { teardown } = require('../helpers/teardown.cjs');
 const F = require('../../src/core/memory-facts.cjs');
 const HG = require('../../src/core/held-guard.cjs');
 
-let X, X2;
+let X;
 before(async () => {
   X = await setup('r-hold');
-  try { X2 = await setup('r-hold2', { notes_reflection: true }); } catch (e) { await X.cleanup(); throw e; }
 });
-after(() => teardown(null, [() => X.cleanup(), () => X2.cleanup()]));
+after(() => teardown(null, [() => X.cleanup()]));
 
 const hold = (id) => X.activeHold(id);
 const total = () => X.heldCount();
@@ -199,23 +198,6 @@ test('H11: a report that arrives while the release is being prepared does not ho
   assert.strictEqual(X.heldRows(a.note).length, 0, 'no hold');
   assert.strictEqual(await total(), n0, 'the held count is unchanged');
   assert.strictEqual(out.notes[0].state, 'stored', 'the rest of the release went ahead');
-});
-
-test('H12: the same for a note replaced and moved by another worker while the release is prepared, and for the reflection turn\'s second release', async () => {
-  const a = await X2.written('w-a12', 'K12');
-  const s = await X2.startTask('w-b12', 'fixtures/unlisted.json was opened by the loader\n');
-  await X2.call('lease.release', X2.worker('w-b12'), { lease_id: s.lease, notes: [], reported_wrong: [] });
-  HG.runAs(X2.operator, () => X2.store.moveRow(a.note, 'project/acme', 'archive/acme'));
-  const out = await X2.call('lease.release', X2.worker('w-b12'), { lease_id: s.lease, notes: [], reported_wrong: [{ id: a.note, why: 'wrong' }] });
-  assert.deepStrictEqual(out.reported_wrong[0], { id: a.note, skipped: 'not_live', state: 'archive' });
-  assert.strictEqual(X2.heldRows(a.note).length, 0);
-  // and a live note reported in the reflection turn is held, with the second release's proof
-  const b = await X2.written('w-a13', 'K13');
-  const s2 = await X2.startTask('w-b13', 'fixtures/unlisted.json was opened by the loader\n');
-  await X2.call('lease.release', X2.worker('w-b13'), { lease_id: s2.lease, notes: [] });
-  const out2 = await X2.call('lease.release', X2.worker('w-b13'), { lease_id: s2.lease, notes: [], reported_wrong: [{ id: b.note, why: 'wrong in the reflection' }] });
-  assert.strictEqual(out2.reported_wrong[0].held.kind, 'wrong');
-  assert.ok(X2.activeHold(b.note));
 });
 
 test('H13: a report naming an unrelated replacement holds as wrong with the refusal recorded; a related one holds as superseded, though older', async () => {

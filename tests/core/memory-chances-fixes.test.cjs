@@ -11,7 +11,7 @@ const { Store } = core('store.cjs');
 const { Engine } = core('engine.cjs');
 
 let dir, store, E;
-const RUN = 'rf-rec', OFF = 'rf-off', RFL = 'rf-rfl';
+const RUN = 'rf-rec', OFF = 'rf-off';
 const orch = (run) => callerFor('orchestrator', { run_id: run });
 const worker = (id, run) => callerFor('worker', { run_id: run, worker_id: id });
 const call = (run, method, args = {}) => E.handle(method, { caller: orch(run), ...args });
@@ -21,9 +21,9 @@ before(async () => {
   dir = sandbox();
   store = new Store(`${dir}/memory.db`, { stamp: true });
   E = new Engine({ dataDir: dir, store, getEmbedder: null, owner: null, establishedBy: 'test' });
-  const levers = { [RUN]: { ...base, notes_sink: 'record' }, [OFF]: base, [RFL]: { ...base, notes_sink: 'record', notes_reflection: true } };
+  const levers = { [RUN]: { ...base, notes_sink: 'record' }, [OFF]: base };
   for (const run of Object.keys(levers)) await call(run, 'run.attach', { adapter_pid: process.pid, project: 'acme', memory_levers: JSON.stringify(levers[run]) });
-  for (const [id, run] of [['w1', RUN], ['w2', RUN], ['wa', RUN], ['wb', RUN], ['woff', OFF], ['wrf', RFL]]) {
+  for (const [id, run] of [['w1', RUN], ['w2', RUN], ['wa', RUN], ['wb', RUN], ['woff', OFF]]) {
     await call(run, 'worker.write', { id, substrate: 'claude-code', pid: process.pid, state: 'running', session_id: `s-${id}`, last_event_at: Date.now(), model: 'claude-test-1' });
   }
 });
@@ -45,15 +45,12 @@ const release = (run, w, lease_id, extra = {}) => E.handle('lease.release', { ca
 const events = (kind, task_id) => store.p('SELECT * FROM memory_event WHERE kind = ? AND task_id = ? ORDER BY seq').all(kind, task_id);
 const indexed = (run, w, task_id, ids) => call(run, 'memory.recordEvent', { kind: 'index_injected', worker_id: w, task_id, row_ids: ids, bytes: 1, sha256: 'x' });
 
-test('B-1: with the sink on a release without memory_ids is refused by name and retried; sink off and the reflection release are exempt', async () => {
+test('B-1: with the sink on a release without memory_ids is refused by name and retried; sink off is exempt', async () => {
   const t = await task(RUN, 'w1', 'needs ids');
   await assert.rejects(E.handle('lease.release', { caller: worker('w1', RUN), lease_id: t.lease_id, notes: [] }), (e) => e.code === 'E_ARGS' && /memory_ids is required/.test(e.message));
   assert.ok(await release(RUN, 'w1', t.lease_id, { memory_ids: [] }), 'the retry releases');
   const off = await task(OFF, 'woff', 'sink off needs nothing');
   assert.ok(await E.handle('lease.release', { caller: worker('woff', OFF), lease_id: off.lease_id, notes: [] }));
-  const r = await task(RFL, 'wrf', 'reflect');
-  await release(RFL, 'wrf', r.lease_id, { memory_ids: [] });
-  assert.ok(await E.handle('lease.release', { caller: worker('wrf', RFL), lease_id: r.lease_id, notes: [] }), 'a released lease takes notes again without memory_ids');
 });
 
 test('S-1: a retry by another worker is recorded on its own and does not inherit the first worker\'s deliveries or citations', async () => {
@@ -100,17 +97,6 @@ test('S-4: the chance says the note was reported wrong in that hand-back and tha
   const out = await call(RUN, 'memory.recordChances', { task_id: t.task_id, worker_id: 'w2', shown: [{ route: 'search', ids: [wrong, cited] }] });
   const c = (id) => out.chances.find((x) => x.note_id === id);
   assert.deepStrictEqual([c(wrong).reported_wrong, c(cited).reported_wrong, c(cited).review_handback], [true, false, true]);
-});
-
-test('S-5: ids cited in the reflection turn are joined on read as used_after_record', async () => {
-  const n = note('cited late');
-  const t = await task(RFL, 'wrf', 'late citation');
-  await release(RFL, 'wrf', t.lease_id, { memory_ids: [] });
-  await call(RFL, 'memory.recordChances', { task_id: t.task_id, worker_id: 'wrf', shown: [{ route: 'search', ids: [n] }] });
-  await E.handle('lease.release', { caller: worker('wrf', RFL), lease_id: t.lease_id, notes: [], memory_ids: [n] });
-  assert.deepStrictEqual(events('notes_applied', t.task_id).map((e) => JSON.parse(e.message).late), [false, true]);
-  const got = await call(RFL, 'memory.noteDeliveries', { note_id: n });
-  assert.deepStrictEqual(got.deliveries.map((d) => [d.used, d.used_after_record]), [[false, true]]);
 });
 
 test('S-6: more shown entries or files than the cap are cut and counted, never a lost record', async () => {

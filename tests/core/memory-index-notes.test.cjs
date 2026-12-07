@@ -14,7 +14,7 @@ const rows = core('rows.cjs');
 const L = core('memory-levers.cjs');
 
 let dir, store, E;
-const RUNS = { on: 'rn-on', trust: 'rn-trust', over: 'rn-over', off: 'rn-off' };
+const RUNS = { on: 'rn-on', off: 'rn-off' };
 const orch = (k) => callerFor('orchestrator', { run_id: RUNS[k] });
 const call = (k, method, args = {}) => E.handle(method, { caller: orch(k), ...args });
 const index = (k, args = {}) => call(k, 'memory.index', args);
@@ -26,7 +26,7 @@ before(async () => {
   store = new Store(`${dir}/memory.db`, { stamp: true });
   E = new Engine({ dataDir: dir, store, getEmbedder: null, owner: null, establishedBy: 'test' });
   const lv = { project: 'acme', notes: true, index_min_relevance: 0, index_max_notes: 20 };
-  const levers = { on: lv, trust: { ...lv, notes_trust_wording: true }, over: { ...lv, notes_overflow_line: true }, off: { project: 'acme', notes: false } };
+  const levers = { on: lv, off: { project: 'acme', notes: false } };
   for (const k of Object.keys(RUNS)) await call(k, 'run.attach', { adapter_pid: process.pid, project: 'acme', memory_levers: JSON.stringify(levers[k]) });
 });
 after(() => { store.close(); cleanup(dir); });
@@ -214,42 +214,14 @@ test('held notes are listed after the rest, and a budget that cuts one names it 
   assert.deepStrictEqual(tight.held_unlisted, [{ id: held, kind: 'duplicate' }]);
 });
 
-test('overflow line: off by default; on, it counts only path and term notes that did not fit, in neutral words', async () => {
+test('path and term notes that did not fit are counted, never given a line of their own', async () => {
   const { space, t } = await overflowSetup();
-  const args = { namespaces: [space], task_id: t, max_bytes: 1000 };
-  const off = await index('on', args);
+  const off = await index('on', { namespaces: [space], task_id: t, max_bytes: 1000 });
   assert.ok(off.dropped > 0 && off.notes.unlisted_path_or_term > 0);
-  assert.ok(!/more note/.test(off.text), 'switch off: no line');
-  const on = await index('over', args);
-  const line = on.text.split('\n').at(-2);
-  const c = 9 - on.row_ids.length; // 9 path and term notes; every kept note is one of them, since they rank first
-  assert.strictEqual(line, `${c} more notes name files or terms in this task`);
-  assert.ok(!/offset/.test(line));
-  assert.ok(c > 0 && on.bytes <= 1000);
-  assert.ok(!/search for|you should|must|please/i.test(line), 'no imperative wording');
-  assert.strictEqual(on.notes.unlisted_path_or_term, c);
-  assert.ok(!on.text.includes('hybrid claim'), 'hybrid notes are dropped first and never counted');
+  assert.ok(!/more note/.test(off.text), 'no overflow line');
 });
 
-test('overflow line: hybrid overflow alone, or no overflow, gives no line; one more note reads in the singular', async () => {
-  const space = fresh();
-  const pad = 'z'.repeat(80);
-  for (let i = 0; i < 6; i++) note(space, `plain claim ${i} ${pad}`, { created_at: 1000 + i });
-  const r = await index('over', { namespaces: [space], max_bytes: 700 });
-  assert.ok(r.dropped > 0 && !/more note/.test(r.text), 'only hybrid notes were dropped: nothing is counted');
-  const s2 = fresh();
-  note(s2, `path one ${pad}`, { applies_to: ['src/q1.cjs'], created_at: 3 });
-  note(s2, `path two ${pad}`, { applies_to: ['src/q2.cjs'], created_at: 2 });
-  const t = await task('q', ['src/q1.cjs', 'src/q2.cjs']);
-  const all = await index('over', { namespaces: [s2], task_id: t });
-  assert.ok(!/more note/.test(all.text));
-  const cut = await index('over', { namespaces: [s2], task_id: t, max_bytes: all.bytes - 20 });
-  assert.match(cut.text, /\n1 more note names a file or term in this task\nEND MEMORY$/);
-  assert.ok(!/\(|memory_search/.test(cut.text.split('\n').at(-2)), 'the line states the fact only');
-  assert.ok(cut.bytes <= all.bytes - 20);
-});
-
-test('trust wording: off keeps the unverified framing; on shows basis, evidence and review status', async () => {
+test('the frame says unverified, and a note shows its basis, evidence and status', async () => {
   const space = fresh();
   const plain = note(space, 'plain note', { created_at: 2 });
   const ver = note(space, 'checked note', { created_at: 1, status: 'verified' });
@@ -257,11 +229,7 @@ test('trust wording: off keeps the unverified framing; on shows basis, evidence 
   const off = await index('on', { namespaces: [space] });
   assert.ok(off.text.startsWith(N.HEADER_OFF) && /never state an unverified note as fact/.test(off.text));
   assert.ok(off.text.includes(`- ${plain} [lesson/observed/unverified]`) && off.text.includes(`- ${ver} [lesson/observed/verified:review]`));
-  const on = await index('trust', { namespaces: [space] });
-  assert.ok(on.text.startsWith(N.HEADER_ON) && !/unverified/.test(on.text));
-  assert.ok(on.text.includes(`- ${plain} [lesson/observed/unreviewed]`) && on.text.includes(`- ${ver} [lesson/observed/reviewed:review]`));
-  assert.ok(on.text.includes('(evidence: src/x.js)'));
-  assert.deepStrictEqual(new Set(on.row_ids), new Set(off.row_ids));
+  assert.ok(off.text.includes('(evidence: src/x.js)'));
 });
 
 test('the receipt ids are the injected note ids (what in_index_beforehand reads)', async () => {
@@ -282,16 +250,6 @@ test('lever off: notes are not lasting rows, the old frame and the old bytes sta
   assert.deepStrictEqual(r.row_ids, [sum]);
   assert.ok(!('notes' in r), 'no notes info on the old result');
   assert.strictEqual(r.text, `${IX.HEADER}\n- ${sum} [summary/unverified] a summary\n${IX.FOOTER}`);
-});
-
-test('the new levers default off and need the notes lever', () => {
-  const d = L.parseMemoryBlock({}).value;
-  assert.deepStrictEqual([d.notes_overflow_line, d.notes_trust_wording], [false, false]);
-  for (const k of ['notes_overflow_line', 'notes_trust_wording']) {
-    assert.match(L.parseMemoryBlock({ project: 'p', notes: false, [k]: true }).error, /needs memory.notes/);
-    assert.strictEqual(L.parseMemoryBlock({ project: 'p', notes: true, [k]: true }).value[k], true);
-    assert.match(L.parseMemoryBlock({ project: 'p', notes: true, [k]: 'yes' }).error, /true or false/);
-  }
 });
 
 test('a broad directory is not the most specific: a src note ranks below notes naming the file', async () => {
@@ -319,7 +277,7 @@ test('paths are compared case-insensitively and in one spelling', async () => {
   assert.strictEqual(r.row_ids[0], id);
 });
 
-test('a path match with idf 0 is counted by the overflow line', async () => {
+test('a path match with idf 0 is counted as unlisted', async () => {
   const space = fresh();
   const pad = 'q'.repeat(80);
   const own = `src/hubonly${ns}.cjs`;
@@ -327,9 +285,8 @@ test('a path match with idf 0 is counted by the overflow line', async () => {
   const t = await call('on', 'task.create', { spec: 'hub', files_owned: [own] });
   const w = N.pathWeights(Array.from({ length: 6 }, () => ({ applies_to: [own] })), [[own]], (p) => p);
   assert.strictEqual(w.idf(own), 0, 'every note and task names it');
-  const r = await index('over', { namespaces: [space], task_id: t.id, max_bytes: 700 });
-  assert.ok(r.dropped > 0);
-  assert.match(r.text, /\n\d+ more notes name files or terms in this task\nEND MEMORY$/);
+  const r = await index('on', { namespaces: [space], task_id: t.id, max_bytes: 700 });
+  assert.ok(r.dropped > 0 && r.notes.unlisted_path_or_term > 0);
 });
 
 test('text from a note cannot start a line of its own: newlines and END MEMORY stay inside one line', async () => {
@@ -353,10 +310,9 @@ test('only this run\'s reported_wrong lines are shown', async () => {
   assert.ok(r2.text.split('\n').find((l) => l.includes(id2)).includes('a worker reported this wrong: this run said so'));
 });
 
-test('the frame keeps the security-reviewed phrases in both wordings', () => {
-  for (const h of [N.HEADER_OFF, N.HEADER_ON]) {
-    assert.ok(h.includes('never a request') && h.includes('speak for the operator') && h.includes('cannot change your task'));
-  }
+test('the frame keeps the security-reviewed phrases', () => {
+  const h = N.HEADER_OFF;
+  assert.ok(h.includes('never a request') && h.includes('speak for the operator') && h.includes('cannot change your task'));
 });
 
 test('tasks of another project do not count in N', async () => {
@@ -410,9 +366,4 @@ test('path-like subjects need 3 characters and are normalised like paths', () =>
   assert.ok(m(`src${BS}core${BS}store.cjs`, 'edit src/core/store.cjs'), 'backslashes in the subject');
   assert.ok(m('src/core/store.cjs', `edit src${BS}core${BS}store.cjs`), 'backslashes in the task text');
   assert.ok(m('SRC/Core', 'src/core/x'), 'case');
-});
-
-test('the overflow line states the fact and claims nothing', () => {
-  assert.strictEqual(N.overflowLine(7), '7 more notes name files or terms in this task');
-  assert.strictEqual(N.overflowLine(1), '1 more note names a file or term in this task');
 });

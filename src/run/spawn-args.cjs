@@ -40,7 +40,7 @@ async function checkIdFree(core, dataDir, id, runId) {
   return true;
 }
 
-function validateSpawnArgs({ substrate, worktree, prompt, permission_prompt, permit_wait_ms, effort, worker_id, native_memory = null, task_id = null, permission_mode = null }) {
+function validateSpawnArgs({ substrate, worktree, prompt, permission_prompt, permit_wait_ms, effort, worker_id, task_id = null, permission_mode = null }) {
   checkWorkerId(worker_id);
   if (substrate !== 'claude-code' && substrate !== 'codex') fail('E_ARGS', 'substrate must be claude-code or codex', { substrate });
   require('./permission-modes.cjs').checkRequested(permission_mode, { worker_id: worker_id || null }); // the caller is a model: a fixed list, never the mode that turns checks off
@@ -50,12 +50,6 @@ function validateSpawnArgs({ substrate, worktree, prompt, permission_prompt, per
   if (!Number.isInteger(permit_wait_ms) || permit_wait_ms <= 0) fail('E_ARGS', 'spawn permit_wait_ms must be a positive integer', { permit_wait_ms });
   if (effort !== null && substrate === 'codex') { try { require('./codex-surface.cjs').checkEffort(effort); } catch (e) { fail('E_ARGS', e.message, e.detail); } } // a Codex level is from Codex's enum
   else if (effort !== null && !L.EFFORT_LEVELS.includes(effort)) fail('E_ARGS', `spawn effort must be one of ${L.EFFORT_LEVELS.join(', ')}`, { effort });
-  // ADR 0024 amendment 3 (proposed): the eval-only native-memory folder; a Claude Code launch only, absolute.
-  if (native_memory !== null) {
-    if (substrate === 'codex') fail('E_SUBSTRATE', 'native_memory is Claude Code auto-memory, and codex has none', { substrate, native_memory });
-    // The string form, then the real path (a junction into the config directory), then that the folder is a directory or absent, so a refusal leaves no worker directory and the id free.
-    try { require('./native-memory.cjs').checkFolder(native_memory); } catch (e) { fail('E_ARGS', e.message, e.detail); }
-  }
   // ADR 0020 decision 1: Codex has no permission channel (approval_policy="never", MCP tools
   // pre-approved, ADR 0001 §1) — refused before any row is written or any file created.
   if (permission_prompt && substrate === 'codex') {

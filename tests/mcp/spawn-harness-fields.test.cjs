@@ -9,7 +9,7 @@ const { validateArgs, HARNESS_ONLY } = require('../../src/mcp/tools.cjs');
 
 const base = { substrate: 'claude-code', worktree: 'C:/w', prompt: 'hi' };
 
-for (const field of ['native_memory', 'tools', 'sandbox', 'max_budget_usd']) {
+for (const field of ['tools', 'sandbox', 'max_budget_usd']) {
   test(`worker_spawn refuses ${field} from the orchestrator role as a harness field`, () => {
     assert.ok(HARNESS_ONLY.worker_spawn.includes(field));
     assert.throws(() => validateArgs('worker_spawn', { ...base, [field]: field === 'tools' ? ['Read', 'Bash'] : 'x' }, { role: 'orchestrator' }),

@@ -13,6 +13,7 @@ const { parseLevers } = require('./run-levers.cjs');
 const C = require('./config.cjs');
 const { isPathId, pathIdMessage } = require('../core/path-id.cjs');
 const AD = require('../run/agent-defaults.cjs');
+const ML = require('../core/memory-levers.cjs'); // pure data: the removed keys
 
 const fwd = (p) => String(p).split('\\').join('/');
 
@@ -25,8 +26,6 @@ const KNOWN_KEYS = new Set([
   'merge_checks', // commands every integration of the run must pass on the merged head (run-merge-checks-levers.cjs)
   'merge_checks_locked', // true: the orchestrator cannot change them; only the operator can (needs merge_checks)
   'budget_counts_in_flight', // true: the budget counts reported cost plus the in-flight estimate (off by default)
-  'native_memory', 'handback_question', // eval-only (0.3.2 memory eval); parseLevers folds them into the run's memory levers
-
 ]);
 // At most one of prompt_file (a fully custom prompt) and brief_file (belay's template around the operator's brief) is named; with neither,
 // the run uses belay's shipped template for its mode (an interactive run needs nothing more; cmd-run.cjs refuses a headless run with no brief).
@@ -54,6 +53,7 @@ function parseSpec(specPath, cwd, opts = {}) {
     return { error: `spec file ${specPath} must be a JSON object` };
   }
   for (const k of Object.keys(spec)) {
+    if (ML.REFUSED_KEYS.includes(k)) return { error: ML.refusedMessage(k, 'spec key ') };
     if (!KNOWN_KEYS.has(k)) return { error: `unknown spec key "${k}"` };
   }
   for (const k of REQUIRED_KEYS) {

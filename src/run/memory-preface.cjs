@@ -9,7 +9,7 @@
 // is a `memory_event` with ok 0 (and `w.lastError`), never silence.
 
 const { fail } = require('./errors.cjs');
-const { defaultLevers, leversFor, unreadOf } = require('./memory-levers.cjs');
+const { defaultLevers, leversFor } = require('./memory-levers.cjs');
 const MARK = require('./convo-marker.cjs');
 
 const codeOf = (e) => (e && typeof e.code === 'string' && e.code.startsWith('E_') ? e.code : 'E_INTERNAL');
@@ -18,14 +18,13 @@ const noteError = (w, where, e) => { w.lastError = { where, code: e && e.code, m
 // The run's levers, read once and kept on ctx so a launch can ask for them without waiting. A core without
 // `run.get` is a test double and has the defaults. A failed read is not cached and is named on the worker:
 // the run then proceeds with every lever off for this call, which is the only safe reading of an unknown.
-async function levers(ctx, w, { receipt = false, strict = false } = {}) {
+async function levers(ctx, w, { receipt = false } = {}) {
   if (ctx.memoryLevers) return ctx.memoryLevers;
   if (!ctx.core || !ctx.core.run || typeof ctx.core.run.get !== 'function') return defaultLevers();
   try {
     ctx.memoryLevers = await leversFor(ctx.core, ctx.runId);
     return ctx.memoryLevers;
   } catch (e) {
-    if (strict) throw e; // a lever the caller cannot do without (native_memory): an unknown is a refusal, not the default
     // Never silence: a failed read is named on the worker, and at a worker's launch (`receipt`) it is also a receipt (ok 0,
     // with the code). That receipt is how the core knows this worker was launched without --notes and the contract (ADR 0047).
     if (receipt && w && !w.leversUnreadRecorded) {
@@ -264,30 +263,10 @@ async function indexBlock(w, ctx, prompt, given, replacing = null) {
   return got.none_passed ? noneListedLine((got.candidates && Number.isInteger(got.candidates.scope) ? got.candidates.scope : got.considered) + (got.excluded_already_injected || 0), got.excluded_already_injected || 0) : '';
 }
 
-// Eval-only `native_memory` run lever (the run row's memory levers): the folder a Claude Code worker gets when the spawn call names none.
-// Never for Codex (it has no auto-memory) or one of belay's own read-only jobs. The call's own argument wins.
-// A stored value that may have carried an eval lever and cannot be read (leversOfRow's unread marker) refuses the spawn of any worker
-// that is not a belay job, as a read that failed does for a Claude Code worker: the lever is unknown, never the default.
-const unreadRefusal = (what) => Object.assign(new Error(`eval levers (native_memory, handback_question): the run's levers could not be read, so the spawn is refused rather than run without them (${what})`), { code: 'E_LEVERS_UNREAD' });
-function nativeMemory(ctx, substrate, workerId, given) {
-  if (require('./job-prefixes.cjs').isJobId(String(workerId || ''))) return null;
-  const has = given !== null && given !== undefined;
-  const claude = substrate === 'claude-code';
-  const decide = (lv) => {
-    const unread = unreadOf(lv);
-    if (unread) throw unreadRefusal(unread);
-    return has ? given : claude ? lv.native_memory || null : null;
-  };
-  if (ctx.memoryLevers) return decide(ctx.memoryLevers);
-  if (has || !claude) return has ? given : null; // nothing to read for the folder; spawnLevers still refuses an unreadable value once it has read the levers
-  return levers(ctx, null, { strict: true }).then(decide, (e) => { throw unreadRefusal((e && e.message) || e); });
-}
-
 // The levers a spawn takes before its files are written (ADR 0047: the adapter's argv carries the notes lever); with the
 // first-message index off the row keeps no situation lines.
 async function spawnLevers(ctx, w) {
   const lv = await levers(ctx, w, { receipt: true });
-  if (unreadOf(lv) && !require('./job-prefixes.cjs').isJobId(String(w.id))) throw unreadRefusal(unreadOf(lv));
   if (!lv.first_message_index) w.indexQueries = [];
   return lv;
 }
@@ -301,10 +280,6 @@ async function memoryPreface(w, ctx, prompt, emb) {
 // ADR 0047 decision 3: with the run's notes lever on, the end-of-task question and the note rules close the opening
 // message (a worker reads what it must do last); '' with the lever off, so the message is the one it always was.
 async function contractTail(ctx, w) {
-  if (w && !w.notesOn && !require('./job-prefixes.cjs').isJobId(String(w.id))) { // eval-only handback_question: the roles a notes contract reaches, with notes off
-    const q = require('./notes-contract.cjs').handback(ctx.memoryLevers);
-    return q ? `\n\n${q}` : '';
-  }
   if (!w || !w.notesOn) return ''; // decided with the adapter's argv (manager writeFilesFor), never re-read here
   return `\n\n${require('./notes-contract.cjs').contract(ctx.memoryLevers, await projectSubjects(ctx, w))}`;
 }
@@ -398,4 +373,4 @@ async function runEnd(ctx) {
   }
 }
 
-module.exports = { spawnLevers, nativeMemory, SPAWN_EMBED_MS, bottleRowIds, memoryPreface, relaunch, preface, contractTail, parserOpts, levers, ask, runEnd };
+module.exports = { spawnLevers, SPAWN_EMBED_MS, bottleRowIds, memoryPreface, relaunch, preface, contractTail, parserOpts, levers, ask, runEnd };

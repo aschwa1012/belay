@@ -42,7 +42,7 @@ test('settings: every memory lever is listed as memory.<key> with its default, d
     const r = cli(dir, ['settings']);
     assert.strictEqual(r.code, 0);
     const mem = r.out.settings.filter((s) => s.key.startsWith('memory.'));
-    assert.deepStrictEqual(mem.map((s) => s.key), Object.keys(ML.DEFAULTS).filter((k) => !ML.EVAL_ONLY.includes(k)).map((k) => `memory.${k}`));
+    assert.deepStrictEqual(mem.map((s) => s.key), Object.keys(ML.DEFAULTS).map((k) => `memory.${k}`));
     for (const s of mem) {
       assert.strictEqual(s.value, s.key === 'memory.notes' || s.key === 'memory.first_message_index' ? true : ML.DEFAULTS[s.key.slice(7)], s.key); // notes are on by default (a run derives its project) and the index follows notes
       assert.deepStrictEqual(s.default, ML.DEFAULTS[s.key.slice(7)], s.key);
@@ -103,6 +103,7 @@ test('settings: a refused memory write exits 2, quotes the message and leaves th
       [['memory.summaries', 'verbose'], /not a value of memory\.summaries/],
       [['memory.project', 'Bad Name'], /memory\.project must be null or match/],
       [['memory.nope', 'true'], /unknown key memory\.nope/],
+      [['memory.rules', 'true'], /memory\.rules was removed and is ignored/],
     ];
     for (const [args, re] of refusals) {
       const r = cli(dir, ['settings', ...args]);
@@ -151,16 +152,16 @@ function runSandbox(config, specExtra = {}) {
 }
 
 test('run spec: the config memory block is the default and the spec overrides it key by key, each lever naming its source', () => {
-  const sb = runSandbox({ memory: { project: 'acme', capture: true, alpha: 0.5, index_bytes: 900 } }, { memory: { alpha: 0.7, rules: true } });
+  const sb = runSandbox({ memory: { project: 'acme', capture: true, alpha: 0.5, index_bytes: 900 } }, { memory: { alpha: 0.7, index_max_notes: 5 } });
   try {
     const cfg = `${sb.dir}/belay.config.json`;
     const p = parseSpec(sb.specPath, sb.dir);
     assert.ifError(p.error);
     const m = p.levers.memory_levers;
-    assert.deepStrictEqual([m.project, m.capture, m.alpha, m.rules, m.index_bytes, m.notes], ['acme', true, 0.7, true, 900, true]);
+    assert.deepStrictEqual([m.project, m.capture, m.alpha, m.index_max_notes, m.index_bytes, m.notes], ['acme', true, 0.7, 5, 900, true]);
     const s = p.levers.memory_sources;
-    assert.deepStrictEqual(Object.keys(s), Object.keys(ML.DEFAULTS).filter((k) => !ML.EVAL_ONLY.includes(k))); // an eval-only lever nobody supplied is not listed
-    assert.deepStrictEqual([s.alpha, s.rules, s.project, s.capture, s.index_bytes, s.notes], ['spec', 'spec', cfg, cfg, cfg, 'default']);
+    assert.deepStrictEqual(Object.keys(s), Object.keys(ML.DEFAULTS));
+    assert.deepStrictEqual([s.alpha, s.index_max_notes, s.project, s.capture, s.index_bytes, s.notes], ['spec', 'spec', cfg, cfg, cfg, 'default']);
   } finally { cleanup(sb.dir); }
 });
 
@@ -219,7 +220,7 @@ test('run spec: an agents block the run cannot use is refused before anything st
 
 test('belay run end to end: the receipt carries memory_sources and agent_settings, and the orchestrator is launched with the configured model and effort', () => {
   const sb = runSandbox({
-    memory: { rules: true, alpha: 0.5 },
+    memory: { index_max_notes: 5, alpha: 0.5 },
     agents: { orchestrator: { model: 'cfg-orch', effort: 'low' }, coder: { model: 'cfg-coder', effort: 'medium' } },
   }, { memory: { alpha: 0.7 }, startup_timeout_ms: 20000, poll_ms: 300, on_embedder_failure: 'continue' });
   try {
@@ -227,8 +228,8 @@ test('belay run end to end: the receipt carries memory_sources and agent_setting
     const r = spawnSync(process.execPath, [CLI, 'run', sb.specPath, '--data', `${sb.dir}/.belay`, '--json'], { cwd: sb.dir, env, encoding: 'utf8', windowsHide: true, timeout: 90000 });
     const receipt = JSON.parse(r.stdout);
     const cfg = `${sb.dir}/belay.config.json`;
-    assert.deepStrictEqual([receipt.levers.memory_levers.alpha, receipt.levers.memory_levers.rules], [0.7, true]);
-    assert.deepStrictEqual([receipt.levers.memory_sources.alpha, receipt.levers.memory_sources.rules, receipt.levers.memory_sources.capture], ['spec', cfg, 'default']);
+    assert.deepStrictEqual([receipt.levers.memory_levers.alpha, receipt.levers.memory_levers.index_max_notes], [0.7, 5]);
+    assert.deepStrictEqual([receipt.levers.memory_sources.alpha, receipt.levers.memory_sources.index_max_notes, receipt.levers.memory_sources.capture], ['spec', cfg, 'default']);
     assert.strictEqual(receipt.orch_effort_requested, 'low');
     assert.strictEqual(receipt.agent_settings.orchestrator.model.source, `${cfg} agents.orchestrator.model`);
     const args = JSON.parse(fs.readFileSync(`${sb.dir}/orch/argv.json`, 'utf8')).spec.args;
@@ -348,7 +349,7 @@ test('the pinned CPU rerankers are accepted by the settings write and the run sp
   } finally { cleanup(sb.dir); }
 });
 
-test('settings: the eval-only run-spec levers are not settings, and a config memory block naming one is refused', () => {
+test('settings: a removed eval-only key is no setting, and a config memory block naming one is refused by name', () => {
   const dir = project();
   try {
     const all = cli(dir, ['settings']).out.settings.map((x) => x.key);
@@ -358,7 +359,7 @@ test('settings: the eval-only run-spec levers are not settings, and a config mem
     }
     assert.ok(!fs.existsSync(`${dir}/belay.config.json`), 'nothing was written');
     writeConfig(dir, { memory: { handback_question: true } });
-    assert.match(String(cli(dir, ['settings']).out.memory_error), /handback_question is eval-only/);
+    assert.match(String(cli(dir, ['settings']).out.memory_error), /handback_question was removed/);
   } finally { cleanup(dir); }
 });
 
