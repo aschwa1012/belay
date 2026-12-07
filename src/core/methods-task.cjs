@@ -149,7 +149,7 @@ function assignTx(E, caller, args, { checkOnly, identity, state }) {
     // ADR 0058 amendment 1: a worker runs in one directory for its whole life, so a task with its own worktree goes only to a
     // worker that runs there. A check_only call checks the directory the spawn will run in, when it names one. Checked before
     // the hold, so a worker in the wrong tree is told that, not a hold's remedy (ADR 0059).
-    // Proposed ADR 0089 piece 2: a Claude Code worker takes a task in a tree by the tree's work lease (tree-lease.cjs); Codex keeps the folder rule.
+    // Proposed ADR 0089 piece 2: a Claude Code worker takes a task in a tree by the tree's work lease (tree-lease.cjs); Codex: folder rule, then the same lease check.
     const TL = require('./tree-lease.cjs');
     if (checkOnly && (args.worktree !== undefined || args.substrate === 'claude-code')) TL.assertTree(E, task, { id: args.worker_id, worktree: args.worktree, substrate: args.substrate, what: "the spawn's worktree" }, { SPAWN_THERE });
     if (worker) TL.assertTree(E, task, { id: worker.id, worktree: worker.worktree, substrate: worker.substrate, what: `worker ${args.worker_id}'s worktree` }, { SPAWN_THERE });

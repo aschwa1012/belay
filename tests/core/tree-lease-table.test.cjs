@@ -3,7 +3,7 @@
 // who holds what in T (nobody, the taker itself, another worker; a work lease, a review lease, a released lease, an expired
 // one; another worker whose FOLDER is T), the taker's folder (T, another tree, a neutral home) and substrate, and whether T is
 // the task's own tree or inherited with tree_of, with the answer BEFORE (ADR 0058 amendment 1: the folder rule) and AFTER
-// (a Claude Code worker takes the tree by its work lease; Codex keeps the folder rule). Every repository is a throwaway one.
+// (a Claude Code worker takes the tree by its work lease; Codex: the folder rule, then the same work-lease check, no occupancy check). Every repository is a throwaway one.
 
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
@@ -47,11 +47,14 @@ const TREES = ['own', 'tree_of'];
 
 // BEFORE: ADR 0058 amendment 1, for everyone: allowed only when the worker's folder is the task's tree.
 const before_ = (c) => (c.folder === 'tree' ? 'allowed' : 'refused: folder');
-// AFTER: Codex unchanged. Claude Code: refused when its folder is another tree; refused when another worker holds a work lease on
+// AFTER: Codex: the folder rule, then the same work-lease check (no occupancy check). Claude Code: refused when its folder is another tree; refused when another worker holds a work lease on
 // the tree (live or expired, not released, never a review); refused when another worker's folder is the tree and its own is not;
 // otherwise allowed (a neutral home may take any tree; one worker may take two trees in turn).
 function after_(c) {
-  if (c.substrate === 'codex') return before_(c);
+  if (c.substrate === 'codex') { // the folder rule first, then the same work-lease refusal; no occupancy check (its folder is the tree)
+    if (c.folder !== 'tree') return 'refused: folder';
+    return c.who === 'other' && (c.lease === 'work' || c.lease === 'expired') ? 'refused: lease' : 'allowed';
+  }
   if (c.folder === 'other_tree') return 'refused: folder';
   if (c.who === 'other' && (c.lease === 'work' || c.lease === 'expired')) return 'refused: lease';
   if (c.who === 'other' && c.lease === 'folder' && c.folder !== 'tree') return 'refused: occupied';
@@ -62,11 +65,14 @@ const CASES = [];
 for (const h of HOLDERS) for (const folder of FOLDERS) for (const substrate of SUBSTRATES) for (const tree of TREES) CASES.push({ ...h, folder, substrate, tree });
 const label = (c) => `${c.who}${c.lease ? `/${c.lease}` : ''} | folder ${c.folder} | ${c.substrate} | ${c.tree}`;
 
-test('the table has every combination (120 cases) and Codex answers as before in all of them', () => {
+test('the table has every combination (120 cases); Codex answers as before except where another worker holds a work lease on the tree', () => {
   assert.strictEqual(CASES.length, 10 * 3 * 2 * 2);
-  for (const c of CASES.filter((x) => x.substrate === 'codex')) assert.strictEqual(after_(c), before_(c), label(c));
+  const cx = CASES.filter((x) => x.substrate === 'codex');
+  const differs = cx.filter((c) => after_(c) !== before_(c));
+  assert.ok(differs.length > 0 && differs.every((c) => c.who === 'other' && (c.lease === 'work' || c.lease === 'expired') && c.folder === 'tree' && after_(c) === 'refused: lease' && before_(c) === 'allowed'), 'Codex changes only in the second-lease cases');
+  assert.strictEqual(differs.length, 4, 'work or expired, own tree or tree_of');
   const changed = CASES.filter((c) => after_(c) !== before_(c));
-  assert.ok(changed.length > 0 && changed.every((c) => c.substrate === 'claude-code'), 'only Claude Code answers change');
+  assert.ok(changed.length > 0, 'Claude Code answers change as they did');
 });
 
 // One tree per holder situation, shared by the cases that differ only in the taker (its folder, substrate, own tree or tree_of): that is ~30 trees, not 120.
@@ -158,7 +164,7 @@ test('one Claude Code worker takes two trees in turn', async () => {
   assert.strictEqual((await orch.task.assign({ task_id: b.id, worker_id: 'w-two' })).new_lease.holder, 'w-two');
 });
 
-test('check_only: a spawn that names claude-code and a neutral home takes the lease rule; one that names no substrate keeps the folder rule', async () => {
+test('check_only: a spawn that names claude-code and a neutral home takes the lease rule; one that names no substrate meets the folder rule, then the work-lease check', async () => {
   const b = await orch.task.create({ spec: 'co base', files_owned: ['co/b.js'], acceptance: { files_within_owned: true } });
   const T = (await orch.task.worktreeCreate({ task_id: b.id })).worktree.path;
   const f = await orch.task.create({ spec: 'co held', tree_of: b.id, files_owned: ['co/held.js'], acceptance: { files_within_owned: true } });
@@ -242,6 +248,22 @@ test('home worker rows: the home worker itself takes T again, or another tree, w
   assert.strictEqual((await orch.task.assign({ task_id: o.id, worker_id: s.hid })).new_lease.holder, s.hid, 'another tree');
   await w(`cx-${hk}`, home, 'codex');
   await assert.rejects(orch.task.assign({ task_id: s.asked.id, worker_id: `cx-${hk}` }), (e) => e.code === 'E_PRECONDITION' && /has its own worktree/.test(e.message));
+});
+
+// A Codex taker in T meets the work-lease check beyond the table: a check_only spawn is refused, a review is allowed, a dead holder frees the tree.
+test('a Codex taker: a check_only spawn is refused, a review is allowed, and a dead holder frees the tree', async () => {
+  const mk = (spec, extra = {}) => orch.task.create({ spec, files_owned: [`cx2/${spec}.js`], acceptance: { files_within_owned: true }, ...extra });
+  const base = await mk('cxbase');
+  const T = (await orch.task.worktreeCreate({ task_id: base.id })).worktree.path;
+  const A = await mk('cxA', { tree_of: base.id }), B = await mk('cxB', { tree_of: base.id });
+  await w('cx-h', home);
+  await orch.task.assign({ task_id: A.id, worker_id: 'cx-h' });
+  await w('cx-t', T, 'codex');
+  await assert.rejects(orch.task.assign({ task_id: B.id, check_only: true, worker_id: 'cx-spawn', worktree: T, substrate: 'codex' }), (e) => e.code === 'E_PRECONDITION' && e.detail.tree_leased === true);
+  const review = await orch.task.create({ spec: 'cx review', depends_on: [doneTask.id], tree_of: base.id, acceptance: { verdict: true } });
+  assert.strictEqual((await orch.task.assign({ task_id: review.id, worker_id: 'cx-t' })).new_lease.holder, 'cx-t', 'a review is no work');
+  await w('cx-h', home, 'claude-code', { state: 'dead', pid: deadPid(), exit_code: 0, death_established_by: 'exit-event' });
+  assert.strictEqual((await orch.task.assign({ task_id: B.id, worker_id: 'cx-t' })).new_lease.holder, 'cx-t', 'a dead holder frees the tree');
 });
 
 test('home worker rows: handed back in T1, took a task in T2 and released it with no result, idle: a second worker is refused T2 (occupied) and may take T1', async () => {
