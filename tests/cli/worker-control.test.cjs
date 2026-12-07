@@ -19,7 +19,6 @@ const { sandbox, cleanup, listRecursive, readStoreCopy } = require('./stop-helpe
 const { openCore } = require('../../src/core/index.cjs');
 const { createRunManager, createWorkerControl } = require('../../src/run/index.cjs');
 const { adapterPipeName } = require('../../src/core/lock.cjs');
-const { stopBoundMs } = require('../../src/cli/adapter-pipe.cjs');
 const P = require('../../src/run/process.cjs');
 
 const ROOT = path.resolve(__dirname, '..', '..').split(path.sep).join('/');
@@ -279,12 +278,11 @@ test('worker stop, restart and message: each rung refuses naming the fact, creat
 
 // ================================================================ (i) a wedged pipe is named within its bound
 
-// The bound is stopBoundMs(1000, T), which grows with the snapshot timeout T (ADR 0048). The CLI under test runs with
-// BELAY_SNAPSHOT_TIMEOUT_MS=1000 (the override's floor), so the wait stays short and the bound is derived from the
-// same T, not a pinned number. A per-test timeout keeps it clear of scripts/test.cjs's fixed 60000 ms.
-test('worker stop: a pipe that accepts and never answers is named within the bound the arguments give', { timeout: 400000 }, async () => {
-  const T = 1000;
-  const bound = stopBoundMs(1000, T);
+// The product's own bound is minutes long (its arithmetic is guarded by tests/cli/adapter-pipe-bounds.test.cjs). The CLI under test is
+// started with a preload that replaces only the number (the stop's timeout plus 2000 ms), so the wait is seconds;
+// the real CLI, the real wedged pipe and the CLI's use of the bound are unchanged.
+test('worker stop: a pipe that accepts and never answers is named within the bound the arguments give', { timeout: 60000 }, async () => {
+  const bound = 1000 + 2000;
   const dir = sandbox();
   const dataDir = `${dir}/.belay`;
   let core = null; let server = null;
@@ -298,13 +296,13 @@ test('worker stop: a pipe that accepts and never answers is named within the bou
     await new Promise((resolve, reject) => { server.once('error', reject); server.listen(pipe, resolve); });
 
     const t0 = Date.now();
-    const r = await cliAsync(['worker', 'stop', 'w-wedged', '--timeout-ms', '1000'], dataDir, { BELAY_SNAPSHOT_TIMEOUT_MS: String(T) });
+    const r = await cliAsync(['worker', 'stop', 'w-wedged', '--timeout-ms', '1000'], dataDir, { NODE_OPTIONS: `--require ${JSON.stringify(`${ROOT}/tests/cli/fakes/short-stop-bound.cjs`)}` });
     const ms = Date.now() - t0;
     assert.strictEqual(r.status, 1, `${r.stdout} / ${r.stderr}`);
     assert.strictEqual(r.receipt.stopped, false);
     assert.ok(r.receipt.reason.includes(`did not answer worker.stop within ${bound} ms`), r.receipt.reason);
     assert.match(r.receipt.reason, /may have acted/);
-    // The bound is the product's own, so a slow host adds only the CLI's start and the reply.
+    // The bound is the preload's short one, so a slow host adds only the CLI's start and the reply.
     assert.ok(ms <= bound + 12000, `command took ${ms} ms, over the ${bound}+12000 ms bound`);
   } finally {
     if (server) await new Promise((resolve) => server.close(resolve));

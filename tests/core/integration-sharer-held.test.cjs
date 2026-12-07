@@ -89,9 +89,10 @@ const TABLE = {
   cancelled: ['cancelled', 'merged', 'merged'],
 };
 const RANK = { merged: 0, refused: 1 };
+const FORCED = ['none (no plan)', 'pending']; // force is inert for a sharer: proven once on a merged state and once on a refused one
 
 for (const [label, [how, was, now]] of Object.entries(TABLE)) {
-  for (const forced of [false, true]) {
+  for (const forced of FORCED.includes(label) ? [false, true] : [false]) {
     test(`sharer ${label}, ${forced ? 'forced' : 'not forced'}: line ${was}, now ${now}`, async () => {
       assert.ok(RANK[now] >= RANK[was], 'never looser than the line');
       const s = await scene(how);
@@ -145,7 +146,8 @@ const WAYS = {
   'make its review': async (s) => { await review(s.b, 'holds'); },
   'list it in task_ids': async (s) => { const row = await merge([s.a, s.b]); assert.ok(row.merged.some((m) => m.task_id === s.b)); return true; },
 };
-const WAYS_OUT = { refuted: ['fix it and review the fix', 'list it in task_ids'], pending: ['answer its pending review', 'list it in task_ids'], planned: ['make its review', 'list it in task_ids'], 'planned-merge-only': ['make its review', 'list it in task_ids'] };
+// "list it in task_ids" is the same remedy for every state, so it is taken once (on refuted).
+const WAYS_OUT = { refuted: ['fix it and review the fix', 'list it in task_ids'], pending: ['answer its pending review'], planned: ['make its review'], 'planned-merge-only': ['make its review'] };
 for (const [how, ways] of Object.entries(WAYS_OUT)) {
   for (const way of ways) {
     test(`sharer ${how}: refused, then "${way}", then the merge goes through`, async () => {
