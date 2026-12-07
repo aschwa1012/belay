@@ -112,4 +112,4 @@ function instructionsFields(i) {
   return rest;
 }
 
-module.exports = { INSTRUCTIONS_FILE, snapshotInstructions, snapshotTrusted, existingInstructions, instructionsFields };
+module.exports = { INSTRUCTIONS_FILE, writeCopy, snapshotInstructions, snapshotTrusted, existingInstructions, instructionsFields };

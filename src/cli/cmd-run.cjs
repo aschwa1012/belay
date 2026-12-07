@@ -269,7 +269,9 @@ async function run(ctx) {
   // The main checkout's HEAD, fixed before the orchestrator (or any worker) exists; a spawn only reads it, and with none a reviewer's
   // spawn names why it copied nothing (silent here: a run outside a git repository has no reviews). Not inside onAttached: its git
   // calls there would delay the attach past an early startup timeout, which then ends a run that has no attached row.
-  await require('../run/trusted-instructions.cjs').fixAnchor({ dataDir, runId: parsed.runId, projectDir: found.found ? found.dir : C.writeDirOf(ctx.cwd) });
+  const projectDirNow = found.found ? found.dir : C.writeDirOf(ctx.cwd);
+  require('../run/run-instructions.cjs').fixRunInstructions({ dataDir, runId: parsed.runId, projectDir: projectDirNow }); // the project's CLAUDE.md and CLAUDE.local.md as on disk now, frozen for every Claude Code agent of the run
+  await require('../run/trusted-instructions.cjs').fixAnchor({ dataDir, runId: parsed.runId, projectDir: projectDirNow });
   const harness = await require('./run-harness-facts.cjs').collect({ promptText: parsed.promptText, marker: parsed.promptMarker }); // ADR 0082: once, here, so the attach waits on no git call
   async function onAttached({ pid }) {
     try {

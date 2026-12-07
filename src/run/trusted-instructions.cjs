@@ -1,12 +1,14 @@
 'use strict';
 // trusted-instructions.cjs — a worker that reads another worker's tree (a reviewer: agent_type `reviewer`, or any worker spawned
 // for a review task) must not take its instructions from that tree's working copy: the reviewed coder can edit CLAUDE.md there and
-// address its reviewer. Its spawn-time copy is CLAUDE.md as committed at the run's anchor itself: the main checkout's HEAD at run
-// start. `belay run` fixes the anchor once, before the orchestrator launches (fixAnchor, called before either launcher, for
+// address its reviewer. When the project folder had a CLAUDE.md or CLAUDE.local.md at run start, every spawn (a reviewer's too) copies
+// those frozen files (run-instructions.cjs) and the rest of this header applies only to a run whose project folder had neither,
+// or that has no frozen record. Then a reviewer's spawn-time copy is CLAUDE.md as committed at the run's anchor itself: the main
+// checkout's HEAD at run start. `belay run` fixes the anchor once, before the orchestrator launches (fixAnchor, called before either launcher, for
 // an interactive run as for a headless one), in <data>/anchor-<run id>.json, written once and never overwritten. A spawn only READS
 // that file: no core call, no git for a coder spawn. With no anchor file nothing is copied (fail closed). A task's own recorded
 // base is never used: ancestry would trust every worker commit ever merged. A failed task read is treated as a review. Every other
-// spawn keeps instructions.cjs's copy of its own worktree. The receipt carries `reviewed_changes_instructions`, the CLAUDE.md or
+// spawn keeps instructions.cjs's copy of its own worktree. (The review flag below is read from the anchor either way.) The receipt carries `reviewed_changes_instructions`, the CLAUDE.md or
 // .claude paths the reviewed branch changes against the anchor, read in the main checkout (not in the coder's tree); the fact is
 // also written to <worker dir>/review-flag.json. Spawn and run-start paths only (invariant 9).
 
@@ -71,10 +73,13 @@ async function readsReviewedTree({ core, agentType, taskId }) {
 async function snapshotFor({ core, worktree, dir, agentType, taskId, dataDir, runId }) {
   const task = taskId ? await getTask(core, taskId) : null;
   const trusted = agentType === 'reviewer' || isReviewTask(task) || (!!taskId && !task); // a failed task read fails closed (the same predicate: readsReviewedTree)
-  if (!trusted) return I.snapshotInstructions(worktree, dir);
+  const RI = require('./run-instructions.cjs'); // the project folder's files as frozen at run start: for every spawn, in place of the tree's or the commit's copy
+  const frozen = dataDir && runId ? RI.readFrozen(dataDir, runId) : null;
+  const own = frozen ? RI.copyFrozen(frozen, dir) : null;
+  if (!trusted) return own || I.snapshotInstructions(worktree, dir);
   const anchor = dataDir ? readAnchor(dataDir, runId) : null;
-  if (!anchor) return I.snapshotTrusted(null, dir, null);
-  const out = await I.snapshotTrusted(anchor.top, dir, anchor.sha);
+  if (!anchor) return own || I.snapshotTrusted(null, dir, null);
+  const out = own || await I.snapshotTrusted(anchor.top, dir, anchor.sha);
   const touched = task ? await touchedInstructions(core, task, anchor) : [];
   if (!touched.length) return out;
   try { fs.writeFileSync(path.join(dir, 'review-flag.json'), JSON.stringify({ task_id: taskId, anchor: anchor.sha, changes_instructions: touched })); } catch { /* the receipt still carries it */ }

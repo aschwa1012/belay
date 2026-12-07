@@ -50,6 +50,7 @@ function renderText(receipt) {
   }
   if (receipt.run && receipt.run.orch_model_fallback) lines.push(require('../core/model-switch.cjs').line('orchestrator', receipt.run.orch_model_fallback));
   for (const w of receipt.workers || []) if (w.model_fallback) lines.push(require('../core/model-switch.cjs').line(`worker ${w.id}`, w.model_fallback));
+  if (receipt.instructions) lines.push(require('../core/frozen-instructions-view.cjs').statusLine(receipt.instructions));
   lines.push(...require('../core/status-plans.cjs').lines(receipt)); // ADR 0071 decision 5
   lines.push(...require('./belay-facts.cjs').statusWorkerLines(receipt.workers));
   if (require('./belay-facts.cjs').textOf(receipt.belay)) lines.push(require('./belay-facts.cjs').textOf(receipt.belay));
@@ -115,7 +116,8 @@ async function run(ctx) {
     const notice = require('../core/memory-notice.cjs').noticeForRun(runs.find(r => r.id === runId) || null, found); // a live run's own levers win over the config file
     const retrieval = require('../core/retrieval-view.cjs').describe(runs.find(r => r.id === runId) || null, core.ownerInfo()); // the pinned routing and any fallback in force, from the run row
     const bf = require('./belay-facts.cjs');
-    const receipt = { ...st, belay: runRow ? bf.jsonOf(await bf.factsOf(core, runRow, dataDir), runRow) : undefined, run_id_source: runIdSource, ...(flakes.length ? { check_flake: flakes, check_flake_total: flaked.total } : {}), ...(notice ? { memory_notice: notice } : {}), ...(retrieval ? { retrieval } : {}) };
+    const instructions = require('../core/frozen-instructions-view.cjs').summary(dataDir, runId); // read-only: the frozen record's two small files
+    const receipt = { ...st, ...(instructions ? { instructions } : {}), belay: runRow ? bf.jsonOf(await bf.factsOf(core, runRow, dataDir), runRow) : undefined, run_id_source: runIdSource, ...(flakes.length ? { check_flake: flakes, check_flake_total: flaked.total } : {}), ...(notice ? { memory_notice: notice } : {}), ...(retrieval ? { retrieval } : {}) };
     // Exit 0 whenever the ladder was read, whatever the verdict: a dead system is a valid answer.
     return { code: 0, text: renderText(receipt), json: receipt };
    });
