@@ -43,6 +43,8 @@ function renderText(receipt) {
   }
   const costLine = require('./run-cost.cjs').costLine(receipt.cost);
   if (costLine) lines.push(costLine);
+  const attentionLine = require('./run-attention.cjs').attentionLine(receipt.attention);
+  if (attentionLine) lines.push(attentionLine);
   lines.push(...RI.embedderLines(receipt), ...require('../run/review-scratch.cjs').lines(receipt), ...require('./run-trees.cjs').lines(receipt), ...require('./run-checks.cjs').lines(receipt), ...require('../run/drive-tmp.cjs').lines(receipt)); // ADR 0054 amendment 1: what the close removed
   if (receipt.receipt_path) lines.push(`receipt: ${receipt.receipt_path}`);
   lines.push('');

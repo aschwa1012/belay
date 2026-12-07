@@ -455,9 +455,10 @@ async function run(ctx) {
       cutShort: !!(stopReceipt || !orchUsed || orchUsed.killed_after_close || orchUsed.kill || orchUsed.exit_code !== 0),
       thisSessionOnly: !!(attachRow && attachRow.reattached),
     }), 'the cost read', { skipped: 'the console closed first' }, () => {}).catch(() => ({ skipped: 'the read failed' }));
+  const attention = require('./run-attention.cjs').attentionBlock({ wakes }); // what needs a look: the wakes' escalations and exceptions
   const receiptPath = `${orchestratorDir}/run.json`;
   const receipt = {
-    cost,
+    cost, attention,
     run_id: parsed.runId, mode, data_dir: dataDir, spec_path: specPath, orchestrator_dir: orchestratorDir,
     orchestrator: { ...orchestratorBlock, ...(await RID.orchestratorFacts()) }, store: storeBlock, orch_effort_requested: eff.effort, agent_settings: parsed.agentSettings, // ADR 0028 (SF3); ADR 0039 pid_created
     ended_by: endedBy, holds, polls, wakes, wakes_suppressed: wakesSuppressed, wakes_expired: wakesExpired,
