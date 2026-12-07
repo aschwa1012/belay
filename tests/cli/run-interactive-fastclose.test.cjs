@@ -64,6 +64,7 @@ test('fast close: a live worker with pid_created is killed through the SIGHUP sn
     assert.strictEqual(res.json.ended_by, 'console closed (fast close)', JSON.stringify(res.json.workers_closed));
     assert.ok(k && k.gone === true && !k.refused, JSON.stringify(res.json.workers_closed));
     assert.deepStrictEqual(k.identity, { via: 'created', created: made.created, image: 'node.exe' });
+    assert.deepStrictEqual(res.json.cost, { skipped: 'the console was closing' }, 'a recorded console close reads no cost: it has 3.5 s');
     assert.ok(counts.hup >= 1, `the SIGHUP started no snapshot: ${JSON.stringify(counts)}`);
     assert.strictEqual(counts.killDefault, 0, `the kill took its own snapshot instead of the SIGHUP's: ${JSON.stringify(counts)}`);
   } finally { require('../crash.cjs').crash(w); }

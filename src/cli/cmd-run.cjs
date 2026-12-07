@@ -446,8 +446,18 @@ async function run(ctx) {
   // embedder_failures, but a slow embedder the operator should see at run level.
   let embedBounds = null;
   try { embedBounds = ((await core.memory.events({ run_id: parsed.runId, kinds: ['embed_bound'], limit: 1000 })).events || []).map((e) => ({ at: e.written_at, worker_id: e.worker_id, task_id: e.task_id, detail: e.message })); } catch { /* the receipt still stands without it */ }
+  // What the run cost (run-cost.cjs). Under a recorded console close the reads are skipped (the close has 3.5 s), an interactive read is cut if the console closes during it.
+  const orchUsed = partial && partial.orchestrator ? partial.orchestrator : null;
+  const cost = ce && ce.hupSeen() ? { skipped: 'the console was closing' }
+    : await RI.within(ce, require('./run-cost.cjs').costBlock({
+      core, runId: parsed.runId, usage: orchUsed ? orchUsed.usage : null,
+      estimator: ce ? require('./run-orch-cost.cjs').createEstimator({ core, runId: parsed.runId, orchestratorDir }) : null,
+      cutShort: !!(stopReceipt || !orchUsed || orchUsed.killed_after_close || orchUsed.kill || orchUsed.exit_code !== 0),
+      thisSessionOnly: !!(attachRow && attachRow.reattached),
+    }), 'the cost read', { skipped: 'the console closed first' }, () => {}).catch(() => ({ skipped: 'the read failed' }));
   const receiptPath = `${orchestratorDir}/run.json`;
   const receipt = {
+    cost,
     run_id: parsed.runId, mode, data_dir: dataDir, spec_path: specPath, orchestrator_dir: orchestratorDir,
     orchestrator: { ...orchestratorBlock, ...(await RID.orchestratorFacts()) }, store: storeBlock, orch_effort_requested: eff.effort, agent_settings: parsed.agentSettings, // ADR 0028 (SF3); ADR 0039 pid_created
     ended_by: endedBy, holds, polls, wakes, wakes_suppressed: wakesSuppressed, wakes_expired: wakesExpired,
