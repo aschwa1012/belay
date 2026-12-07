@@ -93,7 +93,7 @@ test('the memory.redact lever off, read from the run row, stores the text as giv
   assert.deepStrictEqual(JSON.parse(dbRow(r.id).redactions), { disabled: 1 });
 
   const onRun = callerFor('orchestrator', { run_id: 'run-redact-on' });
-  fakeRun('run-redact-on', JSON.stringify({ redact: true, rules: false }));
+  fakeRun('run-redact-on', JSON.stringify({ redact: true }));
   assert.ok(!dbRow((await call('memory.store', onRun, { text: `scrubbed ${SECRET}`, embed: false })).id).text.includes(SECRET));
 });
 

@@ -22,7 +22,7 @@ const CS = require('./codex-surface.cjs'); // what belay sets on a Codex launch
 const AD = require('./agent-defaults.cjs'); // the config's per-agent-type model and effort defaults
 const TP = require('./tool-policy.cjs'); // ADR 0054 decision 4: a worker type's tool list
 const MP = require('./memory-preface.cjs'); // ADR 0042: the first-message preface and the memory hooks
-const NM = require('./native-memory.cjs'); const NR = require('./note-review.cjs'); // NM: ADR 0024 amendment 3, the native_memory guards // wave 4: the notes' review (the reviewer's brief, the short review job)
+const GD = require('./launch-guard.cjs'); const NR = require('./note-review.cjs'); // GD: the launch refusals // the notes' review (the reviewer's brief, the short review job)
 // build step 6c: `wait`, `decideBranch`, `restartFirstText` and the resume-window constants moved
 // verbatim into their own files (the 500-line rule); re-exported under the same names below.
 const { createWait } = require('./wait.cjs');
@@ -76,7 +76,6 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
   const ctx = { core, runId, dataDir: root, adapterPid: paths.adapterPid || process.pid, writeRow: null, shutdownFlags, compactAt: compactAtTokens, memoryLevers, worktree, stopIdleOnDone: stopIdleOnDone === true, permissionPrompt: permissionPrompt === true, silentAfterMs, awake: require('./awake-clock.cjs').createAwakeClock() }; // silentAfterMs: a test's own threshold, else the run row's lever (silent-worker.cjs); stopIdleOnDone: ADR 0058; permissionPrompt: the run lever, the default of a Claude Code spawn's permission_prompt
   const writeRow = createWriteRow(ctx, shutdownFlags);
   ctx.writeRow = writeRow;
-  ctx.message = (args) => message(args); // the memory jobs' reflection turn (ADR 0047); `message` is declared below
   const doStop = createDoStop({ ctx, writeRow });
 
   function get(workerId) {
@@ -114,14 +113,13 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
       dir: w.dir, workerId: w.id, runId, dataDir: root, mcpPath, settingsPath: settingsSource, logPath: adapterLog,
       permit: w.permissionPrompt, permitWaitMs: w.permitWaitMs, cwd: w.worktree, compactAt: ctx.compactAt, extraDirs: HM.hygieneDirs(w), // ADR 0024; ADR 0007 decision 3; ADR 0089 piece 1: a home-folder worker's trees
       notes: w.notesOn, // ADR 0047
-      nativeMemory: w.nativeMemory, // ADR 0024 amendment 3: eval-only, null by default
     });
     // ADR 0007 §6 hygiene never degrades quietly: an unreadable/unparseable user settings file would
     // disable nothing, so the launch fails instead (a file that just does not exist is not a failure).
     if (plugins.unreadable) fail('E_ARGS', plugins.error, { settings_path: plugins.path, worker_id: w.id });
     w.plugins = plugins;
     w.mcpJsonPath = mcpJsonPath;
-    w.workerSettingsPath = settingsPath; w.settingsFingerprint = NM.fingerprint(settingsPath); // the bytes this manager wrote; launch() refuses a file that no longer matches
+    w.workerSettingsPath = settingsPath; w.settingsFingerprint = GD.fingerprint(settingsPath); // the bytes this manager wrote; launch() refuses a file that no longer matches
     // Codex's ADR 0001 §8 ready check reads the wire log (WR-5); a Claude Code adapter logs there too
     // (ADR 0026 §3's keepalive lines) but its ready check does not.
     w.adapterLogPath = adapterLog;
@@ -131,7 +129,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
   }
   const launch = (w, o) => require('./bind-launch.cjs').launchBound({ core, runId, root, mcpPath, writeRow, shutdownFlags }, w, () => launchNow(w, o)); // ADR 0045: one launch of a worker at a time, its bind opened first
   async function launchNow(w, { resume = null, prompt = null, path = 'spawn' } = {}) { // `path` ('spawn', 'message', 'restart') shapes the advice of an oversized-line refusal
-    try { NM.checkLaunch(w); } catch (e) { await NM.refuseLaunch(ctx, w, e, () => PI.pidLive(w)); } // sync and first (Codex's check-then-spawn stays one tick); only a refusal awaits
+    try { GD.checkLaunch(w); } catch (e) { await GD.refuseLaunch(ctx, w, e, () => PI.pidLive(w)); } // sync and first (Codex's check-then-spawn stays one tick); only a refusal awaits
     const spec = LS.buildChecked(w, exeFor, { resume, prompt }, (sp) => AL.checkCommandLine(sp.exe, sp.args, { workerId: w.id, path })); // before any state change: an oversized line is refused, not thrown by spawn; a Codex prompt that does not fit goes on stdin
     w.argvHash = L.writeArgvJson(w.dir, spec);
     w.settled = false; w.pidGoneAt = null; w.pidGonePid = null; w.settleWaitedMs = 0; // the exit-event hold is per launch
@@ -185,7 +183,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     const {
       substrate, worktree, prompt, task_id = null, model: modelArg = null, allowed_tools = null,
       permission_mode = null, startup_timeout_ms = 60000, worker_id = null, sandbox = null,
-      permission_prompt: permissionArg, permit_wait_ms = 600000, effort: effortArg = null, tools = null, agent_type = null, max_budget_usd = null, memory_queries = null, native_memory = null, assignCore = null, // assignCore: a policy step's stamped core view for the task assignment (policy-steps-run.cjs spawnFor), never a tool argument
+      permission_prompt: permissionArg, permit_wait_ms = 600000, effort: effortArg = null, tools = null, agent_type = null, max_budget_usd = null, memory_queries = null, assignCore = null, // assignCore: a policy step's stamped core view for the task assignment (policy-steps-run.cjs spawnFor), never a tool argument
     } = opts || {};
     const permission_prompt = permissionArg !== undefined ? permissionArg : (ctx.permissionPrompt === true && substrate === 'claude-code'); // the run lever is the default; an explicit spawn argument wins
     require('./shutdown-gate.cjs').refuse(shutdownFlags, 'spawn', { worker_id }); // a refusal has no effect: nothing below has run
@@ -196,7 +194,6 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     if (agent_type !== null && !AD.WORKER_TYPES.includes(agent_type)) fail('E_ARGS', `spawn agent_type must be one of ${AD.WORKER_TYPES.join(', ')}`, { agent_type });
     const { tools: spawnTools, allowedTools } = TP.spawnSurface(agentDefaults, { substrate, agent_type, allowed_tools, tools, defaultAllowed: L.DEFAULT_ALLOWED_TOOLS });
     let model = modelArg; let effort = effortArg;
-    let nativeMemory = MP.nativeMemory(ctx, substrate, worker_id, native_memory); if (nativeMemory && nativeMemory.then) nativeMemory = await nativeMemory; // sync unless the run's levers are still to be read (the worker record must exist in the same tick)
     let agent = null;
     if (agent_type !== null) {
       // The configured default fills only what the caller left out; an explicit model or effort always wins.
@@ -204,7 +201,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
       model = agent.model.value;
       effort = agent.effort.value;
     }
-    validateSpawnArgs({ substrate, worktree, prompt, task_id, permission_prompt, permit_wait_ms, effort, worker_id, native_memory: nativeMemory, permission_mode });
+    validateSpawnArgs({ substrate, worktree, prompt, task_id, permission_prompt, permit_wait_ms, effort, worker_id, permission_mode });
     const codexSurface = CS.forSpawn(substrate, effort, agent); // a Codex worker: what belay set and what it left to the user's config
     const indexQueries = checkMemoryQueries(memory_queries);
     const id = worker_id || await freshWorkerId(core, root, agent_type, (k) => [...workers.keys(), ...pendingIds].some((x) => x.toLowerCase() === k)); // readable and unique in the store; its directory is made by the choice, so it is this spawn's own
@@ -221,14 +218,14 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
       w = W.newWorkerRecord({
         id, substrate, worktree: hp ? hp.home : worktree, gitDir: hp ? hp.tree : null, dataDir: root, taskId: task_id, model,
         allowedTools, permissionMode: permission_mode, sandbox,
-        permissionPrompt: permission_prompt, permitWaitMs: permit_wait_ms, effort, tools: spawnTools, maxBudgetUsd: max_budget_usd, nativeMemory, agentType: agent_type,
+        permissionPrompt: permission_prompt, permitWaitMs: permit_wait_ms, effort, tools: spawnTools, maxBudgetUsd: max_budget_usd, agentType: agent_type,
       });
       w.assignCore = assignCore; w.indexQueries = indexQueries; w.toolsBy = allowed_tools != null ? 'spawn' : 'type'; // indexQueries: the orchestrator's situation lines for this worker's memory index (memory.embedQuery extra_texts); toolsBy: what narrowed w.tools, the spawn's allowed_tools or else the agent type's list (task-body.cjs toolsLine)
       if (hp) HM.make(w, hp); // the folder, and what it is given, before any file of the worker is written
       workers.set(id, w); w.launching = true; hold.w = w; // launching: until the spawn returns or fails, a run pause is held for it (launch-gate.cjs)
     } catch (e) { if (made) { try { fs.rmSync(L.workerDir(root, id), { recursive: true, force: true }); } catch { /* the original error is the one to report */ } } throw e; // a refusal writes nothing (ADR 0030): not even the id's directory
     } finally { pendingIds.delete(id); }
-    try { await MP.spawnLevers(ctx, w); w.nativeMemoryAuth = await NM.authorize(core, runId, w.nativeMemory); } catch (e) { await discardUnstarted(workers, w, dirExisted); throw e; } // ADR 0047: the levers are known before the files are written; with the first-message index off the row keeps no situation lines
+    try { await MP.spawnLevers(ctx, w); } catch (e) { await discardUnstarted(workers, w, dirExisted); throw e; } // ADR 0047: the levers are known before the files are written; with the first-message index off the row keeps no situation lines
     try { writeFilesFor(w); } catch (e) { await discardUnstarted(workers, w, dirExisted); throw e; } // no row, nothing launched: leave no record and no directory, so a corrected retry with the same id is free
     const scratch = agent_type === 'reviewer' ? require('./review-scratch.cjs').ensure(root, id, runId) : null; // ADR 0054 amendment 1: outside every worktree
     w.scratchDir = scratch; // a Codex launch adds it as a writable root

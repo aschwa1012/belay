@@ -12,7 +12,7 @@
 // the interrupt is written lands on that waiter too, and its subtype (success, not error_during_execution) says nothing was cut. The text is
 // written only after the turn has ended, and only after the refusals are re-run (a stop, pause or compaction may have arrived meanwhile).
 // While an interrupt is in flight (`w.interrupting`, with a `done` promise), a PLAIN message waits for it (the plan's own assign, a cancel
-// notice and a notes reflection are plain messages and must not fail on it); a second interrupt is refused E_BUSY.
+// notice and a wake are plain messages and must not fail on it); a second interrupt is refused E_BUSY.
 
 const { sendInterrupt } = require('./pause-interrupt.cjs');
 const { fail } = require('./errors.cjs');

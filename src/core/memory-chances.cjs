@@ -48,7 +48,7 @@ function recordApplied(E, caller, prep, taskId) {
   const ids = prep.memoryIds;
   if (sinkOf(prep.lv) === 'off') return { ids, recorded: false, reason: 'memory.notes_sink is off, so the ids were checked and not stored' };
   // The facts a reader needs to exclude a citation (REPORT section 3): the notes this hand-back reported wrong, whether it
-  // carried a review verdict, and whether it came after the release (the reflection turn).
+  // carried a review verdict, and whether it came after the release.
   const message = JSON.stringify({ count: ids.length, reported_wrong: prep.wrong.map(w => w.id), verdict: prep.verdict || null, late: prep.late === true });
   const ev = recordEventSync(E, caller, { kind: 'notes_applied', worker_id: caller.worker_id, task_id: taskId, row_ids: ids, message });
   return { ids, recorded: true, event_id: ev.id, seq: ev.seq };
@@ -216,7 +216,7 @@ async function noteDeliveries(E, caller, args) {
     taken.add(k);
     list.push({ id: null, seq: null, task_id: d.task_id, run_id: d.run_id, worker_id: d.worker_id, note_id: args.note_id, ...(d.from === args.note_id ? {} : { from_duplicate: d.from }), route: d.route || 'index', delivered_at: d.at, recorded_at: d.at, used: false, from_history: true });
   }
-  // A hand-back after the record (the reflection turn) can still cite the note: join those later ids on read.
+  // A hand-back after the record can still cite the note: join those later ids on read.
   const later = new Map();
   for (const c of list) {
     const k = `${c.task_id}|${c.worker_id}`;

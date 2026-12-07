@@ -102,15 +102,14 @@ test('reported_wrong and resolutions are checked', () => {
 
 test('levers: with no block notes is off with its tuning levers, and validates', () => {
   const d = L.parseMemoryBlock(undefined).value;
-  assert.deepStrictEqual([d.notes, d.notes_reflection, d.notes_lesson_question, d.notes_match_n, d.notes_match_threshold], [false, false, false, 3, 0.8]);
+  assert.deepStrictEqual([d.notes, d.notes_match_n, d.notes_match_threshold], [false, 3, 0.8]);
   assert.ok(L.isDefault(d));
-  const on = L.parseMemoryBlock({ project: 'p', notes: true, notes_reflection: true, notes_lesson_question: true, notes_match_n: 5, notes_match_threshold: 0.9 });
+  const on = L.parseMemoryBlock({ project: 'p', notes: true, notes_match_n: 5, notes_match_threshold: 0.9 });
   assert.ok(on.value && !L.isDefault(on.value));
   for (const [b, re] of [
     [{ notes: true }, /needs memory.project/],
     [{ project: 'p', notes: true, redact: false }, /unredacted/],
-    [{ notes_reflection: true }, /needs memory.notes/],
-    [{ notes_lesson_question: true }, /needs memory.notes/],
+    [{ notes_sink: 'record' }, /needs memory.notes/],
     [{ project: 'p', notes: true, notes_match_n: 0 }, /notes_match_n/],
     [{ project: 'p', notes: true, notes_match_threshold: 0 }, /notes_match_threshold/],
     [{ project: 'p', notes: 'yes' }, /true or false/],

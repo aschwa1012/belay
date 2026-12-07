@@ -14,7 +14,7 @@ function fixture(over = {}) {
   const sf = createStartFail({ core: {}, writeRow: async (_w, state) => { rows.push(state); w.state = state; return { state }; } });
   return { w, rows, sf };
 }
-const refusal = (code = 'E_NATIVE_MEMORY_MISMATCH') => Object.assign(new Error('the worker settings.json disagrees'), { code });
+const refusal = (code = 'E_SETTINGS_MISMATCH') => Object.assign(new Error('the worker settings.json disagrees'), { code });
 
 test('a transient failure inside the start of a resume parks the worker again and writes no dead row', async () => {
   const { w, rows, sf } = fixture();
@@ -27,14 +27,14 @@ test('a transient failure inside the start of a resume parks the worker again an
 
 test('a guard refusal that surfaces inside the start settles dead even though the caller asked for parking (error code)', async () => {
   const { w, rows, sf } = fixture();
-  await assert.rejects(sf.guarded(w, async () => { throw refusal(); }, { parkOnFailure: true }), (e) => e.code === 'E_NATIVE_MEMORY_MISMATCH');
+  await assert.rejects(sf.guarded(w, async () => { throw refusal(); }, { parkOnFailure: true }), (e) => e.code === 'E_SETTINGS_MISMATCH');
   assert.ok(!(w.parkRequested && w.parkRequested.startFailed), 'a refusal is never parked as a failed start');
   assert.deepStrictEqual(rows, ['dead']);
   assert.strictEqual(w.state, 'dead');
 });
 
 test('a worker the guard has already marked refused settles dead whatever the error is (flag)', async () => {
-  const { w, rows, sf } = fixture({ nativeMemoryRefused: true });
+  const { w, rows, sf } = fixture({ launchRefused: true });
   await assert.rejects(sf.guarded(w, async () => { throw Object.assign(new Error('anything'), { code: 'E_SUBSTRATE' }); }, { parkOnFailure: true }), (e) => e.code === 'E_SUBSTRATE');
   assert.ok(!(w.parkRequested && w.parkRequested.startFailed), 'a refusal is never parked as a failed start');
   assert.deepStrictEqual(rows, ['dead']);

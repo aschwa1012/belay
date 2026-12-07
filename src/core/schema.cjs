@@ -228,11 +228,9 @@ const MIGRATIONS = [
   // The run's CURRENT on_embedder_failure mode (required, keyword or off): written by run.attach at launch and by run.setEmbedderMode when a
   // resume switches it, so a reader without the owner's guard (a copy fallback) sees the live mode. Null reads as the default, required.
   'ALTER TABLE run ADD COLUMN embedder_mode TEXT',
-  // The harness's record of the eval-only native_memory lever (ADR 0024 amendment 3): the resolved folder, or null. A relaunch reads the lever
-  // from here and never from the worker's settings.json, which the worker can edit.
+  // Legacy: the folder of a removed eval-only lever. Nothing writes or reads it any more; a row that still holds a value is ignored.
   'ALTER TABLE worker ADD COLUMN native_memory TEXT',
-  // Who opted in to that folder (JSON text {run_id, lifetime}): set once by the spawn that took the lever and carried unchanged by every later row, so
-  // a refusal's or a stop's row (whose run_id is the writer's) never authorizes the next adopter. Null on a row written before the column.
+  // Legacy, with the column above: who opted in to that folder. Never read.
   'ALTER TABLE worker ADD COLUMN native_memory_auth TEXT',
   // ADR 0046 decision 1: the epoch of the attach that revived a run whose previous adapter was dead with no run.end, carried by every later
   // row of that life; null for a run that never lapsed. It lets "the run that is live now keeps the paths" order two lapsed runs without a clock.

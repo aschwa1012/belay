@@ -17,7 +17,7 @@ function exitedWhy(d) {
 
 // `killed(w)`: an operator's kill ended the process the row names; belay does not undo it with a fresh conversation.
 function resumeFailure(w, e, opts, killed) {
-  if (opts.skipDeadPidKill || opts.forceReplace || w.nativeMemoryRefused || w.readyAt) return null;
+  if (opts.skipDeadPidKill || opts.forceReplace || w.launchRefused || w.readyAt) return null;
   if (!(e && e.code === 'E_NO_READY' && e.detail && e.detail.branch === 'resume' && !e.detail.stopped_during_launch)) return null;
   if (killed && killed(w)) return null;
   return `the resume failed (${e.detail.exited_before_ready ? exitedWhy(e.detail) : e.detail.reason || e.message}); replaced with a fresh conversation`;

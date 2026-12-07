@@ -88,6 +88,13 @@ test('a live run that is still pinning counts through the models its recorded le
   assert.match(r.text, /run r-pin/);
 });
 
+test('a stored run row that still holds a removed key is read without it, and its models still count', async () => {
+  const { proj, data } = project('s2b');
+  fakeFetch(process.env.BELAY_MODEL_CACHE, GGUF_MODELS[R4]);
+  runs(data, [{ id: 'r-old-key', pid: process.pid, levers: { profile: 'gpu-rerank', native_memory: null, handback_question: false } }]);
+  assert.deepStrictEqual((await build(proj, data)).models.find((x) => x.id === R4).in_use_by, ['run r-old-key']);
+});
+
 test('a paused run holds its pin whatever its pid says, and the refusal says how to clear a stale one', async () => {
   const { proj, data } = project('s3');
   const dir = fakeFetch(process.env.BELAY_MODEL_CACHE, GGUF_MODELS[R4]);

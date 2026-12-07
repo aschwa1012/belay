@@ -31,13 +31,13 @@ const EDIT_TOOLS = ['Edit', 'Write', 'NotebookEdit', 'MultiEdit'];
 const sha12 = (v) => crypto.createHash('sha256').update(JSON.stringify(v === undefined ? null : v)).digest('hex').slice(0, 12);
 const now = () => Date.now();
 
-function newWorkerRecord({ id, substrate, worktree, dataDir, taskId, model, allowedTools, permissionMode, sandbox, permissionPrompt = false, permitWaitMs = 600000, captureBase = true, gitDir = null, effort = null, tools = null, maxBudgetUsd = null, nativeMemory = null, nativeMemoryAuth = null, trustRecord = false, agentType = null }) {
+function newWorkerRecord({ id, substrate, worktree, dataDir, taskId, model, allowedTools, permissionMode, sandbox, permissionPrompt = false, permitWaitMs = 600000, captureBase = true, gitDir = null, effort = null, tools = null, maxBudgetUsd = null, agentType = null }) {
   const narrowed = L.narrowTools(tools); // ADR 0024: checked before the directory exists; null is the full list
   const dir = L.workerDir(dataDir, id);
   fs.mkdirSync(dir, { recursive: true });
   const w = {
     id, substrate, dataDir, worktree: L.fwd(path.resolve(worktree)), dir, taskId: taskId || null,
-    model: model || null, effort: effort || null, agentType: agentType || null, maxBudgetUsd, nativeMemory: nativeMemory == null ? null : trustRecord ? nativeMemory : require('./surface.cjs').checkNativeMemory(nativeMemory), nativeMemoryAuth, tools: narrowed, allowedTools: allowedTools || L.DEFAULT_ALLOWED_TOOLS,
+    model: model || null, effort: effort || null, agentType: agentType || null, maxBudgetUsd, tools: narrowed, allowedTools: allowedTools || L.DEFAULT_ALLOWED_TOOLS,
     permissionMode: permissionMode || L.DEFAULT_PERMISSION_MODE, sandbox: sandbox || L.DEFAULT_CODEX_SANDBOX,
     // ADR 0021 decisions 3-4: what the last launch's system/init said it started with (noteInit); null
     // until a ready event carries it, always null for Codex.
@@ -106,7 +106,6 @@ async function adopt({ core, workerId, dataDir, runId }) {
   const w = newWorkerRecord({
     id: row.id, substrate: row.substrate, worktree: row.worktree, dataDir, taskId: row.task_id,
     model: row.model_requested || (row.model_requested === undefined ? launchOpts.model : null), allowedTools: launchOpts.allowedTools, tools: rowTools, maxBudgetUsd: row.max_budget_usd == null ? null : row.max_budget_usd, // ADR 0024 amendment 4: the cap and the model from the row, never argv.json (argv.json's model only for a row from before the column)
-    nativeMemory: row.native_memory || null, nativeMemoryAuth: row.native_memory_auth || null, trustRecord: true, // ADR 0024 amendment 3: from the harness row, never the worker files; a stop always goes through, an unusable value is refused at the next launch
     permissionMode: row.permission_mode_requested || null, sandbox: null,
     permissionPrompt: launchOpts.permissionPrompt, permitWaitMs: launchOpts.permitWaitMs || 600000,
     effort: row.effort_requested || null, // ADR 0028 decision 2: a cross-adapter relaunch keeps the level
@@ -123,7 +122,7 @@ async function adopt({ core, workerId, dataDir, runId }) {
   w.baseError = row.base_error || null;
   w.headSha = row.head_sha || null;
   w.lastWrittenSeq = Number.isInteger(row.seq) ? row.seq : null; // the guard's basis for a later restating write
-  if (toolsRefusal) { w.toolsRefusal = toolsRefusal; w.toolsUnknown = true; } // never overwritten (forWorker sets adoptRefusal for other causes): checkLaunch throws the refusal on every launch, and rowOf writes no tools
+  if (toolsRefusal) { w.toolsRefusal = toolsRefusal; w.toolsUnknown = true; } // never overwritten (launch-guard.cjs): checkLaunch throws the refusal on every launch, and rowOf writes no tools
   if (launchOpts.error) w.lastError = { where: 'adopt', ...launchOpts.error };
   // A Codex resume loses the reviewer's scratch folder as a writable root unless the record carries it again: the folder exists only for a reviewer, so its existence under the row's run is the marker (the row has no agent type).
   w.scratchDir = row.substrate === 'codex' && row.run_id ? require('../core/scratch-dir.cjs').scratchDir(dataDir, row.run_id, row.id) : null;
@@ -200,7 +199,6 @@ function rowOf(w, state, { runId, adapterPid }) {
     permission_mode_effective: w.permissionModeEffective, claude_code_version: w.claudeCodeVersion,
     effort_requested: w.effort || null, max_budget_usd: w.maxBudgetUsd == null ? null : w.maxBudgetUsd, model_requested: w.model || null, // ADR 0028 decision 3: the request, not the level the substrate used
     agent_type: w.agentType || null, // spawn's agent_type: the retrieval tier of this worker's searches is read from here
-    native_memory: w.nativeMemory || null, native_memory_auth: w.nativeMemoryAuth || null, // ADR 0024 amendment 3: the harness's record of the lever and of who opted in; a relaunch reads them here, and no write other than the spawn's own sets the second
     ...(w.substrate !== 'claude-code' ? { tools: null } : w.toolsUnknown ? {} : { tools: w.tools || require('./surface.cjs').CLAUDE_TOOLS }), // a refused adopt writes no tools: its row keeps whatever it had, never the six // ADR 0024 amendment 4: the built-in list this worker runs with, on the row; a relaunch reads it here and never from argv.json
     memory_queries: Array.isArray(w.indexQueries) && w.indexQueries.length ? w.indexQueries : null, // the orchestrator's index queries, kept for a relaunch
     // 6e-5 item 3: `paused` dropped — a parked worker has no process, so it is never mid-turn.

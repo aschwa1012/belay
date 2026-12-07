@@ -3,11 +3,10 @@
 // `fix_cutoff`), their substitution into the orchestrator's prompt text, and the receipt's
 // `review_rounds` audit. Used only by cmd-run.cjs.
 
-const fs = require('node:fs');
-const path = require('node:path');
 const CP = require('../run/compaction.cjs');
 const ML = require('../run/memory-levers.cjs');
 const MN = require('../core/memory-notice.cjs'); // pure; the shared wording of the no-project notice
+const ML_CORE = require('../core/memory-levers.cjs'); // pure: the removed-key messages
 
 const FIX_CUTOFFS = ['orchestrator', 'cap-only'];
 const DEFAULT_MAX_FIX_ROUNDS = 2;
@@ -17,7 +16,6 @@ const { DEFAULT_FIX_HARD_CAP, DEFAULT_SOURCE: HARD_CAP_DEFAULT_SOURCE } = requir
 const DEFAULT_FIX_CUTOFF = 'orchestrator';
 const EM = require('../core/embedder-mode.cjs');
 const DEFAULT_ON_EMBEDDER_FAILURE = EM.DEFAULT_MODE; // ADR 0034 decision 2, amendment 1
-const MEMORY_RULES_FILE = path.join(__dirname, '..', 'run', 'prompts', 'memory-rules.md');
 // The one sentence that asks the orchestrator for `memory_queries` at task creation. Its only reader is the first-message index
 // (memory-preface.cjs), so it is told to the orchestrator only when that lever is on; off, the placeholder is ''
 // and the prompt asks for nothing the run never reads.
@@ -37,7 +35,6 @@ const MEMORY_USE_NOTES = [
   '  - Never tell a worker to write memory with `memory_store`: what it learns that is worth keeping goes in the `notes` of its `lease_release`.',
 ].join('\n');
 const MEMORY_OUTCOME_NOTES = 'record the outcome with `namespace: "summary"`, ';
-const MEMORY_VERIFY_RULE = ' Use `mcp__belay__memory_verify` only with a receipt.'; // a notes run's orchestrator has no memory_verify
 const MEMORY_QUERIES_LINE = ' Also give `memory_queries`: 2 to 4 short search lines (each under 160 bytes) naming the commands, files, symbols or behaviours the work touches, so a worker spawned or relaunched for the task is shown the project notes that match.';
 
 // The time-bound condition is observable only if the orchestrator is told the bound and can read elapsed time. `belay run` renders the run's
@@ -70,8 +67,8 @@ function cutoffRule(fixCutoff, timeoutMs, mode = 'headless', startedAt = null) {
 //
 // Two settings traps (audit L23). A spec whose `memory` is an explicit null says "no memory block": every lever at its
 // default, the config's block not inherited (an absent `memory` inherits it; `{}` is an empty override and inherits too). And a spec that
-// turns `notes` off drops the levers it would inherit from the config that need notes (notes_reflection and the
-// rest), rather than being refused for levers it never wrote; `dropped` names them. A dependent the spec itself sets is still refused.
+// turns `notes` off drops the levers it would inherit from the config that need notes (notes_sink and
+// archive_review_auto), rather than being refused for levers it never wrote; `dropped` names them. A dependent the spec itself sets is still refused.
 function mergeMemory(specBlock, config) {
   if (specBlock === null) {
     const sources = {};
@@ -80,10 +77,6 @@ function mergeMemory(specBlock, config) {
   }
   const cfg = config && config.memory !== undefined && config.memory !== null ? config.memory : null;
   if (cfg !== null && (typeof cfg !== 'object' || Array.isArray(cfg))) return { error: `${config.path}: memory must be an object` };
-  if (cfg !== null) {
-    const eo = require('../core/memory-levers.cjs').EVAL_ONLY.filter((k) => Object.prototype.hasOwnProperty.call(cfg, k));
-    if (eo.length) return { error: `${config.path}: memory.${eo.join(', memory.')} ${eo.length > 1 ? 'are' : 'is'} eval-only (a run spec's top-level key), not a project default` };
-  }
   const own = specBlock !== undefined && specBlock !== null && typeof specBlock === 'object' && !Array.isArray(specBlock) ? specBlock : null;
   if (own === null && specBlock !== undefined && specBlock !== null) return { block: specBlock, sources: null }; // not an object: parseMemoryBlock says so
   const block = { ...(cfg || {}), ...(own || {}) };
@@ -99,21 +92,6 @@ function mergeMemory(specBlock, config) {
   const sources = {};
   for (const k of Object.keys(ML.DEFAULTS)) sources[k] = has(own, k) ? 'spec' : has(cfg, k) && !dropped.includes(k) ? config.path : 'default';
   return { block: cfg === null && own === null ? undefined : block, sources, fromConfig: cfg !== null && Object.keys(cfg).length > 0, ...(dropped.length ? { dropped } : {}) };
-}
-
-// The eval-only spec keys `native_memory` (an absolute folder) and `handback_question` (boolean), both off by default. They are
-// recorded as memory levers (the run row is how the worker adapter's manager learns them); a key also given inside `memory` is refused.
-function evalKeys(spec) {
-  const fold = {};
-  const inBlock = spec.memory && typeof spec.memory === 'object' ? spec.memory : {};
-  for (const k of ['native_memory', 'handback_question']) {
-    if (spec[k] === undefined) continue;
-    if (inBlock[k] !== undefined) return { error: `${k} is given both at the top of the spec and inside memory` };
-    if (k === 'native_memory' && (typeof spec[k] !== 'string' || !spec[k])) return { error: 'native_memory must be an absolute directory path' };
-    if (k === 'handback_question' && typeof spec[k] !== 'boolean') return { error: 'handback_question must be true or false' };
-    fold[k] = spec[k];
-  }
-  return { fold: Object.keys(fold).length ? fold : null };
 }
 
 // Returns { max_fix_rounds, fix_cutoff, on_embedder_failure, fix_hard_cap, fix_hard_cap_source[, compact_at_tokens] } or { error }. `compact_at_tokens` (ADR 0007 decision 3,
@@ -223,10 +201,7 @@ function parseLevers(spec, opts = {}) {
   // ADR 0041 decision 1: the memory block. Present on the result only when it differs from the defaults, so a
   // run without it has the levers, the receipt and the run row it always had.
   // The config's `memory` block is the project default under the spec's own (opts.config = { path, memory }).
-  const ev = evalKeys(spec); // eval-only top-level keys, folded into the memory block
-  if (ev.error) return { error: ev.error };
-  const shapeOk = spec.memory === undefined || spec.memory === null || (typeof spec.memory === 'object' && !Array.isArray(spec.memory)); // a bad block is refused as it is alone, never folded into an object by an eval key
-  const merged = mergeMemory(ev.fold && shapeOk ? { ...(spec.memory || {}), ...ev.fold } : spec.memory, spec.memory === null ? null : opts.config) // `memory: null` inherits no config, eval keys or not;
+  const merged = mergeMemory(spec.memory, spec.memory === null ? null : opts.config); // `memory: null` inherits no config
   if (merged.error) return { error: merged.error };
   // ADR 0041 amendment (ADR 0088): a run that names no project and has not turned notes off takes one from the project folder (the git remote, else
   // the folder name). An explicit setting always wins: a project, `notes: false`, `redact: false`, `memory: null`, or a config whose memory is null.
@@ -237,30 +212,19 @@ function parseLevers(spec, opts = {}) {
   }
   const mem = ML.parseMemoryBlock(merged.block);
   if (mem.error) return { error: merged.fromConfig ? `${mem.error} (memory defaults come from ${opts.config.path}, the spec's own memory block over them)` : mem.error };
-  if (mem.value.native_memory !== null) { // the spawn's own check, here at spec load, so a bad folder refuses the run before anything launches
-    try { require('../run/native-memory.cjs').checkFolder(mem.value.native_memory); } catch (e) { return { error: `native_memory: ${e.message}` }; }
-  }
   // on_embedder_failure is resolved above (spec top level, spec memory block, config, default) and recorded on its own: the
   // run's memory_levers never carries it, so the row cannot contradict the receipt, a config that sets only this lever does not
   // make every run row carry memory_levers, and an older core (which refuses the unknown key) still reads the block.
   const recorded = { ...mem.value }; delete recorded.on_embedder_failure;
-  const supplied = (k) => (ev.fold && k in ev.fold) || (spec.memory && typeof spec.memory === 'object' && Object.prototype.hasOwnProperty.call(spec.memory, k));
-  for (const k of ML.EVAL_ONLY) { // an eval-only lever nobody supplied is not recorded: a run without them has the levers, receipt and run row it always had
-    if (!supplied(k)) { delete recorded[k]; if (merged.sources) delete merged.sources[k]; }
-  }
   if (merged.sources) merged.sources.on_embedder_failure = given ? 'spec' : (spec.memory !== null && opts.config && opts.config.memory && opts.config.memory.on_embedder_failure !== undefined ? opts.config.path : 'default');
   if (!ML.isDefault({ ...ML.DEFAULTS, ...recorded })) {
     out.memory_levers = recorded;
     if (merged.sources) out.memory_sources = merged.sources; // each lever's origin; absent for a default block, like memory_levers
-    if (mem.value.rules) {
-      // Read only when the lever is on; a missing file is a refusal that names it, never a silent empty rules text.
-      const file = opts.rulesFile || MEMORY_RULES_FILE;
-      let text;
-      try { text = fs.readFileSync(file, 'utf8'); } catch (e) {
-        return { error: `memory.rules is true but the rules text could not be read (${file}): ${(e && e.code) || (e && e.message)}` };
-      }
-      Object.defineProperty(out, 'rules_text', { value: text, enumerable: false }); // not part of the receipt
-    }
+  }
+  // A removed key the spec or the config still sets is ignored; `belay run` prints each one, naming the key and where it was set. Absent when there is none, so the receipt of an ordinary run is unchanged.
+  if (mem.ignored) {
+    const own = spec.memory && typeof spec.memory === 'object' ? spec.memory : {};
+    out.memory_warnings = mem.ignored.map((k) => `${ML_CORE.ignoredMessage(k)} (set in ${Object.prototype.hasOwnProperty.call(own, k) ? 'the spec' : opts.config.path})`);
   }
   if (derived) out.memory_project = { name: derived.name, source: derived.source, derived: true }; // the receipt names the project and where it came from
   // Notes default on but need a project: say so when there is none. Not enumerable, so the receipt is unchanged; `belay run` prints it.
@@ -306,13 +270,6 @@ function memoryText(levers) {
   return (levers && levers.memory_project ? `; project ${levers.memory_project.name} (derived from ${levers.memory_project.source})` : '') + (changed.length ? `; memory levers that differ from the defaults: ${changed.join(', ')}` : '') + (levers && levers.memory_dropped ? `; config levers dropped by notes false: ${levers.memory_dropped.join(', ')}` : '');
 }
 
-const TRAILING_EOL = /\r?\n$/;
-// The rules text with its line endings made the prompt's own, so a CRLF prompt gets no stray bare LF.
-function matchEol(text, prompt) {
-  const nl = prompt.includes('\r\n') ? '\r\n' : '\n';
-  return text.split(/\r\n|\n/).join(nl);
-}
-
 // A prompt without a placeholder passes through unchanged.
 // Returns { text, substituted: { max_fix_rounds, fix_cutoff_rule } }, the replacement counts.
 // `opts.mode` is 'headless' (default) or 'interactive'; it selects the wording of the cutoff rule only.
@@ -341,9 +298,6 @@ function substituteLevers(text, levers, timeoutMs = 0, opts = {}) {
   const a = String(text).split('{{run_plan}}').join(runPlanLine(levers) + require('./run-merge-checks-levers.cjs').mergeChecksLine(levers)).split('{{max_fix_rounds}}');
   const b = a.join(String(levers.max_fix_rounds)).split('{{fix_cutoff_rule}}');
   const withRule = b.join(rule).split('{{max_conflict_rounds}}').join(String(levers.max_conflict_rounds != null ? levers.max_conflict_rounds : CONFLICT.DEFAULT_MAX_CONFLICT_ROUNDS));
-  // ADR 0040 decision 6: the rules text goes in only when memory.rules is on, trailing newline trimmed and
-  // line endings matched to the prompt's; off, the placeholder becomes '' and the prompt is the base prompt.
-  const on = !!(levers.memory_levers && levers.memory_levers.rules && levers.rules_text != null);
   const notesOn = !!(levers.memory_levers && levers.memory_levers.notes);
   const spans = { memory_use: 0, memory_outcome: 0 };
   const span = (t, name, replacement) => {
@@ -364,14 +318,8 @@ function substituteLevers(text, levers, timeoutMs = 0, opts = {}) {
   const queriesOn = !!(levers.memory_levers && levers.memory_levers.first_message_index);
   const permOn = levers.permission_prompt === true;
   const pl = q.join(queriesOn ? MEMORY_QUERIES_LINE : '').split('{{permission_line}}');
-  const c = pl.join(permOn ? PERMISSION_LINE : '').split('{{memory_rules}}');
-  let rules = '';
-  if (on) {
-    rules = matchEol(String(levers.rules_text).replace(TRAILING_EOL, ''), withRule);
-    if (notesOn) rules = rules.split(MEMORY_VERIFY_RULE).join('');
-  }
+  const rendered = pl.join(permOn ? PERMISSION_LINE : '');
   const substituted = { max_fix_rounds: a.length - 1, fix_cutoff_rule: b.length - 1 };
-  if (on) substituted.memory_rules = c.length - 1;
   if (queriesOn) substituted.memory_queries_line = q.length - 1;
   if (permOn) substituted.permission_line = pl.length - 1;
   if (notesOn) {
@@ -379,7 +327,7 @@ function substituteLevers(text, levers, timeoutMs = 0, opts = {}) {
     if (spans.memory_use) substituted.memory_use = spans.memory_use;
     if (spans.memory_outcome) substituted.memory_outcome = spans.memory_outcome;
   }
-  return { text: c.join(rules), substituted };
+  return { text: rendered, substituted };
 }
 
 // The number of this run's tasks whose acceptance.verdict is true, read from the store, or
@@ -400,4 +348,4 @@ async function countReviewRounds(core, runId) {
   }
 }
 
-module.exports = { runPlanLine, PLAN_FIRST, NO_PLAN, stripMarkers, MEMORY_REPORT_LINE, MEMORY_QUERIES_LINE, MEMORY_USE_NOTES, MEMORY_OUTCOME_NOTES, MEMORY_VERIFY_RULE, mergeMemory, parseLevers, attachMemory, memoryText, substituteLevers, countReviewRounds, cutoffRule, FIX_CUTOFFS };
+module.exports = { runPlanLine, PLAN_FIRST, NO_PLAN, stripMarkers, MEMORY_REPORT_LINE, MEMORY_QUERIES_LINE, MEMORY_USE_NOTES, MEMORY_OUTCOME_NOTES, mergeMemory, parseLevers, attachMemory, memoryText, substituteLevers, countReviewRounds, cutoffRule, FIX_CUTOFFS };

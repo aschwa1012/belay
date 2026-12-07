@@ -9,16 +9,16 @@ const PI = require('./pid-identity.cjs');
 const W = require('./worker.cjs');
 const BL = require('./bind-launch.cjs');
 
-// The launch guard has refused this worker (native-memory.cjs sets the flag before it throws).
-const refusedByGuard = (w, e) => !!(w && w.nativeMemoryRefused) || !!(e && e.code === 'E_NATIVE_MEMORY_MISMATCH');
+// The launch guard has refused this worker (launch-guard.cjs sets the flag before it throws).
+const refusedByGuard = (w, e) => !!(w && w.launchRefused) || !!(e && e.code === 'E_SETTINGS_MISMATCH');
 
 function createStartFail({ core, writeRow }) {
   // Revoke the bind before the kill, end the child, wait for the exit, write the `dead` row. `quiet`: the caller is already failing
   // with its own error, so a step that throws here is not allowed to replace it. -> the bind's { bind_id, revoked }.
   // `park`: a resume whose launch failed before any row moved (the worker still reads `paused`) goes back to parked, not dead: the
   // child's exit then writes the `paused` row (exit.cjs terminalState), and a retried resume finds the worker as the pause left it.
-  // A launch REFUSED by the launch guard (native memory: a folder, a settings.json that disagrees) is a standing condition, not a
-  // transient failure: it settles `dead` (native-memory.cjs refuseLaunch), so the run manager's wait answers dead, and never parks, whatever else
+  // A launch REFUSED by the launch guard (a settings.json that is not what belay wrote) is a standing condition, not a
+  // transient failure: it settles `dead` (launch-guard.cjs refuseLaunch), so the run manager's wait answers dead, and never parks, whatever else
   // the caller asked for. Only a start that failed for want of luck (a row write, a ready window) goes back to parked.
   async function abortStart(w, { quiet = false, exitCode = false, park = false, cause = null } = {}) {
     const step = async (fn) => { if (!quiet) return fn(); try { return await fn(); } catch { return undefined; } };

@@ -98,7 +98,7 @@ test('the lever must be a boolean, and is off unless the spec says true', { time
 test('every launch settings file turns attribution off, whatever else it carries', () => {
   const L = require('../../src/run/launch.cjs');
   const off = { attribution: { commit: '', pr: '' }, includeCoAuthoredBy: false };
-  for (const s of [L.workerSettings([]), L.workerSettings(['p@m'], { cwd: 'C:/a/wt' }), L.workerSettings([], { cwd: 'C:/a/wt', nativeMemory: 'C:/eval/mem' })]) {
+  for (const s of [L.workerSettings([]), L.workerSettings(['p@m'], { cwd: 'C:/a/wt' }), L.workerSettings([], { cwd: 'C:/a/wt' })]) {
     assert.deepStrictEqual({ attribution: s.attribution, includeCoAuthoredBy: s.includeCoAuthoredBy }, off);
   }
   // The orchestrator (headless) and the interactive launcher write their files through the same function (launch.cjs).

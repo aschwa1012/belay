@@ -113,7 +113,7 @@ test('a refused relaunch of a stopped worker whose pid was reused still settles 
   await stoppedThenReused(m, sb, other, 'w-nm');
   const settings = path.join(L.workerDir(sb.data, 'w-nm'), 'settings.json');
   fs.writeFileSync(settings, JSON.stringify({ ...JSON.parse(fs.readFileSync(settings, 'utf8')), autoDreamEnabled: true }));
-  await assert.rejects(m.restart({ worker_id: 'w-nm', first_turn_timeout_ms: 20000 }), (e) => e.code === 'E_NATIVE_MEMORY_MISMATCH');
+  await assert.rejects(m.restart({ worker_id: 'w-nm', first_turn_timeout_ms: 20000 }), (e) => e.code === 'E_SETTINGS_MISMATCH');
   assert.equal(core.currentWorker('w-nm').state, 'dead', 'the refusal writes its dead row: no process of this worker is alive');
   assert.equal(other.exitCode, null);
 });

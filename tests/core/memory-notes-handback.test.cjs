@@ -50,7 +50,7 @@ before(async () => {
   dir = sandbox();
   store = new Store(`${dir}/memory.db`, { stamp: true });
   E = new Engine({ dataDir: dir, store, getEmbedder: async () => ({ embed }), owner: null, establishedBy: 'test' });
-  await call('run.attach', orch, { adapter_pid: process.pid, project: 'acme', memory_levers: JSON.stringify({ project: 'acme', notes: true, notes_reflection: true }) });
+  await call('run.attach', orch, { adapter_pid: process.pid, project: 'acme', memory_levers: JSON.stringify({ project: 'acme', notes: true }) });
   await call('run.attach', orchOff, { adapter_pid: process.pid, project: 'acme', memory_levers: JSON.stringify({ project: 'acme', notes: false }) });
   await call('run.attach', orchHi, { adapter_pid: process.pid, project: 'acme', memory_levers: JSON.stringify({ project: 'acme', notes: true, notes_match_threshold: 0.999 }) });
   for (const [id, run] of [['w1', RUN], ['w2', RUN], ['w3', RUN], ['woff', OFF], ['wstrict', HI]]) {
@@ -257,17 +257,14 @@ test('reported_wrong marks the note reported_wrong at once, resolves notes[i] to
   assert.strictEqual(bodyOf(target.id).reported_wrong.length, 1, 'a refused call marks nothing');
 });
 
-test('a second call on a released lease adds notes and leaves the release as it was written (the reflection turn)', async () => {
+test('a second call on a released lease is refused and writes nothing', async () => {
   const w = worker('w1');
-  const { l, out } = await hand(w, { result: { summary: 'first' }, notes: [] });
+  const { l } = await hand(w, { result: { summary: 'first' }, notes: [] });
   const rows = () => store.p('SELECT COUNT(*) AS n FROM lease WHERE id = ?').get(l.lease_id).n;
-  const taskRows = () => store.p('SELECT COUNT(*) AS n FROM task WHERE id = ?').get(l.task_id).n;
-  const [a, b] = [rows(), taskRows()];
-  const again = await call('lease.release', w, { lease_id: l.lease_id, notes: [note('K13', { title: 'the K13 bus drops the first message after a reconnect' })] });
-  assert.strictEqual(again.notes[0].state, 'stored');
-  assert.deepStrictEqual([rows(), taskRows()], [a, b], 'no new lease or task row');
-  assert.deepStrictEqual(again.handoff, out.handoff);
-  await assert.rejects(call('lease.release', w, { lease_id: l.lease_id, result: { summary: 'second' }, notes: [] }), e => e.code === 'E_ARGS' && /The orchestrator can take a new hand-back by assigning this task to you again \(task_assign\)/.test(e.message)); // the remedy is the orchestrator's: the error says so (wording audit)
+  const before = rows();
+  await assert.rejects(call('lease.release', w, { lease_id: l.lease_id, notes: [note('K13', { title: 'the K13 bus drops the first message after a reconnect' })] }), e => e.code === 'E_ARGS' && /already released/.test(e.message));
+  assert.strictEqual(rows(), before, 'no new lease row');
+  assert.strictEqual(store.p("SELECT COUNT(*) AS n FROM memory_entries WHERE title LIKE '%K13%'").get().n, 0, 'no note was written');
 });
 
 test('an operator release cannot carry notes', async () => {

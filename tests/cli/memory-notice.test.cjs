@@ -29,7 +29,7 @@ const cleanup = (dir) => fs.rmSync(dir, { recursive: true, force: true });
 const cli = (cwd, args, env = {}) => spawnSync(process.execPath, [CLI, ...args], { cwd, windowsHide: true, encoding: 'utf8', env: { ...process.env, ...env } });
 const count = (s, t) => s.split(t).length - 1;
 
-for (const [name, config, shown] of [['no config (a run derives the project)', null, false], ['a config with no project (a run derives it)', { memory: { rules: false } }, false], ['redaction off and no project', { memory: { redact: false } }, true], ['a config with a project', { memory: { project: 'acme' } }, false], ['notes off', { memory: { notes: false } }, false]]) {
+for (const [name, config, shown] of [['no config (a run derives the project)', null, false], ['a config with no project (a run derives it)', { memory: { alpha: 0.5 } }, false], ['redaction off and no project', { memory: { redact: false } }, true], ['a config with a project', { memory: { project: 'acme' } }, false], ['notes off', { memory: { notes: false } }, false]]) {
   test(`settings, status and doctor with ${name}: the warning ${shown ? 'is' : 'is not'} listed, and no file is created`, () => {
     const dir = project(config);
     try {

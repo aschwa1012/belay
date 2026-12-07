@@ -29,7 +29,7 @@ const isHeavy = (id) => { const d = id && id !== RP.NANO && RP.describeModel(id)
 function leversOfRow(row) {
   let obj;
   try { obj = row.memory_levers == null ? undefined : (typeof row.memory_levers === 'string' ? JSON.parse(row.memory_levers) : row.memory_levers); } catch { obj = undefined; }
-  const parsed = parseMemoryBlock(obj || undefined);
+  const parsed = parseMemoryBlock(obj || undefined, { stored: true }); // a stored row may still carry a removed key: dropped
   if (parsed.error) throw err('E_ARGS', `run.pinRouting: the run's memory levers are not valid: ${parsed.error}`, { reason: 'levers' });
   return parsed.value;
 }

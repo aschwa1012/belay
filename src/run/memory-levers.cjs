@@ -6,7 +6,7 @@
 // does anything new defaults off.
 
 const core = require('../core/memory-levers.cjs'); // the pure spec, shared with run.attach
-const { defaultLevers, EVAL_ONLY, parseMemoryBlock, isDefault } = core;
+const { defaultLevers, parseMemoryBlock, isDefault } = core;
 // What a run with no memory block has: the core's DEFAULTS, the one source (notes off here: it needs a project, which `belay run` derives from the git remote or the folder before the block is recorded).
 const DEFAULTS = Object.freeze(defaultLevers());
 
@@ -15,27 +15,16 @@ const DEFAULTS = Object.freeze(defaultLevers());
 // the defaults, and so is an unreadable column: a bad stored value is never silently half-applied.
 const cache = new WeakMap(); // core -> Map(runId -> Promise<levers>)
 
-// The levers a run row records: its parsed memory block, or the defaults for none or an unreadable one. An unreadable value that
-// may have carried an eval-only lever (text that is not JSON, a non-object, or a block naming native_memory or handback_question
-// that does not validate) is still the defaults for every other reader, but the object carries an unread marker (non-enumerable,
-// so it never shows in a copy or a listing) that a spawn which needs those levers reads with `unreadOf` and refuses on.
-const UNREAD = Symbol.for('belay.levers.unread');
-const unreadOf = (lv) => (lv && lv[UNREAD]) || null;
-function defaultsUnread(reason) {
-  const lv = { ...DEFAULTS };
-  Object.defineProperty(lv, UNREAD, { value: reason, enumerable: false });
-  return lv;
-}
+// The levers a run row records: its parsed memory block, or the defaults for none or an unreadable one. A stored block is read with
+// `stored: true`: a key that was removed from the levers (an older run's native_memory, rules, note_review) is dropped, never refused and never
+// honoured, so an older run's other levers are not lost and a relaunch of its workers goes on as any other.
 function leversOfRow(row) {
   const raw = row ? row.memory_levers : null;
   if (raw == null) return defaultLevers();
   let obj;
-  try { obj = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return defaultsUnread('the stored memory levers are not valid JSON'); }
-  const parsed = parseMemoryBlock(obj, { stored: true }); // the removed note-review keys of an older run are dropped, never refused
-  if (!parsed.error) return parsed.value;
-  const plain = obj !== null && typeof obj === 'object' && !Array.isArray(obj);
-  if (!plain) return defaultsUnread(parsed.error);
-  return EVAL_ONLY.some((k) => Object.prototype.hasOwnProperty.call(obj, k)) ? defaultsUnread(parsed.error) : { ...DEFAULTS };
+  try { obj = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return { ...DEFAULTS }; }
+  const parsed = parseMemoryBlock(obj, { stored: true });
+  return parsed.error ? { ...DEFAULTS } : parsed.value;
 }
 
 async function readLevers(core, runId) {
@@ -60,4 +49,4 @@ function leversFor(core, runId) {
   return byRun.get(runId);
 }
 
-module.exports = { DEFAULTS, defaultLevers, EVAL_ONLY, parseMemoryBlock, leversFor, leversOfRow, unreadOf, isDefault };
+module.exports = { DEFAULTS, defaultLevers, parseMemoryBlock, leversFor, leversOfRow, isDefault };

@@ -15,7 +15,7 @@ const { launch, sandboxDir, ROOT } = require('./rpc.cjs');
 
 const FAKE = `${ROOT}/tests/mcp/fake-core-knowledge.cjs`;
 const ON = JSON.stringify({ knowledge_agent: true });
-const OFF = JSON.stringify({ knowledge_agent: false, rules: true });
+const OFF = JSON.stringify({ knowledge_agent: false, alpha: 0.7 });
 
 // A data dir that already holds a store file (the gate never reads a store that is not there).
 function dataDir(tag, { store = true } = {}) {

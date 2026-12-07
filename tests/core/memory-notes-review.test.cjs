@@ -49,7 +49,7 @@ before(async () => {
   dir = sandbox();
   store = new Store(`${dir}/memory.db`, { stamp: true });
   E = new Engine({ dataDir: dir, store, getEmbedder: async () => ({ embed }), owner: null, establishedBy: 'test' });
-  await call('run.attach', orch, { adapter_pid: process.pid, project: 'acme', memory_levers: JSON.stringify({ project: 'acme', notes: true, notes_reflection: true }) });
+  await call('run.attach', orch, { adapter_pid: process.pid, project: 'acme', memory_levers: JSON.stringify({ project: 'acme', notes: true }) });
   await call('run.attach', orchHi, { adapter_pid: process.pid, project: 'acme', memory_levers: JSON.stringify({ project: 'acme', notes: true }) });
   for (const [id, run] of [['w1', RUN], ['w2', RUN], ['w3', RUN], ['whi', HI]]) {
     await call('worker.write', orchOf(run), { id, substrate: 'claude-code', pid: process.pid, state: 'running', session_id: `s-${id}`, last_event_at: Date.now(), model: 'claude-test-1' });
@@ -139,14 +139,13 @@ test('S2: a note whose text is already a row is reported as a duplicate, never a
   assert.deepStrictEqual([out2.notes[0].state, out2.notes[0].id, out2.pending], ['duplicate', other.id, 0]);
 });
 
-test('S3: notes after a release need notes_reflection, are once per lease, and one writer cannot evict another\'s report', async () => {
+test('S3: notes after a release are refused, and one writer cannot evict another\'s report', async () => {
   const wh = worker('whi', HI);
   const { l } = await hand(wh, { result: { summary: 's' }, notes: [] }, HI);
-  await assert.rejects(call('lease.release', wh, { lease_id: l.lease_id, notes: [note('K42')] }), e => e.code === 'E_ARGS' && /notes_reflection/.test(e.message));
+  await assert.rejects(call('lease.release', wh, { lease_id: l.lease_id, notes: [note('K42')] }), e => e.code === 'E_ARGS' && /already released/.test(e.message));
   const w = worker('w1');
   const first = await hand(w, { result: { summary: 's' }, notes: [] });
-  await call('lease.release', w, { lease_id: first.l.lease_id, notes: [note('K43')] });
-  await assert.rejects(call('lease.release', w, { lease_id: first.l.lease_id, notes: [] }), e => e.code === 'E_EXISTS');
+  await assert.rejects(call('lease.release', w, { lease_id: first.l.lease_id, notes: [note('K43')] }), e => e.code === 'E_ARGS' && /already released/.test(e.message));
   const t = (await hand(w, { notes: [note('K44')] })).out.notes[0];
   for (const [who, n] of [['w1', 1], ['w2', 1], ['w1', 2]]) await hand(worker(who), { notes: [], reported_wrong: [{ id: t.id, why: `report ${n} by ${who}` }] });
   assert.deepStrictEqual(bodyOf(t.id).reported_wrong.map(r => [r.by, r.why]).sort(), [['worker:w1', 'report 2 by w1'], ['worker:w2', 'report 1 by w2']]);
@@ -155,7 +154,8 @@ test('S3: notes after a release need notes_reflection, are once per lease, and o
 test('S4: a note is not a second sighting of a note the same writer wrote in the same task', async () => {
   const w = worker('w1');
   const { l, out } = await hand(w, { result: { summary: 's' }, notes: [note('K45')] });
-  const p = (await call('lease.release', w, { lease_id: l.lease_id, notes: [note('K45x', { title: 'K45x the same claim again' })] })).notes[0];
+  const again = await call('task.assign', orch, { task_id: l.task_id, worker_id: w.worker_id }); // the same writer, the same task, a new hand-back
+  const p = (await call('lease.release', w, { lease_id: again.new_lease.id, notes: [note('K45x', { title: 'K45x the same claim again' })] })).notes[0];
   assert.strictEqual(p.state, 'pending');
   await assert.rejects(resolve(w, [{ id: p.id, resolve: 'repeats', of: out.notes[0].id }]), e => e.code === 'E_ARGS' && /not a second sighting/.test(e.message));
   assert.strictEqual(bodyOf(out.notes[0].id).seen_total, 0);

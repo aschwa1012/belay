@@ -20,7 +20,6 @@ const { fitBody, findMatches, inIndexBeforehand, projectNs, pendingNs, SEEN_MAX 
 const M = require('./methods-memory.cjs');
 const WH = require('./memory-withhold.cjs');
 const { hashText } = require('./store.cjs');
-const { recordEventSync } = require('./methods-ledger.cjs');
 const { DEFAULTS } = require('./memory-levers.cjs');
 const { loadNote } = require('./memory-facts.cjs');
 const { redact } = require('./redact.cjs');
@@ -63,7 +62,7 @@ async function prepare(E, caller, args) {
   const wrong = NT.checkReportedWrong(args.reported_wrong).map(w => { const r = redact(w.why); return { ...w, why: r.text, redacted: Object.values(r.redactions || {}).reduce((a, b) => a + b, 0) }; });
   const memoryIds = NT.checkMemoryIds(args.memory_ids); // the note ids applied, or null when the field was not given
   // With the notes sink on the field is required ([] when none applied), as notes is. A second call on an already
-  // released lease (the reflection turn) carries only notes and is exempt.
+  // released lease is exempt here: the release refuses it after this.
   if (memoryIds === null && lv.notes_sink && lv.notes_sink !== 'off') {
     const l = args.lease_id ? rows.current(E.store, 'lease', args.lease_id) : null;
     if (!l || l.released_at == null) throw err('E_ARGS', 'lease.release: memory_ids is required in this run (the ids of the notes you applied, [] when none)', { field: 'memory_ids' });
@@ -92,20 +91,6 @@ async function prepare(E, caller, args) {
   return { project, lv, notes: prepared, wrong, skipped, memoryIds, verdict };
 }
 
-// A second `lease.release` on a released lease may add notes only in a run that asked for the reflection turn, and
-// once per lease: the claim is a receipt written in the same transaction as the notes.
-function claimAfterRelease(E, caller, prep, lease, taskId) {
-  prep.late = true; // memory_ids given now are recorded as late: the task's chances were written at the first release
-  if (!prep.lv.notes_reflection) {
-    throw err('E_ARGS', `lease.release: lease ${lease.id} was already released, and a released lease takes notes again only in a run with memory.notes_reflection`, { lease_id: lease.id });
-  }
-  const key = `lease:${lease.id}`;
-  if (E.store.p("SELECT 1 AS x FROM memory_event WHERE kind = 'reflection' AND key = ? AND ok = 1").get(key)) {
-    throw err('E_EXISTS', `lease ${lease.id} has already taken its notes after the release; that is once per lease`, { lease_id: lease.id });
-  }
-  recordEventSync(E, caller, { kind: 'reflection', key, worker_id: caller.worker_id, task_id: taskId, ok: true, message: `notes after the release of lease ${lease.id}` });
-}
-
 // Inside the release's transaction. Writes the notes and the marks and returns the proof of each. A note whose
 // text is already a row of the target namespace is never written over: the existing row is named as a duplicate.
 function commit(E, caller, prep, { task_id }) {
@@ -114,7 +99,7 @@ function commit(E, caller, prep, { task_id }) {
   const items = NW.commitNotes(E, caller, prep, { task_id });
   const marked = prep.wrong.map(w => {
     // The target is read again here, in the transaction: preparation awaited an embedding and a diff, and the note may have been archived,
-    // resolved, moved or purged meanwhile (and the reflection turn's second release comes through here too). A note that is no longer live in the
+    // resolved, moved or purged meanwhile. A note that is no longer live in the
     // project takes no mark and no hold.
     const live = loadNote(E, w.id);
     if (!live || live.type !== 'note' || live.namespace !== projectNs(prep.project)) {
@@ -322,4 +307,4 @@ async function serialised(E, caller, args, fn) {
   return NW.serialised(E, project, fn);
 }
 
-module.exports = { serialised, prepare, commit, resolve, claimAfterRelease, notesLevers, findMatches, SEEN_MAX, fitBody, release, retitle, bodyOf, projectNs, pendingNs };
+module.exports = { serialised, prepare, commit, resolve, notesLevers, findMatches, SEEN_MAX, fitBody, release, retitle, bodyOf, projectNs, pendingNs };

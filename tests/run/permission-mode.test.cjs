@@ -173,7 +173,7 @@ test('the headless orchestrator is refused at its ready check when its session r
 });
 
 test('a relaunch refuses a stored mode outside the list before any process', () => {
-  const { checkLaunch } = require('../../src/run/native-memory.cjs');
+  const { checkLaunch } = require('../../src/run/launch-guard.cjs');
   assert.throws(() => checkLaunch({ id: 'w-old', substrate: 'claude-code', permissionMode: 'bypassPermissions' }),
     (e) => e.code === 'E_ARGS' && /bypassPermissions/.test(e.message));
 });

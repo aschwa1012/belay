@@ -53,7 +53,7 @@ test('a worker lists memory_summaries in a notes run only, and the route and the
 test('over the wire: the notes lever in the run row lists the tool, once, and no lever does not', async () => {
   const on = await listing(JSON.stringify({ notes: true, project: 'p' }));
   assert.deepStrictEqual(on, tools.toolsFor('orchestrator', { notes: true, queries: true }), 'the index follows notes, so worker_spawn lists memory_queries too');
-  const off = await listing(JSON.stringify({ rules: true }));
+  const off = await listing(JSON.stringify({ alpha: 0.7 }));
   assert.deepStrictEqual(off, tools.toolsFor('orchestrator'));
   const none = await listing(undefined);
   assert.deepStrictEqual(none, tools.toolsFor('orchestrator'));

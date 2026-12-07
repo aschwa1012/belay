@@ -29,7 +29,6 @@ function applyBudget(out, spec, opts = {}) {
   else {
     const full = { ...ML.parseMemoryBlock({ cost_ledger: true }).value };
     delete full.on_embedder_failure;
-    for (const k of ML.EVAL_ONLY) delete full[k];
     out.memory_levers = full;
   }
   if (out.memory_sources) out.memory_sources.cost_ledger = 'budget';

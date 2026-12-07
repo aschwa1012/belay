@@ -49,46 +49,7 @@ test('orchestrator prompt: every mcp__belay__ tool name the template mentions is
   for (const n of named) assert.ok(orch.has(n), `mcp__belay__${n} is not on the orchestrator's listing`);
 });
 
-// ADR 0040 section 6: the memory rules text is substituted at {{memory_rules}}, only when the lever is on.
-// The 0.1.0 prompts, kept as a fixture so the test needs no git history.
-const RULES = path.join(ROOT, 'src/run/prompts/memory-rules.md');
 const lf = (s) => s.replace(/\r\n/g, '\n');
-
-// The templates have been amended many times since 0.1.0 (the waiting text, the spawn lines, the role rule, the worktree rule, the
-// hand-back and Review standard now added by belay, ...), so a line-for-line comparison with the 0.1.0 prompts needs a list of every
-// changed line that goes stale with each amendment. What this test guards is narrower and does not drift: the {{memory_rules}} placeholder
-// closes an existing line of the prompt and adds none, so a run with the rules off (the placeholder replaced by '') renders the prompt
-// it always had on that line, and the placeholder is not a line of its own.
-test('memory rules: the placeholder sits at the end of an existing line, never a line of its own', () => {
-  for (const f of ['orchestrator.md', 'orchestrator-interactive.md']) {
-    const now = lf(fs.readFileSync(path.join(ROOT, 'src/run/prompts', f), 'utf8')).replace(/\{\{\/?memory_(use|outcome)\}\}/g, ''); // the notes markers: a run without notes drops them
-    assert.strictEqual(now.split('{{memory_rules}}').length, 2, `${f} carries the placeholder once`);
-    assert.match(now, /\{\{memory_rules\}\}\n/, `${f}: the placeholder ends its line`);
-    const at = now.split('\n').findIndex((l) => l.includes('{{memory_rules}}'));
-    const line = now.split('\n')[at].replace('{{memory_rules}}', '');
-    assert.ok(line.length > 0, `${f}: the placeholder is not a line of its own`);
-  }
-});
-
-test('memory rules: the text stays within 1,200 bytes and carries each rule the ADR names', () => {
-  const text = lf(fs.readFileSync(RULES, 'utf8')); // the checkout may be CRLF; substitution matches the prompt's endings
-  assert.ok(Buffer.byteLength(text) <= 1200, `rules are ${Buffer.byteLength(text)} bytes`);
-  assert.ok(text.startsWith('\n'), 'the text opens on a new line, so the placeholder needs no space before it');
-  assert.match(text, /view: "index"/, 'index first');
-  assert.doesNotMatch(text, /memory_timeline/, 'the orchestrator is no longer offered a timeline');
-  assert.match(text, /memory_retrieve[^\n]*`ids`[^\n]*only/, 'full rows only for what matters');
-  assert.match(text, /memory_ids/, 'cite ids');
-  assert.match(text, /`absence_established` is true only when both modes ran and no row reached the relevance floor[^\n]*`false` is normal on a populated scope[^\n]*`low_relevance`[^\n]*modes_failed/, 'false is not read as not searched; a low_relevance row is likely unrelated (ADR 0057)');
-  assert.doesNotMatch(text, /not searched properly yet/, 'the old, untrue reading is gone');
-  assert.match(text, /`unverified` row as a claim/, 'an unverified row is never presented as fact');
-  assert.match(text, /`refuted`/, 'refuted rows');
-  const named = [...text.matchAll(/mcp__belay__([a-z_]+)/g)].map((m) => m[1]);
-  const T = require(path.join(ROOT, 'src/mcp/tools.cjs'));
-  const orch = new Set(T.toolsFor('orchestrator').map((t) => t.name));
-  orch.add('memory_verify'); // listed to a run without the notes lever
-  for (const n of named) assert.ok(orch.has(n), `mcp__belay__${n} is not an orchestrator tool`);
-  assert.ok(!/\r/.test(text), 'LF only');
-});
 
 // The paired write/search contract: the orchestrator names the situations a worker will be in as task lines, so the worker's
 // first-message index is searched by situation and not only by the spec's own words.
@@ -104,7 +65,7 @@ test('both orchestrator prompts ask for 2 to 4 memory_queries at task creation o
     assert.ok(!/worker will be in/.test(on.text), `${f}: the old worker_spawn request is gone`);
     assert.strictEqual(on.substituted.memory_queries_line, 1);
     // D58: with every lever off the prompt asks for nothing the run never reads.
-    for (const lv of [parseLevers({}), parseLevers({ memory: { capture: true, rules: true } })]) {
+    for (const lv of [parseLevers({}), parseLevers({ memory: { capture: true } })]) {
       const off = substituteLevers(text, lv, 0);
       assert.ok(!/memory_queries/.test(off.text) && !off.text.includes('{{'), `${f}: off asks for no memory_queries`);
       assert.ok(!('memory_queries_line' in off.substituted));
@@ -121,13 +82,13 @@ test('both orchestrator prompts ask for 2 to 4 memory_queries at task creation o
 // ADR 0047 amendment of 2026-10-22, decision 7: a notes run renders the memory bullet as four points; a run without notes renders what it always did.
 const MARKERS = /\{\{\/?memory_(use|outcome)\}\}/g;
 const LV = require(path.join(ROOT, 'src/cli/run-levers.cjs'));
-const render = (f, memory_levers) => LV.substituteLevers(fs.readFileSync(path.join(ROOT, 'src/run/prompts', f), 'utf8').replace(/\r\n/g, '\n'), { max_fix_rounds: 2, fix_cutoff: 'cap-only', memory_levers, rules_text: fs.readFileSync(RULES, 'utf8') }, 0);
+const render = (f, memory_levers) => LV.substituteLevers(fs.readFileSync(path.join(ROOT, 'src/run/prompts', f), 'utf8').replace(/\r\n/g, '\n'), { max_fix_rounds: 2, fix_cutoff: 'cap-only', memory_levers }, 0);
 
 test('notes render: the memory bullet is the four points, a run outcome is a summary, and every tool it names is on the notes listing', () => {
   const T = require(path.join(ROOT, 'src/mcp/tools.cjs'));
   const listed = new Set(T.toolsFor('orchestrator', { notes: true }).map((t) => t.name));
   for (const f of ['orchestrator.md', 'orchestrator-interactive.md']) {
-    const on = render(f, { notes: true, rules: true });
+    const on = render(f, { notes: true });
     const text = on.text;
     assert.ok(!MARKERS.test(text) && !/\{\{/.test(text), `${f}: no marker or placeholder is left`);
     assert.match(text, /Search before you plan[^\n]*memory_search[^\n]*no namespace/, `${f}: search with no namespace`);
@@ -142,19 +103,17 @@ test('notes render: the memory bullet is the four points, a run outcome is a sum
   }
 });
 
-test('notes off: the render is the template with only its markers dropped, byte for byte, with or without the rules', () => {
+test('notes off: the render is the template with only its markers dropped, byte for byte', () => {
   for (const f of ['orchestrator.md', 'orchestrator-interactive.md']) {
     const raw = fs.readFileSync(path.join(ROOT, 'src/run/prompts', f), 'utf8').replace(/\r\n/g, '\n');
     const plain = raw.replace(MARKERS, '').split('{{max_fix_rounds}}').join('2').split('{{max_conflict_rounds}}').join('3');
     for (const lv of [undefined, { notes: false }, { notes: false, project: 'acme' }]) {
       const off = LV.substituteLevers(raw, { max_fix_rounds: 2, fix_cutoff: 'cap-only', memory_levers: lv }, 0).text;
       assert.strictEqual(off.includes('{{'), false, f);
-      const expect = plain.split('{{memory_rules}}').join('').split('{{memory_queries_line}}').join('').split('{{memory_report_line}}').join('').split('{{permission_line}}').join('').split('{{run_plan}}').join(LV.runPlanLine({})); // the run's plan line (ADR 0037 amendment 8): none in these levers
+      const expect = plain.split('{{memory_queries_line}}').join('').split('{{memory_report_line}}').join('').split('{{permission_line}}').join('').split('{{run_plan}}').join(LV.runPlanLine({})); // the run's plan line (ADR 0037 amendment 8): none in these levers
       assert.strictEqual(off.replace(/\n/g, ''), expect.split('{{fix_cutoff_rule}}').join(LV.cutoffRule('cap-only', 0, f === 'orchestrator.md' ? 'headless' : 'interactive')).replace(/\n/g, ''), `${f} ${JSON.stringify(lv)}`);
     }
-    const withRules = render(f, { notes: false, rules: true }).text;
-    assert.ok(withRules.includes('mcp__belay__memory_verify'), `${f}: a run without notes keeps the memory_verify rule`);
-    assert.ok(!render(f, { notes: true, rules: true }).text.includes('memory_verify'), `${f}: a notes run drops it`);
+    assert.ok(!render(f, { notes: true }).text.includes('memory_verify'), `${f}: a notes run does not name memory_verify`);
   }
 });
 

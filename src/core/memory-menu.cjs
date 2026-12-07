@@ -103,7 +103,8 @@ function modelsOfRun(r) {
   if (!tiers) {
     try {
       const raw = typeof r.memory_levers === 'string' ? JSON.parse(r.memory_levers) : r.memory_levers;
-      const res = resolveRouting({ levers: raw || undefined, agentTypes: [...MAIN_TYPES], gpu: true });
+      const stored = raw ? ML.parseMemoryBlock(raw, { stored: true }).value : undefined; // a stored row may hold a removed key: dropped
+      const res = resolveRouting({ levers: stored, agentTypes: [...MAIN_TYPES], gpu: true });
       tiers = [res.run, ...Object.values(res.tiers)];
     } catch { tiers = []; }
   }
