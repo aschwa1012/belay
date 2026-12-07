@@ -20,7 +20,9 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { killTree } = require('../src/core/process.cjs');
+const { pathToFileURL } = require('node:url');
 const retryLib = require('./test-retry.cjs');
+const { dealFiles } = require('./test-deal.cjs');
 
 // tests/acceptance/*.selftest.cjs are the acceptance rows' pure self-tests; the rows themselves run by npm run test:acceptance.
 const PHASE1_GLOBS = [
@@ -50,7 +52,7 @@ function concurrencyFromEnv(env = process.env, log = console.log) {
 
 // BELAY_TEST_SHARD=i/N (1 <= i <= N) runs only the i-th of N slices of phase 1's files; absent, phase 1 runs every file in one process.
 // The slice is decided here, not by node, so one function (`shardFiles`) is both what CI runs and what the coverage test proves:
-// the sorted file list is dealt out round-robin, file k going to shard (k mod N) + 1. A malformed value refuses to start
+// the files are dealt by measured time (scripts/test-deal.cjs, which also says how to refresh the times). A malformed value refuses to start
 // (a silently ignored value would run every file in every shard, or none).
 function parseShard(raw) {
   const m = /^([1-9][0-9]*)\/([1-9][0-9]*)$/.exec(String(raw).trim());
@@ -74,8 +76,14 @@ function listFiles(globs, cwd = path.join(__dirname, '..')) {
   for (const g of globs) for (const f of fs.globSync(g, { cwd })) all.add(f.split(path.sep).join('/'));
   return [...all].sort();
 }
-function shardFiles(files, { index, count }) {
-  return files.filter((_, k) => k % count === index - 1);
+function shardFiles(files, { index, count }, timings) {
+  return dealFiles(files, count, timings)[index - 1];
+}
+// BELAY_TEST_TIMINGS_OUT=<file> also writes the files' measured times there (scripts/test-timings-reporter.cjs); the human output stays on stdout.
+function timingsArgs(env = process.env, haveSpec = false) {
+  if (!env.BELAY_TEST_TIMINGS_OUT) return [];
+  const spec = haveSpec ? [] : ['--test-reporter=spec', '--test-reporter-destination=stdout'];
+  return [...spec, `--test-reporter=${pathToFileURL(path.join(__dirname, 'test-timings-reporter.cjs')).href}`, `--test-reporter-destination=${env.BELAY_TEST_TIMINGS_OUT}`];
 }
 
 const CLOSE_WAIT_MS = 15000;
@@ -258,7 +266,7 @@ async function runPhases({ globs1 = PHASE1_GLOBS, glob2 = PHASE2_GLOB, timeout1 
     const reportDir = retry ? fs.mkdtempSync(path.join(os.tmpdir(), 'belay-test-report-')) : null; // the failure report, and each retry's
     try {
       const reportFile = reportDir && path.join(reportDir, 'phase1.json');
-      p1 = await runPhase(files1 || globs1, { timeoutMs: timeout1, label: 'phase 1', killTreeImpl, env: env1, concurrency, spawnImpl, extraArgs: reportDir ? retryLib.reporterArgs(reportFile) : [] });
+      p1 = await runPhase(files1 || globs1, { timeoutMs: timeout1, label: 'phase 1', killTreeImpl, env: env1, concurrency, spawnImpl, extraArgs: [...(reportDir ? retryLib.reporterArgs(reportFile) : []), ...timingsArgs(process.env, !!reportDir)] });
       if (reportDir && p1.status !== 0) p1 = await retryFailedFiles(p1, { reportFile, reportDir, env1, timeout1, killTreeImpl, spawnImpl, shard });
     } finally {
       if (emptyCache) { try { fs.rmSync(emptyCache, { recursive: true, force: true }); } catch { /* best effort */ } }
