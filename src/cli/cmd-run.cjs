@@ -457,7 +457,8 @@ async function run(ctx) {
       cutShort: !!(stopReceipt || !orchUsed || orchUsed.killed_after_close || orchUsed.kill || orchUsed.exit_code !== 0),
       thisSessionOnly: !!(attachRow && attachRow.reattached),
     }), 'the cost read', { skipped: 'the console closed first' }, () => {}).catch(() => ({ skipped: 'the read failed' }));
-  const attention = require('./run-attention.cjs').attentionBlock({ wakes }); // what needs a look: the wakes' escalations and exceptions
+  const RA = require('./run-attention.cjs'); // what needs a look: the wakes' escalations and exceptions, the workers whose last turn failed (not read once the console is closing)
+  const attention = RA.attentionBlock({ wakes, turnErrors: ce && ce.hupSeen() ? [] : await RI.within(ce, RA.turnErrorWorkers(core, parsed.runId), 'the turn-error read', [], () => {}).catch(() => []) });
   const receiptPath = `${orchestratorDir}/run.json`;
   const receipt = {
     cost, attention,
