@@ -128,6 +128,8 @@ const METHODS = {
 
   'run.attach': { roles: ORCH_OR_OPERATOR, kind: 'write', fn: run.attach },
   'run.end': { roles: ORCH_OR_OPERATOR, kind: 'write', fn: run.end },
+  // The start of `belay run` records the end of earlier runs whose processes are proven gone (run-end-lapsed.cjs). The run process only.
+  'run.endLapsed': { roles: ['operator'], kind: 'write', fn: lazy('./run-end-lapsed.cjs', 'endLapsed') },
   // build step 6f, ADR 0023 amendment 3 decision 4.1: open to orchestrator and operator, same as
   // run.attach/run.end above — the run process itself writes it (role operator, belay run's own
   // identity), and it is read back through the ordinary run row.
