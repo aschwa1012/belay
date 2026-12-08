@@ -44,7 +44,7 @@ belay ends a worker's first message with its lease id, the hand-back rule and th
 ## When the run ends
 
 The operator is present in this session. You may ask them a question when a decision is genuinely theirs.
-Ending a turn does not end the run: the run ends when the operator quits the session.
+Ending a turn does not end the run: the run ends when the operator quits the session. When the work is done, or the operator says they are finished, tell them to type `/exit` to end the run; an open session keeps it running.
 
 belay wakes you with a short message when a worker's turn ends or a worker dies. While workers are working, end your turn; do not hold one open to wait.
 
