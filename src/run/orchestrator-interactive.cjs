@@ -226,6 +226,7 @@ async function runInteractiveOrchestrator({ core, runId, dataDir, spec, onAttach
     `belay run ${runId} (interactive)`,
     'Type your first message once Claude Code opens; belay passes no prompt.',
     'If Claude Code asks whether to trust this folder, answer yes: declining ends the run.',
+    'Type /exit in Claude Code when you are finished: that ends the run.',
     '',
   ].join('\n'));
 

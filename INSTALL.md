@@ -167,6 +167,7 @@ If earlier runs in this project crashed or were cut short, it next prints what i
 belay run <run-id> (interactive)
 Type your first message once Claude Code opens; belay passes no prompt.
 If Claude Code asks whether to trust this folder, answer yes: declining ends the run.
+Type /exit in Claude Code when you are finished: that ends the run.
 ```
 
 Then Claude Code opens as the orchestrator. Type your brief. Type `/orch` to open the panel.
