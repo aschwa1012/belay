@@ -335,6 +335,21 @@ test('stop: with no live run it exits 1, names the last run\'s id and exit reaso
   }
 });
 
+test('stop: a run with no recorded end and no owner is explained, and nothing is written', { timeout: 60000 }, async () => {
+  const dir = sandbox();
+  const dataDir = `${dir}/.belay`;
+  try {
+    const orch = await openCore({ dataDir, caller: { role: 'orchestrator', run_id: 'run-dead', pid: process.pid }, embed: false });
+    try { await orch.run.attach({ adapter_pid: process.pid }); } finally { await orch.shutdownOwner(); await orch.close(); }
+    const before = listRecursive(dataDir);
+    const r = runStopSync(dataDir, 'run-dead');
+    assert.strictEqual(r.status, 1, `stop: ${r.stdout} / ${r.stderr}`);
+    assert.match(r.receipt.reason, /no store owner is running for it/);
+    assert.strictEqual(r.receipt.last.ended_at, null);
+    assert.deepStrictEqual(listRecursive(dataDir), before, 'stop changed the data dir');
+  } finally { cleanup(dir); }
+});
+
 test('stop: a run stopped for a different run id is refused and stays alive', { timeout: 180000 }, async () => {
   const dir = sandbox();
   const dataDir = `${dir}/.belay`;

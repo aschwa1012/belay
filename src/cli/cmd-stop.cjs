@@ -17,7 +17,7 @@ function usageError(message) {
   };
 }
 
-// Which of api.md §6's codes a mode-C caller can see here, and the one-sentence reason each becomes.
+// Which of api.md §6's codes a mode-C caller can see here, and the reason each becomes (one sentence; the run catch below may add a second line).
 function reasonFor(e) {
   if (e.code === 'E_NO_OWNER') return `no live run: ${e.message}`;
   if (e.code === 'E_NOT_FOUND') return e.message;
@@ -114,9 +114,14 @@ async function run(ctx) {
       // a `detail` naming who stopped the run first (`run.stop`'s `ended` refusal, src/run/stop.cjs)
       // or which mode-C fact was missing (`Core.control`, src/core/index.cjs) — forwarding it is what
       // makes the second-stop rule (design item 1) actually reach the CLI caller it exists for.
+      let reason = reasonFor(e);
+      // No owner answers and the run row has no recorded end: say so and what ends it (read only, nothing is written).
+      if (e.code === 'E_NO_OWNER' && !(e.detail && e.detail.lock_dir_present) && last && last.id === runId && last.ended_at == null) {
+        reason += `\nrun ${runId} has no recorded end, but no store owner is running for it, so belay stop cannot reach it; the next belay run in this folder records its end once it can prove the run's processes are gone`;
+      }
       const receipt = {
         run_id: runId, stopped: false, error: { code: e.code || 'E_INTERNAL', message: e.message, detail: e.detail },
-        reason: reasonFor(e), last, last_error, ms,
+        reason, last, last_error, ms,
       };
       return { code: 1, text: renderText(receipt), json: receipt };
     }
