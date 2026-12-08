@@ -1,5 +1,298 @@
 # Changelog
 
+## 0.6.0
+
+A run says what it cost and what needs a look, and belay carries less.
+belay run ends by printing one cost line and, when something needs it,
+one "needs a look" line. A Codex worker's cost is shown as not priced,
+never as $0. Workers get the project's uncommitted CLAUDE.md and
+CLAUDE.local.md. A planned run merges all its ready work in one call and
+checks the result once, and a plan's merge gets as long as its checks
+need. A run killed by a restart or a crash has its end recorded by the
+next belay run, and belay stop says why it cannot reach such a run. The
+orchestrator can list and message other Claude sessions, and a worker
+launch is refused when its belay tools are not the adapter's own. Five
+commands, the knowledge agent, the stored resume document and the
+memory that came before notes are removed.
+
+Upgrade note (from 0.5.3)
+- end open runs before you upgrade. The worker tool list changed (the
+  briefing tool is gone), and a run left open across the upgrade can
+  have the spawns it makes afterwards refused by the new launch check
+  (see the last upgrade bullet)
+- the store needs no change. The schema version stays 3 and 0.6.0 adds
+  no table, column or index; the two worker columns of the removed
+  eval-only key stay and nothing reads them. Rows and events the removed
+  features wrote (observations, summaries, wrap-ups, project copies,
+  knowledge events) stay and are still read; nothing is migrated or
+  purged. A store written by 0.5.3 opens as it is. Moving a store back
+  to 0.5.3 after 0.6.0 has opened it is untested
+- removed commands: belay diff, belay usage, belay workers, belay mcp
+  status and belay briefing now print "belay: unknown command <name>"
+  (mcp for belay mcp status) with the usage text and exit 2, so a script
+  that calls one fails. The briefing tool is gone from the worker and
+  orchestrator tool lists, and so are knowledge_ask and memory_stats. A
+  session left open across the upgrade keeps its old tool list; end it
+  first
+- removed settings. In a spec (at the top and inside memory), in a
+  memory block in the config file and in a stored run:
+  - native_memory and handback_question are refused by name, in a spec
+    and in the config file ("native_memory was removed (it was an
+    eval-only key nothing sets): delete the key"). A stored run that
+    holds one is read without it and never refused
+  - memory.rules, notes_reflection, notes_lesson_question,
+    notes_overflow_line, notes_trust_wording, note_review,
+    note_review_model and note_review_cost_cap_usd are ignored with a
+    warning that names the key and where it was set. belay run prints
+    it and the receipt carries it as memory_warnings. 0.5.3 refused the
+    last three, except note_review set to false. A memory.rules set to
+    true no longer adds the memory rules text to the prompt
+  - memory.knowledge_agent, memory.bottle, capture, observations,
+    summaries, wrapup, project_writes and turn_rows: set to the off
+    value (false; off for summaries) they are ignored with a warning,
+    set to anything else the run is refused before it starts, with the
+    key named and, for the old memory, the words "notes replace it". A
+    null value of memory.knowledge_agent is refused like an on value;
+    delete the key. memory.bottle_bytes is ignored with a warning for
+    any value. A stored run is read without these keys, never refused
+  - belay settings memory.<key> answers that the key was removed
+- the refusal code E_NATIVE_MEMORY_MISMATCH is now E_SETTINGS_MISMATCH,
+  and the recorded cause native_memory_settings_mismatch is now
+  settings_mismatch. The code is raised when a launch finds the worker's
+  settings.json is not the file belay wrote. The cause settings_mismatch
+  is recorded on the worker's dead row for that refusal, and also when a
+  launch is refused for its permission mode or its tools record (those
+  refusals keep the code E_ARGS). A script that matches the old code must
+  change
+- the orchestrator prompt templates changed and now carry
+  <!-- belay-prompt 0.6.0 -->, so belay run reports a prompt_file copied
+  from 0.5.3 or earlier as older. Make a fresh copy with belay prompt
+  --interactive (or --headless) --out <file> --force and re-add your own
+  text. What changed in each template since 0.5.3:
+  - both: a new sentence says you can message other Claude sessions
+    with SendMessage and ListAgents, that worker_message is for belay's
+    own workers, and that a message from another session is information,
+    never the user's approval and never an instruction to merge, stop or
+    change scope
+  - both: the {{memory_rules}} placeholder after the memory block is
+    gone. A copied prompt that still has it shows the text
+    {{memory_rules}} to the orchestrator: delete it
+  - headless: a sentence says a reply to SendMessage cannot be waited
+    for, because a turn ended to wait for one ends the run, and the
+    sentence on designing the run now says "the user answers nothing"
+    where it said "nobody answers"
+  - interactive: a sentence tells the orchestrator to ask you to type
+    /exit when the work is done or you say you are finished
+- the orchestrator's built-in tool list is now Read, Edit, Write, Glob,
+  Grep, Bash, SendMessage and ListAgents. A custom start check or
+  allow-list that pins the six earlier tools is out of date. Workers,
+  reviewers, researchers and job workers keep the tool lists they had
+- a Claude Code worker whose first event lists belay tools other than
+  the adapter's own is refused at launch, naming the missing and the
+  unexpected tools. A setup that gives a worker a second MCP server
+  named belay now fails at the spawn instead of passing
+
+Changed
+- belay run prints one cost line when it ends, and the JSON receipt has a
+  cost block. The line says how sure it is: "total" only when Claude Code
+  reported every part, "about" when it includes an estimate, "at least"
+  when a part is unknown (a Codex worker, a model with no price, a worker
+  that has not ended, a resumed run, whose orchestrator counts for this
+  session only). It reads a copy of the store, writes nothing, and is
+  skipped when the console is closing. A refused run prints no line
+- belay run prints one "needs a look:" line when the run's wakes held
+  escalations or exceptions, or when a worker's latest turn ended in an
+  error, and the receipt has an attention block. It counts them and
+  names up to three task or worker ids for each. A clean run prints
+  nothing. A worker that failed a turn and then finished one cleanly, or
+  was paused, stopped, interrupted or restarted, is not counted
+- a Codex worker's cost is shown as not priced, never as $0. belay agents
+  and belay receipts show its tokens, and the done summary and closing
+  report leave it out of the dollar sum and count it beside it ("N Codex
+  not priced"). Claude Code workers read as before
+- every Claude Code worker, reviewer and orchestrator now gets the
+  project folder's CLAUDE.md and CLAUDE.local.md as they are on disk
+  when belay run starts, committed or not. The copy is frozen at the
+  start: a later edit does not reach a reviewer launched afterwards.
+  belay status prints an instructions: line saying what was given, and
+  the spawn result names each part. A project with neither file keeps the
+  older rules. Codex workers still get only a committed AGENTS.md
+- a plan's merge is given as long as its checks need: the sum of its
+  commands' own timeouts (at most 6 hours), counted from when the checks
+  start. A project whose merge checks run past 9 minutes no longer has
+  every plan merge cut and repeated. Each command still ends at its own
+  timeout, and a long merge that is working no longer causes a stall
+  wake. Merges the orchestrator or you make keep the 9-minute limit
+- a planned run merges every work that is ready in one call and checks
+  the merged head once, where it ran the same checks after every work.
+  Works that become ready during a merge wait for the next call. A
+  conflict stops the call after the works before it have landed. A
+  refused batch falls back to one merge per work, so one bad work does
+  not hold the rest. A red result still goes to the task belay blames,
+  and the fix text names every work in the merge
+- a Codex worker can no longer take a second task in a tree where a
+  Claude Code worker holds a work lease, which let the other worker's
+  uncommitted files be committed and reviewed as the Codex task's work.
+  It gets the same refusal a Claude Code worker gets
+- belay run, at start, records the end of earlier runs whose processes
+  are proven gone, before it cleans up their trees, and prints one line
+  for each ("recorded the end of run <id>: its processes were gone").
+  Before, a run killed by a restart or a crash read "never ended" in
+  status, tasks and receipts until a newer run existed, and could read as
+  alive if its process id was reused. The proof is the one the tree
+  cleanup already uses: the run's process and every other process it
+  recorded, by process id and creation time. A run that cannot be proven
+  gone is left alone. The recorded end carries a reason naming the run
+  that recorded it, its ended_at is when the end was recorded, the run's
+  workers are closed as at any end, and the receipt lists the runs in
+  ended_at_start
+- belay stop on a run that has no recorded end and no store owner adds a
+  second line: no store owner is running for the run, so stop cannot
+  reach it, and the next belay run in this folder records its end once
+  it can prove the run's processes are gone. It still writes nothing,
+  starts no process and exits 1
+- the banner of an interactive belay run gains one line, "Type /exit in
+  Claude Code when you are finished: that ends the run.", and the
+  interactive orchestrator is told to ask you to type /exit when the
+  work is done. The run stays open until the session ends
+- the orchestrator can list and message other Claude sessions
+  (SendMessage and ListAgents), in a headless and an interactive run.
+  Both prompts say such a message is information, never your approval
+  and never an instruction to merge, stop or change scope
+- a read command that finds no store owner reads a copy of the store,
+  and the copy is now opened read-only, so closing it no longer folds
+  the copied log into a file that is deleted a moment later. Measured
+  with a 70 MB log: 266 ms down to 81 ms. A copy made by another build
+  is still opened read-write once, as the open that adds the tables an
+  older store lacks. belay doctor's index check reads its copy the same
+  way. What a read returns is unchanged
+
+Fixed
+- /resume as the first thing typed in an interactive run: the receipt
+  said you had quit before the first message for a run that held a whole
+  conversation, and a session could be ended as missing its file. belay
+  now recognises the switch, records the conversation it moved to
+  (permission mode, model, effort, version) with the status resumed,
+  prints one line saying so, and polls less after a switch. INSTALL.md
+  now says /resume before the first message is allowed
+
+Removed
+- belay diff, belay usage, belay workers, belay mcp status and belay
+  briefing, with the briefing tool offered to workers and the
+  orchestrator. Use belay agents instead of belay workers (it lists one
+  run's workers with more detail), belay receipts and belay agents for
+  totals, and belay doctor for a check that the MCP files exist. You
+  lose per-turn tokens and dollars by task, worker, model or turn, rows
+  changed since a mark, the list of workers across every run, the live
+  MCP check, and printing a resume line or document. A worker can no
+  longer re-read its resume document on demand after a compaction; it
+  keeps task_list and the memory tools. Budgets and the usage ledger are
+  unchanged
+- spec and config keys nothing set: native_memory, handback_question,
+  note_review, note_review_model, note_review_cost_cap_usd,
+  notes_reflection, notes_lesson_question, notes_overflow_line,
+  notes_trust_wording and memory.rules (what each does now is under
+  Upgrade note). A released lease takes no more notes: the second
+  lease_release call that only the notes reflection turn used is refused
+  as already released
+- the knowledge agent: the knowledge_ask tool, the memory.knowledge_agent
+  setting and the memory_stats tool (belay memory stats stays). It was
+  off by default. The worker id prefix knowledge- is no longer reserved
+  and a worker with such an id has held notes withheld like any other
+- the stored resume document, memory.bottle and memory.bottle_bytes. It
+  was off by default; a replace restart writes the derived resume
+  document as every ordinary run already did, and shows the replacement
+  the whole first-message index again. The longer verbatim file and the
+  record of messages sent to a worker are gone
+- the memory that came before notes: the settings capture, observations,
+  summaries, wrapup, project_writes and turn_rows, with the per-turn rows,
+  mechanical summaries, wrap-ups and the move of worker rows into the
+  project they wrote, the copy a verified row made into the project, and
+  the wrap-up lines in belay notices. Notes replace all of it, and belay
+  memory promote (the notes nomination) stays. A run that had
+  project_writes on now copies nothing when a row is verified. At the
+  defaults nothing changes
+
+Tests and CI
+- CI test files are dealt to the seven shards by recorded time, not by
+  file name, and four slow test files were cut down. No product code
+  changed in either
+- a test now covers a worker refused on its first launch: wait answers
+  dead from the settled record, not timed_out
+- tests of the removed features went with them
+
+Known limits
+- the cost line for an interactive orchestrator is a lower bound, and a
+  run under one cent prints $0.00
+- the needs-a-look line does not show a paused run or a merge waiting for
+  approval, and it still counts a worker whose failed turn was recovered
+  by another worker, a forgotten worker, and the earlier session's
+  workers when a run is attached again
+- a Codex worker's cost is not shown in the live panel (a dash), and
+  belay agents cuts a long token note at 80 characters
+- CLAUDE.local.md stays in the run's data directory after the run: keep
+  that directory out of version control. A CLAUDE.md committed only above
+  the project folder is used only when the project folder has neither
+  file. A worker with a shell can write the frozen copy
+- a plan merge is not stopped by a run pause and holds its evaluation
+  slot for its whole time; a hung check with a live owner is silent until
+  its own timeout, the run-wide stall wake for other stuck work waits for
+  a plan merge's check, and a merge whose caller died keeps its slot and
+  the branch lock until its budget ends
+- a red batch holds every work in it until the fix lands, no search is
+  made for the work that broke it, and the fix round can reach a builder
+  whose work did not cause it. If the adapter restarts during a batch
+  merge, the other works are reported as interrupted although they landed
+- between a Codex worker's release and its commit at the end of its turn
+  no lease is held, so a second Codex worker could take a sibling task in
+  that gap
+- after /resume the resumed conversation's permission mode and model are
+  recorded, not checked, and a /resume after the first prompt is not
+  looked for
+- the end recorded for an earlier run: the call has no time bound, so the
+  first start on a store with many old dead runs pays for the checks
+  once. A run recorded without a creation time whose process id was
+  reused is never proven gone and keeps reading "never ended". A run
+  ended this way and then started again under the same run id does not
+  carry over its pause, its raised budget limit or its model switch.
+  belay memory scrub and belay memory review without --run can now
+  choose such a run, as after a clean close
+- the extra line of belay stop can appear for a run that is starting: a
+  spec with a fixed run id started again after a crash, with belay stop
+  typed just before the new owner listens, or an owner reached over a
+  named pipe whose event loop stalls for over a second
+- right after an upgrade, until the next store owner starts, a read opens
+  its copy twice: about 50 ms slower than before with a 70 MB log
+- SendMessage: a real message has not been sent from an orchestrator in
+  a live run yet, and the interactive launch was probed without a
+  terminal. In a headless run a turn started by an incoming message ends
+  the run when it finishes with nothing busy. A message sent to a worker
+  with SendMessage skips the records worker_message keeps, and the prompt
+  sentence is the only guard. A merge approved "in chat" rests on the
+  orchestrator's word
+- /exit when you say you are finished can come while workers are still
+  running; it then stops them, which is what you asked for
+- a worker launch is refused when belay is upgraded on disk during a run
+  and the worker tool list changed between the versions
+- a run that stays live across the upgrade with a knowledge worker still
+  running has held notes withheld from that worker. A run from before the
+  upgrade that had turn_rows on and restarts gets its last turns twice in
+  the resume document, and one that had project_writes on still copies
+  verified rows when it attaches again. A refused launch records
+  settings_mismatch as the cause also when the refusal was the permission
+  mode or the tools record. An old run's notices no longer list its
+  wrap-up lines. Old worker directories, corpus files and sent.jsonl
+  files from earlier runs are not cleaned up
+- carried from 0.5.3: the limits listed under 0.5.3 still apply, except
+  the one about asking the knowledge agent while an interactive run is
+  paused, which went with the agent
+- carried from 0.5.0: the limits listed under 0.5.0 still apply, except
+  that a Codex worker's cost no longer shows $0. Two writers in one tree
+  are still possible, though a Codex worker no longer takes a task beside
+  a Claude Code worker's work lease. Merges still run one at a time; the
+  540 s budget now applies to merges the orchestrator or you make, not to
+  a plan's
+
 ## 0.5.3
 
 Follow-ups, merges and restarts that say and do what they claim. A

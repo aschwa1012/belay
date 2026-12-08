@@ -43,7 +43,7 @@ belay starts every session in Claude Code's `auto` permission mode. A worker tha
 Nothing is on the npm registry yet. Install from GitHub:
 
 ```powershell
-npm install -g github:aschwa1012/belay#v0.5.3
+npm install -g github:aschwa1012/belay#v0.6.0
 ```
 
 This installs the package `@aschwa1012/belay` and puts `belay` on your PATH. It has one optional dependency, `@huggingface/transformers` 4.3.0, which runs the embedding model. Do not install with `--omit=optional`, or a run will refuse to start.
@@ -54,7 +54,7 @@ Check it:
 belay --version
 ```
 
-It should print `belay 0.5.3`. `belay --help` prints `belay 0.5.3 — orchestration harness`, then every command with its mode.
+It should print `belay 0.6.0`. `belay --help` prints `belay 0.6.0 — orchestration harness`, then every command with its mode.
 
 ### If belay cannot find Claude Code
 
@@ -182,7 +182,11 @@ After you quit, belay closes the run. It stops the workers, removes the worktree
 - the run id and how it ended;
 - the exit code and the run's fix limits;
 - the worktrees it removed and kept, with the reason for each it kept;
+- one `cost:` line saying what the run cost and how sure belay is of it;
+- a `needs a look:` line, only when the run held an escalation, an exception or a worker whose last turn failed;
 - the path of `run.json` in `%TEMP%\belay-run\<run-id>\`.
+
+When a `belay run` starts, it prints `recorded the end of run <id>: its processes were gone` for each earlier run of the project that was killed without writing its end and whose processes are proven gone.
 
 belay prints a line when the tree clean-up starts, with the number of trees. It can take a while, so keep the window open and wait for the receipt. `belay run` exits 0 only when the run closed cleanly.
 
@@ -259,7 +263,7 @@ belay transcript <run-id>
 2. Install again:
 
    ```powershell
-   npm install -g github:aschwa1012/belay#v0.5.3
+   npm install -g github:aschwa1012/belay#v0.6.0
    ```
 
 3. Check the store and your instructions:

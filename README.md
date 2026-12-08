@@ -13,7 +13,7 @@ You watch the run and can step in at any point.
 
 The name is the climbing sense: belay does not do the climbing. It holds the rope, keeps the record and catches the fall.
 
-Status: **0.5.3, early.** belay is built and used by one developer. Spec keys, defaults and the store layout can still change between releases. Read [CHANGELOG.md](CHANGELOG.md) before you upgrade.
+Status: **0.6.0, early.** belay is built and used by one developer. Spec keys, defaults and the store layout can still change between releases. Read [CHANGELOG.md](CHANGELOG.md) before you upgrade.
 
 ## What belay is not
 
@@ -40,7 +40,7 @@ belay also downloads one embedding model, about 252 MB, once per machine. A run 
 ## First run, in about five minutes
 
 ```powershell
-npm install -g github:aschwa1012/belay#v0.5.3   # see INSTALL.md
+npm install -g github:aschwa1012/belay#v0.6.0   # see INSTALL.md
 cd C:\path\to\your-project                      # a git repository with a commit
 belay init --gitignore                          # writes belay.config.json, creates .belay\, offers the model download
 belay doctor                                    # should say "ready to run"
@@ -139,7 +139,7 @@ A run spends your Claude subscription usage. Every worker is a full Claude Code 
 - **Permission mode.** belay starts the orchestrator and every worker in Claude Code's `auto` permission mode. If Claude Code gives the orchestrator another mode, belay ends the session and says which mode it got.
 - **Claude Code version.** Below 2.1.280, the session is ended at or soon after your first message. Check with `claude --version` and update Claude Code first.
 - **Uncommitted changes are not in the workers' trees.** Each task's worktree is cut from your last commit. Commit what the workers should see before you start.
-- **Your own Claude Code setup is off inside a run.** The orchestrator and workers run with belay's tools and belay's one MCP server. They do not get your settings, plugins, skills, other MCP servers, global `CLAUDE.md` or auto memory. Your project's own `CLAUDE.md` is passed in.
+- **Your own Claude Code setup is off inside a run.** The orchestrator and workers run with belay's tools and belay's one MCP server. They do not get your settings, plugins, skills, other MCP servers, global `CLAUDE.md` or auto memory. The orchestrator can also message other Claude sessions on this machine (`SendMessage`, `ListAgents`). Your project's own `CLAUDE.md` and `CLAUDE.local.md` are passed in, as they are on disk when the run starts.
 - **The embedding model.** A run warms the model before anything starts, and refuses to start if it cannot load it, even with notes off. `belay embedder fetch` downloads it. To start without it, use `belay settings memory.on_embedder_failure keyword` (keyword search only) or `off` (no memory).
 - **Notes are on.** Workers hand back short notes for later runs of the same project. `belay settings memory.notes false` turns them off.
 - **belay makes files and branches beside your project:**
@@ -179,7 +179,7 @@ The full list is in the release notes. The ones most likely to matter:
 - **Keep the machine awake.** A host sleep is not detected. After a sleep, workers can be marked silent and restarted, and leases can run out.
 - **A worker waiting on its own background command looks idle** to the stall check and the idle close.
 - **A worker's writes are not fenced to its tree.** That covers Edit, Write and shell commands.
-- **Merges run one at a time.** All the check commands of one merge share a 540-second budget, so keep checks short.
+- **Merges run one at a time.** All the check commands of a merge you or the orchestrator make share a 540-second budget, so keep checks short. A merge the run's plan makes gets the sum of its commands' own time-outs instead, at most 6 hours.
 - **A merge made by hand is accepted for unreviewed or refuted work, and does not say so.** belay records the review state at the merge (`review_at_merge`, in `belay worktree merge --json`), but `belay worktree merge` does not print it and skips the run's merge checks.
 - **Read the last merge's result before you land.** A headless run that ends with failing merged code exits 0 and prints nothing about it. A merge made with `evaluate: false` can lift a red-head halt and report "checks passed" while an earlier task's check still fails.
 - **The rule that a worker is refused the review of work it wrote has holes:**
@@ -200,10 +200,10 @@ The full list is in the release notes. The ones most likely to matter:
 - **Starting a run again with the same run id** overwrites the first launch's `run.json`, and the new orchestrator is not told the run already has tasks. Start a new run id instead.
 - **A large run's task list can pass Claude Code's size limit for one tool answer.**
 - **A merge can run with no checks** when the run sets no `merge_checks` and its tasks name no acceptance commands. Set `merge_checks` in the run spec, or as `run.merge_checks` in `belay.config.json`.
-- **A crashed run leaves its worktrees** until the next `belay run` in that project, or until `belay worktree prune --yes`.
+- **A crashed run leaves its worktrees**, and reads "never ended" in status, until the next `belay run` in that project, which cleans up its trees and records its end once it can prove the run's processes are gone. `belay worktree prune --yes` removes the trees sooner.
 - **An old run cannot be resumed with its orchestrator's conversation.** Start a new run. Its branches and kept worktrees stay.
 - **belay reports commits that break a convention, but does not enforce one.** It reports long subjects and missing bodies. Spell your convention out in the brief.
-- **After you quit, belay's exit text does not say what merged, give the land command, or show the cost.** Use the orchestrator's closing report (`belay transcript <run-id>` for a headless run) and `belay receipts <run-id>`.
+- **After you quit, belay's exit text does not say what merged or give the land command.** It prints what the run cost and, when something needs it, a "needs a look" line. For the rest use the orchestrator's closing report (`belay transcript <run-id>` for a headless run) and `belay receipts <run-id>`.
 - **Windows only.**
 
 ## Commands
