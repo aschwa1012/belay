@@ -131,6 +131,7 @@ class Core {
 
   async _readCopy(method, params, note, embedderFailure, batch) {
     const { Store } = require('./store.cjs');
+    const { openCopy } = require('./store-copy.cjs');
     // build step 6h design item 6: a data dir with no memory.db has nothing to copy, so `withCopy`'s
     // mkdtemp-then-copy-then-rm is pure overhead (and the throwaway file it built the engine over was
     // itself the cost: creating a fresh on-disk SQLite schema under the OS temp dir, 82-108 ms over the
@@ -148,7 +149,7 @@ class Core {
     if (batch) { // the first read of the batch makes the one copy (one Store); each read gets its own Engine, so its note and embedderFailure are its own
       if (!batch.store) batch.store = new Promise((resolve, reject) => {
         batch.copy = withCopy(this.dataDir, async (dbPath, establishedBy) => {
-          const store = new Store(dbPath);
+          const store = openCopy(dbPath);
           closeAtExit(dbPath, () => store.close());
           try { resolve({ store, establishedBy }); await batch.done; } finally { try { store.close(); } catch { /* throwaway copy */ } }
         }).catch(reject);
@@ -157,7 +158,7 @@ class Core {
       return build(null, establishedBy, store).handle(method, params);
     }
     return withCopy(this.dataDir, async (dbPath, establishedBy) => {
-      const store = new Store(dbPath);
+      const store = openCopy(dbPath);
       closeAtExit(dbPath, () => store.close());
       try {
         return await build(dbPath, establishedBy, store).handle(method, params);
