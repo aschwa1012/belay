@@ -258,7 +258,7 @@ test('the ordinary fake, which reports belay connected, passes the same gate', a
   assert.deepEqual(ev.mcp_servers, [{ name: 'belay', status: 'connected' }]);
   assert.match(ev.tools_hash, /^[0-9a-f]{64}$/);
   assert.deepEqual(ev.builtins, ['Bash', 'Edit', 'Glob', 'Grep', 'Read', 'Write']);
-  assert.deepEqual(ev.belay_tools, ['mcp__belay__memory_store']);
+  assert.ok(ev.belay_tools.includes('mcp__belay__lease_release') && ev.belay_tools.includes('mcp__belay__memory_store'), 'the fake lists the adapter\'s own worker tools');
   await m.shutdown();
   cleanup(sb);
 });

@@ -58,7 +58,7 @@ test('the ready gate: a job id passes with no belay tool, an ordinary worker id 
   const init = { claude_code_version: '2.1.290', api_key_source: 'none', mcp_servers: [{ name: 'belay', status: 'connected' }], ...ready(JOB_TOOLS) };
   assert.ok(R.verifyClaudeReady({ substrate: 'claude-code', id: 'notereview-x', tools: JOB_TOOLS }, init).ok);
   const plain = R.verifyClaudeReady({ substrate: 'claude-code', id: 'w-plain', tools: JOB_TOOLS }, init);
-  assert.ok(!plain.ok && /no mcp__belay__\* tool is listed/.test(plain.reason), plain.reason);
+  assert.ok(!plain.ok && /not the adapter's own listing/.test(plain.reason), plain.reason);
   assert.ok(!R.verifyClaudeReady({ substrate: 'claude-code' }, init).ok, 'the orchestrator has no job id');
 });
 

@@ -131,7 +131,7 @@ async function memoryIndexCheck(dataDir) {
     const { withCopy, closeAtExit } = require('../core/copy-read.cjs');
     const { DatabaseSync } = require('node:sqlite');
     const marker = await withCopy(dataDir, async (copy) => {
-      const db = new DatabaseSync(copy);
+      const db = new DatabaseSync(copy, { readOnly: true }); // reads one meta row: nothing to heal, nothing to fold in
       closeAtExit(copy, () => db.close());
       try {
         if (!db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get()) return null;

@@ -92,7 +92,8 @@ function surfaceTools() {
   const lb = launchedBelay();
   if (!lb.present || lb.job) return builtins;
   const permit = process.argv.includes('--permission-prompt-tool');
-  const belay = permit ? BELAY_TOOLS_TODAY.filter((t) => t !== 'mcp__belay__permit') : BELAY_TOOLS_TODAY;
+  const listed = require('./belay-listing.cjs').belayToolNames(process.argv, BELAY_TOOLS_TODAY); // a worker lists what its adapter lists; the orchestrator keeps the one name
+  const belay = permit ? listed.filter((t) => t !== 'mcp__belay__permit') : listed;
   return [...builtins, ...belay];
 }
 // One knob corrupts the first init's own surface so surface-launch.test.cjs can drive the gate's
@@ -109,6 +110,8 @@ function initEvent() {
   ev.mcp_servers = MCP === 'none' || !launchedBelay().present ? [] : [{ name: 'belay', status: MCP }];
   if (FAKE_SURFACE && (!FAKE_SURFACE_ON_RESUME || isResume)) {
     if (FAKE_SURFACE === 'extra-tool') ev.tools = [...ev.tools, 'Task'];
+    // A second server named belay replaced the adapter: the names are another server's, under belay's name.
+    else if (FAKE_SURFACE === 'foreign-belay') ev.tools = [...ev.tools.filter((t) => !t.startsWith('mcp__belay__')), 'mcp__belay__stranger_tool'];
     else if (FAKE_SURFACE === 'user-plugin') ev.plugins = [...ev.plugins, { name: 'example-plugin', path: 'user', source: 'example-plugin@example' }];
     else if (FAKE_SURFACE === 'wrong-cwd') ev.cwd = 'C:/elsewhere/not-the-home'; // a session that started in another folder than it was launched in
     else if (FAKE_SURFACE === 'memory') ev.memory_paths = { auto: 'C:/fake/memory/' };

@@ -27,6 +27,14 @@ function compareVersions(a, b) {
   return 0;
 }
 
+// The tool names a worker's own adapter lists, from the adapter's listing function with the arguments its launch gave it
+// (worker id, notes lever). A caller with no worker id (the orchestrator, whose listing depends on run levers read from the
+// store) gets null and keeps the looser check.
+function expectedBelayTools(w) {
+  if (!w || typeof w.id !== 'string') return null;
+  return require('../mcp/tools.cjs').toolsFor('worker', { workerId: w.id, notes: !!w.notesOn }).map((t) => `mcp__${L.MCP_SERVER_NAME}__${t.name}`);
+}
+
 // The whole Claude Code branch of the ready gate, entirely synchronous, in one fixed order: version,
 // then `mcp_servers`, then the ADR 0024 surface. Factored out (S2 fix round 3, review 2 should-fix) so
 // the orchestrator can call it directly, synchronously, from `handleEvent` — fix round 2's own
@@ -65,7 +73,7 @@ function verifyClaudeReady(w, ready) {
   }
   // ADR 0024, build step S2: a surface other than the one it allows fails this same gate, for a
   // fresh launch, a restart, a resume and the orchestrator alike (extends the gate; adds no new one).
-  const surface = S.checkSurface(ready, { permissionPrompt: !!(w && w.permissionPrompt), tools: (w && w.tools) || null, job: !!(w && require('./job-prefixes.cjs').isJobId(w.id)), cwd: w && require('./home.cjs').isHome(w) ? w.worktree : null });
+  const surface = S.checkSurface(ready, { expectBelay: expectedBelayTools(w), permissionPrompt: !!(w && w.permissionPrompt), tools: (w && w.tools) || null, job: !!(w && require('./job-prefixes.cjs').isJobId(w.id)), cwd: w && require('./home.cjs').isHome(w) ? w.worktree : null });
   if (!surface.ok) return { ok: false, reason: surface.reason };
   return { ok: true, evidence: { mcp_servers: seen, ...surface.evidence } };
 }
