@@ -179,7 +179,7 @@ test('both orchestrator prompts tell the orchestrator to read the code its plan 
 
 test('the headless prompt does not send the orchestrator to a user who never answers, and the interactive one still does', () => {
   const headless = flat('orchestrator.md');
-  assert.ok(headless.includes('You design the run yourself: in a headless run nobody answers until your last message, and a turn ended to wait for an answer ends the run.'));
+  assert.ok(headless.includes('You design the run yourself: in a headless run the user answers nothing until your last message, and a turn ended to wait for an answer ends the run.'));
   assert.doesNotMatch(headless, /design the run with the user|tell the user when/);
   assert.match(flat('orchestrator-interactive.md'), /design the run with the user/);
 });
