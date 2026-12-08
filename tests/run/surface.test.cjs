@@ -70,12 +70,12 @@ test('launch: both argv builders carry --tools and the one token --setting-sourc
   const orch = L.orchestratorLaunchArgv({ mcpJsonPath: 'm', settingsPath: 's' });
   const toolsAt4 = orch.indexOf('--tools');
   assert.ok(toolsAt4 >= 0);
-  assert.deepStrictEqual(orch.slice(toolsAt4, toolsAt4 + 3), ['--tools', 'Read,Glob,Grep,Edit,Write,Bash', '--setting-sources='], 'ADR 0054 amendment 2: the orchestrator has the six');
+  assert.deepStrictEqual(orch.slice(toolsAt4, toolsAt4 + 3), ['--tools', 'Read,Glob,Grep,Edit,Write,Bash,SendMessage,ListAgents', '--setting-sources='], 'the orchestrator has the six and the messaging tools');
 
   const orchResumed = L.orchestratorLaunchArgv({ mcpJsonPath: 'm', settingsPath: 's', resumeSessionId: 'sess-2' });
   const toolsAt5 = orchResumed.indexOf('--tools');
   assert.ok(toolsAt5 >= 0, 'an orchestrator resume must carry --tools too');
-  assert.deepStrictEqual(orchResumed.slice(toolsAt5, toolsAt5 + 3), ['--tools', 'Read,Glob,Grep,Edit,Write,Bash', '--setting-sources=']);
+  assert.deepStrictEqual(orchResumed.slice(toolsAt5, toolsAt5 + 3), ['--tools', 'Read,Glob,Grep,Edit,Write,Bash,SendMessage,ListAgents', '--setting-sources=']);
   assert.deepStrictEqual(orchResumed.slice(-2), ['--resume', 'sess-2']);
   for (const a of [fresh, resumed, withPrompt, orch, orchResumed]) assert.ok(!a.includes('--setting-sources'), 'no bare --setting-sources token');
 });
@@ -224,9 +224,13 @@ test('launch: writeWorkerFiles writes the excludes for its cwd and still disable
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('ADR 0054 amendment 2: the orchestrator list is the workers\' six, and the headless orchestrator is launched with its kill guard', () => {
-  assert.deepStrictEqual([...S.ORCHESTRATOR_TOOLS].sort(), [...S.CLAUDE_TOOLS].sort());
-  assert.ok(S.ORCHESTRATOR_TOOLS.includes('Bash'));
+test('the orchestrator list is the workers\' six plus the two messaging tools, and the headless orchestrator is launched with its kill guard', () => {
+  assert.deepStrictEqual([...S.ORCHESTRATOR_TOOLS].sort(), [...S.CLAUDE_TOOLS, 'SendMessage', 'ListAgents'].sort());
+  assert.ok(!S.CLAUDE_TOOLS.includes('SendMessage') && !S.CLAUDE_TOOLS.includes('ListAgents'), 'workers do not get them');
+  const ready = (t) => ({ tools: [...t, 'mcp__belay__status'], plugins: [], memory_paths: null });
+  assert.ok(S.checkSurface(ready(S.ORCHESTRATOR_TOOLS), { tools: S.ORCHESTRATOR_TOOLS }).ok);
+  const task = S.checkSurface(ready([...S.ORCHESTRATOR_TOOLS, 'Task']), { tools: S.ORCHESTRATOR_TOOLS });
+  assert.ok(!task.ok && /extra built-in tool\(s\).*Task/.test(task.reason), task.reason);
   const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../src/run/orchestrator.cjs'), 'utf8');
   assert.match(src, /killGuard: true/, 'RunOrchestrator writes the headless orchestrator\'s settings with the kill-by-name hook');
 });
