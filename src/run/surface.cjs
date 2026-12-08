@@ -97,7 +97,9 @@ function narrowTools(tools) {
 // list is; null for the full list.
 // `job`: the worker carries a reserved job id prefix (src/core/job-ids.cjs). Its adapter lists no belay tool by design, so the gate
 // expects none (ADR 0024 decision 6, amendment 2); the built-in check is unchanged and exact.
-function checkSurface(ready, { permissionPrompt = false, tools: wanted = null, job = false, cwd: wantCwd = null } = {}) {
+// `expectBelay`: the exact `mcp__belay__*` names the adapter lists for this worker (ready.cjs takes them from the adapter's
+// own listing); null keeps the older "at least one" rule, which the orchestrator's launch still uses.
+function checkSurface(ready, { permissionPrompt = false, tools: wanted = null, job = false, cwd: wantCwd = null, expectBelay = null } = {}) {
   const tools = ready && ready.tools;
   if (!Array.isArray(tools)) {
     return {
@@ -121,12 +123,21 @@ function checkSurface(ready, { permissionPrompt = false, tools: wanted = null, j
   const foreign = mcpTools.filter((t) => !t.startsWith('mcp__belay__'));
   if (foreign.length) reasons.push(`mcp tool(s) not under mcp__belay__: ${foreign.join(', ')}`);
 
-  // F2 (S2 review 1, should-fix 2, to ADR 0024 decision 6's letter): the belay tool set is "any
-  // mcp__belay__*, and at least one" — the adapter's own tool list is its business, and mcp_servers
-  // (ready.cjs) already proves the connection, but an init naming none at all names no adapter.
+  // A worker's belay tools must equal its adapter's own listing (expectBelay); a caller without one (the orchestrator) keeps
+  // "at least one".
   const belayTools = mcpTools.filter((t) => t.startsWith('mcp__belay__'));
   if (job) {
     if (belayTools.length) reasons.push(`a job worker lists no belay tool, and this one lists: ${belayTools.join(', ')}`);
+  } else if (Array.isArray(expectBelay)) {
+    // The adapter's own listing for this worker, compared as sets: a second server named belay that replaced the adapter
+    // shows other names, or fewer, and is refused whichever way it differs.
+    const have = new Set(belayTools);
+    const want = new Set(expectBelay);
+    const absent = [...want].filter((t) => !have.has(t));
+    const unexpected = [...have].filter((t) => !want.has(t));
+    if (absent.length || unexpected.length) {
+      reasons.push(`the mcp__belay__ tools are not the adapter's own listing (missing: ${absent.join(', ') || 'none'}; unexpected: ${unexpected.join(', ') || 'none'})`);
+    }
   } else if (belayTools.length === 0) reasons.push('no mcp__belay__* tool is listed (at least one is expected)');
 
   if (permissionPrompt && mcpTools.includes('mcp__belay__permit')) {

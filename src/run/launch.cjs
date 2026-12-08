@@ -200,9 +200,6 @@ function claudeLaunchArgv(opts) {
     workerName(workerId),
     '--model',
     model,
-    '--strict-mcp-config',
-    '--mcp-config',
-    fwd(mcpJsonPath),
     '--settings',
     fwd(settingsPath), ...(Array.isArray(addDirs) && addDirs.length ? ['--add-dir', ...addDirs.map(fwd)] : []), // ADR 0089 piece 1: a worker in its home folder is given the folder that holds the trees, on every call, a resume included
     '--tools', // ADR 0024 decisions 1 and 3: on every call, with or without a resume.
@@ -220,6 +217,9 @@ function claudeLaunchArgv(opts) {
   // flags, opt-in per spawn.
   if (permissionPromptTool) argv.push('--permission-prompt-tool', `mcp__${MCP_SERVER_NAME}__permit`);
   if (appendSystemPromptFile) argv.push('--append-system-prompt-file', fwd(appendSystemPromptFile));
+  // belay's adapter configuration is the last MCP configuration, on a fresh launch and a resume: when two configurations name a
+  // server `belay`, the later one wins, and it must be this one.
+  argv.push('--strict-mcp-config', '--mcp-config', fwd(mcpJsonPath));
   if (resumeSessionId) argv.push('--resume', resumeSessionId);
   return argv;
 }
