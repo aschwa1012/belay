@@ -84,7 +84,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
   });
   fs.writeFileSync(path.join(written.dir, 'prompt.txt'), promptText);
 
-  const instructions = require('./run-instructions.cjs').forOrchestrator({ dataDir, runId, worktree, dir: written.dir }); // ADR 0024 amendment 1: at spawn; the run's frozen project files when there are any
+  const instructions = require('./run-instructions.cjs').forOrchestrator({ dataDir, runId, worktree, dir: written.dir, surface: require('./worker-surface.cjs').forType(spec.agentDefaults || null, 'orchestrator') }); // ADR 0024 amendment 1: at spawn; the run's frozen project files when there are any
   // The one mode this launch asks for: checked against the list, passed to the launch, and held against the mode the session reports.
   const permissionMode = L.DEFAULT_PERMISSION_MODE;
   require('./permission-modes.cjs').checkRequested(permissionMode);

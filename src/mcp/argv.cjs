@@ -25,7 +25,8 @@ function readAgentDefaults(file) {
   try { parsed = JSON.parse(require('node:fs').readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch (e) { die(`--agent-defaults ${file} could not be read: ${e.message}`); }
   const checked = AD.parseAgentsBlock(parsed && parsed.types);
   if (checked.error) die(`--agent-defaults ${file}: ${checked.error}`);
-  return { path: parsed.path || null, types: checked.value };
+  if (parsed.surface !== undefined && !require('../run/worker-surface.cjs').check(parsed.surface)) die(`--agent-defaults ${file}: surface must be pass or locked`);
+  return { path: parsed.path || null, types: checked.value, ...(parsed.surface ? { surface: parsed.surface } : {}) };
 }
 
 function parseArgv(argv) {
