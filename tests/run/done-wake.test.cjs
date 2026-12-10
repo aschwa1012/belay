@@ -1,5 +1,5 @@
 'use strict';
-require('../helpers/temp-root.cjs').enforceSafeTemp(process.env); // scratch never lands in an indexed folder, even for a bare `node file`
+require('../helpers/tmp.cjs'); // a plain `node --test` of this file keeps its temp dirs out of the real temp dir
 // done-wake.test.cjs — ADR 0074 amendment 4, "implementation done": the plan-first run's one routine wake. The condition, clause by clause, from
 // store rows alone; the watcher sends it once per state, and a later fix and merge make a new one.
 
@@ -7,6 +7,10 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const { doneOf, wakeOf } = require('../../src/run/done-wake.cjs');
 const PW = require('../../src/run/policy-wakes.cjs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { wakeId } = require('../../src/run/wake-pipe.cjs');
+const DRD = require('../../src/run/done-read.cjs');
 
 const RUN = 'r1';
 const PLAN = { build: { worker: 'b1' }, review: { worker: 'rv' }, fix: 'builder', re_review: 'refuter', integrate: 'on_hold' };
@@ -351,3 +355,116 @@ test('a prefix is shown only if it names one task among ALL the run\'s tasks; ot
   const ids = /Ids: unmerged ([^.]*(?:\.\d)?[^.]*)\./.exec(d.text);
   if (ids) for (const p of ids[1].replace(/ \+\d+$/, '').split(', ')) assert.strictEqual(tasks.filter((t) => t.id.startsWith(p)).length, 1, `"${p}" names one task: ${d.text}`);
 });
+
+// ---- done-wake-id: the interactive wake id is `<run>:<worker_id>:<event>:<turn>:<seq>` (wake-pipe.cjs wakeId) and the ... ----
+{
+const { wakeOf } = require('../../src/run/done-wake.cjs');
+
+const mod = () => import(pathToFileURL(path.join(__dirname, '..', '..', 'src', 'mod', 'hooks', 'wake', 'core.mjs')).href);
+const done = (key) => wakeOf('run-1', { key, text: 'belay: done', summary: {} });
+const line = (ev) => JSON.stringify({ id: wakeId('run-1', ev), text: ev.text });
+
+test('two different done states of one run get two ids and the mod submits both', async () => {
+  const M = await mod();
+  const a = done('int-1@7'), b = done('int-2@12');
+  assert.notStrictEqual(wakeId('run-1', a), wakeId('run-1', b));
+  const delivered = new Set();
+  const first = M.parseLine(line(a));
+  assert.strictEqual(M.decide(first, delivered), 'submit');
+  delivered.add(first.id);
+  assert.strictEqual(M.decide(M.parseLine(line(b)), delivered), 'submit', 'a later done state is told');
+});
+
+test('a tasks-keyed done state (nothing integrated) also changes its id with the key', () => {
+  assert.notStrictEqual(wakeId('run-1', done('tasks@9')), wakeId('run-1', done('tasks@14')));
+});
+
+test('the same done state computed twice, or by a restarted publisher, has one id and is delivered once', async () => {
+  const M = await mod();
+  const id1 = wakeId('run-1', done('int-1@7')), id2 = wakeId('run-1', done('int-1@7'));
+  assert.strictEqual(id1, id2);
+  const delivered = new Set([M.parseLine(line(done('int-1@7'))).id]);
+  assert.strictEqual(M.decide(M.parseLine(line(done('int-1@7'))), delivered), 'skip');
+});
+
+// The key itself (done-wake.cjs doneOf): added work without an integrate in a run whose plans integrate is a new done state; a cleanup write is not.
+const { doneOf } = require('../../src/run/done-wake.cjs');
+const RUN = 'r1';
+const PLAN = { build: { worker: 'b1' }, review: { worker: 'rv' }, fix: 'builder', re_review: 'refuter', integrate: 'on_hold' };
+const NOINT = { build: { worker: 'b1' }, review: { worker: 'rv' }, fix: 'builder', re_review: 'refuter' };
+const work = (id, over = {}) => ({ id, seq: 10, run_id: RUN, state: 'done', policy: PLAN, policy_rev: 1, depends_on: [], repairs: null, lease: null, acceptance: { commands: [] }, review: { review_id: `R-${id}`, state: 'holds' }, integration: { state: 'merged' }, results: { trigger: 'release', executable: true, passed: true, checks: [] }, ...over });
+const review = (id, of) => ({ id, seq: 11, run_id: RUN, state: 'done', policy: null, depends_on: [of], repairs: null, lease: null, acceptance: { verdict: true }, results: { trigger: 'release', executable: true, passed: true, checks: [{ kind: 'verdict', executable: true, passed: true }] }, handoff: { by: 'rv' } });
+const merged = (over = {}) => ({ id: 'i1', seq: 20, run_id: RUN, state: 'merged', passed: true, into_branch: `belay/integrate/${RUN}`, head_sha: '0123456789abcdef', ...over });
+const snap = (over = {}) => ({ runId: RUN, tasks: [work('A'), review('R-A', 'A')], integrations: [merged()], steps: [], ...over });
+
+test('added work with no integrate, newest integration unchanged: a new done key', () => {
+  const a = doneOf(snap());
+  const c = doneOf(snap({ tasks: [work('A'), review('R-A', 'A'), work('C', { policy: NOINT, integration: null }), review('R-C', 'C')] }));
+  assert.ok(a && c);
+  assert.notStrictEqual(a.key, c.key);
+});
+
+test('a cleanup write (rows appended, seqs moved) leaves the done key and wake id unchanged', () => {
+  const a = doneOf(snap());
+  const b = doneOf(snap({ tasks: [work('A', { seq: 30 }), review('R-A', 'A')], integrations: [merged({ seq: 25 })] }));
+  assert.strictEqual(a.key, b.key);
+  assert.strictEqual(wakeId(RUN, wakeOf(RUN, a)), wakeId(RUN, wakeOf(RUN, b)));
+});
+}
+
+// ---- done-wake-order: integration.remove of an OLDER integration's tree appends a row for it (core ... ----
+{
+const test = require('node:test');
+const { doneOf } = require('../../src/run/done-wake.cjs');
+
+const RUN = 'r1';
+const PLAN = { build: { worker: 'b1' }, review: { worker: 'rv' }, fix: 'builder', re_review: 'refuter', integrate: 'on_hold' };
+const work = (id, over = {}) => ({ id, seq: 10, run_id: RUN, state: 'done', policy: PLAN, policy_rev: 1, depends_on: [], repairs: null, lease: null, acceptance: { commands: [] }, review: { review_id: `R-${id}`, state: 'holds' }, integration: { state: 'merged' }, results: { trigger: 'release', executable: true, passed: true, checks: [] }, ...over });
+const review = (id, of) => ({ id, seq: 11, run_id: RUN, state: 'done', policy: null, depends_on: [of], repairs: null, lease: null, acceptance: { verdict: true }, results: { trigger: 'release', executable: true, passed: true, checks: [{ kind: 'verdict', executable: true, passed: true }] }, handoff: { by: 'rv' } });
+const I = (id, over) => ({ id, run_id: RUN, state: 'merged', passed: true, into_branch: `belay/integrate/${RUN}`, head_sha: `${id}-0123456789abcdef`, ...over });
+const snap = (ints) => ({ runId: RUN, tasks: [work('A'), review('R-A', 'A')], integrations: ints, steps: [] });
+
+for (const [name, passed0] of [['a red older merge (passed: false)', false], ['a green older merge', true]]) {
+  test(`${name}, its tree removed after the newest merged: done stays, with the same key`, () => {
+    const before = doneOf(snap([I('i0', { seq: 15, began_seq: 1, passed: passed0, head_sha: 'aaaa0000' }), I('i1', { seq: 20, began_seq: 2, head_sha: 'bbbb1111' })]));
+    assert.ok(before, 'done before the removal');
+    const after = doneOf(snap([I('i0', { seq: 25, began_seq: 1, passed: passed0, head_sha: 'aaaa0000', removed_at: 99 }), I('i1', { seq: 20, began_seq: 2, head_sha: 'bbbb1111' })]));
+    assert.deepStrictEqual(after && after.key, before.key, `before ${before.key}, after ${after && after.key}`);
+    const ints = [I('i0', { seq: 25, began_seq: 1, passed: passed0, head_sha: 'aaaa0000', removed_at: 99 }), I('i1', { seq: 20, began_seq: 2, head_sha: 'bbbb1111' })];
+    const report = DRD.derive({ all: snap(ints).tasks, integrations: ints, steps: [] }, { run: { id: RUN }, workers: [], last_done: { workers_cost_usd: 0 } });
+    assert.strictEqual(report.head.commit, 'bbbb1111', 'the closing report names the same newest head as the done wake');
+  });
+}
+}
+
+// ---- done-wake-readable-ids: task ids that belay derives from their work (<work>-fix-N, <work>-review ...) run to 64 characters ... ----
+{
+const SUMMARY = (ids) => ({ works: 40, planned_works: 40, merged: { total: 40, planned: 30, follow_ups: 5, other: 5, via_fix: 3, via_conflict_fix: 2 }, follow_ups: [], fix_tasks: { fix: 7, conflict: 2 }, reviews: { held: 40, refuted: 3, unjudged: 0 },
+  should_fix_open: { findings: 0, tasks: [] }, not_merged: ids.map((id) => ({ id, why: 'no plan' })), agents: { builders: 9, reviewers: 4, spawned: 14 }, workers_cost_usd: 12.5, plan_merges: true });
+const OPTS = { own: 'belay/integrate/a-long-run-name-here', sha: '01234567', checks: 'checks passed', integrates: true, ref: 'abc123' };
+
+test('64-character derived ids sharing a 56-character start: the line fits and no two ids are written alike', () => {
+  const start = 'billing-export-pipeline-for-the-quarterly-statements-job';
+  assert.strictEqual(start.length, 56);
+  const ids = [`${start}-fix-1`, `${start}-fix-2`, `${start}-review`, `${start}-fol`];
+  for (const id of ids) assert.ok(id.length <= 64, id);
+  const text = DS.textOf(SUMMARY(ids), OPTS);
+  assert.ok(Buffer.byteLength(text) <= 206, `${Buffer.byteLength(text)} bytes: ${text}`);
+  const shown = /Ids: unmerged ([^.]*)\./.exec(text);
+  if (shown) {
+    const parts = shown[1].split(', ');
+    assert.strictEqual(new Set(parts).size, parts.length, 'never two equal names: ' + text);
+    assert.ok(parts.every((p) => ids.some((id) => id.startsWith(p.replace(/ \+\d+$/, '')))), 'each shown name is an id or a prefix of one: ' + text);
+  }
+  assert.match(text, /Unmerged 4 /, 'the count of what is not merged is never dropped');
+});
+
+test('uuid-prefixed derived ids (42 characters): same guarantees', () => {
+  const u = '0b6f4a9e-3c1d-4f7a-9e2b-8d5c6a7f1e30';
+  const ids = [`${u}-fix-1`, `${u}-fix-2`, `${u}-review`];
+  const text = DS.textOf(SUMMARY(ids), OPTS);
+  assert.ok(Buffer.byteLength(text) <= 206, text);
+  const shown = /Ids: unmerged ([^.]*)\./.exec(text);
+  if (shown) { const parts = shown[1].split(', '); assert.strictEqual(new Set(parts).size, parts.length, text); }
+});
+}
