@@ -9,6 +9,7 @@
 
 const START_BOUND_MS = 30000;
 const SETTLE_MS = 5000;
+const { keptHint } = require('./prune-hint.cjs');
 const NAMED = 5;
 const MANUAL = 'belay worktree prune --yes';
 const CUT = Symbol('cut');
@@ -84,7 +85,7 @@ function lines(b) {
   if (!b || b.skipped === 'keep_task_worktrees') return [];
   const out = [];
   const name = (verb, list) => {
-    const shown = list.filter((x) => x && x.path).slice(0, NAMED).map((x) => `dead-run tree ${verb}: ${x.path}${x.reason ? ` (${x.reason}${x.detail ? `: ${x.detail}` : ''})` : x.code ? ` (${x.code}: ${x.error})` : ''}`);
+    const shown = list.filter((x) => x && x.path).slice(0, NAMED).map((x) => `dead-run tree ${verb}: ${x.path}${x.reason ? ` (${x.reason}${x.detail ? `: ${x.detail}` : ''})` : x.code ? ` (${x.code}: ${x.error})` : ''}${verb === 'kept' ? keptHint(x) : ''}`);
     if (list.length > NAMED) shown.push(`... and ${list.length - NAMED} more ${verb}`);
     return shown;
   };
@@ -97,7 +98,7 @@ function lines(b) {
   for (const p of b.possibly_unrecorded || []) out.push(`worktree possibly removed but not recorded: ${p}`);
   if (b.error || b.left.length || b.skipped) {
     const why = b.error ? `check failed (${b.error})` : b.skipped === 'interrupted' ? 'interrupted' : 'cut by its time bound';
-    out.push(`dead-run trees at start: ${why}; trees were left${b.unsettled ? ' (a removal may still be finishing)' : ''}; ${MANUAL} removes them`);
+    out.push(`dead-run trees at start: ${why}; trees were left${b.unsettled ? ' (a removal may still be finishing)' : ''}; ${MANUAL} removes the merged ones, belay worktree remove <task-id> the rest`);
   }
   return out;
 }

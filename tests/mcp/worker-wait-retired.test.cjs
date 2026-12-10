@@ -40,7 +40,7 @@ test('a worker cannot call it either, and the refusal names the role it once bel
   t.after(async () => { await w.close(); w.kill(); });
   await w.initialize();
   const names = (await w.list()).map((x) => x.name);
-  assert.equal(names.length, 8); // ADR 0010 amendment 14: lease_renew, checkpoint_write and status are off a worker's listing
+  assert.equal(names.length, 5); // memory_store, memory_retrieve, memory_search, task_list, lease_release
   assert.ok(!names.includes('worker_wait'));
   const r = await w.call('worker_wait', {});
   assert.equal(r.isError, true);
