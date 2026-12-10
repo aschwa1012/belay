@@ -50,7 +50,6 @@ const HALTING = new Set(['E1', 'E2', 'E3', 'E5', 'E6', 'E7', 'E8', 'escalation']
 // ADR 0073 Q1 (open): 'task' halts the task and its fixes (the recommendation); 'chain' also halts what depends on them.
 const HALT_SCOPE = 'task';
 
-const RR = require('./read-refusal.cjs');
 const bytes = (s) => Buffer.byteLength(s, 'utf8');
 const parse = (v) => { if (v && typeof v === 'object') return v; try { const p = typeof v === 'string' ? JSON.parse(v) : null; return p && typeof p === 'object' ? p : null; } catch { return null; } };
 
@@ -399,7 +398,7 @@ function textWith(e, short) {
     case 'E13': if (d.merge) { core = ' Merge checks did not finish (not failed); the head is not checked.'; /* not a halt in belay's sense, but work after the head waits and the run is not done: every tier says the head is unchecked and what to do */ const mt = d.again ? [[' Merge checks did not finish again: ', '. Head unchecked, work on it waits; integrate again. A check over the 540 s budget never finishes: split it in merge_checks.'], [' Unfinished again: ', '. Head unchecked; integrate again; split a check over 540 s.'], [' Unfinished: ', '. Head unchecked; integrate again; split a >540 s check.']] : [[' Merge checks did not finish: ', '. Not failed; head unchecked, work on it waits; integrate again re-runs these.'], [' Unfinished merge checks: ', '. Head unchecked, work on it waits; integrate again.'], [' Unfinished: ', '. Head unchecked; integrate again.']], [pre, post] = mt.find(([a, b]) => room0 - bytes(a) - bytes(b) >= 24) || mt[2]; tight = room0 - bytes(pre) - bytes(post) < 24 || (!!d.again && post === mt[2][1]); /* a check cut twice is told to split it: the head without its trigger is tried when only the last tier fits */ body = `${pre}${cut(`${d.commands.slice(0, 2).join('; ')}${d.commands.length > 2 ? `; +${d.commands.length - 2}` : ''}`, Math.max(8, room0 - bytes(pre) - bytes(post)))}${post}`; break; } else { const next = d.merges ? "the plan's merge runs them" : 'they run when it is merged'; core = ` The task is done; its run merge checks did not finish. Not a halt; ${next}.`; const who = lab(d.task, 100), dn = who === 'The task' ? ' is done; ' : ' done; '; const tiers = [[` ${who}${dn}its run merge checks did not finish: `, `. Not a halt; ${next}.`], [` ${who}${dn}its run merge checks did not finish: `, '. Not a halt.'], [' Done; its merge checks did not finish: ', '. Not a halt.']], [pre, post] = tiers.find(([a, b]) => room0 - bytes(a) - bytes(b) >= 24) || tiers[2]; tight = room0 - bytes(pre) - bytes(post) < 24; body = `${pre}${cut(`${d.commands.slice(0, 2).join('; ')}${d.commands.length > 2 ? `; +${d.commands.length - 2}` : ''}`, Math.max(8, room0 - bytes(pre) - bytes(post)))}${post}`; break; } // the commands give way, the way out stays
     case 'E7': { const rv = bytes(head) + bytes(` Review ${d.review}`) + 40 + bytes(halt) > CAP ? 'The review' : `Review ${d.review}`; core = ` The review holds with ${d.n} should-fix.`; body = ` ${rv} holds with ${d.n} should-fix.${titles}`; break; }
     case 'E9': core = ` Step ${d.step} not taken:`; body = ` Step ${d.step} not taken: ${clean(d.error)}.`; break;
-    case 'E8': { const sk = (d.step !== 'fix_checks' || d.lift) && /^\S+ (\S+) ((?:stopped|killed) by [^;]+); (task_assign the task|lifted by [^;]+)( \([^)]*\))?/.exec(String(d.error || '')); /* a kill and an unrecorded stopper are told the same way */ if (sk) { /* a stop belay does not undo: who stopped it and the way out come first, the id (which can be 64 characters) takes what is left. The way out is never cut: on done work the lift words whole (the step is in the head's field); else task_assign, which lifts the halt (a restart alone lifts nothing), its note on the restart first to go, then the step, then the stopper */ const tiers = d.lift ? [` Step ${d.step} failed: ${sk[2]}; ${d.lift}`, ` ${sk[2]}; ${d.lift}`, ` ${d.lift.replace(/^(.)/, (ch) => ch.toUpperCase())}`] : [` Step ${d.step} failed: ${sk[2]}; ${sk[3]}${sk[4] || ''}`, ` Step ${d.step} failed: ${sk[2]}; ${sk[3]}`, ` ${sk[2]}; ${sk[3]}`, ` ${sk[3]}`]; const lead0 = tiers.find((t) => bytes(t) + 1 <= room0) || tiers[tiers.length - 1]; const rest = room0 - bytes(lead0) - 1; core = d.lift ? (lead0 === tiers[0] ? lead0 : tiers[1]) : tiers[1]; /* under the full head the stopper and the way out must fit, or the trigger gives way; the stopper goes only when the head without its trigger has no room for it either */ body = `${lead0}${rest >= bytes(sk[1]) + 3 ? ` (${sk[1]})` : ''}.`; break; } const rh = /^E_RED_HEAD: (\S+) (\S*) (\S+)$/.exec(String(d.error || '')); if (rh) { /* a merge whose merged head fails the check of a task that nothing fixes (no plan, or a plan with no fix step): the task, the merge and the head, then the way out; the merge id and the head give way first, the task and the way out never */ const [, mi, hd, tk] = rh, way = 'task_create tree_of this task, task_assign, then integrate', short = 'task_create tree_of this task, task_assign, integrate'; const tiers = [` Step integrate failed: merge ${mi} (head ${hd}) fails the own check of ${tk}, which nothing fixes: ${way}.`, ` Merge ${mi} (head ${hd}) fails the check of ${tk}, which nothing fixes: ${way}.`, ` Head ${hd} fails the check of ${tk}, which nothing fixes: ${way}.`, ` ${tk}'s check fails the head: ${short}.`, ` The merged head fails a check: ${short}.`]; body = tiers.find((t) => bytes(t) + 1 <= room0) || tiers[tiers.length - 1]; core = tiers[3]; tight = body === tiers[tiers.length - 1]; break; } const sh = d.step === 'integrate' && require('./wake-fit.cjs').sharerBody(d.error, room0 - bytes(` Step ${d.step} failed: `) - 1); if (sh) { body = ` Step ${d.step} failed: ${sh}.`; core = ` Step ${d.step} failed: sharer ${String(d.error).split('; sharer ').pop()} not held`; break; } const fc = d.step === 'fix_checks'; const lead = fc ? ` ${d.step}: ` : ` Step ${d.step} failed: `; tight = fc ? bytes(clean(d.error)) + bytes(lead) + 1 > room0 : room0 - bytes(lead) - 1 < 80; if (!fc) core = `${lead}${String(d.error || '').split(' ')[0]}`; body = `${lead}${fc ? clean(d.error) : endCut(d.error, room0 - bytes(lead) - 1)}.`; break; } // fix_checks writes its deciding fact first (repair's recipe); any other step keeps its code and the END of its cause: a git or check failure names itself last
+    case 'E8': { const rr = require('./review-refused-wake.cjs').of(d, room0, bytes); if (rr) { body = rr.body; core = rr.core; tight = rr.tight; break; } /* a refused review: the reviewer, the reason and the way out */ const sk =(d.step !== 'fix_checks' || d.lift) && /^\S+ (\S+) ((?:stopped|killed) by [^;]+); (task_assign the task|lifted by [^;]+)( \([^)]*\))?/.exec(String(d.error || '')); /* a kill and an unrecorded stopper are told the same way */ if (sk) { /* a stop belay does not undo: who stopped it and the way out come first, the id (which can be 64 characters) takes what is left. The way out is never cut: on done work the lift words whole (the step is in the head's field); else task_assign, which lifts the halt (a restart alone lifts nothing), its note on the restart first to go, then the step, then the stopper */ const tiers = d.lift ? [` Step ${d.step} failed: ${sk[2]}; ${d.lift}`, ` ${sk[2]}; ${d.lift}`, ` ${d.lift.replace(/^(.)/, (ch) => ch.toUpperCase())}`] : [` Step ${d.step} failed: ${sk[2]}; ${sk[3]}${sk[4] || ''}`, ` Step ${d.step} failed: ${sk[2]}; ${sk[3]}`, ` ${sk[2]}; ${sk[3]}`, ` ${sk[3]}`]; const lead0 = tiers.find((t) => bytes(t) + 1 <= room0) || tiers[tiers.length - 1]; const rest = room0 - bytes(lead0) - 1; core = d.lift ? (lead0 === tiers[0] ? lead0 : tiers[1]) : tiers[1]; /* under the full head the stopper and the way out must fit, or the trigger gives way; the stopper goes only when the head without its trigger has no room for it either */ body = `${lead0}${rest >= bytes(sk[1]) + 3 ? ` (${sk[1]})` : ''}.`; break; } const rh = /^E_RED_HEAD: (\S+) (\S*) (\S+)$/.exec(String(d.error || '')); if (rh) { /* a merge whose merged head fails the check of a task that nothing fixes (no plan, or a plan with no fix step): the task, the merge and the head, then the way out; the merge id and the head give way first, the task and the way out never */ const [, mi, hd, tk] = rh, way = 'task_create tree_of this task, task_assign, then integrate', short = 'task_create tree_of this task, task_assign, integrate'; const tiers = [` Step integrate failed: merge ${mi} (head ${hd}) fails the own check of ${tk}, which nothing fixes: ${way}.`, ` Merge ${mi} (head ${hd}) fails the check of ${tk}, which nothing fixes: ${way}.`, ` Head ${hd} fails the check of ${tk}, which nothing fixes: ${way}.`, ` ${tk}'s check fails the head: ${short}.`, ` The merged head fails a check: ${short}.`]; body = tiers.find((t) => bytes(t) + 1 <= room0) || tiers[tiers.length - 1]; core = tiers[3]; tight = body === tiers[tiers.length - 1]; break; } const sh = d.step === 'integrate' && require('./wake-fit.cjs').sharerBody(d.error, room0 - bytes(` Step ${d.step} failed: `) - 1); if (sh) { body = ` Step ${d.step} failed: ${sh}.`; core = ` Step ${d.step} failed: sharer ${String(d.error).split('; sharer ').pop()} not held`; break; } const fc = d.step === 'fix_checks'; const lead = fc ? ` ${d.step}: ` : ` Step ${d.step} failed: `; tight = fc ? bytes(clean(d.error)) + bytes(lead) + 1 > room0 : room0 - bytes(lead) - 1 < 80; if (!fc) core = `${lead}${String(d.error || '').split(' ')[0]}`; body = `${lead}${fc ? clean(d.error) : endCut(d.error, room0 - bytes(lead) - 1)}.`; break; } // fix_checks writes its deciding fact first (repair's recipe); any other step keeps its code and the END of its cause: a git or check failure names itself last
     default: body = '';
   }
   const room = CAP - bytes(head);
@@ -439,69 +438,8 @@ async function readRevisionsStatus(policy, runId, tasks) {
 }
 async function readRevisions(policy, runId, tasks) { return (await readRevisionsStatus(policy, runId, tasks)).revisions; }
 
-// The watcher both wake paths hold. `seen` is the release-eval map the caller already carries: enrichWakes sets `seen.policyTasks` (the
-// task rows it read this poll) and `seen.policyArmed` once it sees a task under a plan, so a run with no plan reads nothing more.
-// `enabled`: arm from the start (a run whose spec carries a plan). Reads: task.list when enrichWakes did not, then integration.list,
-// policy.list and the release_failed events, only once armed. `active()` is the last derivation, for the executor's halt check.
-function createPolicyWatcher({ core, runId, enabled = false, dataDir = null }) {
-  const sent = new Set();
-  const stepLog = core.policy && core.policy.list ? require('./step-log.cjs').createStepLog((a) => core.policy.list(a)) : null; // the whole step log, paged; only rows that can still change are read again
-  let last = [];
-  let lastSnap = null; // this poll's rows, for the idle close (policy-close-hold.cjs); null while the watcher is off, { failed } when the read failed
-  let taskRefused = false;
-  async function snapshot(seen) {
-    taskRefused = false;
-    let tasks = seen && seen.policyTasks; if (seen) seen.policyTasks = null;
-    if (!tasks) { try { tasks = ((await core.task.list({})) || {}).tasks || []; } catch (e) { taskRefused = RR.isRefusal(e); return null; } }
-    let readFailed = false, unreadable = false; // `unreadable`: a read FAILED (the store did not answer), not merely refused; `refusedOnly` on the snapshot says every rejected read was a refusal, and only the headless outage wake reads it (read-refusal.cjs). `readFailed` keeps meaning unknown facts for every rejected read.
-    const bad = (e) => { readFailed = true; if (!RR.isRefusal(e)) unreadable = true; }; // a failed integration or step read is [] for the wakes, as before, and unknown facts for the idle close
-    const ints = core.integration && core.integration.list ? await core.integration.list({}).then((r) => (r && r.integrations) || [], (e) => { bad(e); return []; }) : [];
-    const steps = stepLog ? await stepLog.read().then((r) => r || [], (e) => { bad(e); return []; }) : [];
-    const failures = await RF.readFailures(core, runId);
-    let runFailed = false;
-    const run = core.run && core.run.get ? await core.run.get({}).then((r) => (r && r.run) || null, (e) => { runFailed = true; if (!RR.isRefusal(e)) unreadable = true; return null; }) : null; // the fix caps the rounds are counted against; a failed read is unknown caps, not the default
-    const { revisions, failed: revisionsFailed } = await readRevisionsStatus(core.policy, runId, tasks);
-    // The executor lists a relaunch from the worker rows of a dead builder (and the kill mark of an operator's own kill); the stall predicate asks due() the
-    // same question, so it needs the same rows. Read only while a task a builder may have left open exists, as the executor does.
-    let workers;
-    const RLN = require('./policy-relaunch.cjs'), byId = new Map(tasks.map((t) => [t.id, t]));
-    if (core.worker && core.worker.list && RLN.mayNeed(tasks.filter((t) => t.run_id === runId), steps, runId, (t) => rootOf(t, byId))) workers = await core.worker.list({}).then((r) => (r && r.workers) || [], (e) => { bad(e); return undefined; });
-    const KM = require('../core/kill-mark.cjs');
-    return { runId, tasks, integrations: ints, steps, failures, ...(run ? { run } : {}), rounds: { caps: runFailed ? { max: null, hard: null } : RF.capsOf(run) }, ...(workers ? { workers } : {}), ...(workers && dataDir ? { isKilled: (w) => KM.isKilled(dataDir, w.id, w.pid, w.pid_created) } : {}), ...(revisions ? { revisions } : {}), ...(revisionsFailed ? { revisionsFailed } : {}), ...(readFailed || runFailed ? { readFailed: true } : {}), ...((readFailed || runFailed) && !unreadable ? { refusedOnly: true } : {}) };
-  }
-  async function poll(seen) {
-    if (!enabled && !(seen && seen.policyArmed)) { lastSnap = null; return []; }
-    const snap = await snapshot(seen);
-    lastSnap = snap || { failed: true, ...(taskRefused ? { refused: true } : {}) }; // `refused`: the task read was answered with a refusal, not a failure to read
-    if (!snap) return [];
-    last = derive(snap);
-    const out = [];
-    for (const e of last) if (!sent.has(e.uid)) { sent.add(e.uid); out.push(wakeOf(e)); }
-    let done = require('./done-wake.cjs').doneOf(snap, last); // ADR 0074 amendment 4: the one routine wake, when every planned task has gone the whole way
-    if (done && !sent.has(`done:${done.key}`)) {
-      sent.add(`done:${done.key}`);
-      const extra = await require('./done-summary.cjs').extraOf(core, runId); // the agents spawned and the cost so far, read once, when it is sent
-      done = require('./done-wake.cjs').doneOf(snap, last, extra) || done;
-      // The whole result stays readable after the wake is delivered: `status` returns it as last_done (done-log.cjs). One row per key: a watcher that restarted, or another process's, finds it and writes nothing.
-      // When the row cannot be written the line does not point to it.
-      let recorded = false;
-      try {
-        if (core.memory && typeof core.memory.recordEvent === 'function') {
-          let have = false;
-          try { have = (((await core.memory.events({ kinds: ['run_done'], run_id: runId })) || {}).events || []).some((ev) => ev.key === done.key); } catch { /* unknown: write it */ }
-          if (!have) await core.memory.recordEvent({ kind: 'run_done', key: done.key, message: JSON.stringify(done.summary) });
-          recorded = true;
-        }
-      } catch { recorded = false; }
-      if (!recorded) done = require('./done-wake.cjs').doneOf(snap, last, extra, { pointer: false }) || done;
-      out.push(require('./done-wake.cjs').wakeOf(runId, done));
-    }
-    return out;
-  }
-  // The done wake went and the rows still read done: the orchestrator's last word from belay is that wake, and nothing has moved since.
-  const doneCurrent = () => { if (!lastSnap || lastSnap.failed) return false; const d = require('./done-wake.cjs').doneOf(lastSnap, last); return !!d && sent.has(`done:${d.key}`); };
-  return { poll, active: () => last.slice(), snapshot: () => lastSnap, doneCurrent };
-}
+// The watcher both wake paths hold lives in policy-watcher.cjs.
+const createPolicyWatcher = (opts) => require('./policy-watcher.cjs').createPolicyWatcher(opts);
 
 // Landed: merged, and the integration's checks did not fail. The executor's build gate, the stalled wake and the E1 build raise all read this one test.
 const mergedOk = (d) => !!(d.integration && d.integration.state === 'merged') && d.integration.passed !== false && d.integration.checks_passed !== false && !(d.integration.checks_unfinished && d.integration.checks_unfinished.length); // the core's per-task fact (integration-state.cjs), which already counts a work landed through its fix

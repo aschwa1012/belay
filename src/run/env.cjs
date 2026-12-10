@@ -38,8 +38,9 @@ const SCRUB_ENV_EXTRA = ['MCP_TOOL_TIMEOUT'];
 // The child environment is an allowlist: a worker or orchestrator gets what the process needs to run and nothing the operator's
 // shell or the lead session happens to hold. Credentials (GH_TOKEN, ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, OPENAI_API_KEY),
 // base-URL redirects (ANTHROPIC_BASE_URL), the VS Code git askpass bridge (GIT_ASKPASS, VSCODE_GIT_IPC_HANDLE) and the lead's
-// session handles (CLAUDECODE, CLAUDE_PID, CODEX_COMPANION_*) are absent because they are not listed. Belay is subscription-only;
-// a billing variable must never reach a launch (the ready gate also refuses an init whose apiKeySource is not "none").
+// session handles (CLAUDECODE, CLAUDE_PID, CODEX_COMPANION_*) are absent because they are not listed. Belay is subscription-only
+// unless the user opts in (belay run --allow-api-key, below): a billing variable never reaches a launch otherwise, and the ready gate also
+// refuses an init whose apiKeySource is not "none".
 // Names compare case-insensitively (Windows spells `Path` and `SystemRoot` as it likes); the original spelling is kept.
 const ALLOW_EXACT = new Set([
   // process and shell basics
@@ -81,6 +82,14 @@ function parseEnvAllow(src) {
   }
   return new Set(names.map((n) => n.toUpperCase()));
 }
+// The opt-in to billing on an API key. Only the launching user can give it, to `belay run`, by --allow-api-key or by their own
+// BELAY_ALLOW_API_KEY (run-api-key.cjs); `belay run` then sets this internal variable, which every child inherits and which no
+// `belay run` ever honours as an opt-in, so a worker's adapter sees the same answer and a nested run cannot claim it. Off, nothing
+// below changes. On, the two variables Claude Code reads for an API credential pass from belay's own environment into a Claude Code
+// launch; base-URL redirects and every other name stay scrubbed.
+const ALLOW_API_KEY_ENV = 'BELAY_API_KEY_OPT_IN';
+const API_KEY_NAMES = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
+const apiKeyAllowed = (env = process.env) => !!env && env[ALLOW_API_KEY_ENV] === '1';
 // `BELAY_` carries belay's own settings (BELAY_FAKE_ is scrubbed first); `FAKE_` is the test fakes' knobs, which the test
 // processes put in their own environment and the fake executables read.
 const ALLOW_PREFIXES = ['BELAY_', 'FAKE_', 'LC_'];
@@ -103,13 +112,15 @@ const CODEX_RUST_LOG = 'codex_core=debug,codex_rmcp_client=debug,rmcp=info';
 function buildEnv(base, { substrate = 'claude-code', cwd = null, mcpToolTimeoutMs = null, workerId = null, interactive = false, orchestrator = false, tempDir = null, connectorsOff = false } = {}) {
   const src = base || process.env;
   const extra = parseEnvAllow(src);
+  const optIn = apiKeyAllowed(src);
   const out = {};
   for (const [k, v] of Object.entries(src)) {
     if (SCRUB_EXACT.includes(k)) continue;
     if (SCRUB_CWD.includes(k)) continue;
     if (SCRUB_ENV_EXTRA.includes(k)) continue;
     if (SCRUB_PREFIXES.some((p) => k.startsWith(p))) continue;
-    if (!allowed(k) && !extra.has(k.toUpperCase()) && !(interactive && INTERACTIVE_EXACT.has(k.toUpperCase())) && !(orchestrator && ORCHESTRATOR_EXACT.has(k.toUpperCase()))) continue;
+    const apiKey = optIn && substrate === 'claude-code' && API_KEY_NAMES.includes(k.toUpperCase());
+    if (!apiKey && !allowed(k) && !extra.has(k.toUpperCase()) && !(interactive && INTERACTIVE_EXACT.has(k.toUpperCase())) && !(orchestrator && ORCHESTRATOR_EXACT.has(k.toUpperCase()))) continue;
     if (k.toUpperCase() === 'CLAUDE_CODE_OAUTH_TOKEN' && substrate !== 'claude-code') continue; // Claude's credential, not Codex's
     out[k] = v;
   }
@@ -145,4 +156,4 @@ function buildEnv(base, { substrate = 'claude-code', cwd = null, mcpToolTimeoutM
   return require('../core/long-paths.cjs').withLongPaths(out); // a worker's git reads a tree with paths past 260 characters as belay's does
 }
 
-module.exports = { parseEnvAllow, ALLOW_EXACT, ALLOW_PREFIXES, WORKER_MARKER, SCRUB_EXACT, SCRUB_PREFIXES, SCRUB_CWD, SCRUB_ENV_EXTRA, CODEX_RUST_LOG, buildEnv, fwd };
+module.exports = { apiKeyAllowed, ALLOW_API_KEY_ENV, API_KEY_NAMES, parseEnvAllow, ALLOW_EXACT, ALLOW_PREFIXES, WORKER_MARKER, SCRUB_EXACT, SCRUB_PREFIXES, SCRUB_CWD, SCRUB_ENV_EXTRA, CODEX_RUST_LOG, buildEnv, fwd };

@@ -219,6 +219,9 @@ async function main(argv) {
     if (refused) { process.stderr.write(refused); return 1; }
   }
 
+  // The internal API-key opt-in (src/run/env.cjs) is `belay run`'s alone to set: any other command starts with it cleared.
+  if (name !== 'run') delete process.env.BELAY_API_KEY_OPT_IN;
+
   let result;
   try {
     // Lazy: the module is loaded only now, once its name has matched.

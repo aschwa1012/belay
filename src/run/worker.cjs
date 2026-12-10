@@ -39,7 +39,7 @@ function newWorkerRecord({ id, substrate, worktree, dataDir, taskId, model, allo
     permissionMode: permissionMode || L.DEFAULT_PERMISSION_MODE, sandbox: sandbox || L.DEFAULT_CODEX_SANDBOX,
     // ADR 0021 decisions 3-4: what the last launch's system/init said it started with (noteInit); null
     // until a ready event carries it, always null for Codex.
-    permissionModeEffective: null, claudeCodeVersion: null,
+    permissionModeEffective: null, claudeCodeVersion: null, apiKeySource: null,
     permissionPrompt, permitWaitMs, // ADR 0020 decision 1: opt-in per spawn, carried across a restart
     streamPath: L.fwd(path.join(dir, 'stream.jsonl')), stderrPath: L.fwd(path.join(dir, 'stderr.txt')),
     parser: createParser(substrate), child: null, pid: null, sessionId: null, state: 'starting',
@@ -197,6 +197,7 @@ function rowOf(w, state, { runId, adapterPid }) {
     // ADR 0021 decision 3: set only by a launch this record made, so an adopted record claims nothing.
     permission_mode_requested: w.permissionModeEffective ? w.permissionMode : null,
     permission_mode_effective: w.permissionModeEffective, claude_code_version: w.claudeCodeVersion,
+    api_key_source: w.apiKeySource || null,
     effort_requested: w.effort || null, max_budget_usd: w.maxBudgetUsd == null ? null : w.maxBudgetUsd, model_requested: w.model || null, // ADR 0028 decision 3: the request, not the level the substrate used
     agent_type: w.agentType || null, // spawn's agent_type: the retrieval tier of this worker's searches is read from here
     ...(w.substrate !== 'claude-code' ? { tools: null } : w.toolsUnknown ? {} : { tools: w.tools || require('./surface.cjs').CLAUDE_TOOLS }), // a refused adopt writes no tools: its row keeps whatever it had, never the six // ADR 0024 amendment 4: the built-in list this worker runs with, on the row; a relaunch reads it here and never from argv.json
@@ -468,6 +469,7 @@ function noteInit(w, ready) {
   if (w.substrate === 'claude-code') {
     w.permissionModeEffective = f.permission_mode_effective;
     w.claudeCodeVersion = f.claude_code_version;
+    w.apiKeySource = (ready && typeof ready.api_key_source === 'string' && ready.api_key_source) || null; // as Claude Code reports it: "none" is the subscription; any other name is a billing source the user opted in to
     w.surface = require('./pass-argv.cjs').record(w, ready); // a locked launch records no setting sources, denied list or exclusions; a pass one its own (pass-argv.cjs)
   }
   return f;

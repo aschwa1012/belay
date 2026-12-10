@@ -352,7 +352,9 @@ async function viewed(name, args, run, facts = null) { // `facts`: { call, dataD
   // A filtered listing (states, or any other narrowing the core applies) holds only some of a work's fixes and reviews: the work's fix_round is read from the whole list.
   const all = Object.keys(rest).length && answer && Array.isArray(answer.tasks) && answer.tasks.length ? await run({}) : answer;
   const out = require('./views-lean.cjs').lean(taskList(answer, { task_ids: ids }), answer, facts && facts.runId, all); // the plan, search lines, environment facts and run caps are left out of every row (views-lean.cjs); view debug has them
-  return facts ? require('./task-facts.cjs').add(out, { ...facts, detail: Array.isArray(ids) && ids.length > 0 }) : out;
+  const detail = Array.isArray(ids) && ids.length > 0;
+  const full = facts ? await require('./task-facts.cjs').add(out, { ...facts, detail }) : out;
+  return detail ? full : require('./views-settled.cjs').collapse(full); // a finished task is one short row and a long free text is cut; task_ids gives the row whole
 }
 
 module.exports = { compactTask, compactCheck, taskList, taskEvaluate, integrate, withTask, memoryReport, leaseRelease, viewed, isViewed, VIEWED, SPEC_HEAD };

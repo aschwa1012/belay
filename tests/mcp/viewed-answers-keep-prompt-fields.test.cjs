@@ -109,7 +109,7 @@ test('the real adapter answers every field the prompts name, for task_create, st
   const got = await answers(a);
   for (const tool of Object.keys(G.SPEC)) assert.deepStrictEqual(G.answerProblems(tool, got), [], `${tool}: a field the prompt names is missing from the viewed answer (answer keys: ${JSON.stringify(Object.keys(got.batch))})`);
   // The review block the prompts describe: fix and conflict as strings, the run's limits once.
-  const rv = got.list.tasks.find((x) => x.review);
+  const rv = got.list.tasks.find((x) => x.review && typeof x.review === 'object'); // a finished task's row names the review's state only
   assert.match(rv.review.fix, /^\d+\/\d+, hard cap 5 \(\d+ left under it\)$/);
   assert.match(rv.review.conflict, /^\d+\/\d+$/);
   assert.strictEqual(got.list.run_caps.fix_hard_cap, 5);
