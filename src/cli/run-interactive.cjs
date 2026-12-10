@@ -27,12 +27,12 @@ function emptyOrchestratorBlock() {
   };
 }
 
-// `--interactive` is the one flag this command takes beyond --effort; what is left is the spec path.
+// `--interactive` and `--continue` are the flags this command takes beyond --effort; what is left is the spec path.
 function takeFlag(argv) {
   const rest = [];
-  let interactive = false;
-  for (const a of argv) { if (a === '--interactive') interactive = true; else rest.push(a); }
-  return { rest, interactive };
+  let interactive = false, cont = false;
+  for (const a of argv) { if (a === '--interactive') interactive = true; else if (a === '--continue') cont = true; else rest.push(a); }
+  return { rest, interactive, continue: cont };
 }
 
 // Spec keys `mode`, `interactive_surface_ms` and `fullscreen`; `{ error }` or `{ fields }`.

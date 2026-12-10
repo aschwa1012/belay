@@ -106,6 +106,7 @@ function initEvent() {
   const ev = { type: 'system', subtype: 'init', session_id: SESSION, tools: surfaceTools(),
     permissionMode: PERMISSION_MODE, claude_code_version: VERSION, plugins: PLUGINS, model: MODEL,
     apiKeySource: process.env.FAKE_API_KEY_SOURCE || 'none', cwd: process.cwd() }; // a real system/init names the folder the session started in
+  if (process.env.FAKE_INIT_LISTS === '1') Object.assign(ev, { skills: ['s-one', 's-two'], agents: ['a-one'], slash_commands: ['c1', 'c2', 'c3'], messaging_socket_path: 'C:/fake/sock' }); // the lists a real init carries (surface-record.cjs)
   if (MCP === 'absent') return ev;
   ev.mcp_servers = MCP === 'none' || !launchedBelay().present ? [] : [{ name: 'belay', status: MCP }];
   if (FAKE_SURFACE && (!FAKE_SURFACE_ON_RESUME || isResume)) {

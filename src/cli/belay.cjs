@@ -34,7 +34,7 @@ const COMMANDS = {
   init:   { mode: 'W', module: './cmd-init.cjs',   summary: 'write the config file and create the data dir; --spec writes a starter spec, --gitignore adds the data dir to .gitignore; prints the next command' },
   doctor: { mode: 'R', module: './cmd-doctor.cjs', summary: 'check config, store and substrate binaries; read-only unless --fix' },
   prompt: { mode: 'R', module: './cmd-prompt.cjs',  summary: 'prompt [--interactive|--headless] [--out <file> [--force]]: print the orchestrator template belay ships for that mode; --out writes it as UTF-8 (a copy to edit; refuses to overwrite without --force)' },
-  run:    { mode: 'W', module: './cmd-run.cjs',    summary: 'run [<spec.json>] [--interactive]: spawn the orchestrator and hold its stdin; the store owner for the run. With --interactive and no spec file, belay-spec.json here or built-in defaults' },
+  run:    { mode: 'W', module: './cmd-run.cjs',    summary: 'run [<spec.json>] [--interactive] [--continue]: spawn the orchestrator and hold its stdin; the store owner for the run. With --interactive and no spec file, belay-spec.json here or built-in defaults' },
   stop:   { mode: 'C', module: './cmd-stop.cjs',   summary: "stop a live run: close the orchestrator's stdin, wait, kill by exact pid, then report and reap its workers" },
   status: { mode: 'R', module: './cmd-status.cjs', summary: 'the truth ladder for a run: six rungs, each naming what established it' },
   tasks:   { mode: 'R', module: './cmd-tasks.cjs',   summary: 'list a run\'s task rows: state, lease, holder liveness, checkpoint, dependencies' },

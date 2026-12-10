@@ -141,7 +141,7 @@ async function readyWorker(c, env, treeTask, role = 'builder', label = role) { /
   if (!wt || !wt.path || wt.removed_at) return { res: S.exception(`${label} ${c.worker} is ${w.state === 'dead' || w.state === 'stopped' ? w.state : 'gone'}: ${w.substrate === 'codex' ? 'a Codex worker is not replaced by a Claude Code one' : shared ? `a shared builder is not replaced by a fresh one, which would not be that label's builder; amend the task's plan to a build spawn without share, or name a worker with build: { worker }` : !spawn ? `the plan has no ${role === 'refuter' ? 'review' : 'build'} spawn to start another` : !env.spawn ? 'this run has no spawn path' : `${treeTask} has no belay worktree to start a ${role === 'refuter' ? 'reviewer' : 'coder'} in`}; ${tried.slice(1).join('; ')}`) };
   const unsettled = await settleKin(env, idleKin, wt.path);
   if (unsettled) return { res: unsettled };
-  return { fresh: { tree: wt.path, agent_type: spawn.agent_type, substrate: spawn.substrate || 'claude-code', id: `${role === 'refuter' ? 'rev' : 'bld'}-${require('node:crypto').randomUUID().slice(0, 8)}` } };
+  return { fresh: { tree: wt.path, agent_type: spawn.agent_type, substrate: spawn.substrate || 'claude-code', model: spawn.model, effort: spawn.effort, id: `${role === 'refuter' ? 'rev' : 'bld'}-${require('node:crypto').randomUUID().slice(0, 8)}` } };
 }
 
 // Gives `taskId` to the worker readyWorker chose. A live or restarted one is assigned it with the prompt. A fresh one is started WITH the task (the spawn assigns it
@@ -158,7 +158,7 @@ async function giveTask(c, env, b, { taskId, ref, prompt = null, pausedOk = fals
   }
   let row;
   try {
-    row = await env.spawn({ substrate: b.fresh.substrate || 'claude-code', worktree: b.fresh.tree, task_id: taskId, agent_type: b.fresh.agent_type, worker_id: b.fresh.id, ...(prompt ? { prompt } : {}) });
+    row = await env.spawn({ substrate: b.fresh.substrate || 'claude-code', worktree: b.fresh.tree, task_id: taskId, agent_type: b.fresh.agent_type, ...(b.fresh.model ? { model: b.fresh.model } : {}), ...(b.fresh.effort ? { effort: b.fresh.effort } : {}), worker_id: b.fresh.id, ...(prompt ? { prompt } : {}) });
   } catch (e) {
     if (SG.isRefusal(e)) return SG.skipped(`the adapter is shutting down as the replacement was started; ${taskId} stands unassigned and the retake gives it out`); // written or not, a skip: the fix and re-review steps take a task left unassigned back in hand
     if (e && e.code === 'E_PAUSED') return written ? S.exception(`the run was paused as the replacement was started; ${taskId} stands unassigned`, ref) : { outcome: 'skipped', error: 'E_PAUSED: the run was paused as the replacement was started; the claim is reopened and the step retaken after the resume' };

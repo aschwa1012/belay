@@ -30,6 +30,15 @@ test('diffWorkers: a worker first seen dead before the baseline began, or stoppe
   assert.deepEqual(next.w3, { turns: 2, state: 'stopped' });
 });
 
+test('diffWorkers: an operator stop wakes once; the orchestrator\'s own stop and belay\'s closes do not', () => {
+  const prev = { w5: { turns: 1, state: 'stopping' }, w6: { turns: 1, state: 'running' }, w7: { turns: 1, state: 'running' } };
+  const stopped = (id, by) => ({ id, run_id: RUN, state: 'stopped', turns: 1, seq: 9, stopped_by: by });
+  const { events, next } = diffWorkers({ prev, rows: [stopped('w5', 'operator'), stopped('w6', 'orchestrator'), stopped('w7', 'retire')], runId: RUN });
+  assert.deepEqual(events, [{ worker_id: 'w5', event: 'operator_stop', turn: 1, seq: 9 }]);
+  assert.match(wakeText(events[0]), /w5 was stopped by the operator/);
+  assert.deepEqual(diffWorkers({ prev: next, rows: [stopped('w5', 'operator')], runId: RUN }).events, [], 'not told again');
+});
+
 test('diffWorkers: a turns increase of 1 wakes once with that turn', () => {
   const prev = { w4: { turns: 1, state: 'running' } };
   const rows = [{ id: 'w4', run_id: RUN, state: 'running', turns: 2, seq: 9 }];
