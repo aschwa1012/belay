@@ -27,6 +27,10 @@ async function redHeadOf(core, runId) {
     const { integrations } = await core.integration.list({ run_id: runId });
     const rf = RF.ctxOf({ runId, tasks, integrations });
     const head = RF.headRow(rf);
+    if (head && head.state === 'evaluated' && head.passed === true) { // lifted by hand: a merge that passed without the failed check running again is still red (lifted-halt.cjs)
+      const left = require('../run/lifted-halt.cjs').unrerun(integrations, runId);
+      return left.length ? { integration: head.id, task: left[0].task ? RF.rootIdOf(rf, left[0].task) : null, lifted: true } : null;
+    }
     if (!head || head.state !== 'evaluated' || head.passed !== false) return null;
     return { integration: head.id, task: RF.blamedOf(rf) };
   } catch { return null; }

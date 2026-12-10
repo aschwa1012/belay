@@ -182,7 +182,7 @@ The full list is in the release notes. The ones most likely to matter:
 - **A worker's writes are not fenced to its tree.** That covers Edit, Write and shell commands.
 - **Merges run one at a time.** All the check commands of a merge you or the orchestrator make share a 540-second budget, so keep checks short. A merge the run's plan makes gets the sum of its commands' own time-outs instead, at most 6 hours.
 - **A merge made by hand is accepted for unreviewed or refuted work.** `belay worktree merge` is your override: it prints the review state it merged over (held, refuted by which worker, not reviewed, or not yet decided; also `review_at_merge` in `--json`) and that the run's merge checks were not run, but it does not refuse.
-- **Read the last merge's result before you land.** A headless run that ends with failing merged code exits 0 and prints nothing about it. A merge made with `evaluate: false` can lift a red-head halt and report "checks passed" while an earlier task's check still fails.
+- **Read the last merge's result before you land.** A headless run that ends with failing merged code exits 0 and prints nothing about it. A merge made with `evaluate: false` and a check of its own lifts a red-head halt; the done wake and the closing report then say which earlier check was not re-run, and the "needs a look" line still reads the head as red.
 - **The rule that a worker is refused the review of work it wrote has holes:**
   - two reviewers in one tree;
   - a shared reviewer writing while a fix runs in that tree;
