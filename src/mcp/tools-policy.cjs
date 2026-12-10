@@ -9,8 +9,8 @@ const POLICY_PROPERTY = {
   type: ['object', 'null'],
   description: 'What belay does for this task. A field left out takes the run plan, or is yours when the run has none; set a field to null to keep that step yourself. On amend it replaces the plan. null: no plan, no default. Its steps and hand-backs do not wake you; exceptions, escalations and the done wake do, with a digest. The run plan names build, review, fix, re_review and integrate; set a field here only to change it for this task',
   properties: {
-    build: { type: ['object', 'null'], description: '{worker: id} or {spawn: {agent_type, worker_id?}, share?: label}; when open and its deps are done' },
-    review: { type: ['object', 'array', 'null'], description: '{worker: id} or {spawn: {agent_type, worker_id?}, share?: label}, or a list of up to 4 (each reviews; all must hold); when the task passes (a review: when its deps are done; one object). One share label, one spawned reviewer (build: one builder), each task its own review' },
+    build: { type: ['object', 'null'], description: '{worker: id} or {spawn: {agent_type, worker_id?, model?, effort?}, share?: label}; when open and its deps are done' },
+    review: { type: ['object', 'array', 'null'], description: '{worker: id} or {spawn: {agent_type, worker_id?, model?, effort?}, share?: label}, or a list of up to 4 (each reviews; all must hold); when the task passes (a review: when its deps are done; one object). One share label, one spawned reviewer (build: one builder), each task its own review' },
     fix: { enum: ['builder', null] },
     re_review: { enum: ['refuter', null] },
     integrate: { enum: ['on_hold', null] },
