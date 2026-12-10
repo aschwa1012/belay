@@ -35,6 +35,8 @@
     "!src/mod/tests/",
     "README.md",
     "INSTALL.md",
+    "CHANGELOG.md",
+    "docs/known-limits.md",
     "LICENSE"
   ],
   "scripts": {
