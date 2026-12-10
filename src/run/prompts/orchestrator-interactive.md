@@ -1,4 +1,4 @@
-# Orchestrator prompt template <!-- belay-prompt 0.6.0 -->
+# Orchestrator prompt template <!-- belay-prompt 0.6.1 -->
 
 <!-- belay-mode: interactive -->
 
