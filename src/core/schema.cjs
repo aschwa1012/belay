@@ -349,6 +349,10 @@ const MIGRATIONS = [
   'ALTER TABLE worker ADD COLUMN turn_error TEXT',
   // 1 while a background task of the worker is running, from its own stream's task events (background.cjs); 0 otherwise, null on a row written before the column.
   'ALTER TABLE worker ADD COLUMN bg_running INTEGER',
+  // The apiKeySource a Claude Code session reported in its system/init ("none" is the subscription); any other value is a billing source the user opted in to (belay run --allow-api-key). A label only, never a credential.
+  'ALTER TABLE worker ADD COLUMN api_key_source TEXT',
+  // The run's API-key billing facts (run-billing.cjs), JSON text { allowed, from, names, orchestrator_source | orchestrator_reported }; null unless the user opted in.
+  'ALTER TABLE run ADD COLUMN api_billing TEXT',
 ];
 
 // Indexes over the columns above. They run after MIGRATIONS because a store that predates a column cannot

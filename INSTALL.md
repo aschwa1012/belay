@@ -34,7 +34,7 @@ claude --version
 
 It must print `2.1.280` or later. A session that reports an older version is stopped.
 
-belay runs on your subscription only. It does not pass `ANTHROPIC_API_KEY` or similar variables to the sessions it starts, and it refuses a worker that reports any API key source.
+belay runs on your subscription by default. It does not pass `ANTHROPIC_API_KEY` or similar variables to the sessions it starts, and it refuses a worker that reports any API key source. To run on an API key instead, start the run with `belay run --allow-api-key`, or with your own `BELAY_ALLOW_API_KEY=1` in the shell that starts it. A config file or a run spec cannot turn it on, a worker cannot either, and a run that already bills a key does not pass it on. belay then passes `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` from your environment to its Claude Code sessions, says so on one line at the start, accepts a session billed to a key, and records the source for each worker and the orchestrator (`belay agents` and `belay status` show it). The key is then in every worker's shell environment, and the costs belay shows are real dollars. Codex is not covered.
 
 belay starts every session in Claude Code's `auto` permission mode. A worker that gets `default` instead is accepted. The interactive orchestrator must get `auto`, or belay ends the session and names the mode it got.
 

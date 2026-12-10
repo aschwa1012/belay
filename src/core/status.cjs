@@ -187,7 +187,7 @@ async function get(E, caller, args = {}) {
     rungs,
     // Fix round: reuse runAdapterAlive (the run-alive rung's own fact) so this can't drift from it.
     run: runRow
-      ? { id: runRow.id, epoch: runRow.epoch, adapter_pid: runRow.adapter_pid, alive: runAdapterAlive, ended_at: runRow.ended_at, exit_reason: runRow.exit_reason, paused_at: runRow.paused_at == null ? null : runRow.paused_at, paused_by: runRow.paused_by == null ? null : runRow.paused_by, ...(runRow.orch_model_fallback ? { orch_model_fallback: runRow.orch_model_fallback } : {}), ...embedBoundsOf(E, runRow.id), ...(runRow.budget_usd != null ? { budget: require('./run-budget.cjs').statusBlock(E, runRow) } : {}) }
+      ? { id: runRow.id, epoch: runRow.epoch, adapter_pid: runRow.adapter_pid, alive: runAdapterAlive, ended_at: runRow.ended_at, exit_reason: runRow.exit_reason, paused_at: runRow.paused_at == null ? null : runRow.paused_at, paused_by: runRow.paused_by == null ? null : runRow.paused_by, ...(runRow.orch_model_fallback ? { orch_model_fallback: runRow.orch_model_fallback } : {}), ...(runRow.api_billing ? { api_billing: runRow.api_billing } : {}), ...embedBoundsOf(E, runRow.id), ...(runRow.budget_usd != null ? { budget: require('./run-budget.cjs').statusBlock(E, runRow) } : {}) }
       : null,
     // build step 6b: a forgotten row is hidden here too, the same rule worker.list's default carries.
     workers: allWorkers.filter(w => w.state !== 'forgotten').map(w => ({
@@ -199,6 +199,7 @@ async function get(E, caller, args = {}) {
       mid_turn: w.mid_turn, death_established_by: w.death_established_by, stopped_by: w.stopped_by == null ? null : w.stopped_by, ...(w.silent_since != null && w.state === 'running' ? { silent_since: w.silent_since, silent_kind: w.silent_kind || null } : {}),
       ...(w.model_fallback ? { model_fallback: w.model_fallback } : {}),
       ...(w.turn_error ? { turn_error: w.turn_error } : {}),
+      ...(w.api_key_source && w.api_key_source !== 'none' ? { api_key_source: w.api_key_source } : {}), // billed to a key the user opted in to: said on the row, never silent
       ...(serves.has(w.id) ? { serves: serves.get(w.id) } : {}),
     })),
   };
