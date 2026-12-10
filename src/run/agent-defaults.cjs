@@ -75,7 +75,20 @@ function fromConfig(found) {
   if (parsed.error) return { error: `${found.path}: ${parsed.error}` };
   const top = found && found.found && found.config ? found.config.worker_surface : undefined; // the default for every type
   if (top !== undefined && !WS.check(top)) return { error: `${found.path}: worker_surface must be one of ${WS.MODES.join(', ')}` };
-  return { types: parsed.value, path: found && found.found ? found.path : null, surface: top === undefined ? null : top };
+  const allow = workersAllowSubagents(found && found.found && found.config ? found.config.workers : undefined);
+  if (allow.error) return { error: `${found.path}: ${allow.error}` };
+  return { types: parsed.value, path: found && found.found ? found.path : null, surface: top === undefined ? null : top, ...(allow.value ? { allowSubagents: true } : {}) };
+}
+
+// The config's `workers` block: so far only `allow_subagents` (true lifts the denied list of a pass-mode worker and the guard against a
+// worker's shell starting its own session). Returns { value } or { error }.
+function workersAllowSubagents(block) {
+  if (block === undefined || block === null) return { value: false };
+  if (typeof block !== 'object' || Array.isArray(block)) return { error: 'workers must be an object' };
+  const bad = Object.keys(block).find((k) => k !== 'allow_subagents');
+  if (bad) return { error: `workers.${bad} is not a setting (known: allow_subagents)` };
+  if (block.allow_subagents !== undefined && typeof block.allow_subagents !== 'boolean') return { error: 'workers.allow_subagents must be true or false' };
+  return { value: block.allow_subagents === true };
 }
 
 // One value and its source: the explicit one if given (an empty string is not given), else the configured default,
@@ -118,9 +131,9 @@ function forOrchestrator(defaults, { model, effort, builtinModel }) {
 // Written beside the adapter's mcp.json only when the config sets a worker type's default or a top-level worker_surface, so a run
 // without any has the argv and files it always had. `surface` is in the file only when set. Returns the file's path, or null.
 function writeFile(dir, defaults) {
-  if (!defaults || !(Object.keys(defaults.types).some((t) => t !== 'orchestrator') || defaults.surface)) return null;
+  if (!defaults || !(Object.keys(defaults.types).some((t) => t !== 'orchestrator') || defaults.surface || defaults.allowSubagents)) return null;
   const file = `${String(dir).split('\\').join('/')}/agent-defaults.json`;
-  require('node:fs').writeFileSync(file, `${JSON.stringify({ path: defaults.path, types: defaults.types, ...(defaults.surface ? { surface: defaults.surface } : {}) }, null, 2)}\n`);
+  require('node:fs').writeFileSync(file, `${JSON.stringify({ path: defaults.path, types: defaults.types, ...(defaults.surface ? { surface: defaults.surface } : {}), ...(defaults.allowSubagents ? { allow_subagents: true } : {}) }, null, 2)}\n`);
   return file;
 }
 

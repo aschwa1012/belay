@@ -1,0 +1,107 @@
+'use strict';
+require('../helpers/temp-root.cjs').enforceSafeTemp(process.env); // scratch never lands in an indexed folder, even for a bare `node file`
+// pass-worker-argv.test.cjs — worker_surface "pass" for a Claude Code builder worker, driven over the fake executable: the argv of a
+// fresh launch and of a resume, and what the start check accepts and refuses in pass mode. The locked launch is pinned by the
+// existing surface tests, which this change leaves unchanged.
+
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const { createRunManager } = require('../../src/run/index.cjs');
+const { createFakeCore } = require('./fake-core.cjs');
+const { cleanup } = require('../core/helpers.cjs');
+const L = require('../../src/run/launch.cjs');
+const PA = require('../../src/run/pass-argv.cjs');
+
+const FAKE = path.join(__dirname, 'fakes', 'fake-claude.cjs').replace(/\\/g, '/');
+const fwd = (p) => String(p).replace(/\\/g, '/');
+
+function sandbox() {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-pass-argv-'));
+  fs.mkdirSync(path.join(d, 'wt'), { recursive: true });
+  return { data: fwd(d), worktree: fwd(path.join(d, 'wt')) };
+}
+
+const mgr = (sb, core, agentDefaults) => createRunManager({
+  core, dataDir: sb.data, runId: 'run-pass', agentDefaults,
+  paths: { claudeExe: FAKE, codexExe: FAKE, userSettings: path.join(__dirname, 'fixtures', 'user-settings.json') },
+});
+const PASS = { types: {}, path: null, surface: 'pass' };
+const argvOf = (sb, id) => JSON.parse(fs.readFileSync(path.join(sb.data, 'workers', id, 'argv.json'), 'utf8')).spec.args;
+
+test('pass: a fresh launch and a resume drop the fixed surface, deny the agent tools, and keep belay\'s config last', async () => {
+  const sb = sandbox();
+  const m = mgr(sb, createFakeCore(), PASS);
+  try {
+    await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-pass' });
+    const check = (args, resumed) => {
+      for (const gone of ['--tools', '--setting-sources=', '--strict-mcp-config']) assert.ok(!args.includes(gone), `${gone} is dropped`);
+      assert.equal(args[args.indexOf('--disallowedTools') + 1], PA.SUBAGENT_TOOLS.join(','));
+      const at = args.indexOf('--mcp-config');
+      assert.equal(args.length, at + (resumed ? 4 : 2), 'belay\'s --mcp-config is the last flag (a resume only adds its own)');
+    };
+    check(argvOf(sb, 'w-pass'), false);
+    const settings = JSON.parse(fs.readFileSync(path.join(sb.data, 'workers', 'w-pass', 'settings.json'), 'utf8'));
+    assert.ok(!('enabledPlugins' in settings), 'no plugin-disable block');
+    await m.restart({ worker_id: 'w-pass' });
+    const args = argvOf(sb, 'w-pass');
+    assert.ok(args.includes('--resume'));
+    check(args, true);
+    await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-res', agent_type: 'researcher' });
+    assert.ok(argvOf(sb, 'w-res').includes('--tools'), 'a researcher stays locked in pass mode');
+    assert.equal(L.buildEnv({}, { connectorsOff: true }).ENABLE_CLAUDEAI_MCP_SERVERS, 'false');
+    assert.equal(L.buildEnv({}, {}).ENABLE_CLAUDEAI_MCP_SERVERS, undefined);
+  } finally {
+    await m.shutdown();
+    cleanup(sb.data);
+  }
+});
+
+test('pass: an adopted reviewer relaunches locked, whatever files its folder holds', async () => {
+  const sb = sandbox(); const core = createFakeCore();
+  const a = mgr(sb, core, PASS); let b = null;
+  try {
+    await a.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-rev', agent_type: 'reviewer' });
+    await a.stop({ worker_id: 'w-rev', mode: 'kill', timeout_ms: 8000 });
+    fs.writeFileSync(path.join(sb.data, 'workers', 'w-rev', 'surface-mode'), 'pass'); // what a reviewer's shell could write
+    b = mgr(sb, core, PASS); // a second adapter of the run adopts it from the row
+    await b.restart({ worker_id: 'w-rev', first_turn_timeout_ms: 30000 });
+    const args = argvOf(sb, 'w-rev');
+    assert.ok(args.includes('--tools') && args.includes('--strict-mcp-config') && !args.includes('--disallowedTools'));
+    // and a pass coder whose task becomes a review task relaunches locked, on the same manager
+    await b.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-co', agent_type: 'coder' });
+    assert.ok(!argvOf(sb, 'w-co').includes('--tools'), 'a coder starts pass');
+    core.task.get = async ({ task_id }) => ({ id: task_id, acceptance: { verdict: true } });
+    b._worker('w-co').taskId = 't-review';
+    await b.restart({ worker_id: 'w-co', first_turn_timeout_ms: 30000 });
+    assert.ok(argvOf(sb, 'w-co').includes('--tools'), 'the relaunch is locked');
+  } finally {
+    if (b) await b.shutdown();
+    await a.shutdown();
+    cleanup(sb.data);
+  }
+});
+
+test('pass: the start check accepts the user\'s own plugin, server and built-ins, and refuses a denied tool', async () => {
+  const sb = sandbox();
+  const m = mgr(sb, createFakeCore(), PASS);
+  try {
+    process.env.FAKE_SURFACE = 'pass-extras';
+    const row = await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-extras' });
+    assert.equal(row.state, 'running');
+    assert.ok(row.surface.plugins.length && row.surface.plugins.every((p) => !('path' in p)), 'plugin names only');
+    assert.deepStrictEqual(m._worker('w-extras').surface.denied, PA.SUBAGENT_TOOLS, 'the surface record states the denied list');
+    process.env.FAKE_SURFACE = 'denied-tool';
+    await assert.rejects(
+      () => m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-denied' }),
+      (e) => e.code === 'E_NO_READY' && /SendMessage/.test(e.detail.reason),
+    );
+  } finally {
+    delete process.env.FAKE_SURFACE;
+    await m.shutdown();
+    cleanup(sb.data);
+  }
+});

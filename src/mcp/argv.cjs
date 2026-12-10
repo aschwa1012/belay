@@ -25,7 +25,8 @@ function readAgentDefaults(file) {
   const checked = AD.parseAgentsBlock(parsed && parsed.types);
   if (checked.error) die(`--agent-defaults ${file}: ${checked.error}`);
   if (parsed.surface !== undefined && !require('../run/worker-surface.cjs').check(parsed.surface)) die(`--agent-defaults ${file}: surface must be pass or locked`);
-  return { path: parsed.path || null, types: checked.value, ...(parsed.surface ? { surface: parsed.surface } : {}) };
+  if (parsed.allow_subagents !== undefined && parsed.allow_subagents !== true) die(`--agent-defaults ${file}: allow_subagents must be true when present`);
+  return { path: parsed.path || null, types: checked.value, ...(parsed.surface ? { surface: parsed.surface } : {}), ...(parsed.allow_subagents ? { allowSubagents: true } : {}) };
 }
 
 function parseArgv(argv) {

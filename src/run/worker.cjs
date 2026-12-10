@@ -468,7 +468,7 @@ function noteInit(w, ready) {
   if (w.substrate === 'claude-code') {
     w.permissionModeEffective = f.permission_mode_effective;
     w.claudeCodeVersion = f.claude_code_version;
-    w.surface = require('../core/surface-record.cjs').build(ready, { settingSources: [], denied: [], exclusions: [], userSettingsFile: w.userSettingsFile || L.userSettingsPath() }); // locked launch: no setting sources, no denied list, no exclusions
+    w.surface = require('./pass-argv.cjs').record(w, ready); // a locked launch records no setting sources, denied list or exclusions; a pass one its own (pass-argv.cjs)
   }
   return f;
 }

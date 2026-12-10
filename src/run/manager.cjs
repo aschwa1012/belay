@@ -20,6 +20,7 @@ const { fail } = require('./errors.cjs');
 const { freshWorkerId, checkWorkerId, checkIdFree, validateSpawnArgs, checkMemoryQueries, discardUnstarted } = require('./spawn-args.cjs');
 const CS = require('./codex-surface.cjs'); // what belay sets on a Codex launch
 const AD = require('./agent-defaults.cjs'); // the config's per-agent-type model and effort defaults
+const PA = require('./pass-argv.cjs'); // worker_surface "pass": the user's own setup for a builder worker
 const TP = require('./tool-policy.cjs'); // ADR 0054 decision 4: a worker type's tool list
 const MP = require('./memory-preface.cjs'); // ADR 0042: the first-message preface and the memory hooks
 const GD = require('./launch-guard.cjs'); const NR = require('./note-review.cjs'); // GD: the launch refusals // the notes' review (the reviewer's brief, the short review job)
@@ -109,14 +110,18 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
     // is only ever sent to an adapter that was launched with --notes (a levers read that failed means off, and is recorded).
     w.notesOn = !!(ctx.memoryLevers && ctx.memoryLevers.notes) && !NR.isJob(w.id); // a review job gets no notes contract
     const adapterLog = L.wireLogPath(w.dir); // every worker adapter logs here (build 12 A1)
+    const allowSubagents = !!(agentDefaults && agentDefaults.allowSubagents === true); // workers.allow_subagents: lifts the denied list and the shell-session guard
+    const pass = PA.launchOptions({ mode: w.surfaceMode, allowSubagents, dataDir: root, runId }); // null for a locked worker
+    w.deniedTools = pass ? pass.denied : []; w.passExcludes = pass ? pass.excludes : []; // the argv, the start check and the surface record read these
     const { mcpJsonPath, settingsPath, plugins } = L.writeWorkerFiles({
+      pass, allowSessions: allowSubagents,
       dir: w.dir, workerId: w.id, runId, dataDir: root, mcpPath, settingsPath: settingsSource, logPath: adapterLog,
       permit: w.permissionPrompt, permitWaitMs: w.permitWaitMs, cwd: w.worktree, extraDirs: HM.hygieneDirs(w), // ADR 0024; ADR 0089 piece 1: a home-folder worker's trees
       notes: w.notesOn, // ADR 0047
     });
     // ADR 0007 §6 hygiene never degrades quietly: an unreadable/unparseable user settings file would
     // disable nothing, so the launch fails instead (a file that just does not exist is not a failure).
-    if (plugins.unreadable) fail('E_ARGS', plugins.error, { settings_path: plugins.path, worker_id: w.id });
+    if (plugins.unreadable && !pass) fail('E_ARGS', plugins.error, { settings_path: plugins.path, worker_id: w.id });
     w.plugins = plugins; w.userSettingsFile = settingsSource; // the surface record reads its names
     w.mcpJsonPath = mcpJsonPath;
     w.workerSettingsPath = settingsPath; w.settingsFingerprint = GD.fingerprint(settingsPath); // the bytes this manager wrote; launch() refuses a file that no longer matches
@@ -129,6 +134,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
   }
   const launch = (w, o) => require('./bind-launch.cjs').launchBound({ core, runId, root, mcpPath, writeRow, shutdownFlags }, w, () => launchNow(w, o)); // ADR 0045: one launch of a worker at a time, its bind opened first
   async function launchNow(w, { resume = null, prompt = null, path = 'spawn' } = {}) { // `path` ('spawn', 'message', 'restart') shapes the advice of an oversized-line refusal
+    const moved = PA.refresh(w, { defaults: agentDefaults, core }); if (moved && await moved) writeFilesFor(w); // the mode follows the worker's current type and task; a change rewrites its launch files. A run with no pass setting gets false, and no await
     try { GD.checkLaunch(w); } catch (e) { await GD.refuseLaunch(ctx, w, e, () => PI.pidLive(w)); } // sync and first (Codex's check-then-spawn stays one tick); only a refusal awaits
     const spec = LS.buildChecked(w, exeFor, { resume, prompt }, (sp) => AL.checkCommandLine(sp.exe, sp.args, { workerId: w.id, path })); // before any state change: an oversized line is refused, not thrown by spawn; a Codex prompt that does not fit goes on stdin
     w.argvHash = L.writeArgvJson(w.dir, spec);
@@ -148,7 +154,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
       // MCP_TOOL_TIMEOUT is set only with permission_prompt, always outside permit_wait_ms's own bound.
       exe: spec.exe, args: spec.args, cwd: w.worktree,
       env: L.buildEnv(process.env, {
-        substrate: w.substrate, cwd: w.worktree, workerId: w.id, tempDir: WT.make(runId, w.id, { dataDir: root }),
+        substrate: w.substrate, cwd: w.worktree, workerId: w.id, tempDir: WT.make(runId, w.id, { dataDir: root }), connectorsOff: w.surfaceMode === 'pass',
         mcpToolTimeoutMs: w.permissionPrompt ? w.permitWaitMs + 60000 : null,
       }),
       stdin: w.substrate === 'claude-code' ? 'pipe' : 'ignore', input: spec.stdinText, // a Codex prompt on stdin is written and closed by spawnWorker
@@ -225,6 +231,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
     } catch (e) { if (made) { try { fs.rmSync(L.workerDir(root, id), { recursive: true, force: true }); } catch { /* the original error is the one to report */ } } throw e; // a refusal writes nothing (ADR 0030): not even the id's directory
     } finally { pendingIds.delete(id); }
     try { await MP.spawnLevers(ctx, w); } catch (e) { await discardUnstarted(workers, w, dirExisted); throw e; } // ADR 0047: the levers are known before the files are written; with the first-message index off the row keeps no situation lines
+    try { w.surfaceMode = await PA.modeFor({ defaults: agentDefaults, agentType: agent_type, substrate, id, readsTree: () => require('./trusted-instructions.cjs').readsReviewedTree({ core, agentType: agent_type, taskId: task_id }) }); } catch (e) { await discardUnstarted(workers, w, dirExisted); throw e; } // pass or locked, decided once and kept on the record
     try { writeFilesFor(w); } catch (e) { await discardUnstarted(workers, w, dirExisted); throw e; } // no row, nothing launched: leave no record and no directory, so a corrected retry with the same id is free
     const scratch = agent_type === 'reviewer' ? require('./review-scratch.cjs').ensure(root, id, runId) : null; // ADR 0054 amendment 1: outside every worktree
     w.scratchDir = scratch; // a Codex launch adds it as a writable root
@@ -308,7 +315,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
     }, { waitFor: guard ? LC.IDLE_STOP_WAIT : LC.STOP_WAIT });
   }
 
-  const forWorker = require('./for-worker.cjs').createForWorker({ workers, adopting, core, root, runId, ctx, writeFilesFor }); // an unknown id is looked up in the store (for-worker.cjs)
+  const forWorker = require('./for-worker.cjs').createForWorker({ workers, adopting, core, root, runId, ctx, writeFilesFor, agentDefaults }); // an unknown id is looked up in the store (for-worker.cjs)
 
   // Shared by `restart` and by `resume` (pause.cjs): `firstTextOverride(branch)` replaces `restartFirstText`'s own text when given; `appendMessage` follows
   // two newlines; `awaitFirstTurn: false` returns once the relaunch's `running` row lands. `forceReplace`: why (resume-fallback.cjs).

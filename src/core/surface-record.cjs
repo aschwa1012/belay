@@ -27,7 +27,7 @@ function userSettingsNames(file, cut = []) {
     if (ev.length > CAP.events) cut.push('user_settings.hook_events');
     if (env.length > CAP.keys) cut.push('user_settings.env_keys');
     return { hook_events: ev.slice(0, CAP.events), env_keys: env.slice(0, CAP.keys) };
-  } catch { return { hook_events: [], env_keys: [] }; }
+  } catch (e) { return { hook_events: [], env_keys: [], ...(e && e.code === 'ENOENT' ? {} : { unreadable: true }) }; } // a file that is there but cannot be read or parsed is recorded, not refused (pass mode)
 }
 
 // `ready` is the parsed ready event (parsers.cjs); `launch` what belay passed: { settingSources, denied, exclusions, userSettingsFile }.
