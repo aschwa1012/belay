@@ -189,7 +189,7 @@ function wakeBody(event) {
 function isMidTurn(w) {
   if (w.pid_alive !== true) return false;
   if (w.state !== 'starting' && w.state !== 'running') return false;
-  if (w.mid_turn === 1) return true;
+  if (w.mid_turn === 1 || w.bg_running === 1) return true; // a worker waiting on its own background command owes the run as much as one mid-turn (background.cjs bgRunning, bounded by the task's age)
   if (w.mid_turn === 0) return false;
   return w.turns === 0;
 }

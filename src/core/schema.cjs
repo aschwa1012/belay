@@ -347,6 +347,8 @@ const MIGRATIONS = [
   'ALTER TABLE task ADD COLUMN memory_queries TEXT',
   // A Claude Code turn that ended in an error belay did not cause (turn-error.cjs): JSON text { turn, subtype } for the latest turn; null otherwise.
   'ALTER TABLE worker ADD COLUMN turn_error TEXT',
+  // 1 while a background task of the worker is running, from its own stream's task events (background.cjs); 0 otherwise, null on a row written before the column.
+  'ALTER TABLE worker ADD COLUMN bg_running INTEGER',
 ];
 
 // Indexes over the columns above. They run after MIGRATIONS because a store that predates a column cannot

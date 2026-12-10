@@ -8,6 +8,7 @@
 
 const path = require('node:path');
 const C = require('./config.cjs');
+const { keptHint } = require('./prune-hint.cjs');
 
 const USAGE = {
   worktree: 'usage: belay worktree create <task-id> [--base <ref>] [--branch <name>] [--repo <dir>] [--no-junction]\n'
@@ -92,7 +93,9 @@ function pruneText(r) {
     lines.push(`removed ${r.removed.length + iRem.length} tree(s), kept ${r.kept.length + iKept.length}, failed ${r.failed.length}`);
     for (const e of [...r.removed, ...iRem]) lines.push(`  removed ${ids(e)}; head ${String(e.head).slice(0, 12)} pinned as ${e.kept_by ? e.kept_by.ref : 'none'}`);
   }
-  for (const e of [...r.kept, ...iKept]) lines.push(`  kept ${ids(e)}: ${e.reason}${e.detail ? ` (${e.detail})` : ''}`);
+  for (const e of [...r.kept, ...iKept]) {
+    lines.push(`  kept ${ids(e)}: ${e.reason}${e.detail ? ` (${e.detail})` : ''}${keptHint(e)}`);
+  }
   for (const e of r.failed) lines.push(`  not removed ${ids(e)}: ${e.code}: ${e.error}${e.remedy ? `; ${e.remedy}` : ''}`);
   for (const x of r.runs.filter((y) => y.reason === 'no_run_row')) lines.push(`  run ${x.run_id}: no run has that id`);
   if (!r.runs.length) lines.push('  no run records a tree that is still there');

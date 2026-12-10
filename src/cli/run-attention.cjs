@@ -1,11 +1,11 @@
 'use strict';
 // run-attention.cjs — what needs a look, for the "needs a look" line at the end of `belay run` and the receipt's `attention` block: the escalations
-// and exceptions among the wakes the receipt holds, and the workers whose latest turn ended in an error. The line points at the receipt's wakes and `attention` for the detail.
+// and exceptions among the wakes the receipt holds, the workers whose latest turn ended in an error, and a red integration head at the end of the run. The line points at the receipt's wakes and `attention` for the detail.
 
 const QUIET = new Set(['paused', 'pre_close']); // a worker's park (event `paused`, whoever asked for it) and the pre-close check: not counted
 
 // -> the receipt's `attention` block.
-function attentionBlock({ wakes, turnErrors }) {
+function attentionBlock({ wakes, turnErrors, redHead }) {
   let escalations = 0; let exceptions = 0;
   const escalated = []; const raised = [];
   for (const w of wakes || []) {
@@ -15,7 +15,21 @@ function attentionBlock({ wakes, turnErrors }) {
     else if (w.exception && !QUIET.has(w.event)) { exceptions += 1; raised.push(who ? `${w.exception} ${who}` : w.exception); }
   }
   const failed = (turnErrors || []).filter(Boolean);
-  return { escalations, exceptions, ...(escalated.length ? { escalated } : {}), ...(raised.length ? { raised } : {}), ...(failed.length ? { turn_errors: failed.length, turn_errored: failed } : {}) };
+  return { escalations, exceptions, ...(escalated.length ? { escalated } : {}), ...(raised.length ? { raised } : {}), ...(failed.length ? { turn_errors: failed.length, turn_errored: failed } : {}), ...(redHead ? { red_head: redHead } : {}) };
+}
+
+// -> { integration, task } when the newest merge that moved the run's branch ran its checks and they failed, and nothing green landed after it
+// (`task`: the work belay blames, or null); null otherwise, and when the read fails.
+async function redHeadOf(core, runId) {
+  try {
+    const RF = require('../run/policy-rounds.cjs');
+    const { tasks } = await core.task.list({});
+    const { integrations } = await core.integration.list({ run_id: runId });
+    const rf = RF.ctxOf({ runId, tasks, integrations });
+    const head = RF.headRow(rf);
+    if (!head || head.state !== 'evaluated' || head.passed !== false) return null;
+    return { integration: head.id, task: RF.blamedOf(rf) };
+  } catch { return null; }
 }
 
 // -> the ids of the run's workers whose latest turn ended in an error (the row's `turn_error`); [] when the read fails.
@@ -24,6 +38,14 @@ async function turnErrorWorkers(core, runId) {
     const { workers } = await core.worker.list({ states: require('../core/schema.cjs').WORKER_STATES });
     return (workers || []).filter((w) => w.run_id === runId && w.turn_error).map((w) => w.task_id || w.id);
   } catch { return []; }
+}
+
+// -> the receipt's `attention` block, reading the failed turns and the head unless the console is closing.
+async function attentionFor({ core, runId, wakes, ce, within }) {
+  const closing = !!(ce && ce.hupSeen());
+  const turnErrors = closing ? [] : await within(ce, turnErrorWorkers(core, runId), 'the turn-error read', [], () => {}).catch(() => []);
+  const redHead = closing ? null : await within(ce, redHeadOf(core, runId), 'the red-head read', null, () => {}).catch(() => null);
+  return attentionBlock({ wakes, turnErrors, redHead });
 }
 
 // "a, b, c and 2 more": at most three names, so the line stays short.
@@ -38,8 +60,9 @@ function attentionLine(a) {
   if (a.escalations) parts.push(`${a.escalations} escalation${a.escalations === 1 ? '' : 's'}${named(a.escalated)}`);
   if (a.exceptions) parts.push(`${a.exceptions} exception${a.exceptions === 1 ? '' : 's'}${named(a.raised)}`);
   if (a.turn_errors) parts.push(`${a.turn_errors} worker${a.turn_errors === 1 ? '' : 's'} whose last turn failed${named(a.turn_errored)}`);
+  if (a.red_head) parts.push(`the run ended on a red head${a.red_head.task ? ` (task ${String(a.red_head.task).slice(0, 40)})` : ''}`);
   if (!parts.length) return null;
   return `needs a look: ${parts.join(', ')}; the detail is in the receipt's wakes and attention`;
 }
 
-module.exports = { attentionBlock, attentionLine, turnErrorWorkers };
+module.exports = { attentionBlock, attentionLine, turnErrorWorkers, redHeadOf, attentionFor };
