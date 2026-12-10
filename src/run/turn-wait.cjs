@@ -7,8 +7,8 @@
 const W = require('./worker.cjs');
 
 // Resolves like W.waitTurn: a turn's facts, an exit's facts, or null at the bound. Decided synchronously, never
-// after an await: draining the worker's queue first would hold the caller behind unrelated queued work (a
-// harness /compact's), so the check and the registration share one tick. A turn whose end is parsed but still
+// after an await: draining the worker's queue first would hold the caller behind unrelated queued work,
+// so the check and the registration share one tick. A turn whose end is parsed but still
 // recording (`pendingTurnEnd` set) has not resolved its waiters yet, so a waiter registered now still gets it.
 function waitTurnOrLanded(w, ms) {
   if (w.turnEnded && !w.pendingTurnEnd) {

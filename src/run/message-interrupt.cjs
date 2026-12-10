@@ -10,7 +10,7 @@
 //
 // Order, all in one tick up to the first await: the mid-turn check, a turn waiter, the interrupt write. A result already in the pipe when
 // the interrupt is written lands on that waiter too, and its subtype (success, not error_during_execution) says nothing was cut. The text is
-// written only after the turn has ended, and only after the refusals are re-run (a stop, pause or compaction may have arrived meanwhile).
+// written only after the turn has ended, and only after the refusals are re-run (a stop or pause may have arrived meanwhile).
 // While an interrupt is in flight (`w.interrupting`, with a `done` promise), a PLAIN message waits for it (the plan's own assign, a cancel
 // notice and a wake are plain messages and must not fail on it); a second interrupt is refused E_BUSY.
 
@@ -48,11 +48,11 @@ function refuseIfInterrupting(w) {
   if (w.interrupting) fail('E_BUSY', `worker ${w.id} has an interrupt in flight (since ${new Date(w.interrupting.at).toISOString()}); retry when it returns`, { worker_id: w.id, op: 'interrupt' });
 }
 
-// h: { w, text, checks: () => held (the refusal ladder again, returns assertTakesMessage's answer), send: (text) => Promise<bytes>,
+// h: { w, text, checks: () => void (the refusal ladder again), send: (text) => Promise<bytes>,
 //      lease: () => Promise<the task's lease | null | undefined> }
 async function interruptMessage(h) {
   const { w, checks, send } = h;
-  let text = h.text;
+  const text = h.text;
   if (!MT.isMid(w)) { // between turns: nothing to cut, a plain message that says so
     const bytes = await send(text);
     return { channel: 'stdin', bytes, pid: w.pid, turn: w.turns + 1, ...MT.plainFacts(w, false), interrupt: { requested: true, applied: false, reason: 'the worker was between turns, so there was no turn to cut; the text started the next one' } };
@@ -85,9 +85,7 @@ async function interruptMessage(h) {
       requested: true, applied, ...proof, turn_result: result,
       ...(applied ? { turns_after: w.turns, basis: 'the interrupt was acknowledged and the turn then ended error_during_execution; the stream cannot tell a cut from an execution error that coincided' } : { reason: 'the turn ended with a result that was not a cut (it finished on its own), so nothing was interrupted; the text started the next turn' }),
     };
-    const held = checks(); // a stop, a pause or a compaction may have arrived while the turn ended; each refuses here, with the interrupt named
-    if (held && held.queued) return { channel: 'queued', ...held, pid: w.pid, turn: w.turns + 1, interrupt: iv, ...taskFacts(w, applied, await h.lease()) };
-    if (held && held.flush) text = [...held.flush, text].join('\n\n');
+    checks(); // a stop or a pause may have arrived while the turn ended; each refuses here, with the interrupt named
     const bytes = await send(text);
     const facts = MT.plainFacts(w, false);
     if (applied) facts.note = `turn ${cut} was cut by the interrupt; this message was written next. ${queuedNote(ir.still_queued)}`;

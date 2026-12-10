@@ -72,7 +72,6 @@ async function thresholdOf(ctx, t) {
 function silentFact(w, t, ms, pidAlive, awake = null) {
   if (w.substrate !== 'claude-code' || !w.child || w.settled || w.state !== 'running' || !w.readyAt || !w.pid) return null;
   if (w.stopRequested || w.parkRequested || w.op || w.restartInFlight || w.relaunching != null) return null; // someone is stopping, parking or restarting it
-  if (w.cp && w.cp.inflight) return null; // a harness /compact is a long call of its own
   const s = w.sil;
   if (!s || !s.owes || s.open !== 0) return null;
   const from = Math.max(w.lastEventAt || 0, s.since || 0, w.readyAt || 0);
