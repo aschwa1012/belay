@@ -144,7 +144,7 @@ const BOTH = [
 // the core's rows with view debug. The worker's listing keeps the plain one above, so its bytes are unchanged.
 const ORCH_TASK_LIST = {
   name: 'task_list',
-  description: 'This run\'s tasks: id, state, spec_head, depends_on, branch, lease, last results (failing named), hand-back field names. blocked_by: what holds an unstarted or unmerged task; evaluating, merging: what runs. task_ids: those tasks, of any run, with hand-back and checks whole. view debug: full rows.',
+  description: 'This run\'s tasks: id, state, spec_head, depends_on, branch, lease, last results (failing named), hand-back field names. A finished task is one short row, a long list leaves the oldest of them out by id and cuts the oldest others to stubs (stub: true; dependency-blocked first, released last), and a spec is cut short. blocked_by: what holds an unstarted or unmerged task; evaluating, merging: what runs. task_ids: those tasks, of any run, with hand-back and checks whole. view debug: full rows.',
   inputSchema: S({ states: strs('open, assigned, released, done or cancelled'), task_ids: strs(), view: DEBUG }),
 };
 
