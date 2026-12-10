@@ -5,7 +5,7 @@ require('../helpers/tmp.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert');
 
-const { attentionBlock, attentionLine, turnErrorWorkers } = require('../../src/cli/run-attention.cjs');
+const { attentionBlock, attentionLine, turnErrorWorkers, redHeadOf } = require('../../src/cli/run-attention.cjs');
 const { renderText } = require('../../src/cli/run-render.cjs');
 
 test('an escalation and an exception are counted and named in the line, which the run render prints', () => {
@@ -20,6 +20,16 @@ test('a clean run, a park and the pre-close check print no line', () => {
   const wakes = [{ exception: null, event: 'stalled' }, { exception: 'E10', event: 'paused' }, { exception: 'E10', event: 'pre_close' }];
   assert.strictEqual(attentionLine(attentionBlock({ wakes })), null);
   assert.strictEqual(attentionLine(attentionBlock({ wakes: [] })), null);
+});
+
+test('a run that ends on a red head says so, naming the blamed task; a later green merge clears it', async () => {
+  const red = { id: 'i1', run_id: 'r', state: 'evaluated', passed: false, began_seq: 1, task_ids: ['w1'], head_sha: 'b', base_sha: 'a', into_branch: 'belay/integrate/r', checks: [{ task_ids: ['w1'], passed: false }] };
+  const tasks = [{ id: 'w1', run_id: 'r', state: 'done' }];
+  const core = (integrations) => ({ task: { list: async () => ({ tasks }) }, integration: { list: async () => ({ integrations }) } });
+  const head = await redHeadOf(core([red]), 'r');
+  assert.strictEqual(head.integration, 'i1');
+  assert.match(attentionLine(attentionBlock({ wakes: [], redHead: head })), /^needs a look: the run ended on a red head \(task w1\)/);
+  assert.strictEqual(await redHeadOf(core([red, { ...red, id: 'i2', began_seq: 2, passed: true, head_sha: 'c', base_sha: 'b' }]), 'r'), null);
 });
 
 test('workers whose latest turn failed are counted and named, at most three', async () => {
