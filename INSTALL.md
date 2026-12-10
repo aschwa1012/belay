@@ -100,7 +100,7 @@ wrote C:/path/to/your-project/belay.config.json (<n> bytes)
 created C:/path/to/your-project/.belay
 notes project your-project (from folder name your-project); change it with: belay settings memory.project <name>
 added .belay/ to C:/path/to/your-project/.gitignore
-commit belay.config.json (and belay-spec.json if you made one); do not commit .belay/, which holds the run store
+commit belay.config.json, .gitignore (and belay-spec.json if you made one) before your first run: a merge into your branch is refused while they are uncommitted; do not commit .belay/, which holds the run store
 
 next: belay run --interactive
   belay run --interactive starts an interactive session here with belay's own orchestrator instructions; they ship with belay and refresh on upgrade, so nothing is copied.
