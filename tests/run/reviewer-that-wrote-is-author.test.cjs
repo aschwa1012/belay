@@ -54,7 +54,7 @@ async function assertRefused(e, step, reviewOfId, why) {
   assert.strictEqual(wakes.length, 1, JSON.stringify(wakes));
   assert.strictEqual(wakes[0].exception, 'E8');
   assert.strictEqual(wakes[0].field, step);
-  assert.match(wakes[0].text, /Step \w+ failed: [\s\S]*ifferent worker\. Halted\.$/);
+  assert.match(wakes[0].text, /assign another reviewer(, then integrate [\w ]*)?\. Halted\.$/);
   assert.ok(Buffer.byteLength(wakes[0].text) <= 221, `${Buffer.byteLength(wakes[0].text)} bytes`);
   assert.deepStrictEqual((await reviewsOn(e, reviewOfId)).filter((r) => M.leaseOf(e, r.id) && M.leaseOf(e, r.id).holder === 'R').length, 0, 'R holds no review of it');
 }

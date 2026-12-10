@@ -136,6 +136,7 @@ const METHODS = {
   'run.setPaused': { roles: ORCH_OR_OPERATOR, kind: 'write', fn: run.setPaused },
   'run.setEmbedderMode': { roles: ORCH_OR_OPERATOR, kind: 'write', fn: run.setEmbedderMode },
   'run.setModelFallback': { roles: ['operator'], kind: 'write', fn: run.setModelFallback },
+  'run.setBilling': { roles: ['operator'], kind: 'write', fn: lazy('./run-billing.cjs', 'setBilling') }, // the run's API-key billing facts (the user's opt-in, the orchestrator's reported source)
   'run.assertNotPaused': { roles: ORCH_OR_OPERATOR, kind: 'write', fn: lazy('./paused-run.cjs', 'assertNotPaused') },
   'run.setBudget': { roles: ['operator'], kind: 'write', fn: lazy('./run-budget.cjs', 'setBudget') },
   'run.setMergeChecks': { roles: ORCH_OR_OPERATOR, kind: 'write', fn: lazy('./run-merge-checks.cjs', 'set') }, // the run's merge checks, replaced by the orchestrator or the launcher

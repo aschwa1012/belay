@@ -55,6 +55,7 @@ function parseSpec(specPath, cwd, opts = {}) {
   }
   for (const k of Object.keys(spec)) {
     if (ML.REFUSED_KEYS.includes(k)) return { error: ML.refusedMessage(k, 'spec key ') };
+    if (k === 'allow_api_key') return { error: `spec key "${k}": ${require('./run-api-key.cjs').FILE_REFUSAL}` };
     if (!KNOWN_KEYS.has(k)) return { error: `unknown spec key "${k}"` };
   }
   for (const k of REQUIRED_KEYS) {

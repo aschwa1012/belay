@@ -42,7 +42,7 @@ test('escalation: a short reason is quoted whole', () => {
 
 test('E8: the live text keeps its code and its remedy; the middle of the error gives way', () => {
   const err = 'E_SELF_REVIEW: task t4-stale-fix-1 was built by the worker that would review it, and the plan gives the review to that worker, so give the review to a different worker';
-  const t = fits(ex('E8', 't4-stale', 're_review', { step: 're_review', error: err }, trig('t4-stale-fix-1')), { ids: ['t4-stale', 't4-stale-fix-1'], remedy: ['E_SELF_REVIEW', 'to a different worker', 'Halted.'] });
+  const t = fits(ex('E8', 't4-stale', 're_review', { step: 're_review', error: err }, trig('t4-stale-fix-1')), { ids: ['t4-stale', 't4-stale-fix-1'], remedy: ['E_SELF_REVIEW', 'another reviewer', 'then integrate', 'Halted.'] });
   assert.match(t, /\.\.\./);
   fits(ex('E8', ID40, 'integrate', { step: 'integrate', error: `E_GIT: ${'the integration worktree cannot be written '.repeat(8)}Filename too long` }, trig(`${ID40}-review`)), { ids: [ID40], remedy: ['E_GIT', 'Filename too long'] });
 });
@@ -75,6 +75,15 @@ test('multi-byte characters at the cut never leave a broken character', () => {
 });
 
 const UU = (n) => `${String(n).padStart(8, '0')}-1111-2222-3333-444455556666`;
+
+test('E8 of a self-review at uuid ids, with the delivery ref: says "cannot judge", never "judged"; a re_review still says integrate', () => {
+  const W = 'rev-1a2b3c4d', err = `E_SELF_REVIEW: worker ${W} held a lease on ${UU(1)}, which the review judges; a worker cannot judge its own work or the fixes of it, so give the review to a different worker (${W} was not restarted)`;
+  for (const field of ['review', 're_review']) {
+    const t = fits(ex('E8', UU(1), field, { step: field, error: err }, trig(UU(2))), { ids: [UU(1)], remedy: ['E_SELF_REVIEW', W, 'cannot judge', 'another reviewer', 'Halted.'] });
+    assert.ok(!/judged/.test(t), t);
+    assert.strictEqual(/then integrate/.test(t), field === 're_review', t);
+  }
+});
 
 test('E8 stop wake at uuid ids keeps its way out; the id of the stopped worker takes what is left', () => {
   const t = fits(ex('E8', UU(1), 'build', { step: 'build', error: `builder ${UU(7)} stopped by orchestrator; task_assign the task` }, trig(UU(2))), { ids: [UU(1)], remedy: ['task_assign the task', 'Halted.'] });

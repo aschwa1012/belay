@@ -24,12 +24,12 @@ test('a detail read of a done task drops the checkpoint, the author, the run id 
 });
 
 test('a plan tag every row carries is stated once as plan; rows with different plans keep their own', async () => {
-  const works = ['p1', 'p2', 'p3'].map((id) => task(id));
+  const works = ['p1', 'p2', 'p3'].map((id) => task(id, { integration: null })); // not merged: a finished, merged task is a short row with no plan
   const out = await V.viewed('task_list', {}, async () => ({ tasks: works }));
   assert.ok(out.plan && out.tasks.every((t) => !('policy' in t)), out.plan);
   const mixed = await V.viewed('task_list', {}, async () => ({ tasks: nine() }));
   assert.ok(!('plan' in mixed) && mixed.tasks.some((t) => t.policy), 'the nine have works with a plan and reviews with none');
-  const one = await V.viewed('task_list', {}, async () => ({ tasks: [task('solo')] }));
+  const one = await V.viewed('task_list', {}, async () => ({ tasks: [task('solo', { integration: null })] }));
   assert.ok(!('plan' in one) && typeof one.tasks[0].policy === 'string', 'one row keeps its tag');
 });
 

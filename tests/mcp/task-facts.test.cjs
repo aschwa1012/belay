@@ -34,7 +34,7 @@ test('task_list carries blocked_by for a task the plan has not started, and noth
     const out = await V.viewed('task_list', {}, async () => ({ tasks }), facts);
     const b = out.tasks.find((t) => t.id === 'b');
     assert.deepStrictEqual([b.blocked_by.for, b.blocked_by.code], ['build', 'dep_not_done']);
-    assert.match(b.blocked_by.text, /waiting for task a to be done \(it is open\)/);
+    assert.deepStrictEqual(b.depends_on, ['a'], 'a dependency is named by depends_on; its blocked_by does not repeat it in words');
     assert.strictEqual(out.tasks.find((t) => t.id === 'a').ready, true);
     const dbg = await V.viewed('task_list', { view: 'debug' }, async () => ({ tasks }), facts);
     assert.ok(!dbg.tasks.some((t) => t.blocked_by), 'view debug is the core\'s rows unchanged');
