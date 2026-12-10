@@ -114,6 +114,7 @@ async function adopt({ core, workerId, dataDir, runId }) {
   // W2-3: every receipt column comes from the row; head_sha is asked of git again if the adopted worker later settles (SF1).
   w.indexQueries = Array.isArray(row.memory_queries) ? row.memory_queries : [];
   w.initModel = row.model || null;
+  if (row.surface && typeof row.surface === 'object') w.surface = row.surface;
   w.cacheReadTokens = row.cache_read_tokens || 0;
   w.cacheCreationTokens = row.cache_creation_tokens || 0;
   w.toolCalls = row.tool_calls || 0;
@@ -224,6 +225,7 @@ function receiptFields(w, state) {
   const f = { cache_read_tokens: w.cacheReadTokens, cache_creation_tokens: w.cacheCreationTokens, tool_calls: w.toolCalls };
   if (w.initModel != null) f.model = w.initModel;
   if (w.modelFallback) f.model_fallback = w.modelFallback;
+  if (w.surface) f.surface = w.surface; // omitted until an init is seen: the merge keeps what an earlier row said
   f.turn_error = w.turnError || null; // written on every row: the merge keeps an omitted field, so a clean turn must say null
   if (w.baseSha != null) { f.base_sha = w.baseSha; f.base_error = null; }
   else if (w.baseError != null) f.base_error = w.baseError;
@@ -332,6 +334,7 @@ async function onTurnEnd(w, e, ctx) {
     w.iterationsLastTurn = typeof e.num_turns === 'number' ? e.num_turns : null;
   }
   w.lastTurnUsage = e.usage;
+  if (w.surface && w.surface.first_call_tokens == null && e.first_call_tokens != null) w.surface = { ...w.surface, first_call_tokens: e.first_call_tokens }; // the first call's input size, written with this turn's row
   w.turnEnded = true; w.turnClosing = true; // the turn's end is being recorded: release-eval.cjs startRelease clears it, and a hand-back's evaluation starts after
   w.turnSince = w.lastTurnEndAt || 0; // the previous turn's end: this turn's window opens there
   w.lastTurnEndAt = now(); // the pause's cache-deadline receipt's own basis
@@ -472,6 +475,7 @@ function noteInit(w, ready) {
     w.permissionModeEffective = f.permission_mode_effective;
     w.claudeCodeVersion = f.claude_code_version;
     w.apiKeySource = (ready && typeof ready.api_key_source === 'string' && ready.api_key_source) || null; // as Claude Code reports it: "none" is the subscription; any other name is a billing source the user opted in to
+    w.surface = require('../core/surface-record.cjs').build(ready, { settingSources: [], denied: [], exclusions: [], userSettingsFile: w.userSettingsFile || L.userSettingsPath() }); // locked launch: no setting sources, no denied list, no exclusions
   }
   return f;
 }
