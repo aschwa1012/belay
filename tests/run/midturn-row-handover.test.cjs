@@ -174,6 +174,29 @@ test('a wait during the queued turn waits for it: it does not answer "already" w
   assert.equal(core.currentWorker('rv').turns >= 1, true);
 });
 
+test('a worker between turns with its own background command running reads as busy to the stall check and the idle close', async (t) => {
+  // FAKE_BG_TASK: the turn backgrounds a task that ends 2.5 s later; turn 1 ends first, so the worker waits on it between turns.
+  const s = setup(t, { FAKE_BG_TASK: '1', FAKE_BG_TASK_MS: '2500', FAKE_BG_TURN_DELAY_MS: '10', FAKE_ANSWER_GATE_FILE: undefined, FAKE_ANSWER_GATE_ONCE: undefined, FAKE_QUEUE: undefined, FAKE_HEARTBEAT_MS: undefined });
+  s.core.task.list = async () => ({ tasks: [{ id: 'T', state: 'assigned', lease: { holder: 'bg', holder_role: 'worker', released_at: null } }] }); // the worker holds its task's lease
+  await s.m.spawn({ substrate: 'claude-code', worktree: s.worktree, prompt: 'work', worker_id: 'bg' });
+  const row = await until(() => s.core.rowsFor('bg').find((r) => r.turns === 1 && r.mid_turn === 0 && r.bg_running === 1), 'a between-turns row that says a background command runs');
+  const listed = { ...row, pid_alive: true };
+  assert.equal(isMidTurn(listed), true, 'busy to the idle close and the stall wake');
+  const SM = require('../../src/run/stall-moving.cjs');
+  const c = SM.ctxOf({ run: null }, { now: row.last_event_at + 20 * 60000 });
+  assert.equal(SM.workerMoves(listed, c), true, 'twenty minutes after its last event it still moves the run');
+  assert.equal(SM.workerMoves({ ...listed, bg_running: 0 }, c), false, 'the control: without the fact it is idle');
+  await until(() => s.core.currentWorker('bg').bg_running === 0, 'the row to say the command ended');
+});
+
+test('a background command counts only while the worker holds a lease, and only for 30 minutes', () => {
+  const BG = require('../../src/run/background.cjs');
+  const w = { bgTasks: new Map([['t1', { task_id: 't1', status: 'running', started_at: 1000 }]]), bgLeased: true };
+  assert.equal(BG.bgFact(w, 1000 + 60000), true, 'a running command under a held lease');
+  assert.equal(BG.bgFact({ ...w, bgLeased: false }, 1000 + 60000), false, 'handed back: idle, as before');
+  assert.equal(BG.bgFact(w, 1000 + BG.BG_MAX_MS), false, 'a command that has run 30 minutes no longer holds the run');
+});
+
 test('the row says mid-turn while the turn runs when the stream opens a turn belay did not write into, with the refresh knob unset', async (t) => {
   // FAKE_BG_TASK: the turn backgrounds a task that completes 1.5 s later and starts a turn of its own (an init, held FAKE_BG_TURN_DELAY_MS before its result).
   // No BELAY_ROW_REFRESH_MS: the refresh is its default minute, so only the at-once write (worker.cjs refreshRow, rowMid) can put mid_turn 1 on the row.

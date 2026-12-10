@@ -100,7 +100,8 @@ function lines({ spec, ignore, dataRel, model, mode = 'required', repo = null })
     return '';
   };
   steps.forEach((c, i) => out.push(`${i === 0 ? 'next' : 'then'}: ${c}${note(c)}`));
-  if (model && model.present === false && mode !== 'required') out.push(`  the embedding model is not downloaded; memory.on_embedder_failure is ${mode}, so a run starts without it (${mode === 'keyword' ? 'notes ranked by keywords only' : 'memory off'}); belay embedder fetch downloads it`);
+  if (model && model.present === false && mode === 'memory_off') out.push('  the embedding model is not downloaded; memory is off in this configuration, so a run does not need it; belay embedder fetch downloads it');
+  else if (model && model.present === false && mode !== 'required') out.push(`  the embedding model is not downloaded; memory.on_embedder_failure is ${mode}, so a run starts without it (${mode === 'keyword' ? 'notes ranked by keywords only' : 'memory off'}); belay embedder fetch downloads it`);
   out.push(`  ${RUN_COMMAND} starts an interactive session here with belay's own orchestrator instructions; they ship with belay and refresh on upgrade, so nothing is copied.`);
   out.push('  to edit them: belay prompt --interactive --out prompt.md, then name it as "prompt_file" in a belay-spec.json');
   return out;

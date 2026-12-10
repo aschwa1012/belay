@@ -98,7 +98,7 @@ function substrateChecks(found) {
 // ADR 0027: is the embedding package installed and the default model in belay's cache? Stat only. It
 // never requires embedder.cjs or the library (invariant 9), and absence is a finding that names its fix,
 // not a failure: a harness without an embedder still runs, and its vector calls are refused E_MODEL_ABSENT.
-function embedderChecks() {
+function embedderChecks(project) {
   const M = require('../core/models.cjs');
   const K = require('../core/model-cache.cjs');
   const entry = M.MODELS[M.DEFAULT_MODEL];
@@ -115,7 +115,8 @@ function embedderChecks() {
     pkg ? null : (found ? `${K.PKG_NAME} at ${found.dir} is version ${found.version} and belay pins ${K.PKG_VERSION}` : `${K.PKG_NAME} is not installed in belay's node_modules`),
     chk.present ? null : `${entry.id} is not in the model cache at ${chk.dir} (${[...chk.missing, ...chk.wrong_size.map(p => `${p} wrong size`)].join(', ')})`,
   ].filter(Boolean).join('; ');
-  return [row('embedder', MISSING, `${why}; vector calls are refused E_MODEL_ABSENT until fixed: run ${fixes.join(' then ')}`, { path: chk.dir, package: pkg, fix: fixes.join(' then ') })];
+  const notNeeded = require('./embedder-required.cjs').effectiveMode(project) === 'memory_off' ? '; this project\'s memory is off, so a run does not need it' : '';
+  return [row('embedder', MISSING, `${why}; vector calls are refused E_MODEL_ABSENT until fixed: run ${fixes.join(' then ')}${notNeeded}`, { path: chk.dir, package: pkg, fix: fixes.join(' then ') })];
 }
 
 // ADR 0043 decision 3: is the keyword index there? Reads `meta.memory_fts_version` out of a copy of the
@@ -246,7 +247,7 @@ async function run(ctx) {
   // A data_dir the config may not name is a failed check, and the store is looked at where --data or the default puts it.
   const refused = C.effective(found, 'data_dir', { dataDirOverride: C.overrideOf(ctx) }).refused;
   const dataDir = refused ? C.dataDirOf(found, { ...ctx, dataDir: `${found.dir}/${C.KEYS.data_dir.default}`, dataDirGiven: true }) : C.dataDirOf(found, ctx);
-  const checks = [...configChecks(found), ...pricesChecks(found), repositoryCheck(found, ctx.cwd), ...(refused ? [row('config-data-dir', ERROR, refused, { path: found.path })] : []), ...storeChecks(dataDir), ...substrateChecks(found), ...embedderChecks(), await memoryIndexCheck(dataDir), memoryProjectCheck(found), spawnRegisterCheck()];
+  const checks = [...configChecks(found), ...pricesChecks(found), repositoryCheck(found, ctx.cwd), ...(refused ? [row('config-data-dir', ERROR, refused, { path: found.path })] : []), ...storeChecks(dataDir), ...substrateChecks(found), ...embedderChecks(found), await memoryIndexCheck(dataDir), memoryProjectCheck(found), spawnRegisterCheck()];
 
   const { state, blocking } = markExpected(checks, found, dataDir);
   const fixed = ctx.fix ? applyFix(checks) : [];

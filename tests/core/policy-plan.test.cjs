@@ -47,6 +47,15 @@ test('malformed plans are refused', () => {
 
 test('the agent types are the run manager\'s own', () => assert.deepStrictEqual(PP.AGENT_TYPES, WORKER_TYPES));
 
+test('a build or review spawn may name a model and an effort, checked as worker_spawn checks them', () => {
+  const s = { agent_type: 'coder', model: 'claude-opus-5-5', effort: 'max' };
+  assert.deepStrictEqual(PP.check({ build: { spawn: s }, review: { spawn: { ...s, agent_type: 'reviewer' } } }), { build: { spawn: s }, review: { spawn: { ...s, agent_type: 'reviewer' } } });
+  refused({ build: { spawn: { agent_type: 'coder', model: '' } } }, /model must be a non-empty string/);
+  refused({ build: { spawn: { agent_type: 'coder', effort: 'huge' } } }, /effort must be one of/);
+  refused({ review: { spawn: { agent_type: 'reviewer', substrate: 'codex', effort: 'max' } } }, /effort must be one of/);
+  assert.deepStrictEqual(PP.CODEX_EFFORTS, require('../../src/run/codex-surface.cjs').CODEX_EFFORTS);
+});
+
 test('precedence: a task\'s own field beats the user default, field by field', () => {
   const def = { review: { worker: 'dflt' }, fix: 'builder', integrate: 'on_hold' };
   const rows = [
@@ -106,7 +115,7 @@ test('a review spawn may name the codex substrate, in every shape a review takes
   assert.strictEqual(PP.tag({ review: cx }), 'r:spawn(reviewer,codex)');
   assert.strictEqual(PP.tag({ review: [{ spawn: { agent_type: 'reviewer' } }, cx] }), 'r:spawn(reviewer)+spawn(reviewer,codex)');
   refused({ review: { spawn: { agent_type: 'reviewer', substrate: 'gemini' } } }, /substrate must be one of/);
-  refused({ review: { spawn: { agent_type: 'reviewer', substrate: 'codex', model: 'x' } } }, /not accepted in this version/);
+  refused({ review: { spawn: { agent_type: 'reviewer', substrate: 'codex', tools: 'x' } } }, /not accepted in this version/);
 });
 
 test('a codex reviewer cannot carry a share label: a shared reviewer is handed each review own tree', () => {
