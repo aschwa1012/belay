@@ -74,7 +74,7 @@ test('every combination, measured on the module and on the wire, is inside its b
     assert.deepStrictEqual(wire, mod, name);
     assert.ok(bytes(wire) <= tools.BUDGET[role], name);
   }
-  assert.strictEqual(bytes(rows[0][2]), 3244); // 3,264 before the memory_store namespace words lost project_writes; 4,842 before ADR 0010 amendment 14; 4,965 before the paired write/search contract
+  assert.strictEqual(bytes(rows[0][2]), 2451); // 3,244 before the three old memory tools left it; 3,264 before the memory_store namespace words lost project_writes; 4,842 before ADR 0010 amendment 14; 4,965 before the paired write/search contract
   assert.strictEqual(bytes(rows[2][2]), 15983); // +34 bytes, 15,949 before (the plan spawn takes model and effort); 15,969 before the memory_store namespace words lost project_writes; -952 for the retired worker_wait; 17,214 before; +116 for status steps_since; 17,098 before; +43 for the run-scope wording in task_list and status; 17,055 before; 17,997 before the four memory tools left the orchestrator listing
   assert.ok(!rows[2][2].some((t) => t.name === 'permission_list' || t.name === 'permission_decide'), 'the permission tools are unlisted without the run lever');
   assert.deepStrictEqual(rows[4][2].map((t) => t.name).filter((n) => n.startsWith('permission_')), ['permission_list', 'permission_decide'], 'and listed with it');

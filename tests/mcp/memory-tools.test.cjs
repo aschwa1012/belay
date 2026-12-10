@@ -41,7 +41,7 @@ test('routes: each memory tool reaches its core method with the arguments the mo
   assert.deepStrictEqual(many.__args, { ids: ['m1', 'm2'] });
   assert.strictEqual(row(await o.call('memory_retrieve', { id: 'm1' })).id, 'm1', 'a single id still answers as before');
 
-  // memory_timeline is the worker's now (the next test routes it); the orchestrator is told it is no longer offered.
+  // the orchestrator is told memory_timeline is no longer offered.
   const tl = await o.call('memory_timeline', { anchor_id: 'm1' });
   assert.strictEqual(tl.isError, true);
   assert.strictEqual(tl.structuredContent.error, 'E_ROLE');
@@ -56,12 +56,11 @@ test('routes: each memory tool reaches its core method with the arguments the mo
   assert.deepStrictEqual(st.__args, { text: 'x', title: 'a title' });
 });
 
-test('routes: a worker reaches memory_timeline and the new search arguments, as itself', async (t) => {
+test('routes: a worker reaches the new search arguments, as itself, and is refused the retired three', async (t) => {
   const w = await adapter('worker', t, 'wk-mem');
-  const tl = row(await w.call('memory_timeline', { anchor_id: 'm1', before: 2, after: 3, scope: 'task' }));
-  assert.deepStrictEqual(tl.__args, { anchor_id: 'm1', before: 2, after: 3, scope: 'task' });
-  assert.strictEqual(tl.method, 'memory.timeline');
-  assert.strictEqual(tl.__caller.worker_id, 'wk-mem');
+  const tl = await w.call('memory_timeline', { anchor_id: 'm1' });
+  assert.strictEqual(tl.isError, true);
+  assert.match(tl.structuredContent.message, /^memory_timeline is no longer offered to a worker/);
   const s = row(await w.call('memory_search', { query: 'pid', mode: 'keyword' }));
   assert.deepStrictEqual(s.modes_run, ['keyword']);
   // ADR 0057 decision 1: a model's search is the compact view unless it names one; the Core API's own default stays full.
@@ -69,12 +68,12 @@ test('routes: a worker reaches memory_timeline and the new search arguments, as 
   assert.strictEqual(row(await w.call('memory_search', { query: 'pid', view: 'debug' })).__args.view, 'debug');
 });
 
-test('role allows: memory_verify is the orchestrator\'s alone, memory_timeline is both roles\'', async (t) => {
+test('role allows: memory_verify is the orchestrator\'s alone, and memory_timeline is offered to neither role',async (t) => {
   assert.strictEqual(tools.roleOf('memory_verify'), 'orchestrator');
   assert.strictEqual(tools.roleOf('memory_timeline'), 'both');
   assert.strictEqual(tools.allows('worker', 'memory_verify'), false);
   assert.strictEqual(tools.allows('orchestrator', 'memory_verify'), true);
-  assert.strictEqual(tools.allows('worker', 'memory_timeline'), true);
+  assert.strictEqual(tools.allows('worker', 'memory_timeline'), false);
   assert.strictEqual(tools.routeOf('memory_verify').method, 'memory.setStatus');
   assert.strictEqual(tools.routeOf('memory_retrieve').method, 'memory.get');
   assert.ok(!tools.toolsFor('worker').some((x) => x.name === 'memory_verify'), 'not listed for a worker');
@@ -144,8 +143,8 @@ test('listing bytes for both roles are printed and inside the ADR 0040 §4 budge
     const bytes = tools.listingBytes(role);
     console.log(`ADR 0040 §4 ${role}: ${tools.toolsFor(role).length} tools, ${bytes} bytes, budget ${tools.BUDGET[role]}, headroom ${tools.BUDGET[role] - bytes}`);
     assert.ok(bytes <= tools.BUDGET[role], `${role} listing is ${bytes} bytes, over ${tools.BUDGET[role]}`);
-    // The worker was at 4,081 before this record (3,264 now that the briefing tool left it, 3,557 once ADR 0010 amendment 14 took four tools off it); the orchestrator at 8,351.
-    assert.ok(bytes > (role === 'worker' ? 3200 : 8351), `${role} listing grew`);
+    // The worker was at 4,081 before this record (2,451 now that the three old memory tools left it, 3,557 once ADR 0010 amendment 14 took four tools off it); the orchestrator at 8,351.
+    assert.ok(bytes > (role === 'worker' ? 2000 : 8351), `${role} listing grew`);
     const a = await adapter(role, t);
     const wire = Buffer.byteLength(JSON.stringify(await a.list()), 'utf8');
     console.log(`ADR 0040 §4 ${role} over the wire: ${wire} bytes`);
