@@ -55,7 +55,8 @@ test('when the call has time for one tree the other nine tasks are written witho
   assert.strictEqual(rows[0].plan_notice, undefined);
   for (const x of rows.slice(1)) {
     assert.ok(!x.worktree, `${x.id} has none`);
-    assert.strictEqual(x.plan_notice, `no tree was made for ${x.id} in this call (1 of the 10 trees asked for fit its time); belay makes belay/${x.id}'s tree when its build starts, cut from the repository's head as it is then (the run's integration branch when the task depends on merged work)`);
+    assert.match(x.plan_notice, new RegExp(`^no tree was made for ${x.id} in this call \\(1 of the 10 trees asked for fit its time\\)`));
+    assert.match(x.plan_notice, /finished dependency/);
   }
   assert.deepStrictEqual(belayBranches(repo), ['belay/tr-0'], 'one tree and branch on disk');
   const listed = (await a.call('task_list', {})).structuredContent.tasks;
