@@ -121,11 +121,18 @@ function readPluginConfig(settingsPath) {
   try {
     const parsed = JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, ''));
     const names = parsed && parsed.enabledPlugins;
-    if (names && typeof names === 'object') return { names: Object.keys(names), read: true, path: p, error: null };
-    return { names: [], read: true, path: p, error: null };
+    // The user's own attribution keys, for a run that allows attribution (workerSettings). A key of the wrong type makes the
+    // whole result null (belay keeps its attribution-off block), so a malformed value never reaches belay's settings file.
+    let attribution = {};
+    const a = parsed && typeof parsed === 'object' ? parsed.attribution : undefined, c = parsed && typeof parsed === 'object' ? parsed.includeCoAuthoredBy : undefined;
+    if (a !== undefined) { if (a && typeof a === 'object' && !Array.isArray(a)) attribution.attribution = a; else attribution = null; }
+    if (c !== undefined && attribution) { if (typeof c === 'boolean') attribution.includeCoAuthoredBy = c; else attribution = null; }
+    if (names && typeof names === 'object') return { names: Object.keys(names), read: true, path: p, error: null, attribution };
+    return { names: [], read: true, path: p, error: null, attribution };
   } catch (e) {
     return {
       names: [],
+      attribution: (e && e.code === 'ENOENT') ? {} : null, // null: unreadable, so belay keeps its attribution-off block
       read: false,
       path: p,
       error: (e && e.code === 'ENOENT')
@@ -141,17 +148,21 @@ function readEnabledPluginNames(settingsPath) {
 }
 
 // ADR 0024: a caller that passes `cwd` gets the hygiene block merged in; one that does not is unchanged.
-function workerSettings(pluginNames, { cwd, extraDirs = null } = {}) {
+function workerSettings(pluginNames, { cwd, extraDirs = null, allowAttribution = false, userAttribution = null } = {}) {
   const enabledPlugins = {};
   for (const n of pluginNames || []) enabledPlugins[n] = false;
   // No Co-Authored-By trailer and no "Generated with" line on a commit or a pull request, whatever a model's habit: `attribution`
   // (commit and pr empty) is the current key and `includeCoAuthoredBy` the deprecated one that Claude Code still reads (2.1.321).
-  const noAttribution = { attribution: { commit: '', pr: '' }, includeCoAuthoredBy: false };
+  // A run that sets allow_commit_attribution leaves that block out. A launch reads no user settings file, so belay copies the
+  // user's own `attribution` and `includeCoAuthoredBy` keys (`userAttribution`, read from the user settings file) into this one;
+  // if the user set neither, both stay out and Claude Code's own default attribution applies. A user settings file that could
+  // not be read (`userAttribution` null) keeps the attribution-off block, the safe side.
+  const noAttribution = allowAttribution && userAttribution ? { ...userAttribution } : { attribution: { commit: '', pr: '' }, includeCoAuthoredBy: false };
   if (!cwd) return { enabledPlugins, ...noAttribution };
   return { enabledPlugins, ...noAttribution, ...S.hygieneSettings(cwd, { extraDirs }) };
 }
 
-function writeWorkerFiles({ dir, workerId, runId, dataDir, mcpPath, settingsPath, logPath = null, permit = false, permitWaitMs = null, cwd = null, notes = false, bind = null, extraDirs = null }) {
+function writeWorkerFiles({ dir, workerId, runId, dataDir, mcpPath, settingsPath, logPath = null, permit = false, permitWaitMs = null, cwd = null, notes = false, bind = null, extraDirs = null, allowAttribution = false }) {
   fs.mkdirSync(dir, { recursive: true });
   const mcpJsonPath = fwd(path.join(dir, 'mcp.json'));
   const workerSettingsPath = fwd(path.join(dir, 'settings.json'));
@@ -161,7 +172,7 @@ function writeWorkerFiles({ dir, workerId, runId, dataDir, mcpPath, settingsPath
   );
   const plugins = readPluginConfig(settingsPath);
   const hooks = { ...guardHooks({ push: true }) }; // the guard hook, with the worker flag, which turns on the push and stash checks (ADR 0085 and 0087: a worker, not the orchestrator)
-  fs.writeFileSync(workerSettingsPath, JSON.stringify({ ...workerSettings(plugins.names, { cwd, extraDirs }), hooks }, null, 2) + '\n');
+  fs.writeFileSync(workerSettingsPath, JSON.stringify({ ...workerSettings(plugins.names, { cwd, extraDirs, allowAttribution, userAttribution: plugins.attribution }), hooks }, null, 2) + '\n');
   return { mcpJsonPath, settingsPath: workerSettingsPath, plugins };
 }
 
@@ -282,7 +293,7 @@ function assertOutsideDataDir(dir, dataDir) {
 }
 
 // The adapter is told the run's worktree (`cwd`): git_read's default directory (ADR 0054 decision 2).
-function writeOrchestratorFiles({ dir, runId, dataDir, mcpPath, settingsPath, logPath = null, cwd = null, agentDefaults = null, bind = null, stopIdleOnDone = false, permissionPrompt = false, killGuard = false }) {
+function writeOrchestratorFiles({ dir, runId, dataDir, mcpPath, settingsPath, logPath = null, cwd = null, agentDefaults = null, bind = null, stopIdleOnDone = false, permissionPrompt = false, killGuard = false, allowAttribution = false }) {
   const outDir = assertOutsideDataDir(dir, dataDir);
   fs.mkdirSync(outDir, { recursive: true });
   const agentDefaultsPath = require('./agent-defaults.cjs').writeFile(outDir, agentDefaults); // null unless the config sets a worker type's default
@@ -297,7 +308,7 @@ function writeOrchestratorFiles({ dir, runId, dataDir, mcpPath, settingsPath, lo
   // context experiment that is not hygiene but the measurement itself — a plugin's hooks would
   // inject bytes into the very token series being compared.
   const plugins = readPluginConfig(settingsPath);
-  fs.writeFileSync(orchSettingsPath, JSON.stringify({ ...workerSettings(plugins.names, { cwd }), ...(killGuard ? { hooks: guardHooks() } : {}) }, null, 2) + '\n'); // headless only: the interactive orchestrator is the operator's own session
+  fs.writeFileSync(orchSettingsPath, JSON.stringify({ ...workerSettings(plugins.names, { cwd, allowAttribution, userAttribution: plugins.attribution }), ...(killGuard ? { hooks: guardHooks() } : {}) }, null, 2) + '\n'); // headless only: the interactive orchestrator is the operator's own session
   return { mcpJsonPath, settingsPath: orchSettingsPath, plugins, dir: outDir };
 }
 

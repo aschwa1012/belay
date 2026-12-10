@@ -106,6 +106,28 @@ test('every launch settings file turns attribution off, whatever else it carries
   assert.strictEqual((src.match(/\.\.\.workerSettings\(/g) || []).length, 2, 'the worker file and the orchestrator file');
 });
 
+test('a run that allows attribution writes the user\'s own attribution keys, or none, never belay\'s block', () => {
+  const L = require('../../src/run/launch.cjs');
+  const os = require('node:os'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'attr-'));
+  try {
+    const written = (name, content) => {
+      const user = path.join(dir, name + '.json');
+      fs.writeFileSync(user, content);
+      const r = L.writeWorkerFiles({ dir: path.join(dir, name), workerId: 'w', runId: 'r', dataDir: dir, mcpPath: 'x', settingsPath: user, allowAttribution: true });
+      return JSON.parse(fs.readFileSync(r.settingsPath, 'utf8'));
+    };
+    const off = written('off', JSON.stringify({ attribution: { commit: '', pr: '' }, includeCoAuthoredBy: false, enabledPlugins: { 'p@m': true } }));
+    assert.deepStrictEqual({ a: off.attribution, c: off.includeCoAuthoredBy, p: off.enabledPlugins }, { a: { commit: '', pr: '' }, c: false, p: { 'p@m': false } });
+    assert.deepStrictEqual(written('own', JSON.stringify({ attribution: { commit: 'mine', pr: 'mine' } })).attribution, { commit: 'mine', pr: 'mine' });
+    const none = written('none', '{}');
+    assert.ok(!('attribution' in none) && !('includeCoAuthoredBy' in none));
+    assert.deepStrictEqual(written('bad', '{ not json').attribution, { commit: '', pr: '' }); // unreadable: the safe side
+    const wrong = written('wrong', JSON.stringify({ attribution: 'x', includeCoAuthoredBy: 'yes' })); // malformed: the same safe side
+    assert.deepStrictEqual({ a: wrong.attribution, c: wrong.includeCoAuthoredBy }, { a: { commit: '', pr: '' }, c: false });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('belay\'s own hand-back commit for a Codex worker is the summary\'s first line and nothing else', () => {
   const { subjectOf } = require('../../src/run/handback-commit.cjs');
   const m = subjectOf({ handoff: { result: { summary: 'add the retry\n\nlonger text' } } }, 'cx1');
