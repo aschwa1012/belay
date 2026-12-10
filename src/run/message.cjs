@@ -1,8 +1,7 @@
 'use strict';
 // message.cjs — worker_message, moved verbatim out of manager.cjs to keep that file under its line budget. A Claude Code worker takes
 // the text on its stdin; a Codex worker, whose previous process has exited by design, gets a new resume process. Refused E_BUSY while
-// a stop, restart or resume holds the worker (lifecycle.cjs). During a harness /compact a Claude Code message is queued (ADR 0058,
-// compaction.cjs queueIfCompacting), and only after those refusals: a message is never held for a worker that is being stopped.
+// a stop, restart or resume holds the worker (lifecycle.cjs).
 
 const P = require('./process.cjs');
 const PI = require('./pid-identity.cjs'); // ADR 0039
@@ -32,12 +31,10 @@ function createMessage({ core, ctx, forWorker, refuseIfPaused, sendStdin, launch
     refuseIfPaused(w); LC.refuseMessageDuringOp(w);
     if (typeof text !== 'string' || !text) fail('E_ARGS', 'message needs text');
     if (w.substrate === 'claude-code') {
-      const held = W.assertTakesMessage(w, fail, P.pidAlive, text); // live stdin; queued during a harness /compact (ADR 0058)
-      if (held && held.queued) return { worker_id, channel: 'queued', ...held, pid: w.pid, turn: w.turns + 1, ...(interrupt ? { interrupt: { requested: true, applied: false, reason: 'the worker is compacting its context and an interrupt would cut the compaction; the text is queued and written when it ends' } } : {}) };
-      if (held && held.flush) text = [...held.flush, text].join('\n\n'); // left queued behind an expired compaction: written first
+      W.assertTakesMessage(w, fail, P.pidAlive); // a live stdin
       if (interrupt) { // cut the running turn first; the same refusals run again before the text is written (message-interrupt.cjs)
         const send = async (t) => { const { sent } = await W.turnStarted(w, ctx, () => sendStdin(w, t)); w.lastEventAt = now(); return sent; };
-        return { worker_id, ...(await MI.interruptMessage({ w, text, send, lease: () => taskLease(w, core), checks: () => { refuseIfPaused(w); LC.refuseMessageDuringOp(w); return W.assertTakesMessage(w, fail, P.pidAlive, text); } })) };
+        return { worker_id, ...(await MI.interruptMessage({ w, text, send, lease: () => taskLease(w, core), checks: () => { refuseIfPaused(w); LC.refuseMessageDuringOp(w); W.assertTakesMessage(w, fail, P.pidAlive); } })) };
       }
       const wasMid = MT.isMid(w); const wasTool = MT.toolOpen(w); // read before the write: a write clears turnEnded
       // A message starts a turn, mid-turn again until the next `result` (`launch` resets this per process).

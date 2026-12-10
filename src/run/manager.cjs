@@ -48,7 +48,7 @@ const { POLL_MS } = require('./exit-hold.cjs');
 const RR = require('./relaunch-refused.cjs'); const AL = require('./argv-limit.cjs'); const LS = require('./launch-spec.cjs'); const now = () => Date.now(); // AL: the Windows command-line limit, and a spawn that throws
 
 // `memoryLevers`: the run's levers when the caller holds the run row (ADR 0041); `worktree`: the run's (ADR 0043).
-function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = null, memoryLevers = null, worktree = null, agentDefaults = null, stopIdleOnDone = false, permissionPrompt = false, silentAfterMs = null }) {
+function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = null, worktree = null, agentDefaults = null, stopIdleOnDone = false, permissionPrompt = false, silentAfterMs = null }) {
   if (!core) fail('E_ARGS', 'createRunManager needs a core');
   if (!dataDir) fail('E_ARGS', 'createRunManager needs a dataDir');
   if (!runId) fail('E_ARGS', 'createRunManager needs a runId');
@@ -72,7 +72,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
 
   // 6i-2 fix round (item 3, should-fix): `shutdownFlags` carried on ctx itself, so worker.cjs's onTurnEnd
   // (through turn-record.cjs) can gate its own checkpoint/memory write on it exactly as writeRow does.
-  const ctx = { core, runId, dataDir: root, adapterPid: paths.adapterPid || process.pid, writeRow: null, shutdownFlags, compactAt: compactAtTokens, memoryLevers, worktree, stopIdleOnDone: stopIdleOnDone === true, permissionPrompt: permissionPrompt === true, silentAfterMs, awake: require('./awake-clock.cjs').createAwakeClock() }; // silentAfterMs: a test's own threshold, else the run row's lever (silent-worker.cjs); stopIdleOnDone: ADR 0058; permissionPrompt: the run lever, the default of a Claude Code spawn's permission_prompt
+  const ctx = { core, runId, dataDir: root, adapterPid: paths.adapterPid || process.pid, writeRow: null, shutdownFlags, memoryLevers, worktree, stopIdleOnDone: stopIdleOnDone === true, permissionPrompt: permissionPrompt === true, silentAfterMs, awake: require('./awake-clock.cjs').createAwakeClock() }; // silentAfterMs: a test's own threshold, else the run row's lever (silent-worker.cjs); stopIdleOnDone: ADR 0058; permissionPrompt: the run lever, the default of a Claude Code spawn's permission_prompt
   const writeRow = createWriteRow(ctx, shutdownFlags);
   ctx.writeRow = writeRow;
   const doStop = createDoStop({ ctx, writeRow });
@@ -111,7 +111,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     const adapterLog = L.wireLogPath(w.dir); // every worker adapter logs here (build 12 A1)
     const { mcpJsonPath, settingsPath, plugins } = L.writeWorkerFiles({
       dir: w.dir, workerId: w.id, runId, dataDir: root, mcpPath, settingsPath: settingsSource, logPath: adapterLog,
-      permit: w.permissionPrompt, permitWaitMs: w.permitWaitMs, cwd: w.worktree, compactAt: ctx.compactAt, extraDirs: HM.hygieneDirs(w), // ADR 0024; ADR 0007 decision 3; ADR 0089 piece 1: a home-folder worker's trees
+      permit: w.permissionPrompt, permitWaitMs: w.permitWaitMs, cwd: w.worktree, extraDirs: HM.hygieneDirs(w), // ADR 0024; ADR 0089 piece 1: a home-folder worker's trees
       notes: w.notesOn, // ADR 0047
     });
     // ADR 0007 §6 hygiene never degrades quietly: an unreadable/unparseable user settings file would
@@ -457,7 +457,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
     spawn, message, stop, restart, list, shutdown,
     standDown: (a) => require('./stand-down.cjs').standDown(manager, ctx, a), // a worker whose task moved or ended is told, and stopped if it will not take the notice (stand-down.cjs)
     wait, pause: PZ.pause, resume: PZ.resume,
-    waitFacts: () => require('./wait-facts.cjs').byWorker(core, workers.values()), // the per-worker facts `status` carries (idle_without_task, queued_dropped, previous_row_dropped)
+    waitFacts: () => require('./wait-facts.cjs').byWorker(core, workers.values()), // the per-worker facts `status` carries (idle_without_task, previous_row_dropped)
     // Read-only handles for tests and for the CLI's own views. Neither writes.
     _worker: (id) => workers.get(id),
     // Which trees does this worker hold: its unreleased leases [{ lease_id, task_id, tree }], read from the store (lease-set.cjs); dropLease: a reassign or a cancel the adapter made.

@@ -147,13 +147,13 @@ function mergeSnapshot(results, snap) {
 }
 
 // spec: { worktree, promptText, orchestratorDir, model, allowedTools, effort, mcpToolTimeoutMs,
-//         interactiveSurfaceMs, permissionMode?, compactAtTokens }.
+//         interactiveSurfaceMs, permissionMode? }.
 // `console` is cmd-run's makeConsole() object; `print` writes to the operator before the handover only.
 async function runInteractiveOrchestrator({ core, runId, dataDir, spec, onAttached, stopControl, console: consoleEvents, print = () => {}, deps = {}, wakeHeld = null, wakeRelease = null }) {
   const t0 = Date.now();
   const {
     worktree, promptText, orchestratorDir, model, allowedTools, effort = null, mcpToolTimeoutMs,
-    interactiveSurfaceMs = 15000, fullscreen = true, permissionMode = L.DEFAULT_PERMISSION_MODE, compactAtTokens = null, pollMs = 1000,
+    interactiveSurfaceMs = 15000, fullscreen = true, permissionMode = L.DEFAULT_PERMISSION_MODE, pollMs = 1000,
   } = spec;
   const ce = consoleEvents || makeConsole();
   const setT = deps.setTimeout || setTimeout;
@@ -169,7 +169,7 @@ async function runInteractiveOrchestrator({ core, runId, dataDir, spec, onAttach
 
   const bind = await require('./bind-launch.cjs').bindOrchestrator(core, runId, { interactive: true }); // ADR 0045 decision 2; no expiry, the trust dialog comes first
   const written = L.writeOrchestratorFiles({
-    dir: orchestratorDir, runId, dataDir, mcpPath: L.mcpServerPath(), settingsPath: L.userSettingsPath(), cwd: worktree, compactAt: compactAtTokens,
+    dir: orchestratorDir, runId, dataDir, mcpPath: L.mcpServerPath(), settingsPath: L.userSettingsPath(), cwd: worktree,
     agentDefaults: spec.agentDefaults || null, bind, stopIdleOnDone: !!spec.stopIdleOnDone, permissionPrompt: !!spec.permissionPrompt, // ADR 0058
   });
   fs.writeFileSync(path.join(written.dir, 'prompt.txt'), promptText);

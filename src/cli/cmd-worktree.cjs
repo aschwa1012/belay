@@ -69,7 +69,27 @@ const wtLine = (t) => {
   return `task ${t.id} (${t.state}): ${w.removed_at ? 'removed' : w.path} branch ${w.branch} base ${String(w.base_sha).slice(0, 12)}`;
 };
 
-function mergeText(r) {
+// What a hand merge accepted, as the operator sees it: the review state of each task it landed, and that the run's merge checks
+// were not run (only when none of the checks it ran is a run-level one). A merge that hands back an earlier merge a run's plan made
+// (`existing`) landed nothing now and ran those checks then, so it prints neither line. `who` maps a refuting review's id to the
+// worker that gave the verdict.
+function skippedLines(r, who) {
+  if (r.existing) return [];
+  const landed = r.merged.filter((m) => m.by_this_call !== false && !m.already);
+  if (!landed.length) return [];
+  const word = (m) => {
+    const v = m.review_at_merge;
+    if (!v || !v.state) return 'not reviewed';
+    if (v.unreviewed_fix) return `held, but not for fix ${v.unreviewed_fix}`; // the record says pending then: the hold does not cover the fix
+    if (v.state === 'holds') return 'held';
+    if (v.state === 'refuted') return `refuted by ${who.get(v.review_id) || `review ${v.review_id}`}`;
+    return 'review not decided';
+  };
+  const ranRunChecks = (r.checks || []).some((c) => c.run_level);
+  return [`  review at merge: ${landed.map((m) => `${m.task_id} ${word(m)}`).join('; ')}`, ...(ranRunChecks ? [] : ["  the run's merge checks were not run"])];
+}
+
+function mergeText(r, who = new Map()) {
   const head = `integration ${r.id} into ${r.into_branch} at ${r.worktree}: ${r.state}`;
   const merged = r.merged.map((m) => `  merged ${m.task_id} (${m.branch})${m.already ? ' already' : ''}`);
   const stop = r.state === 'conflict' ? [`  conflict in task ${r.conflict.task_id}: ${r.conflict.files.join(', ')}; merge aborted, tree ${r.conflict.tree_clean ? 'clean' : 'NOT clean'}`]
@@ -78,7 +98,7 @@ function mergeText(r) {
   // A stopped integration still checks what landed before it, so the checks print whatever the state.
   const checks = r.checks ? [...r.checks.map((c) => `  ${c.passed ? 'pass' : c.not_finished ? 'UNFINISHED' : 'FAIL'} ${c.argv.join(' ')} (${c.task_ids.join(',')})`), `  passed: ${r.passed}`]
     : r.merged.length && r.state !== 'merging' ? ['  merged work unchecked'] : [];
-  return [head, ...merged, ...stop, ...missed, ...checks, ''].join('\n');
+  return [head, ...merged, ...skippedLines(r, who), ...stop, ...missed, ...checks, ''].join('\n');
 }
 
 // What a prune did, or (without --yes) would do: one line per tree, then the kept trees with their reasons.
@@ -139,7 +159,13 @@ async function write(ctx, core) {
         task_ids: rest, ...(opts.into ? { into: opts.into } : {}), ...(opts.base ? { base: opts.base } : {}), ...(opts['no-evaluate'] ? { evaluate: false } : {}), ...(opts['take-over'] ? { take_over: true } : {}),
       });
       const good = row.state === 'merged' || (row.state === 'evaluated' && row.passed === true);
-      return { code: good ? 0 : 1, text: mergeText(row), json: row };
+      const who = new Map();
+      for (const m of row.merged) {
+        const v = m.review_at_merge;
+        if (!v || v.state !== 'refuted' || !v.review_id || who.has(v.review_id)) continue;
+        try { const rv = await core.task.get({ task_id: v.review_id }); if (rv && rv.handoff && typeof rv.handoff.by === 'string') who.set(v.review_id, rv.handoff.by); } catch { /* the id names it instead */ }
+      }
+      return { code: good ? 0 : 1, text: mergeText(row, who), json: row };
     }
     if (sub === 'prune') {
       if (rest.length) return usageError('worktree', 'prune takes no task id; --run <id> names a run');

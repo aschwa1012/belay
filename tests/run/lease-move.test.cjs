@@ -178,18 +178,6 @@ test('the remedy a withheld delivery names works: after the old holder is gone, 
   assert.equal(texts(r, 'w2').filter((x) => /Task: do T/.test(x)).length, 1);
 });
 
-test('during a compaction the notice is held: the turn after the compaction is waited for, and only then is the new holder sent the task', async (t) => {
-  const r = await rig(t, { FAKE_CTX_START: '500', FAKE_CTX_STEP: '0', FAKE_COMPACT_DELAY_MS: '1200', BELAY_INTERRUPT_MS: '5000' }, { compactAtTokens: 1 });
-  const T = await r.task('do T', 'a.js');
-  await r.spawn('w2', null, 'wait');
-  await until(() => { const c = r.m._worker('w2').cp; return c && !c.inflight && c.records.length >= 1; }); // w2's own compaction is over: it takes a message at once
-  await r.spawn('w1', T.id);
-  await until(() => { const c = r.m._worker('w1').cp; return c && c.inflight; }); // w1 is compacting now
-  const a = await r.compose.assign({ task_id: T.id, worker_id: 'w2' });
-  assert.equal(a.previous_holder.how, 'told', JSON.stringify(a.previous_holder));
-  assert.ok(await noticeEnded(r, 'w1', 'w2', /Task: do T/), 'w1 read the notice, in the turn after its compaction, and that turn ended before w2 was written the task');
-});
-
 test('a holder that keeps another task in the same tree: the answer, the notice and the new holder say the tree is shared, and no leftovers are listed', async (t) => {
   const r = await rig(t);
   const T = await r.task('do T', 'a.js'); const U = await r.task('do U', 'b.js');

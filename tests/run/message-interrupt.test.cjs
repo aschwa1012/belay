@@ -222,18 +222,6 @@ test('interrupt on a worker that is still starting is refused (a plain message i
   assert.equal(e.detail.state, 'starting');
 });
 
-test('interrupt while the worker compacts is queued without interrupting, and says so', async (t) => {
-  const { m, worktree } = setup(t, 'run-int-compact', { FAKE_CTX_START: '500', FAKE_CTX_STEP: '0', FAKE_COMPACT_DELAY_MS: '60000' }, { compactAtTokens: 1 });
-  await spawn1(m, worktree);
-  const w = m._worker('w1');
-  await until(() => w.cp && w.cp.inflight);
-  const a = await m.message({ worker_id: 'w1', text: 'during compact', interrupt: true });
-  assert.equal(a.channel, 'queued');
-  assert.equal(a.interrupt.applied, false);
-  assert.match(a.interrupt.reason, /compacting.*would cut the compaction/);
-  assert.equal(w.controlWaiters.size, 0);
-});
-
 test('interrupt on paused, stopping, stopped and dead workers keeps the plain refusals', async (t) => {
   const s1 = setup(t, 'run-int-paused');
   await spawn1(s1.m, s1.worktree);
