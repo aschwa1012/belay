@@ -159,7 +159,9 @@ const WORKER = [
 const ROLES = ['orchestrator', 'worker'];
 
 // A worker's listing: the tools both roles share, and its own. status is the orchestrator's (ADR 0010 amendment 14).
-const WORKER_LISTED = BOTH.filter((t) => ROUTES[t.name].role === 'both').concat(WORKER);
+// A worker is not offered the three old memory tools either: they cost bytes on every listing and memory_delete lets a worker delete rows.
+const WORKER_RETIRED = ['memory_timeline', 'memory_list', 'memory_delete'];
+const WORKER_LISTED = BOTH.filter((t) => ROUTES[t.name].role === 'both' && !WORKER_RETIRED.includes(t.name)).concat(WORKER);
 
 // build step 6d, ADR 0020 decision 1: the worker adapter's own prompt tool, listed only for an
 // adapter launched with --permit (belay-mcp.cjs appends it to toolsFor's own listing, never through
@@ -174,7 +176,7 @@ const PERMIT_TOOL = {
 
 // Tools the orchestrator is no longer offered: memory_search has order newest; the wake carries
 // what worker_wait returned, and status and task_list are the check. A call is refused with the remedy.
-// Workers keep their own list; the core methods stay for the CLI.
+// Workers are refused the same memory tools (WORKER_RETIRED); the core methods stay for the CLI.
 const ORCHESTRATOR_RETIRED = ['memory_timeline', 'memory_list', 'memory_delete', 'worker_wait'];
 const isReviewJob = (role, workerId) => role === 'worker' && typeof workerId === 'string' && isJobId(workerId); // belay's read-only jobs (the note review job, the run-close scrubber and archive reviewer): it reads files and lists no belay tool
 
@@ -215,6 +217,7 @@ const allows = (role, name, workerId = null, { notes = false } = {}) => {
   if (isReviewJob(role, workerId)) return false;
   if (notes && role === 'orchestrator' && name === 'memory_verify') return false;
   if (role === 'orchestrator' && ORCHESTRATOR_RETIRED.includes(name)) return false;
+  if (role === 'worker' && WORKER_RETIRED.includes(name)) return false;
   const r = roleOf(name);
   return r === 'both' || r === role;
 };
@@ -312,4 +315,4 @@ function validateArgs(name, args, { notes = false, role = 'worker' } = {}) {
   return a;
 }
 
-module.exports = { toolsFor, roleOf, routeOf, allows, schemaOf, validateArgs, ROUTES, ROLES, BUDGET, listingBytes, PERMIT_TOOL, permitBytes, HARNESS_ONLY, ORCHESTRATOR_RETIRED };
+module.exports = { toolsFor, roleOf, routeOf, allows, schemaOf, validateArgs, ROUTES, ROLES, BUDGET, listingBytes, PERMIT_TOOL, permitBytes, HARNESS_ONLY, ORCHESTRATOR_RETIRED, WORKER_RETIRED };

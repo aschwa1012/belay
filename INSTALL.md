@@ -183,7 +183,7 @@ After you quit, belay closes the run. It stops the workers, removes the worktree
 - the exit code and the run's fix limits;
 - the worktrees it removed and kept, with the reason for each it kept;
 - one `cost:` line saying what the run cost and how sure belay is of it;
-- a `needs a look:` line, only when the run held an escalation, an exception or a worker whose last turn failed;
+- a `needs a look:` line, only when the run held an escalation, an exception or a worker whose last turn failed, or ended on a red head;
 - the path of `run.json` in `%TEMP%\belay-run\<run-id>\`.
 
 When a `belay run` starts, it prints `recorded the end of run <id>: its processes were gone` for each earlier run of the project that was killed without writing its end and whose processes are proven gone.
