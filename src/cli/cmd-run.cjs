@@ -55,7 +55,8 @@ const { memoryRunEnd } = require('./run-memory-end.cjs'); // ADR 0043 decision 2
 
 const { renderText } = require('./run-render.cjs'); // the receipt's text form
 
-const { warmupSkipped, parseEffort } = require('./run-args.cjs'); // the warm-up test skip and the --effort flag
+const { parseEffort } = require('./run-args.cjs'); // the --effort flag
+const START = require('./run-start-checks.cjs'); // the warm-up decision and the lapsed-run sweep
 
 const { emptyOrchestratorBlock } = RI; // moved whole to run-interactive.cjs for this file's line budget
 
@@ -185,6 +186,7 @@ async function run(ctx) {
   });
   const opCaller = { role: 'operator', run_id: parsed.runId, pid: process.pid };
   const stopRun = (why) => stopControl.handle({ run_id: parsed.runId, caller: opCaller }, why);
+  const memOff = START.applyMemoryOff(parsed.levers); // a run with memory off needs no embedder
   guard = createEmbedderGuard({
     mode: parsed.levers.on_embedder_failure, stopRun, interactive: !!ce, // an interactive run is never ended by an embedder failure: it pauses (ADR 0034 amendment 2)
     pauseRun: (why) => runPauseControl.pause({ run_id: parsed.runId, caller: opCaller }, why),
@@ -236,36 +238,10 @@ async function run(ctx) {
     Object.assign(receipt.store, { shutdown: sd });
     return { code: 1, text: renderText(receipt), json: receipt };
   }
-  // ADR 0034 decision 1: the model is loaded and its canary passed before the orchestrator or any worker exists,
-  // so a run never starts on a host that cannot do what its memory tools promise. Nothing has been written.
-  const skipped = warmupSkipped();
-  const warm = skipped ? { ok: true, skipped } : await warmEmbedder(core);
-  // ADR 0034 amendment 1: under required a warm-up that fails refuses the run (as before); under keyword or off the run starts in that
-  // mode and the failure is recorded as the run's first embedder event.
-  if (!warm.ok && guard.mode() !== 'required') {
-    guard.noteWarmFailure(warm);
-    warm.proceeded_as = guard.mode();
-  }
-  if (!warm.ok && guard.mode() === 'required') {
-    let sd = null;
-    try { sd = await core.shutdownOwner(); } catch (e) { sd = { error: (e && e.message) || String(e) }; }
-    const endedBy = `the embedder could not be warmed, so the run did not start: ${warm.code}: ${warm.message}; fix: ${warm.fix}; ${require('../core/embedder-mode.cjs').withoutEmbedderAdvice()}`;
-    const receipt = refusal(endedBy, process.pid, 'embedder warm-up failed before any spawn');
-    receipt.embedder = warm;
-    receipt.store.shutdown = sd;
-    return { code: 1, text: renderText(receipt), json: receipt };
-  }
-
-  // Earlier runs whose processes are proven gone (a restart or a kill wrote no end) get their end recorded now; one line per run. Never fails the start.
-  let endedAtStart = null; // { ended: [run ids], error? } for the receipt; null when there is nothing to say
-  try {
-    const gone = await core.run.endLapsed({});
-    if (gone.ended.length) endedAtStart = { ended: gone.ended.map((e) => e.run_id) };
-    if (!ctx.json) for (const e of gone.ended) RI.printer(ctx)(`recorded the end of run ${e.run_id}: its processes were gone\n`);
-  } catch (e) {
-    endedAtStart = { ended: [], error: (e && e.message) || String(e) };
-    if (!ctx.json) RI.printer(ctx)(`could not record the end of earlier runs whose processes are gone: ${endedAtStart.error}\n`);
-  }
+  // the embedder is warmed (or, with memory off, not) before anything is spawned; run-start-checks.cjs
+  const { warm, refused } = await START.warmAtStart({ core, guard, memOff, refusal, renderText });
+  if (refused) return refused;
+  const endedAtStart = await START.recordLapsed({ core, ctx }); // earlier runs whose processes are gone
 
   // The trees a crash or a power-off left behind: runs proven dead have theirs removed by the close's own rules, before any worker exists.
   // Bounded, never fails the start; what it did is in the receipt and printed (run-dead-trees.cjs).
@@ -468,8 +444,8 @@ async function run(ctx) {
       cutShort: !!(stopReceipt || !orchUsed || orchUsed.killed_after_close || orchUsed.kill || orchUsed.exit_code !== 0),
       thisSessionOnly: !!(attachRow && attachRow.reattached),
     }), 'the cost read', { skipped: 'the console closed first' }, () => {}).catch(() => ({ skipped: 'the read failed' }));
-  const RA = require('./run-attention.cjs'); // what needs a look: the wakes' escalations and exceptions, the workers whose last turn failed (not read once the console is closing)
-  const attention = RA.attentionBlock({ wakes, turnErrors: ce && ce.hupSeen() ? [] : await RI.within(ce, RA.turnErrorWorkers(core, parsed.runId), 'the turn-error read', [], () => {}).catch(() => []) });
+  const RA = require('./run-attention.cjs'); // what needs a look: the wakes' escalations and exceptions, the workers whose last turn failed, a red head at the end (not read once the console is closing)
+  const attention = await RA.attentionFor({ core, runId: parsed.runId, wakes, ce, within: RI.within });
   const receiptPath = `${orchestratorDir}/run.json`;
   const receipt = {
     cost, attention,

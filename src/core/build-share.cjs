@@ -24,7 +24,7 @@ const admit = RS.admit;
 
 // The refusals of a plan at create or amend, against the run's other tasks (`tasks`: the run's current rows; `id`: this task, whose own row is skipped). Nothing is written.
 //  - a spawn id named by two tasks without one share label would be two builders that cannot both exist (an id is used once per run);
-//  - one label with different spawn settings (agent_type, substrate, or two worker_ids) is not one builder.
+//  - one label with different spawn settings (agent_type, substrate, model, effort, or two worker_ids) is not one builder.
 function refuse(tasks, id, plan) {
   const s = spawnOf(plan);
   if (!s) return;
@@ -35,8 +35,8 @@ function refuse(tasks, id, plan) {
     if (!os) continue;
     const ol = labelOf(parsePlan(o.policy));
     if (label && ol === label) {
-      const bad = ['agent_type', 'substrate'].find((k) => (s[k] || (k === 'substrate' ? 'claude-code' : undefined)) !== (os[k] || (k === 'substrate' ? 'claude-code' : undefined)));
-      if (bad) throw err('E_ARGS', `policy.build share ${label} is also on task ${o.id} with ${bad} ${os[bad] || 'claude-code'}, not ${s[bad] || 'claude-code'}: one label is one builder, so its tasks carry the same spawn settings`, { field: 'policy.build', reason: 'share_mismatch', task_id: o.id });
+      const bad = ['agent_type', 'substrate', 'model', 'effort'].find((k) => (s[k] || (k === 'substrate' ? 'claude-code' : undefined)) !== (os[k] || (k === 'substrate' ? 'claude-code' : undefined)));
+      if (bad) throw err('E_ARGS', `policy.build share ${label} is also on task ${o.id} with ${bad} ${os[bad] || (bad === 'substrate' ? 'claude-code' : 'the default')}, not ${s[bad] || (bad === 'substrate' ? 'claude-code' : 'the default')}: one label is one builder, so its tasks carry the same spawn settings`, { field: 'policy.build', reason: 'share_mismatch', task_id: o.id });
       if (s.worker_id && os.worker_id && s.worker_id !== os.worker_id) throw err('E_ARGS', `policy.build share ${label} is also on task ${o.id} with worker_id ${os.worker_id}, not ${s.worker_id}: one label is one builder, so give one worker_id or none`, { field: 'policy.build', reason: 'share_mismatch', task_id: o.id });
     } else if (s.worker_id && os.worker_id === s.worker_id) {
       throw err('E_ARGS', `policy.build.spawn.worker_id ${s.worker_id} is also named by task ${o.id}${ol ? ` under share ${ol}` : ''}: an id is one worker, so two tasks cannot each spawn it. To have one builder take both, give both builds the same share: <label>; otherwise name different ids or none`, { field: 'policy.build.spawn.worker_id', reason: 'repeated_spawn_id', task_id: o.id });

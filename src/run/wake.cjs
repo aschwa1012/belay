@@ -96,10 +96,15 @@ function diffWorkers({ prev, rows, runId, nowMs, graceMs, orphanGraceMs = graceM
         ...(Array.isArray(row.leases_released) && row.leases_released.length ? { leases_released: row.leases_released } : {}), // ADR 0026 amendment 1
       });
     }
+    // A stop the operator asked for (the row's stopped_by is set by the harness from the control pipe, never from a model's words) wakes once.
+    // The orchestrator's own stop, belay's closes (retire, idle_stop, restart, run_close) and a park are not announced.
+    if (base.state !== 'stopped' && row.state === 'stopped' && row.stopped_by === 'operator') {
+      events.push({ worker_id: row.id, event: 'operator_stop', turn: turns, seq: row.seq });
+    }
     // ADR 0074 amendment 17: a live worker whose row says it went silent (silent-worker.cjs) wakes once for that silence, keyed by when it began.
     const sil = row.state === 'running' && row.pid_alive !== false ? require('./silent-wake.cjs').sinceOf(row.silent_since) : null;
     if (sil !== null && base.silent_since !== sil) events.push(require('./silent-wake.cjs').eventOf(row, wallNow));
-    // `stopped` (the harness ended it on someone's instruction) produces no event, and every other
+    // A `stopped` row (the harness ended it on someone's instruction) produces no event unless the operator asked for the stop (above), and every other
     // transition (starting -> running, running -> idle between Codex turns) is silent too: `idle`
     // wakes only through the turns-grew check above, never through a state-transition check of its
     // own.
@@ -159,6 +164,7 @@ function wakeText(event) {
 function wakeBody(event) {
   if (event.event === 'note_refuted' || event.event === 'scrub_alarm' || event.event === 'evaluated' || event.event === 'pre_close' || event.event === 'budget_pause' || event.event === 'policy_digest' || event.event === 'policy_done' || event.event === 'time_bound' || event.event === 'stalled' || event.event === 'read_outage') return event.text; // evaluated: release-eval.cjs, facts, and for a review its quoted words (review-wake.cjs) // note-wake.cjs: belay's own record, built from the core's facts
   if (event.event === 'death') return deathText(event);
+  if (event.event === 'operator_stop') return `belay: worker ${event.worker_id} was stopped by the operator after ${event.turn} finished turns; it takes no more turns unless restarted.`;
   if (event.event === 'silent') return require('./silent-wake.cjs').textOf(event); // ADR 0074 amendment 17
   // build step 6f, decision 3's own words, ids and facts only (ADR 0015 §2): no worker output.
   if (event.event === 'paused') {
@@ -183,7 +189,7 @@ function wakeBody(event) {
 function isMidTurn(w) {
   if (w.pid_alive !== true) return false;
   if (w.state !== 'starting' && w.state !== 'running') return false;
-  if (w.mid_turn === 1) return true;
+  if (w.mid_turn === 1 || w.bg_running === 1) return true; // a worker waiting on its own background command owes the run as much as one mid-turn (background.cjs bgRunning, bounded by the task's age)
   if (w.mid_turn === 0) return false;
   return w.turns === 0;
 }

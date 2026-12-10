@@ -43,6 +43,7 @@ const VARIANTS = [
   ['paused', { state: 'paused', paused_by: 'operator', paused_at: 0 }, false],
   ['starting', { state: 'starting' }, false],
   ['running between turns', { mid_turn: 0 }, false],
+  ['between turns, its background command running', { mid_turn: 0, bg_running: 1 }, true],
 ];
 
 let n = 0;
