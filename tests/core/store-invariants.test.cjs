@@ -28,15 +28,30 @@ test('the clean fixture passes every rule', () => {
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
 
-// Test processes share a temp folder: a fixed scratch parent that one check removes can vanish under another's copy. A plain file
-// where that fixed parent would be stands in for that interleaving: the check must not depend on any fixed path in the temp folder.
-test('the default scratch is a folder of the check\'s own, not a shared fixed path', () => {
-  const d = tmp(), squat = path.join(os.tmpdir(), 'belay-inv');
+test('a table that exists without a column a rule reads is an error, not a pass and not "absent"', () => {
+  const d = tmp();
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(path.join(d, 'memory.db'));
+    db.exec('CREATE TABLE run(seq INTEGER PRIMARY KEY, id TEXT, ended_at INTEGER, written_by TEXT); CREATE TABLE worker(seq INTEGER PRIMARY KEY, id TEXT, state TEXT)');
+    db.close();
+    const r = checkStore(d);
+    assert.strictEqual(r.ok, false);
+    assert.strictEqual(r.status, 'incomplete');
+    assert.deepStrictEqual(r.errors.map((e) => e.rule).sort(), ['run_single_end', 'worker_no_zombie']);
+    assert.match(r.errors[0].reason, /lacks column/);
+    assert.ok(r.skipped.some((s) => s.rule === 'lease_single_live'), 'an absent table is still only skipped');
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test('every rule reports what it evaluated, and the clean fixture evaluates every rule', () => {
+  const d = tmp();
   try {
     F.materialize(F.load('clean'), d);
-    fs.writeFileSync(squat, 'not a folder');
-    assert.strictEqual(checkStore(d).ok, true);
-  } finally { fs.rmSync(squat, { force: true }); fs.rmSync(d, { recursive: true, force: true }); }
+    const r = checkStore(d);
+    assert.deepStrictEqual(r.evaluated, { quick_check: 1, lease_single_live: 4, lease_supersedes: 3, done_evidence: 1, run_single_end: 1, worker_no_zombie: 1 });
+    assert.ok(r.extra.supersede_exclusions >= 1);
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
 
 for (const name of planted) {

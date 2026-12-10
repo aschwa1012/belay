@@ -39,7 +39,8 @@ async function conflicting(e) {
 }
 
 for (const flag of FLAGS) {
-  test(`${flag}: the fix_conflict step waits (no exception, no halt, no second fix task), then hands over the same fix and the merge retry takes it`, async () => {
+  // the flag only changes the refusal text, which the fix step below proves per flag: the 10 s conflict cell runs once
+  if (flag === 'tree_occupied') test(`${flag}: the fix_conflict step waits (no exception, no halt, no second fix task), then hands over the same fix and the merge retry takes it`, async () => {
     const e = await M.env({ label: `wait-conflict-${flag}`, attach: { max_fix_rounds: 1 } });
     try {
       const { b } = await conflicting(e);

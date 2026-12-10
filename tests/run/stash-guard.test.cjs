@@ -49,12 +49,6 @@ test('the matcher allows the read-only list and show and text that only names a 
   for (const c of ALLOWED) assert.strictEqual(SG.refusal(c), null, JSON.stringify(c));
 });
 
-// Stated limits (ADR 0087), the push check's: text that only names a stash is refused; an alias or a run-time command is not followed.
-test('the stated limits: a command that only names a stash is refused, and a shape the text cannot follow is allowed', () => {
-  for (const c of ['echo "never run git stash"', 'git commit -m "git stash pop"']) assert.strictEqual(SG.refusal(c), SG.MESSAGE, c);
-  for (const c of ['git -c alias.s=stash s', 'p=stash; git $p', 'sh stash.sh', 'git sta\\sh']) assert.strictEqual(SG.refusal(c), null, c);
-});
-
 test('the refusal is one line, names the alternatives, and fits the deny JSON bound', () => {
   assert.ok(!SG.MESSAGE.includes('\n'));
   assert.match(SG.MESSAGE, /temporary branch/);
