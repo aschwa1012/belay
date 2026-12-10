@@ -35,7 +35,8 @@ function ctxOf(snap, ctx = {}) {
 }
 
 // How long after its last stream event a mid-turn worker still counts as moving. Codex writes no event inside a command: twenty minutes, or the run's lever when that is longer.
-const silentBound = (w, silentMs) => (w.substrate === 'codex' ? Math.max(CODEX_MS, silentMs) : silentMs);
+// A worker between turns whose background command runs (row `bg_running`) has no stream to speak of: it counts as moving for as long as that command may run.
+const silentBound = (w, silentMs) => (w.substrate === 'codex' ? Math.max(CODEX_MS, silentMs) : w.bg_running === 1 && w.mid_turn !== 1 ? require('./background.cjs').BG_MAX_MS : silentMs);
 function workerMoves(w, c) {
   if (!isMidTurn(w) || w.silent_since != null) return false;
   if (c.now === undefined) return true;

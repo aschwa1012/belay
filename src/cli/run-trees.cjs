@@ -5,6 +5,7 @@
 // removes nothing itself and never changes the run's exit code.
 
 const RI = require('./run-interactive.cjs');
+const { keptHint } = require('./prune-hint.cjs');
 
 const CUT = Symbol('cut');
 const TIMEOUT = Symbol('timeout');
@@ -90,7 +91,7 @@ function lines(receipt) {
   if (w.skipped && w.skipped !== 'budget' && !w.removed.length && !iRem.length) return [`worktrees: not swept (${w.skipped})`, ...maybe];
   if (w.error) return [`worktrees: sweep failed (${w.error})`, ...maybe];
   if (!w.removed.length && !w.kept.length && !w.failed.length && !w.orphans.length && !iRem.length && !iKept.length) return [];
-  const named = (verb, list, what) => list.filter((x) => x && x.path).map((x) => `${what} ${verb}: ${x.path}${x.reason ? ` (${x.reason}${x.detail ? `: ${x.detail}` : ''})` : ''}`);
+  const named = (verb, list, what) => list.filter((x) => x && x.path).map((x) => `${what} ${verb}: ${x.path}${x.reason ? ` (${x.reason}${x.detail ? `: ${x.detail}` : ''})` : ''}${verb === 'kept' ? keptHint(x) : ''}`);
   return [`worktrees: removed ${w.removed.length}, kept ${w.kept.length}, failed ${w.failed.length}${iRem.length || iKept.length ? `; integration trees: removed ${iRem.length}, kept ${iKept.length}` : ''}`,
     ...named('removed', w.removed, 'worktree'), ...named('removed', iRem, 'integration worktree'),
     ...named('kept', w.kept, 'worktree'), ...named('kept', iKept, 'integration worktree'),
