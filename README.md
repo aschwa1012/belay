@@ -223,7 +223,7 @@ The commands a first run needs:
 | `doctor [--fix]` | Check what a run needs; `--fix` only creates a missing data folder |
 | `run [<spec.json>] [--interactive] [--effort <level>]` | Start a run |
 | `status`, `agents`, `tasks`, `notices` | What is running, what it costs, what happened |
-| `receipts [run-id]` | Per-agent model, tokens, cost, tool calls and checks for a run |
+| `receipts [run-id]` | Per-agent model, tokens, cost, tool calls and checks for a run, and what each Claude Code worker's session had (tools, servers, plugins, first-call size) |
 | `transcript [run-id]` | A headless orchestrator's stream, readable, with its closing report |
 | `stop <run-id>` | Stop a live run and its workers |
 | `pause` / `resume <worker-id\|run-id>` | Park a worker or a whole run, and bring it back |
