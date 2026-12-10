@@ -279,3 +279,26 @@ test('the plan may name codex as the substrate of a build spawn, and the build s
   assert.deepStrictEqual([calls[0].substrate, calls[0].agent_type, calls[0].worktree], ['codex', 'coder', 'C:/wt/B']);
   assert.deepStrictEqual([res.outcome, res.row_ref], ['done', 'lease:L1']);
 });
+
+test('the build step passes the plan spawn\'s model and effort to the spawn, and nothing when the plan names none', async () => {
+  const { due } = require('../../src/run/policy-exec.cjs');
+  const STEPS = require('../../src/run/policy-steps-run.cjs');
+  const seen = [];
+  for (const spawn of [{ agent_type: 'coder', model: 'claude-opus-5-5', effort: 'high' }, { agent_type: 'coder' }]) {
+    const calls = [];
+    const t = { id: 'B', seq: 3, run_id: RUN, state: 'open', policy: { build: { spawn } }, policy_rev: 1, depends_on: [], lease: null, acceptance: { commands: [] } };
+    const [c] = due({ runId: RUN, tasks: [t] }).filter((x) => x.step === 'build');
+    const env = {
+      runId: RUN,
+      core: {
+        task: { get: async () => ({ ...t, worktree: { path: 'C:/wt/B' }, ...(calls.length ? { lease: { id: 'L1', holder: 'w-1' } } : {}) }), worktreeCreate: async () => ({ worktree: { path: 'C:/wt/B' } }) },
+        run: { get: async () => ({ run: { paused_at: null } }) },
+      },
+      spawn: async (a) => { calls.push(a); return { id: 'w-1' }; },
+    };
+    await STEPS.run({ ...c, worker: 'w-1' }, env);
+    seen.push(calls[0]);
+  }
+  assert.deepStrictEqual([seen[0].model, seen[0].effort], ['claude-opus-5-5', 'high']);
+  assert.ok(!('model' in seen[1]) && !('effort' in seen[1]), 'no model named, none passed: the type default applies in the manager');
+});

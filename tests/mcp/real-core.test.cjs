@@ -111,12 +111,10 @@ test('A8 against the real core: task_create and task_list', async (t) => {
 
 test('A8 against the real core: the memory reads that need no embedder', async (t) => {
   const data = sandboxDir('real-mem');
-  // memory_list and memory_delete are no longer the orchestrator's; a worker adapter still reaches list and delete.
   const a = real({ role: 'worker', data, workerId: 'wk-mem' });
   t.after(async () => { await a.close(); a.kill(); });
   await a.initialize();
 
-  assert.deepStrictEqual((await a.call('memory_list', {})).structuredContent.rows, []);
   const miss = (await a.call('memory_retrieve', { id: 'no-such-id' })).structuredContent;
   assert.strictEqual(miss.found, false, 'a miss is a row saying so, not an error');
   assert.strictEqual(miss.id, 'no-such-id');
@@ -147,7 +145,7 @@ test('a worker-role adapter carries its argv identity into the real core and nev
     `expected E_NO_OWNER or E_NO_EMBEDDER, got ${w.structuredContent.error}`);
 
   // Reads still answer from a copy with no owner alive.
-  assert.strictEqual((await a.call('memory_list', {})).isError, false, 'a read answers with no owner');
+  assert.strictEqual((await a.call('memory_retrieve', { id: 'none' })).isError, false, 'a read answers with no owner');
   assert.strictEqual((await a.call('task_list', {})).isError, false);
   const st = await a.call('status', {}); // ADR 0010 amendment 14: status is the orchestrator's
   assert.strictEqual(st.structuredContent.error, 'E_ROLE');

@@ -109,7 +109,7 @@ test('a failing removal does not stop the start, and the line names the manual c
   const r = await mkRun('dead-fail'); await treeTask(r); await r.end();
   const b = await start({ deps: { prune: async () => { throw new Error('boom'); } } });
   assert.match(b.error, /boom/);
-  assert.match(lines(b).join('\n'), /trees were left; belay worktree prune --yes removes them/);
+  assert.match(lines(b).join('\n'), /trees were left; belay worktree prune --yes removes the merged ones/);
 });
 
 test('a slow removal is cut at the bound and cancelled; the start goes on', async () => {
@@ -161,7 +161,7 @@ test('finding the runs is inside the bound too', async () => {
   const hang = { task: { list: () => new Promise(() => {}) } };
   const b = await sweepDead({ core: hang, runId: 'starter', boundMs: 50 });
   assert.strictEqual(b.skipped, 'timeout');
-  assert.match(lines(b).join('\n'), /belay worktree prune --yes removes them/);
+  assert.match(lines(b).join('\n'), /prune --yes removes the merged ones/);
 });
 
 test('Ctrl-C during the start removal stops it, reports it, and passes the signal on', async () => {

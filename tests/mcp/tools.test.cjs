@@ -44,7 +44,7 @@ test('A8 the memory tools return the rows their proof columns name', async (t) =
     has(s, ['results', 'scanned', 'model', 'dim'], 'memory_search');
     has(s.results[0], ['id', 'score', 'worker_id', 'tags', 'provenance'], 'memory_search result');
 
-    // memory_list, memory_delete and memory_timeline are no longer the orchestrator's: a call is refused by name (the worker keeps list and delete, below).
+    // memory_list, memory_delete and memory_timeline are no longer the orchestrator's: a call is refused by name (a worker's refusal is tested in memory-tools.test.cjs).
     for (const name of ['memory_list', 'memory_delete', 'memory_timeline']) {
       const r = await a.call(name, name === 'memory_delete' ? { id: 'mem-1' } : name === 'memory_timeline' ? { anchor_id: 'mem-1' } : {});
       assert.strictEqual(r.isError, true, name);
@@ -56,14 +56,6 @@ test('A8 the memory tools return the rows their proof columns name', async (t) =
     }
     const del = await a.call('memory_delete', { id: 'mem-1' });
     assert.doesNotMatch(del.structuredContent.message, /memory_search/, 'a search does not delete');
-  });
-  await withRole('worker', t, async (a) => {
-    has(assertOk(await a.call('memory_list', { limit: 5 }), 'memory_list'), ['rows'], 'memory_list');
-
-    const d = assertOk(await a.call('memory_delete', { id: 'mem-1' }), 'memory_delete');
-    has(d, ['id', 'deleted'], 'memory_delete');
-    assert.strictEqual(typeof d.deleted, 'boolean');
-    assert.strictEqual(assertOk(await a.call('memory_delete', { id: 'missing' }), 'memory_delete').deleted, false);
   });
 });
 

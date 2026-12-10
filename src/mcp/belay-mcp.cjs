@@ -15,7 +15,7 @@ const fs = require('node:fs');
 const { StringDecoder } = require('node:string_decoder');
 const path = require('node:path');
 
-const { ORCHESTRATOR_RETIRED, toolsFor, routeOf, allows, roleOf, validateArgs, PERMIT_TOOL } = require('./tools.cjs');
+const { ORCHESTRATOR_RETIRED, WORKER_RETIRED, toolsFor, routeOf, allows, roleOf, validateArgs, PERMIT_TOOL } = require('./tools.cjs');
 const { createPermit } = require('./permit.cjs');
 const { createLogWriter } = require('./log-writer.cjs');
 // build step 6c: the worker adapter's own pipe, always the real implementation (never swapped by
@@ -280,6 +280,9 @@ async function callTool(name, args) {
     const instead = name === 'worker_wait' ? 'end your turn; a wake carries each result, death, exception and digest; status (with steps_since for plan steps) and task_list are the check'
       : name === 'memory_delete' ? 'nothing the orchestrator has deletes a memory row; in a notes run dispute a note with memory_report' : 'memory_search with order newest lists entries';
     throw fail('E_ROLE', `${name} is no longer offered to the orchestrator: ${instead}`, { tool: name, role: opts.role });
+  }
+  if (opts.role === 'worker' && WORKER_RETIRED.includes(name)) {
+    throw fail('E_ROLE', `${name} is no longer offered to a worker: memory_search finds rows, memory_retrieve opens one by id`, { tool: name, role: opts.role });
   }
   if (!allows(opts.role, name, opts.workerId, { notes: notesOn })) {
     throw fail('E_ROLE', `${name} is not available in ${opts.role} role; it belongs to ${roleOf(name)}`, { tool: name, role: opts.role });

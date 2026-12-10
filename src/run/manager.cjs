@@ -96,6 +96,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, compactAtTokens = 
           W.settle(w, w.exitCode, w.exitSignal, 'pid-poll', ctx); // after its bounded hold for the exit code
         }
         require('./late-handback.cjs').check(w, ctx); require('./silent-worker.cjs').check(w, ctx); // ADR 0026 amendment 2: a dead worker's hand-back is still evaluated; ADR 0074 amendment 17: a silent worker is marked on its row
+        require('./background.cjs').syncRow(w, ctx); // the row's bg_running fact follows the worker's background command and lease
       }
     }, POLL_MS);
     if (poll.unref) poll.unref();

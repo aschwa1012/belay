@@ -20,7 +20,7 @@ const EXPECTED = {
   ],
   // ADR 0010 amendment 14: no lease_renew, checkpoint_write or status; the adapter renews the lease itself.
   worker: [
-    'memory_store', 'memory_retrieve', 'memory_search', 'memory_timeline', 'memory_list', 'memory_delete',
+    'memory_store', 'memory_retrieve', 'memory_search',
     'task_list',
     'lease_release',
   ],
@@ -42,18 +42,18 @@ test('A5 the module listing is inside the budget for both roles', () => {
   assert.ok(permitBytes <= tools.BUDGET.permit, `permit is ${permitBytes} bytes, over the ${tools.BUDGET.permit} byte budget`);
 });
 
-test('the tools of ADR 0010 §2 as amended by ADR 0015, 0020, amendment 3, ADR 0040, ADR 0054 and amendment 14, less the four retired memory tools and the retired worker_wait: 21 for the orchestrator (23 with the permission channel), 8 for a worker', () => {
+test('the tools of ADR 0010 §2 as amended by ADR 0015, 0020, amendment 3, ADR 0040, ADR 0054 and amendment 14, less the retired memory tools and the retired worker_wait: 21 for the orchestrator (23 with the permission channel), 5 for a worker', () => {
   // Nineteen until ADR 0020 admitted permission_list and permission_decide, twenty-one with ADR 0040's
   // memory_timeline and memory_verify, twenty-two with ADR 0054's git_read (permit itself is hidden from the model and never in this
   // listing, measured separately above).
   const names = new Set([...EXPECTED.orchestrator, ...EXPECTED.worker]);
-  assert.strictEqual(names.size, 25, '25 distinct tools listed by default');
+  assert.strictEqual(names.size, 22, '22 distinct tools listed by default');
   assert.ok(!names.has('worker_wait'), 'worker_wait is retired: it is in no listing');
   assert.ok(tools.ORCHESTRATOR_RETIRED.includes('worker_wait'), 'and its name stays in the retired list, so a call is refused with its remedy');
   assert.deepStrictEqual(tools.toolsFor('orchestrator').map((t) => t.name), EXPECTED.orchestrator);
   assert.deepStrictEqual(tools.toolsFor('worker').map((t) => t.name), EXPECTED.worker);
   assert.strictEqual(tools.toolsFor('orchestrator').length, 21);
-  assert.strictEqual(tools.toolsFor('worker').length, 8);
+  assert.strictEqual(tools.toolsFor('worker').length, 5);
   const withPermissions = tools.toolsFor('orchestrator', { permissions: true }).map((t) => t.name);
   assert.strictEqual(withPermissions.length, 23);
   assert.deepStrictEqual(withPermissions.filter((n) => PERMISSION.includes(n)), PERMISSION);
