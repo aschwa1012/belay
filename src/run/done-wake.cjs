@@ -80,11 +80,13 @@ function doneOf(snap, exceptions = [], extra = {}, opts = {}) {
   summary.halted_finished = finished.size;
   // What the result was built from, so `status` can say whether it is still the present one (done-log.cjs): how many tasks and integrations the run had. A later write to a row (a worktree removal, a sweep) changes neither.
   summary.basis = { tasks: new Set(all.filter((t) => t.run_id === runId).map((t) => t.id)).size, integrations: new Set((snap.integrations || []).filter((i) => i.run_id === runId).map((i) => i.id)).size };
-  const checks = integrates ? (newest.passed === true ? 'passed' : 'not_run') : 'none';
+  // A head that passed on a merge that ran no task check (`evaluate: false` and a check of its own) while a check that failed before never ran again: no "checks passed" for it.
+  const LH = require('./lifted-halt.cjs'), lifted = integrates && newest.passed === true ? LH.unrerun(snap.integrations, runId) : [];
+  const checks = integrates ? (lifted.length ? 'lifted' : newest.passed === true ? 'passed' : 'not_run') : 'none';
   // What the result is made of, not a row seq (a worktree removal or sweep appends rows and moves seqs): the newest integration and its head, and the run's task ids.
   const stateHash = require('node:crypto').createHash('sha1').update(tasks.map((t) => t.id).sort().join(',')).digest('hex').slice(0, 6);
   const key = `${integrates ? `${newest.id}@${String(newest.head_sha).slice(0, 8)}` : 'tasks'}#${stateHash}`;
-  const text = DS.textOf(summary, { own, sha: integrates ? String(newest.head_sha).slice(0, 8) : null, checks: checks === 'passed' ? 'checks passed' : 'checks not run', integrates, finished: finished.size, allIds: all.filter((t) => t.run_id === runId).map((t) => t.id), ref: require('../core/done-log.cjs').refOf(key), pointer: opts.pointer !== false });
+  const text = DS.textOf(summary, { own, sha: integrates ? String(newest.head_sha).slice(0, 8) : null, checks: checks === 'passed' ? 'checks passed' : checks === 'lifted' ? LH.words(lifted) : 'checks not run', integrates, finished: finished.size, allIds: all.filter((t) => t.run_id === runId).map((t) => t.id), ref: require('../core/done-log.cjs').refOf(key), pointer: opts.pointer !== false });
   return { key, text, n, should_fix_left: left.map((x) => x.id), checks, summary };
 }
 

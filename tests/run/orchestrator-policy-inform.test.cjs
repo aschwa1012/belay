@@ -15,7 +15,7 @@ const flat = (s) => s.replace(/\s+/g, ' ');
 const HEADING = "## Plans: belay's policy manager";
 // Plan-first (ADR 0037 amendment 8): plan the work, then go hands off; the run's plan is rendered in at launch ({{run_plan}}).
 const { PLAN_FIRST, NO_PLAN } = require(path.join(ROOT, 'src/cli/run-levers.cjs')); // the directive, rendered only for a run with a plan
-const DONE = 'belay wakes you once when the implementation is done: every task of the run done, every planned task reviewed and merged, and the merged head\'s checks passed.';
+const DONE = 'belay wakes you once when the implementation is done: every task of the run done, every planned task reviewed and merged, and the merged head\'s checks passed, or you lifted its halt by hand;';
 const REVIEW_CLAUSE = 'When a work task carries a plan, belay runs the steps it names in this cycle for you (see Plans below); take a step by hand for a task or step without one, when belay wakes you with an exception on it, or for a stated reason.';
 const sectionOf = (text) => { const i = text.indexOf(`${HEADING}\n`); if (i < 0) return null; const j = text.indexOf('\n## ', i + 1); return text.slice(i, j < 0 ? text.length : j); };
 
