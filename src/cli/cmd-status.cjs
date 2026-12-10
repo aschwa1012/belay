@@ -50,6 +50,8 @@ function renderText(receipt) {
   }
   if (receipt.run && receipt.run.orch_model_fallback) lines.push(require('../core/model-switch.cjs').line('orchestrator', receipt.run.orch_model_fallback));
   for (const w of receipt.workers || []) if (w.model_fallback) lines.push(require('../core/model-switch.cjs').line(`worker ${w.id}`, w.model_fallback));
+  if (receipt.run && receipt.run.api_billing) lines.push(require('./run-api-key.cjs').statusLine(receipt.run.api_billing));
+  for (const w of receipt.workers || []) if (w.api_key_source) lines.push(`worker ${w.id} bills an API key (apiKeySource ${w.api_key_source}), not the subscription`);
   if (receipt.instructions) lines.push(require('../core/frozen-instructions-view.cjs').statusLine(receipt.instructions));
   lines.push(...require('../core/status-plans.cjs').lines(receipt)); // ADR 0071 decision 5
   lines.push(...require('./belay-facts.cjs').statusWorkerLines(receipt.workers));

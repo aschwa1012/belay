@@ -54,7 +54,9 @@ function verifyClaudeReady(w, ready) {
   if (typeof keySource !== 'string') {
     return { ok: false, reason: 'the system/init event carried no apiKeySource, so belay cannot establish that the session runs on the subscription (apiKeySource "none")' };
   }
-  if (keySource !== 'none') {
+  // The user's opt-in (`belay run --allow-api-key`, see env.cjs) lets any named source through. It is a record, never silent: a worker's
+  // source goes on its row (noteInit), the run's start says so, and the headless orchestrator's source goes on the run row.
+  if (keySource !== 'none' && !require('./env.cjs').apiKeyAllowed()) {
     return { ok: false, reason: `the session reported apiKeySource "${keySource}" in its system/init, and belay runs on the subscription only (apiKeySource "none"); remove the credential that source names from the environment` };
   }
   // The mode the session says it runs in: outside the allowed list, or different from the one asked for other than auto falling

@@ -37,7 +37,7 @@ const ATTACH_SUSPECT = LIFE_CLAIMING_STATES;
 // Fix round for 6f (diff-scope): `rows.cjs` (unowned) lacks paused_at/paused_by in COLUMNS.run, so
 // rows.append would drop both. This local insert (its own shape, via exported bind/parseRow) adds them.
 function appendRun(E, values, writtenBy, at = Date.now()) {
-  const cols = [...rows.COLUMNS.run, 'paused_at', 'paused_by', 'pause_parks', 'memory_levers', 'project', 'project_dir', 'embedder_mode', 'revived_epoch', 'memory_notice', 'merge_into', 'run_mode', 'cross_run_merge', 'budget', 'retrieval_routing', 'harness', 'merge_checks']; // item 1: 6th local column; ADR 0041 decision 1: the memory levers and the project
+  const cols = [...rows.COLUMNS.run, 'paused_at', 'paused_by', 'pause_parks', 'memory_levers', 'project', 'project_dir', 'embedder_mode', 'revived_epoch', 'memory_notice', 'merge_into', 'run_mode', 'cross_run_merge', 'budget', 'retrieval_routing', 'harness', 'merge_checks', 'api_billing']; // item 1: 6th local column; ADR 0041 decision 1: the memory levers and the project
   const all = [...cols, 'written_at', 'written_by'];
   const sql = `INSERT INTO run(${all.join(', ')}) VALUES (${all.map(() => '?').join(', ')})`;
   const params = cols.map(c => rows.bind(values[c]));
@@ -264,6 +264,7 @@ async function attach(E, caller, args) {
     orch_model_fallback: carryPause && !lapsed ? prev.orch_model_fallback : null, orch_model: carryPause && !lapsed && prev.orch_model_fallback ? prev.orch_model : null, // a live switch survives a re-attach of the same life, never a revived run's fresh session
     policy_default: policyGiven ? policyDefault : (carryPause ? prev.policy_default : null), // same carry rule
     harness: require('./run-harness.cjs').record(harnessGiven ? args.harness : null, carryPause ? prev.harness : null), // ADR 0082: the build that wrote this epoch's row, never a caller's word
+    api_billing: carryPause ? prev.api_billing : null, // same carry rule: a revived run's opt-in is stated again at its own start (run.setBilling)
     retrieval_routing: carryPause ? prev.retrieval_routing : null, // pinned for the run's life; a re-run over an ended row pins again
     embedder_mode: modeGiven ? (args.embedder_mode === null ? null : require('./embedder-mode.cjs').normalize(args.embedder_mode)) : (carryPause ? prev.embedder_mode : null),
   }, by, t);

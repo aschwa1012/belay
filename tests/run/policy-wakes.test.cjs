@@ -122,11 +122,23 @@ test('E3: a conflict at a policy integrate; an orchestrator integrate, or one a 
   assert.deepStrictEqual(PW.derive(snap([W], { integrations: [row(), row({ id: 'i2', seq: 9, state: 'merged', acted_by: null })] })), []);
 });
 
+test('E8 of a refused review names the reviewer and the way out at real id lengths, inside the cap; a re_review says integrate', () => {
+  const T = '3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a6b', TR = '8e7d6c5b-4a39-4281-b7c6-d5e4f3a2b1c0', W = 'rev-1a2b3c4d';
+  const causes = [`E_SELF_REVIEW: worker ${W} held a lease on ${T}, which the review judges; a worker cannot judge its own work or the fixes of it, so give the review to a different worker (${W} was not restarted)`, `reviewer ${W} is dead and its pid is gone`];
+  for (const step of ['review', 're_review']) for (const error of causes) {
+    const text = PW.wakeOf({ exception: 'E8', task_id: T, trigger: { table: 'task', id: TR, seq: 12 }, field: step, seq: 1, key: 'k', detail: { step, error } }).text;
+    assert.ok(text.includes(W), text);
+    assert.ok(/cannot judge its own work|dead/.test(text), text);
+    assert.strictEqual(/integrate/.test(text), step === 're_review', text);
+    assert.ok(B(text) <= 221, `${B(text)} bytes: ${text}`);
+  }
+});
+
 test('E8: a policy step that finished as an exception; lifted once the task has a newer row', () => {
   const step = { seq: 3, run_id: RUN, task_id: 'W', step: 're_review', trigger_table: 'task', trigger_id: 'F', trigger_seq: 12, outcome: 'exception', error: 'the named refuter is dead', at: 60, finished_at: 61 };
   const e = PW.derive(snap([work('W', { written_at: 40 })], { steps: [step, { ...step, seq: 4, step: 'fix', outcome: 'done' }, { ...step, seq: 5, step: 'integrate', outcome: 'skipped' }] }));
   assert.deepStrictEqual(kinds(e), ['E8:re_review']);
-  assert.match(PW.wakeOf(e[0]).text, /Step re_review failed: the named refuter is dead\./);
+  assert.match(PW.wakeOf(e[0]).text, /Step re_review failed: the named refuter is dead\. Spawn or assign another reviewer, then integrate the fix once it holds\./);
   // Sent once whenever it is read; lifted only when the orchestrator acts after the step. The run's own rows (an evaluation, a worktree record,
   // a dead holder's release, a policy step) are task rows too and lift nothing.
   const later = (over, more = []) => PW.derive(snap([work('W', { written_at: 90, ...over }), ...more], { steps: [{ ...step, policy_rev: 1 }] }));

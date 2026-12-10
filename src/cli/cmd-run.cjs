@@ -44,7 +44,7 @@ const openCore = resolveOpenCore();
 function usageError(message) {
   return {
     code: 2,
-    text: `belay run: ${message}\n\nusage: belay run [<spec.json>] [--interactive] [--continue] [--effort <level>] [--data <dir>] [--json]\n`,
+    text: `belay run: ${message}\n\nusage: belay run [<spec.json>] [--interactive] [--continue] [--effort <level>] [--allow-api-key] [--data <dir>] [--json]\n\n  ${require('./run-api-key.cjs').USAGE}\n`,
     json: { error: message },
   };
 }
@@ -61,7 +61,7 @@ const START = require('./run-start-checks.cjs'); // the warm-up decision and the
 const { emptyOrchestratorBlock } = RI; // moved whole to run-interactive.cjs for this file's line budget
 
 async function run(ctx) {
-  const eff = parseEffort(ctx.argv);
+  const ak = require('./run-api-key.cjs').take(ctx.argv), eff = parseEffort(ak.rest); // the user's own --allow-api-key is removed from the arguments first
   if (eff.error) return usageError(eff.error);
   const fl = RI.takeFlag(eff.rest);
   const found = C.discover(ctx.cwd);
@@ -97,6 +97,8 @@ async function run(ctx) {
   parsed.levers.substituted = sub.substituted;
   const ce = mode === 'interactive' ? makeConsole() : null; // decision 6: the close can see a SIGHUP that arrives during it
   require('../run/exe-discovery.cjs').exportConfigured(found, C.effective); // config claude_exe/codex_exe reach every child
+  const apiKey = require('./run-api-key.cjs').begin(ak, found, { json: ctx.json }); // the user's opt-in to API-key billing (flag or own variable, never a file): decided, said once on stderr, and the environment the children inherit set to match
+  if (apiKey.error) return usageError(apiKey.error);
   // The orchestrator is always Claude Code: a missing executable exits 1 (a host prerequisite, like the embedder) before any file is created.
   try { require('../run/exe-discovery.cjs').exeFor('claude'); } catch (e) { return { code: 1, text: `belay run: ${e.message}\n`, json: { error: e.message } }; }
   if (parsed.levers.memory_project && !ctx.json) process.stderr.write(`belay: notes project ${parsed.levers.memory_project.name} (derived from ${parsed.levers.memory_project.source}); set memory.project to change it
@@ -271,7 +273,7 @@ async function run(ctx) {
       clearRunStart(orchestratorDir); // before this launch's attach: no marker of an earlier life of this run id survives
       RID.watchOrchestrator(pid); // ADR 0039: run-identity.cjs; the attach never waits on a snapshot
       attachRow = await core.run.attach({ adapter_pid: process.pid, adapter_pid_created: await RID.ownNow(), orchestrator_pid: pid, orch_effort_requested: eff.effort, max_fix_rounds: parsed.levers.max_fix_rounds, max_follow_ups: parsed.levers.max_follow_ups, max_conflict_rounds: parsed.levers.max_conflict_rounds, fix_hard_cap: parsed.levers.fix_hard_cap, fix_hard_cap_source: parsed.levers.fix_hard_cap_source, max_parallel_evaluations: parsed.levers.max_parallel_evaluations === undefined ? null : parsed.levers.max_parallel_evaluations, max_parallel_builds: parsed.levers.max_parallel_builds === undefined ? null : parsed.levers.max_parallel_builds, silent_after_ms: parsed.levers.silent_after_ms === undefined ? null : parsed.levers.silent_after_ms, allow_commit_attribution: parsed.levers.allow_commit_attribution === true ? true : null, merge_into: parsed.levers.merge_into === undefined ? null : parsed.levers.merge_into, cross_run_merge: parsed.levers.cross_run_merge === true ? true : null, ...(parsed.levers.merge_checks !== undefined ? { merge_checks: parsed.levers.merge_checks, merge_checks_locked: parsed.levers.merge_checks_locked === true } : {}), run_mode: mode, budget_usd: parsed.levers.budget_usd || null, policy_default: parsed.levers.policy_default || null, budget_explicit: /^spec/.test(parsed.levers.budget_source || ''), project_dir: found.found ? found.dir : C.writeDirOf(ctx.cwd), embedder_mode: parsed.levers.on_embedder_failure, harness, ...attachMemory(parsed.levers) });
-      await budget.loadAttach(attachRow.run); for (const w of attachRow.warnings || []) process.stderr.write("belay run: warning: " + w + String.fromCharCode(10));
+      await budget.loadAttach(attachRow.run); await require('./run-api-key.cjs').record(core, apiKey, !!ce); for (const w of attachRow.warnings || []) process.stderr.write("belay run: warning: " + w + String.fromCharCode(10));
       // ADR 0050: the routing is resolved once, here, before the orchestrator's first prompt (a heavy backlog is drained or fallen back from first).
       try {
         routingPin = await require('./run-routing.cjs').pinAtStart(core, { levers: parsed.levers, write: ctx.json ? null : (m) => process.stderr.write(m) }); // as the memory notice: under --json stderr carries failure receipts, so the progress goes into the receipt's retrieval block instead
@@ -460,7 +462,7 @@ async function run(ctx) {
     wakes_held: wakesHeld, pauses, ...(partial && partial.stall ? { stall: partial.stall } : {}), ...(partial && partial.silence ? { orchestrator_silence: partial.silence } : {}), ...(leftovers && (leftovers.found.length || leftovers.not_taken) ? { orchestrator_leftovers: leftovers } : {}),
     stop: stopReceipt, ms: Date.now() - t0, receipt_path: null,
     ...require('./run-routing.cjs').receiptBlock(routingPin, gotRun), // the pin as the row holds it at the end, so a fallback in force is in the receipt; under --json the start-up progress lines are here
-    levers: parsed.levers, prompt_warnings: parsed.promptWarnings, on_embedder_failure_final: guard.mode(), memory_off: guard.memoryOff(), embedder: warm, dead_trees_at_start: deadTrees, ...(endedAtStart ? { ended_at_start: endedAtStart } : {}), embedder_failures: guard.events(), ...(guard.reloads().length ? { embedder_reloads: guard.reloads() } : {}), ...(embedBounds && embedBounds.length ? { embedder_bounds: embedBounds } : {}),
+    levers: parsed.levers, ...(apiKey.on || apiKey.ignored ? { api_key_billing: apiKey } : {}), prompt_warnings: parsed.promptWarnings, on_embedder_failure_final: guard.mode(), memory_off: guard.memoryOff(), embedder: warm, dead_trees_at_start: deadTrees, ...(endedAtStart ? { ended_at_start: endedAtStart } : {}), embedder_failures: guard.events(), ...(guard.reloads().length ? { embedder_reloads: guard.reloads() } : {}), ...(embedBounds && embedBounds.length ? { embedder_bounds: embedBounds } : {}),
     review_rounds: reviewRounds.value, review_rounds_reason: reviewRounds.reason,
     workers_closed: closed ? workersClosedBlock(closed, endedRow ? (endedRow.workers_marked_dead || []) : null) : null,
     ...(closeStages ? { close_stages: closeStages } : {}), ...DT.receiptBlock(driveTmpStart, DT.snapshot(DT.folder())), ...(await require('./run-prepared.cjs').left(core, parsed.runId)), // close_stages only with notes on; prepared_left: merges kept for the user
