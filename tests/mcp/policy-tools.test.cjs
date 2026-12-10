@@ -49,7 +49,7 @@ test('the plan is on the orchestrator\'s task_create only; the worker listing is
   assert.ok(!JSON.stringify(worker).includes('policy'), 'no policy in a worker\'s listing');
   assert.ok(!worker.some((t) => ['task_create', 'task_assign', 'fix_from_review', 'integrate'].includes(t.name)));
   for (const t of ['task_create', 'task_assign', 'fix_from_review', 'integrate']) assert.strictEqual(tools.allows('worker', t), false, t);
-  assert.strictEqual(tools.listingBytes('worker'), 3244, 'the worker listing is the 0.3.3 listing less the briefing tool (293 bytes) and the old namespace words (20 bytes)');
+  assert.strictEqual(tools.listingBytes('worker'), 2451, 'the worker listing is unchanged by the plan field');
 });
 
 test('the orchestrator listing stays inside its 20,480 B cap, and the field costs what the commit says', () => {
@@ -61,7 +61,7 @@ test('the orchestrator listing stays inside its 20,480 B cap, and the field cost
   })), 'utf8');
   console.log(`orchestrator listing ${bytes} B (${bytes - without} B for policy), cap ${tools.BUDGET.orchestrator}`);
   assert.ok(bytes <= tools.BUDGET.orchestrator, `${bytes} B`);
-  assert.ok(bytes - without <= 1116, `policy costs ${bytes - without} B`); // 1116 is measured (ADR 0010 amendment 27, PROPOSED: the build share clause is +36 B); 1090 left headroom (the review list clause with the review task note is 1080 B measured, +69 B for the list alone, 1056 B measured; ADR 0010 amendment 24, PROPOSED: the review share clause is +94 B, 987 B measured); 910 left headroom for one more clause over the 893 B measured with a null allowed on every field and the no-plan wording; 793 B with the follow_up field, 763 B with the run-plan wording, 776 B with the build field, 421 B for the fields, 565 B with the clause on what the plan saves, 651 B with the directive for every work task
+  assert.ok(bytes - without <= 1150, `policy costs ${bytes - without} B`); // 1150 is measured (model? and effort? on both spawns are +34 B); 1116 was measured (ADR 0010 amendment 27, PROPOSED: the build share clause is +36 B); 1090 left headroom (the review list clause with the review task note is 1080 B measured, +69 B for the list alone, 1056 B measured; ADR 0010 amendment 24, PROPOSED: the review share clause is +94 B, 987 B measured); 910 left headroom for one more clause over the 893 B measured with a null allowed on every field and the no-plan wording; 793 B with the follow_up field, 763 B with the run-plan wording, 776 B with the build field, 421 B for the fields, 565 B with the clause on what the plan saves, 651 B with the directive for every work task
 });
 
 test('a listing row shows the plan as a tag; the task\'s own detail shows it whole; a plan-less task shows nothing', () => {

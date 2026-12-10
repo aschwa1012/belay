@@ -40,6 +40,19 @@ test('a missing model blocks a run only under on_embedder_failure required (doct
   assert.match(text, /memory\.on_embedder_failure is keyword, so a run starts without it \(notes ranked by keywords only\)/);
 });
 
+test('a config with memory off does not need the model: doctor is ready and init does not claim a run needs it', () => {
+  const missing = [{ check: 'claude-binary', verdict: 'ok' }, { check: 'embedder', verdict: 'missing' }];
+  for (const memory of [null, { notes: false }]) {
+    assert.strictEqual(markExpected(missing.map((c) => ({ ...c })), { found: true, config: { memory } }, '/nowhere/.belay').state, 'ready', JSON.stringify(memory));
+  }
+  assert.strictEqual(markExpected(missing.map((c) => ({ ...c })), { found: true, config: { memory: { notes: false, first_message_index: true } } }, '/nowhere/.belay').state, 'needs_action', 'the index needs vectors');
+  const model = { present: false, bytes: 252e6 };
+  assert.deepStrictEqual(F.nextSteps(model, 'memory_off'), ['belay run --interactive']);
+  const text = F.lines({ spec: { action: 'not_asked' }, ignore: { action: 'not_git', path: 'x', line: '.belay/' }, model, mode: 'memory_off' }).join('\n');
+  assert.ok(!text.includes('a run does not start without it'));
+  assert.match(text, /memory is off in this configuration, so a run does not need it/);
+});
+
 test('end to end: after belay settings memory.on_embedder_failure keyword, doctor does not say not ready and init does not say a run needs the model', () => {
   const dir = repo();
   try {

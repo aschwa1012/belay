@@ -191,6 +191,11 @@ test('a checked-out dirty branch is refused before any request is raised', async
   const e = await rejectsCode(s.orch.integration.merge({ task_ids: [t.id], into: 'main' }), 'E_PRECONDITION');
   assert.deepStrictEqual(e.detail.dirty, ['loose.txt']);
   assert.strictEqual(e.detail.path, repo);
+  assert.match(e.message, /loose\.txt: commit them or set them aside/);
+  const hint = require('../../src/core/merge-user-gate.cjs').dirtyHint(path.join(repo, '.belay'), repo, ['.belay/owner.lock', 'x.txt']);
+  assert.match(hint, /x\.txt: commit them or set them aside/);
+  assert.match(hint, /\.belay\/ is belay's run store and must not be committed/);
+  assert.doesNotMatch(hint, /\.belay\/owner/);
   assert.deepStrictEqual((await s.op.permission.list({ states: ['pending', 'allowed', 'denied'] })).requests, []);
   assert.strictEqual((await s.orch.integration.list({})).integrations.length, 0);
 });

@@ -91,7 +91,9 @@ function lines({ spec, ignore, dataRel, model, mode = 'required', repo = null })
   if (ignore.action === 'suggested') out.push(`${ignore.line} is not in ${ignore.path}: add that line, or run belay init --gitignore to have it appended (belay does not edit your .gitignore otherwise)`);
   if (ignore.action === 'not_git') out.push(`this is not a git repository, so ${ignore.path} was not touched; if you make one, keep ${ignore.line} out of it`);
   if (ignore.action === 'failed') out.push(`${ignore.path} was not changed: ${ignore.error}; add this line to it by hand: ${ignore.line}`);
-  out.push(`commit belay.config.json (and ${SPEC_NAME} if you made one); do not commit ${dataRel ? `${dataRel}/` : 'the data directory'}, which holds the run store`);
+  const git = ignore.action !== 'not_git';
+  const files = `belay.config.json${ignore.action === 'added' ? `, ${path.basename(ignore.path)}` : ''} (and ${SPEC_NAME} if you made one)`;
+  out.push(`commit ${files}${git ? ' before your first run: a merge into your branch is refused while they are uncommitted' : ''}; do not commit ${dataRel ? `${dataRel}/` : 'the data directory'}, which holds the run store`);
   out.push('');
   const steps = nextSteps(model, mode, repo);
   const note = (c) => {
@@ -100,7 +102,8 @@ function lines({ spec, ignore, dataRel, model, mode = 'required', repo = null })
     return '';
   };
   steps.forEach((c, i) => out.push(`${i === 0 ? 'next' : 'then'}: ${c}${note(c)}`));
-  if (model && model.present === false && mode !== 'required') out.push(`  the embedding model is not downloaded; memory.on_embedder_failure is ${mode}, so a run starts without it (${mode === 'keyword' ? 'notes ranked by keywords only' : 'memory off'}); belay embedder fetch downloads it`);
+  if (model && model.present === false && mode === 'memory_off') out.push('  the embedding model is not downloaded; memory is off in this configuration, so a run does not need it; belay embedder fetch downloads it');
+  else if (model && model.present === false && mode !== 'required') out.push(`  the embedding model is not downloaded; memory.on_embedder_failure is ${mode}, so a run starts without it (${mode === 'keyword' ? 'notes ranked by keywords only' : 'memory off'}); belay embedder fetch downloads it`);
   out.push(`  ${RUN_COMMAND} starts an interactive session here with belay's own orchestrator instructions; they ship with belay and refresh on upgrade, so nothing is copied.`);
   out.push('  to edit them: belay prompt --interactive --out prompt.md, then name it as "prompt_file" in a belay-spec.json');
   return out;

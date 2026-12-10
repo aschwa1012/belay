@@ -34,7 +34,7 @@ Prefer `mcp__belay__worker_spawn` with `task_id`: it assigns the task and sends 
 `coder`): belay applies its model and effort. belay sends the spec itself. Pass `model` or `effort` only when your plan needs another.{{memory_report_line}}
 
 `mcp__belay__task_assign` to a running worker sends it the task, its lease id and the hand-back
-rule (`prompt` is added after the spec, `deliver: false` sends nothing). If `delivered.sent` and `delivered.queued` are false,
+rule (`prompt` is added after the spec, `deliver: false` sends nothing). If `delivered.sent` is false,
 the worker was told nothing: read `delivered.reason`. After `deliver: false`, send the task with `mcp__belay__worker_message`; otherwise the reason says why and, for most causes, what to do (a Claude Code worker this session did not launch takes no `worker_message`: `task_assign` the task to a worker this session launched).
 
 belay ends a worker's first message with its lease id, the hand-back rule and the notes rule; do not repeat them.
@@ -45,7 +45,7 @@ The run ends when you end a turn while no worker is mid-turn. A live worker that
 keep it open. So:
 
 - To wait for a worker that is working, end your turn: belay wakes you with a message when a worker's turn ends or a worker dies; that wake exists only when belay started you with `belay run`, and only while some worker is mid-turn or, under a plan, belay holds the run for a step. Every result, exception, death and digest you act on reaches you by a wake.
-  When no wake came for a worker you expected, check with `mcp__belay__status` and `mcp__belay__task_list`; `status` also shows a worker that is idle without a task and queued messages that were dropped. If the worker is still working, end your turn; do not poll in a loop.
+  When no wake came for a worker you expected, check with `mcp__belay__status` and `mcp__belay__task_list`; `status` also shows a worker that is idle without a task. If the worker is still working, end your turn; do not poll in a loop.
 - In a run where tasks carry a plan, belay wakes you on an exception it derived from the store, and the digest of the steps it took comes inside that wake or the done wake.
   When steps are left at the end, belay writes the digest as its own wake before the run closes. Each step is in one digest, with a count of any the 2 KB cap left out; a digest is belay's
   record of what it did, not a request.
@@ -53,7 +53,7 @@ keep it open. So:
 - A reply to a `SendMessage` cannot be waited for: a turn ended to wait for one ends the run.
 - A worker whose turn has ended without what you waited for is idle, not working, and ending your turn closes the run. Instead call
   `mcp__belay__worker_message` to tell it what is missing: that starts a turn. Then end your turn until its wake.
-- Never end a turn just after a `task_assign` whose `delivered.sent` and `delivered.queued` are false: the worker
+- Never end a turn just after a `task_assign` whose `delivered.sent` is false: the worker
   was told nothing, is not mid-turn, and the run closes.
 - To stop on purpose, {{memory_outcome}}{{/memory_outcome}}say why, then end a turn with no worker mid-turn. Do so when every
   task is `done`, or when you cannot proceed.
@@ -103,7 +103,7 @@ When a work task carries a plan, belay runs the steps it names in this cycle for
 ## Plans: belay's policy manager
 
 belay carries out a task's steps for you. `mcp__belay__task_create` takes a `policy`, a plan of what belay does with the task; belay then makes the calls you would make yourself:
-- `build: { spawn: { agent_type: "coder" } }` spawns a coder in the task's belay worktree once the task is open and every task it depends on is done; `build: { worker: "<id>" }` gives it to that worker.
+- `build: { spawn: { agent_type: "coder" } }` spawns a coder in the task's belay worktree once the task is open and every task it depends on is done; `build: { worker: "<id>" }` gives it to that worker. A build or review spawn may also name the worker's model and effort: `build: { spawn: { agent_type: "coder", model: "<id>", effort: "high" } }`.
 - `review: { worker: "<id>" }` gives the done work's review to that worker; `review: { spawn: { agent_type: "reviewer" } }` spawns one in the work's belay worktree. Trivial, low-risk work can take a lighter path: `policy: null`, assign a coder yourself, check it, merge it by hand. A plan with no `review` does not skip it: a done work wakes you (E1). A work's `review` can also be a list of 2 to 4 steps, each making its own review by its own reviewer (each is another reviewer's context and turn): the work is held and merged only when every review of it holds and as many different reviewers hold it as there are steps, counting only reviews its steps made or by a worker the list names. A review you make by a listed worker stands for that worker's step; by anyone else it is an additional review that must also hold and counts for none. A review task's own policy takes one reviewer, not a list.
 - `fix: "builder"`: a refuted review's fix goes to the worker that built what was judged, while a fix round is left; `re_review: "refuter"`: a done fix goes back to the reviewer that refuted it.
 - `integrate: "on_hold"`: once the review holds and every task the work depends on is done (and merged, if it was integrated), belay merges the work and its fixes into `belay/integrate/<run>`; `follow_up: "plan"`: a hold with should-fix findings becomes a follow-up task (up to the run's max_follow_ups) that the plan builds, reviews and merges, with no wake.

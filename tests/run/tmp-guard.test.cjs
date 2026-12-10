@@ -174,10 +174,9 @@ test('worker settings and the headless orchestrator settings register the one gu
   try {
     const mcpPath = L.mcpServerPath();
     const w = L.writeWorkerFiles({ dir: `${dir}/w`, workerId: 'w1', runId: 'r', dataDir: `${dir}/data`, mcpPath, settingsPath: null });
-    const c = L.writeWorkerFiles({ dir: `${dir}/c`, workerId: 'w2', runId: 'r', dataDir: `${dir}/data`, mcpPath, settingsPath: null, compactAt: 1000 });
     const o = L.writeOrchestratorFiles({ dir: `${dir}/o`, runId: 'r', dataDir: `${dir}/data`, mcpPath, settingsPath: null, killGuard: true });
     const i = L.writeOrchestratorFiles({ dir: `${dir}/i`, runId: 'r', dataDir: `${dir}/data`, mcpPath, settingsPath: null });
-    for (const f of [w.settingsPath, c.settingsPath, o.settingsPath]) {
+    for (const f of [w.settingsPath, o.settingsPath]) {
       const pre = JSON.parse(fs.readFileSync(f, 'utf8')).hooks.PreToolUse;
       assert.strictEqual(pre.length, 1);
       for (const t of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash']) assert.ok(pre[0].matcher.split('|').includes(t), t);

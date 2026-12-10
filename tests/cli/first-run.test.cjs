@@ -132,6 +132,7 @@ test('init --gitignore appends the line once, keeps the user\'s lines; --spec wr
     assert.strictEqual(fs.readFileSync(`${dir}/.gitignore`, 'utf8'), 'node_modules/\n.belay/\n');
     assert.deepStrictEqual(JSON.parse(fs.readFileSync(`${dir}/belay-spec.json`, 'utf8')), { worktree: '.', mode: 'interactive' });
     assert.match(r.stdout, /added \.belay\/ to .*\.gitignore/);
+    assert.match(r.stdout, /commit belay\.config\.json, \.gitignore /);
     fs.writeFileSync(`${dir}/belay-spec.json`, '{"worktree":"mine"}');
     const again = cli(dir, ['init', '--no-fetch', '--gitignore', '--spec']);
     assert.match(again.stdout, /\.belay\/ is already ignored/);

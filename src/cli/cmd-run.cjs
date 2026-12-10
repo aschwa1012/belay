@@ -25,7 +25,7 @@ const { callWorkerAdapter, pauseBoundMs, resumeBoundMs } = require('./adapter-pi
 const { closeRunWorkers, workersClosedBlock, finalizeCut } = require('./run-close.cjs');
 const { warmEmbedder, createEmbedderGuard } = require('../run/embedder-guard.cjs');
 const { RESUME_WARM_MS } = require('./embedder-bounds.cjs');
-const { liveRunRow, liveRunMessage } = require('./run-live-guard.cjs');
+const { liveRunRow, liveRunMessage, refuseReused } = require('./run-live-guard.cjs');
 const { attachMemory, substituteLevers, stripMarkers, countReviewRounds } = require('./run-levers.cjs');
 const fwd = (p) => String(p).split('\\').join('/');
 
@@ -44,7 +44,7 @@ const openCore = resolveOpenCore();
 function usageError(message) {
   return {
     code: 2,
-    text: `belay run: ${message}\n\nusage: belay run [<spec.json>] [--interactive] [--effort <level>] [--data <dir>] [--json]\n`,
+    text: `belay run: ${message}\n\nusage: belay run [<spec.json>] [--interactive] [--continue] [--effort <level>] [--data <dir>] [--json]\n`,
     json: { error: message },
   };
 }
@@ -55,7 +55,8 @@ const { memoryRunEnd } = require('./run-memory-end.cjs'); // ADR 0043 decision 2
 
 const { renderText } = require('./run-render.cjs'); // the receipt's text form
 
-const { warmupSkipped, parseEffort } = require('./run-args.cjs'); // the warm-up test skip and the --effort flag
+const { parseEffort } = require('./run-args.cjs'); // the --effort flag
+const START = require('./run-start-checks.cjs'); // the warm-up decision and the lapsed-run sweep
 
 const { emptyOrchestratorBlock } = RI; // moved whole to run-interactive.cjs for this file's line budget
 
@@ -101,6 +102,7 @@ async function run(ctx) {
   if (parsed.levers.memory_project && !ctx.json) process.stderr.write(`belay: notes project ${parsed.levers.memory_project.name} (derived from ${parsed.levers.memory_project.source}); set memory.project to change it
 `); // the run's own choice of name, said once
   if (parsed.levers.memory_notice && !ctx.json) process.stderr.write(`${require('../core/memory-notice.cjs').noticeLines(parsed.levers.memory_notice, 'belay: ').join('\n')}\n`); // once, before anything launches; under --json stderr carries failure receipts, so the notice stays out of it
+  if (parsed.levers.warnings && !ctx.json) process.stderr.write(parsed.levers.warnings.map((w) => `belay: warning: ${w}\n`).join('')); // removed run keys, ignored
   if (parsed.levers.memory_warnings && !ctx.json) process.stderr.write(parsed.levers.memory_warnings.map((w) => `belay: warning: ${w}\n`).join('')); // removed keys, ignored; under --json the receipt's levers carry them
   if (parsed.promptWarnings.length && !ctx.json) process.stderr.write(`${parsed.promptWarnings.map((w) => `belay: warning: ${w.message}`).join('\n')}\n`); // once; under --json the receipt's prompt_warnings carries it
   const dataDir = C.dataDirOf(found, ctx);
@@ -185,6 +187,7 @@ async function run(ctx) {
   });
   const opCaller = { role: 'operator', run_id: parsed.runId, pid: process.pid };
   const stopRun = (why) => stopControl.handle({ run_id: parsed.runId, caller: opCaller }, why);
+  const memOff = START.applyMemoryOff(parsed.levers); // a run with memory off needs no embedder
   guard = createEmbedderGuard({
     mode: parsed.levers.on_embedder_failure, stopRun, interactive: !!ce, // an interactive run is never ended by an embedder failure: it pauses (ADR 0034 amendment 2)
     pauseRun: (why) => runPauseControl.pause({ run_id: parsed.runId, caller: opCaller }, why),
@@ -236,36 +239,12 @@ async function run(ctx) {
     Object.assign(receipt.store, { shutdown: sd });
     return { code: 1, text: renderText(receipt), json: receipt };
   }
-  // ADR 0034 decision 1: the model is loaded and its canary passed before the orchestrator or any worker exists,
-  // so a run never starts on a host that cannot do what its memory tools promise. Nothing has been written.
-  const skipped = warmupSkipped();
-  const warm = skipped ? { ok: true, skipped } : await warmEmbedder(core);
-  // ADR 0034 amendment 1: under required a warm-up that fails refuses the run (as before); under keyword or off the run starts in that
-  // mode and the failure is recorded as the run's first embedder event.
-  if (!warm.ok && guard.mode() !== 'required') {
-    guard.noteWarmFailure(warm);
-    warm.proceeded_as = guard.mode();
-  }
-  if (!warm.ok && guard.mode() === 'required') {
-    let sd = null;
-    try { sd = await core.shutdownOwner(); } catch (e) { sd = { error: (e && e.message) || String(e) }; }
-    const endedBy = `the embedder could not be warmed, so the run did not start: ${warm.code}: ${warm.message}; fix: ${warm.fix}; ${require('../core/embedder-mode.cjs').withoutEmbedderAdvice()}`;
-    const receipt = refusal(endedBy, process.pid, 'embedder warm-up failed before any spawn');
-    receipt.embedder = warm;
-    receipt.store.shutdown = sd;
-    return { code: 1, text: renderText(receipt), json: receipt };
-  }
-
-  // Earlier runs whose processes are proven gone (a restart or a kill wrote no end) get their end recorded now; one line per run. Never fails the start.
-  let endedAtStart = null; // { ended: [run ids], error? } for the receipt; null when there is nothing to say
-  try {
-    const gone = await core.run.endLapsed({});
-    if (gone.ended.length) endedAtStart = { ended: gone.ended.map((e) => e.run_id) };
-    if (!ctx.json) for (const e of gone.ended) RI.printer(ctx)(`recorded the end of run ${e.run_id}: its processes were gone\n`);
-  } catch (e) {
-    endedAtStart = { ended: [], error: (e && e.message) || String(e) };
-    if (!ctx.json) RI.printer(ctx)(`could not record the end of earlier runs whose processes are gone: ${endedAtStart.error}\n`);
-  }
+  const reuse = await refuseReused({ core, runId: parsed.runId, cont: fl.continue, refusal, renderText }); // an ended run, or one with tasks, is carried on only with --continue
+  if (reuse) return reuse;
+  // the embedder is warmed (or, with memory off, not) before anything is spawned; run-start-checks.cjs
+  const { warm, refused } = await START.warmAtStart({ core, guard, memOff, refusal, renderText });
+  if (refused) return refused;
+  const endedAtStart = await START.recordLapsed({ core, ctx }); // earlier runs whose processes are gone
 
   // The trees a crash or a power-off left behind: runs proven dead have theirs removed by the close's own rules, before any worker exists.
   // Bounded, never fails the start; what it did is in the receipt and printed (run-dead-trees.cjs).
@@ -329,7 +308,7 @@ async function run(ctx) {
           model: parsed.model, allowedTools: parsed.allowedTools, effort: eff.effort, agentDefaults: parsed.agentDefaults,
           startupTimeoutMs: parsed.startup_timeout_ms, timeoutMs: parsed.timeout_ms,
           mcpToolTimeoutMs: parsed.mcp_tool_timeout_ms, pollMs: parsed.poll_ms, silentAfterMs: parsed.levers.silent_after_ms, // silentAfterMs: undefined unless the spec set it (orchestrator-silence.cjs: five minutes)
-          closeGraceMs: parsed.close_grace_ms, compactAtTokens: parsed.levers.compact_at_tokens, stopIdleOnDone: !!parsed.levers.stop_idle_on_done, permissionPrompt: !!parsed.levers.permission_prompt, // ADR 0007 decision 3; ADR 0058; ADR 0020
+          closeGraceMs: parsed.close_grace_ms, stopIdleOnDone: !!parsed.levers.stop_idle_on_done, permissionPrompt: !!parsed.levers.permission_prompt, // ADR 0058; ADR 0020
           interactiveSurfaceMs: parsed.interactive_surface_ms, fullscreen: parsed.fullscreen,
           policy: !!parsed.levers.policy_default, // the run's plan arms the policy watcher from the start: a plan-first run's first step is a build, before any turn end
           notes: !!(parsed.levers.memory_levers && parsed.levers.memory_levers.notes), // wave 4: the refuted-note wake reads receipts only for a notes run

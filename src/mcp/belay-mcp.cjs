@@ -15,7 +15,7 @@ const fs = require('node:fs');
 const { StringDecoder } = require('node:string_decoder');
 const path = require('node:path');
 
-const { ORCHESTRATOR_RETIRED, toolsFor, routeOf, allows, roleOf, validateArgs, PERMIT_TOOL } = require('./tools.cjs');
+const { ORCHESTRATOR_RETIRED, WORKER_RETIRED, toolsFor, routeOf, allows, roleOf, validateArgs, PERMIT_TOOL } = require('./tools.cjs');
 const { createPermit } = require('./permit.cjs');
 const { createLogWriter } = require('./log-writer.cjs');
 // build step 6c: the worker adapter's own pipe, always the real implementation (never swapped by
@@ -200,7 +200,7 @@ function openRunManagerOnce() {
         // BELAY_FAKE_PATHS, honoured only when set, merges over it so a test can point the run
         // manager at a fake substrate binary without touching the environment the workers inherit.
         agentDefaults: opts.agentDefaults || null, // the config's agents block, resolved by belay run
-        compactAtTokens: opts.compactAt, worktree: opts.worktree || null, stopIdleOnDone: !!opts.stopIdleOnDone, permissionPrompt: !!opts.permissionPrompt, // ADR 0007 decision 3; ADR 0043 decision 1; ADR 0058
+        worktree: opts.worktree || null, stopIdleOnDone: !!opts.stopIdleOnDone, permissionPrompt: !!opts.permissionPrompt, // ADR 0043 decision 1; ADR 0058
         memoryLevers: attachedRun() ? require('../run/memory-levers.cjs').leversOfRow(attachedRun()) : null,
         paths: { mcpBinary: __filename.split(path.sep).join('/'), ...FAKE_PATHS },
       }))
@@ -281,6 +281,9 @@ async function callTool(name, args) {
       : name === 'memory_delete' ? 'nothing the orchestrator has deletes a memory row; in a notes run dispute a note with memory_report' : 'memory_search with order newest lists entries';
     throw fail('E_ROLE', `${name} is no longer offered to the orchestrator: ${instead}`, { tool: name, role: opts.role });
   }
+  if (opts.role === 'worker' && WORKER_RETIRED.includes(name)) {
+    throw fail('E_ROLE', `${name} is no longer offered to a worker: memory_search finds rows, memory_retrieve opens one by id`, { tool: name, role: opts.role });
+  }
   if (!allows(opts.role, name, opts.workerId, { notes: notesOn })) {
     throw fail('E_ROLE', `${name} is not available in ${opts.role} role; it belongs to ${roleOf(name)}`, { tool: name, role: opts.role });
   }
@@ -303,7 +306,7 @@ async function callTool(name, args) {
     // its result reaches no tool of its own, and a reattach that declared workers dead would
     // otherwise be invisible to the session that caused it. Absent until the adapter has attached,
     // so its presence is itself the fact that an attach happened.
-    // The same call adds, from a run manager that is already open (it never opens one), the per-worker facts (idle without a task, dropped queued messages, a prior row a relaunch overtook).
+    // The same call adds, from a run manager that is already open (it never opens one), the per-worker facts (idle without a task, a prior row a relaunch overtook).
     if (name === 'status' && row && typeof row === 'object' && !Array.isArray(row)) {
       return require('./status-facts.cjs').add(ATTACH ? { ...row, attach: { reattached: ATTACH.reattached, workers_marked_dead: ATTACH.workers_marked_dead } } : row, runManager, opts.runId);
     }

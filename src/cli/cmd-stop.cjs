@@ -69,6 +69,15 @@ function renderText(receipt) {
   ];
   for (const w of receipt.workers) {
     const bad = failedKill(w);
+    // The row still claimed a live state but its pid was dead when the stop checked: say what is known in one
+    // sentence, not as a contradiction of three facts. `killed.by` is set only when this stop's own tree kill
+    // listed the worker before the signal. Every fact stays in --json.
+    if (!w.pid_alive && (!w.killed || w.killed.by)) {
+      lines.push(w.killed && w.killed.by
+        ? `worker ${w.id} pid ${w.pid}: ended by this stop's kill of the orchestrator's process tree; nothing recorded its exit`
+        : `worker ${w.id} pid ${w.pid}: its process had already ended when the stop checked its workers; nothing recorded its exit`);
+      continue;
+    }
     lines.push(`worker ${w.id} pid ${w.pid}: ${w.state}, pid alive ${w.pid_alive}, ${bad ? `NOT killed, pid ${w.pid} is still alive: ${bad.reason}` : w.killed && !w.killed.by && reusedPid(w.killed) && w.killed.pid_alive_after === true ? `already gone, pid ${w.pid} now belongs to another process (kill refused: ${w.killed.kind})` : w.killed && w.killed.refused && w.killed.pid_alive_after === false ? 'gone (kill refused)' : w.killed ? 'killed' : 'not killed'}`);
     // ADR 0039: a kill refused for want of proof names how the operator can end the process by hand.
     if (w.killed && w.killed.manual) lines.push(`  refused (${w.killed.detail}). ${w.killed.manual}`);

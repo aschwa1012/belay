@@ -97,11 +97,11 @@ test('a message written while the model generates text runs as a second turn: tu
   assert.deepStrictEqual(factAt(w, 9200 + MS), { since: 9200, kind: 'ready', quiet_ms: MS });
 });
 
-test('it is not silent while it is being stopped, parked, restarted or compacted, when its pid is gone, or on Codex', () => {
+test('it is not silent while it is being stopped, parked or restarted, when its pid is gone, or on Codex', () => {
   const quiet = (extra) => { const w = record(extra); feed(w, 'ready', 1000); feed(w, 'tool_result', 2000); return w; };
   const t = 2000 + MS;
   assert.ok(factAt(quiet(), t));
-  for (const extra of [{ stopRequested: true }, { parkRequested: { at: 1 } }, { op: 'stop' }, { restartInFlight: {} }, { relaunching: {} }, { cp: { inflight: { at: 1 } } }, { settled: true }, { child: null }, { state: 'paused' }, { state: 'stopping' }, { readyAt: null }, { substrate: 'codex' }]) {
+  for (const extra of [{ stopRequested: true }, { parkRequested: { at: 1 } }, { op: 'stop' }, { restartInFlight: {} }, { relaunching: {} }, { settled: true }, { child: null }, { state: 'paused' }, { state: 'stopping' }, { readyAt: null }, { substrate: 'codex' }]) {
     assert.strictEqual(factAt(quiet(extra), t), null, JSON.stringify(extra));
   }
   assert.strictEqual(SW.silentFact(quiet(), t, MS, () => false), null, 'a dead pid is the death detector\'s');

@@ -110,7 +110,7 @@ async function handOver(env, args, ref, pausedOk = false, wait = null) { // `wai
   try { a = await env.assign(args); } catch (e) { if (pausedOk && e && e.code === 'E_PAUSED') return paused(`the run was paused as review task ${args.task_id} was assigned; it stands unassigned and the retake assigns it`); const w = wait && require('./step-wait.cjs').outcomeFor(wait, e, args.task_id); if (w) return w; return exception(`the task could not be assigned: ${errText(e)}`, ref); }
   if (a && a.existing === true) return a.superseded === true && a.new_lease ? { outcome: 'superseded', row_ref: `lease:${a.new_lease.id}` } : { outcome: 'done', row_ref: ref };
   const d = a && a.delivered;
-  if (d && d.sent !== true && d.queued !== true) return exception(`assigned, but the worker was not told: ${d.reason || d.error || 'no reason'}`, ref);
+  if (d && d.sent !== true) return exception(`assigned, but the worker was not told: ${d.reason || d.error || 'no reason'}`, ref);
   return { outcome: 'done', row_ref: ref };
 }
 async function fix(c, env) {
@@ -240,7 +240,7 @@ async function spawnedLease(env, taskId, row) {
 async function deliver(c, env, made, ref, { spawn, tree, reviewer }) {
   if (!spawn) return handOver(env, { task_id: made.id, worker_id: reviewer }, ref, true); // a pause between the gate above and this assignment is a retake, as it is for a spawn
   let row;
-  try { row = await env.spawn({ substrate: spawn.substrate || 'claude-code', worktree: tree, task_id: made.id, agent_type: spawn.agent_type, worker_id: reviewer || undefined }); } catch (e) { if (e && e.code === 'E_PAUSED') return paused(`the run was paused as the reviewer was spawned; review task ${made.id} stands unassigned and the retake assigns it`); if (SG.isRefusal(e)) return SG.skipped(`the adapter is shutting down as the reviewer was spawned; review task ${made.id} stands unassigned and the retake assigns it`); return exception(`the reviewer could not be spawned: ${errText(e)}${spawn.worker_id ? `; the plan names spawn.worker_id ${spawn.worker_id}, and a reviewer shared by several works is review: { worker: <id> }, not a spawn` : ''}`, ref); }
+  try { row = await env.spawn({ substrate: spawn.substrate || 'claude-code', worktree: tree, task_id: made.id, agent_type: spawn.agent_type, ...(spawn.model ? { model: spawn.model } : {}), ...(spawn.effort ? { effort: spawn.effort } : {}), worker_id: reviewer || undefined }); } catch (e) { if (e && e.code === 'E_PAUSED') return paused(`the run was paused as the reviewer was spawned; review task ${made.id} stands unassigned and the retake assigns it`); if (SG.isRefusal(e)) return SG.skipped(`the adapter is shutting down as the reviewer was spawned; review task ${made.id} stands unassigned and the retake assigns it`); return exception(`the reviewer could not be spawned: ${errText(e)}${spawn.worker_id ? `; the plan names spawn.worker_id ${spawn.worker_id}, and a reviewer shared by several works is review: { worker: <id> }, not a spawn` : ''}`, ref); }
   const held = await spawnedLease(env, made.id, row);
   if (!held) return exception(`spawned ${row && row.id}, but it holds no lease on ${made.id}`, ref);
   return { outcome: 'done', row_ref: ref, ...(c.fallback_review && row ? { worker_id: row.id, spawned: row.id } : {}) }; // a replacement for the raiser is named on the step and retired like any reviewer a step spawns
@@ -297,7 +297,7 @@ async function build(c, env) {
   const leaseRef = async () => { const l = ((await env.core.task.get({ task_id: c.task_id })) || {}).lease; return l && l.id ? `lease:${l.id}` : `task:${c.task_id}`; }; // the row the step wrote is the lease
   if (!spawn) { const r = await handOver(env, { task_id: c.task_id, worker_id: c.worker }, `task:${c.task_id}`, true); if (r.outcome === 'done') r.row_ref = await leaseRef(); return r; }
   let row;
-  try { row = await env.spawn({ substrate: spawn.substrate || 'claude-code', worktree: tree, task_id: c.task_id, agent_type: spawn.agent_type, worker_id: c.worker }); } catch (e) { if (e && e.code === 'E_PAUSED') return paused(`the run was paused as the builder was spawned; task ${c.task_id} stands unassigned and the retake assigns it`); if (SG.isRefusal(e)) return SG.skipped(`the adapter is shutting down as the builder was spawned; task ${c.task_id} stands unassigned and the retake assigns it`); return exception(`the builder could not be spawned: ${errText(e)}`); }
+  try { row = await env.spawn({ substrate: spawn.substrate || 'claude-code', worktree: tree, task_id: c.task_id, agent_type: spawn.agent_type, ...(spawn.model ? { model: spawn.model } : {}), ...(spawn.effort ? { effort: spawn.effort } : {}), worker_id: c.worker }); } catch (e) { if (e && e.code === 'E_PAUSED') return paused(`the run was paused as the builder was spawned; task ${c.task_id} stands unassigned and the retake assigns it`); if (SG.isRefusal(e)) return SG.skipped(`the adapter is shutting down as the builder was spawned; task ${c.task_id} stands unassigned and the retake assigns it`); return exception(`the builder could not be spawned: ${errText(e)}`); }
   const held = await spawnedLease(env, c.task_id, row);
   if (!held) return exception(`spawned ${row && row.id}, but it holds no lease on ${c.task_id}`);
   return { outcome: 'done', row_ref: `lease:${held.id}` };
