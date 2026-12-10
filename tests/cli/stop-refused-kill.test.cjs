@@ -67,7 +67,7 @@ test('a really killed process, a tree-killed one and an already-gone one keep th
   assert.strictEqual(failedKills(r).length, 0);
   const text = renderText(r);
   assert.match(text, /worker w-3 pid 11: running, pid alive false, killed\n/);
-  assert.match(text, /worker w-4 pid 12: running, pid alive false, killed\n/);
-  assert.match(text, /worker w-5 pid 13: running, pid alive false, not killed\n/);
+  assert.match(text, /worker w-4 pid 12: ended by this stop's kill/);
+  assert.match(text, /worker w-5 pid 13: its process had already ended/);
   assert.doesNotMatch(text, /NOT killed/);
 });

@@ -117,7 +117,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
     // ADR 0007 §6 hygiene never degrades quietly: an unreadable/unparseable user settings file would
     // disable nothing, so the launch fails instead (a file that just does not exist is not a failure).
     if (plugins.unreadable) fail('E_ARGS', plugins.error, { settings_path: plugins.path, worker_id: w.id });
-    w.plugins = plugins;
+    w.plugins = plugins; w.userSettingsFile = settingsSource; // the surface record reads its names
     w.mcpJsonPath = mcpJsonPath;
     w.workerSettingsPath = settingsPath; w.settingsFingerprint = GD.fingerprint(settingsPath); // the bytes this manager wrote; launch() refuses a file that no longer matches
     // Codex's ADR 0001 §8 ready check reads the wire log (WR-5); a Claude Code adapter logs there too

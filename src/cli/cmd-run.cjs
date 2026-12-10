@@ -25,7 +25,7 @@ const { callWorkerAdapter, pauseBoundMs, resumeBoundMs } = require('./adapter-pi
 const { closeRunWorkers, workersClosedBlock, finalizeCut } = require('./run-close.cjs');
 const { warmEmbedder, createEmbedderGuard } = require('../run/embedder-guard.cjs');
 const { RESUME_WARM_MS } = require('./embedder-bounds.cjs');
-const { liveRunRow, liveRunMessage } = require('./run-live-guard.cjs');
+const { liveRunRow, liveRunMessage, refuseReused } = require('./run-live-guard.cjs');
 const { attachMemory, substituteLevers, stripMarkers, countReviewRounds } = require('./run-levers.cjs');
 const fwd = (p) => String(p).split('\\').join('/');
 
@@ -44,7 +44,7 @@ const openCore = resolveOpenCore();
 function usageError(message) {
   return {
     code: 2,
-    text: `belay run: ${message}\n\nusage: belay run [<spec.json>] [--interactive] [--effort <level>] [--data <dir>] [--json]\n`,
+    text: `belay run: ${message}\n\nusage: belay run [<spec.json>] [--interactive] [--continue] [--effort <level>] [--data <dir>] [--json]\n`,
     json: { error: message },
   };
 }
@@ -239,6 +239,8 @@ async function run(ctx) {
     Object.assign(receipt.store, { shutdown: sd });
     return { code: 1, text: renderText(receipt), json: receipt };
   }
+  const reuse = await refuseReused({ core, runId: parsed.runId, cont: fl.continue, refusal, renderText }); // an ended run, or one with tasks, is carried on only with --continue
+  if (reuse) return reuse;
   // the embedder is warmed (or, with memory off, not) before anything is spawned; run-start-checks.cjs
   const { warm, refused } = await START.warmAtStart({ core, guard, memOff, refusal, renderText });
   if (refused) return refused;

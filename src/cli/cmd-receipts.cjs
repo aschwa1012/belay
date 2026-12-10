@@ -91,6 +91,7 @@ function workerView(w, tasksById, dataDir, since = null, inFlight = null) { // a
     ...wall(w.started_at, w.exited_at),
     exit_code: nn(w.exit_code), base_sha: nn(w.base_sha), head_sha: nn(w.head_sha), task,
     ...(w.model_fallback ? { model_fallback: w.model_fallback } : {}),
+    ...(w.surface && typeof w.surface === 'object' ? { surface: w.surface } : {}), // what the session had (surface-record.cjs); no key for a row with none
   };
 }
 
@@ -261,6 +262,7 @@ function renderText(rc) {
     lines.push(`worker ${v(w.id)}  ${w.substrate == null ? '' : clean(w.substrate)}  state ${v(w.state)}  exit ${v(w.exit_code)}`);
     lines.push(`  model ${w.model == null && w.state === 'starting' ? 'not yet known (starting)' : v(w.model)}  turns ${v(w.turns)}  wall ${wallText(w)}  cost ${w.cost_note ? 'not priced' : money(w.cost_usd)}${w.cost_source ? ' reported' : ''}${costNote(w)}  tools ${v(w.tool_calls)}`);
     lines.push(tokensLine(w));
+    if (w.surface) lines.push(`  ${clean(require('../core/surface-record.cjs').line(w.surface), Infinity)}`);
     if (w.model_fallback) lines.push(`  ${require('../core/model-switch.cjs').line('', w.model_fallback)}`);
     lines.push(`  base ${v(w.base_sha)}  head ${v(w.head_sha)}`);
     if (w.task) {
