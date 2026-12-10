@@ -18,7 +18,6 @@ const NC = require('./note-chances.cjs'); // the notes sink record: what a worke
 const MT = require('./midturn.cjs'); // what the stream says about the running turn
 const TR = require('./turn-record.cjs'); // 6i-2 fix round (item 3, should-fix): onTurnEnd's checkpoint/memory write, gated on shutdownFlags
 const HL = require('./head-lookup.cjs'); // W2-3: base_sha at record creation, head_sha at settle (write-row.cjs)
-const CP = require('./compaction.cjs'); // ADR 0007 decision 3: the compact_at_tokens lever (inert while ctx.compactAt is null)
 const PI = require('./pid-identity.cjs'); // ADR 0039: pid_created, read once at spawn
 const SW = require('./silent-worker.cjs'); // ADR 0074 amendment 17: a worker whose stream went quiet with no tool call open
 
@@ -114,6 +113,7 @@ async function adopt({ core, workerId, dataDir, runId }) {
   // W2-3: every receipt column comes from the row; head_sha is asked of git again if the adopted worker later settles (SF1).
   w.indexQueries = Array.isArray(row.memory_queries) ? row.memory_queries : [];
   w.initModel = row.model || null;
+  if (row.surface && typeof row.surface === 'object') w.surface = row.surface;
   w.cacheReadTokens = row.cache_read_tokens || 0;
   w.cacheCreationTokens = row.cache_creation_tokens || 0;
   w.toolCalls = row.tool_calls || 0;
@@ -223,6 +223,7 @@ function receiptFields(w, state) {
   const f = { cache_read_tokens: w.cacheReadTokens, cache_creation_tokens: w.cacheCreationTokens, tool_calls: w.toolCalls };
   if (w.initModel != null) f.model = w.initModel;
   if (w.modelFallback) f.model_fallback = w.modelFallback;
+  if (w.surface) f.surface = w.surface; // omitted until an init is seen: the merge keeps what an earlier row said
   f.turn_error = w.turnError || null; // written on every row: the merge keeps an omitted field, so a clean turn must say null
   if (w.baseSha != null) { f.base_sha = w.baseSha; f.base_error = null; }
   else if (w.baseError != null) f.base_error = w.baseError;
@@ -311,7 +312,6 @@ function noteToolResult(w, e) {
 // increments, and cost is set. Codex is one process per turn, so everything accumulates.
 async function onTurnEnd(w, e, ctx) {
   const { writeRow } = ctx;
-  if (CP.swallow(w, e, ctx)) { await CP.afterCompact(w, ctx, turnStarted); return; } // the harness's own /compact turn is not a worker turn
   const u = e.usage || {};
   w.turns += 1;
   const n = (x) => (typeof x === 'number' ? x : 0);
@@ -331,6 +331,7 @@ async function onTurnEnd(w, e, ctx) {
     w.iterationsLastTurn = typeof e.num_turns === 'number' ? e.num_turns : null;
   }
   w.lastTurnUsage = e.usage;
+  if (w.surface && w.surface.first_call_tokens == null && e.first_call_tokens != null) w.surface = { ...w.surface, first_call_tokens: e.first_call_tokens }; // the first call's input size, written with this turn's row
   w.turnEnded = true; w.turnClosing = true; // the turn's end is being recorded: release-eval.cjs startRelease clears it, and a hand-back's evaluation starts after
   w.turnSince = w.lastTurnEndAt || 0; // the previous turn's end: this turn's window opens there
   w.lastTurnEndAt = now(); // the pause's cache-deadline receipt's own basis
@@ -367,7 +368,6 @@ async function onTurnEnd(w, e, ctx) {
   // Review 3, finding F: the turn's memory write goes on the worker's own queue only now, after the
   // waiters and the row, and is not awaited (turn-record.cjs queueMemory).
   TR.queueMemory(w, e, ctx, MEMORY_TEXT_MAX, checkpointId); require('./release-eval.cjs').startRelease(w, ctx); // ADR 0058: a hand-back's evaluation, detached
-  await CP.afterTurn(w, e, ctx, turnStarted); // between turns only; never awaits turnStarted (see compaction.cjs)
 }
 
 // The state settle() writes for a dead worker, whether a later stop must fix the settled state up, and
@@ -384,7 +384,6 @@ function attach(w, child, ctx) {
   w.child = child;
   w.pid = child.pid;
   PI.noteSpawn(w, child);
-  CP.onAttach(w, ctx);
   MT.reset(w);
   // The parser this child's bytes belong to, captured now: a relaunch installs a fresh parser on
   // the record, and a late chunk or a flush from the previous child must not be fed into it.
@@ -394,7 +393,6 @@ function attach(w, child, ctx) {
     for (const e of events) {
       w.lastEventAt = e.at;
       SW.note(w, e, ctx);
-      CP.note(w, e, ctx);
       if (w.substrate === 'claude-code') MT.onEvent(w, e); // the turn boundaries the stream shows (midturn.cjs)
       NC.onEvent(w, e, ctx);
       if (e.kind === 'ready') {
@@ -470,17 +468,16 @@ function noteInit(w, ready) {
   if (w.substrate === 'claude-code') {
     w.permissionModeEffective = f.permission_mode_effective;
     w.claudeCodeVersion = f.claude_code_version;
+    w.surface = require('../core/surface-record.cjs').build(ready, { settingSources: [], denied: [], exclusions: [], userSettingsFile: w.userSettingsFile || L.userSettingsPath() }); // locked launch: no setting sources, no denied list, no exclusions
   }
   return f;
 }
 
-// manager.message for a Claude Code worker, before it writes: a live stdin, and no harness /compact in flight
-// (E_BUSY, ADR 0007 decision 3: nothing is written or held, the caller retries after the compaction's turn ends).
-function assertTakesMessage(w, fail, pidAlive, text = '') { // null: write now; a queue receipt during a harness /compact (ADR 0058); { flush }: write those first
+// manager.message for a Claude Code worker, before it writes: a live stdin.
+function assertTakesMessage(w, fail, pidAlive) {
   if (!w.child || !w.child.stdin || w.child.stdin.destroyed || !pidAlive(w.pid)) {
     fail('E_SUBSTRATE', 'claude-code worker has no live stdin to take a message', { worker_id: w.id, substrate: w.substrate, state: w.state });
   }
-  return CP.queueIfCompacting(w, text, fail);
 }
 
 module.exports = {

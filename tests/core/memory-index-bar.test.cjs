@@ -54,9 +54,9 @@ const spec = (v) => ({ vector: v, model: NANO, label: 'task' });
 const line = (v, i = 1) => ({ vector: v, model: NANO, label: `q:${i}` });
 const ids = (r) => r.bar.listed.map((x) => x.id);
 
-test('the levers: index_bytes 1600, index_min_relevance 0.45, spec 0.60, spec-only 0.55, index_max_notes 3, validated; the index follows notes', () => {
+test('the levers: index_bytes 1600, index_min_relevance 0.45, spec 0.60, spec-only 0.55, index_max_notes 5, validated; the index follows notes', () => {
   const d = L.defaultLevers();
-  assert.deepStrictEqual([d.index_bytes, d.index_min_relevance, d.index_min_relevance_spec, d.index_spec_only_floor, d.index_max_notes], [1600, 0.45, 0.6, 0.55, 3]);
+  assert.deepStrictEqual([d.index_bytes, d.index_min_relevance, d.index_min_relevance_spec, d.index_spec_only_floor, d.index_max_notes], [1600, 0.45, 0.6, 0.55, 5]);
   assert.strictEqual(L.parseMemoryBlock({ project: 'p' }).value.first_message_index, true, 'on with notes');
   assert.strictEqual(L.parseMemoryBlock({ project: 'p', notes: false }).value.first_message_index, false, 'off with notes off');
   assert.strictEqual(L.parseMemoryBlock({ project: 'p', first_message_index: false }).value.first_message_index, false, 'a stated value wins');
@@ -80,7 +80,7 @@ test('with no search lines the spec alone is judged, against index_spec_only_flo
   assert.deepStrictEqual(r.bar.listed.find((x) => x.id === near), { id: near, sub: null, spec: 1, why: 'spec_only' });
   assert.deepStrictEqual([r.bar.subqueries, r.bar.spec_only, r.bar.by, r.bar.cut_by_floor, r.bar.best_cut_sub], [0, true, 'cosine', 1, null]);
   assert.ok(Math.abs(r.bar.best_cut_spec - 0.5) < 0.01, `best cut ${r.bar.best_cut_spec}`);
-  assert.deepStrictEqual([r.bar.min_relevance, r.bar.min_relevance_spec, r.bar.spec_only_floor, r.bar.max_notes], [0.45, 0.6, 0.55, 3]);
+  assert.deepStrictEqual([r.bar.min_relevance, r.bar.min_relevance_spec, r.bar.spec_only_floor, r.bar.max_notes], [0.45, 0.6, 0.55, 5]);
 });
 
 test('with search lines each leg has its own floor: sub 0.45 within 0.05 of the best line, spec 0.60; a spec cosine of 0.58 is under the spec leg', async () => {
@@ -111,11 +111,11 @@ test('search lines are scored by the max over the lines, and a note is not liste
   assert.strictEqual(r.bar.subqueries, 2);
 });
 
-test('at most index_max_notes (3) are listed, the rest counted as cut by the cap', async () => {
+test('at most index_max_notes (5) are listed, the rest counted as cut by the cap', async () => {
   const space = fresh();
-  for (let i = 0; i < 5; i++) note(space, `quokka claim ${i}`, X);
+  for (let i = 0; i < 7; i++) note(space, `quokka claim ${i}`, X);
   const r = await index({ namespaces: [space], query_embeddings: [spec(X)] });
-  assert.strictEqual(r.row_ids.length, 3);
+  assert.strictEqual(r.row_ids.length, 5);
   assert.strictEqual(r.bar.cut_by_cap, 2);
   assert.strictEqual(r.bar.cut_by_floor, 0);
 });

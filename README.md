@@ -181,7 +181,7 @@ The full list is in the release notes. The ones most likely to matter:
 - **`belay worktree prune` only recognises work merged into a branch the run merged into (its integration branch, or yours).** Work that landed another way, such as a squash pull request, is kept; `belay worktree remove <task-id>` removes it.
 - **A worker's writes are not fenced to its tree.** That covers Edit, Write and shell commands.
 - **Merges run one at a time.** All the check commands of a merge you or the orchestrator make share a 540-second budget, so keep checks short. A merge the run's plan makes gets the sum of its commands' own time-outs instead, at most 6 hours.
-- **A merge made by hand is accepted for unreviewed or refuted work, and does not say so.** belay records the review state at the merge (`review_at_merge`, in `belay worktree merge --json`), but `belay worktree merge` does not print it and skips the run's merge checks.
+- **A merge made by hand is accepted for unreviewed or refuted work.** `belay worktree merge` is your override: it prints the review state it merged over (held, refuted by which worker, not reviewed, or not yet decided; also `review_at_merge` in `--json`) and that the run's merge checks were not run, but it does not refuse.
 - **Read the last merge's result before you land.** A headless run that ends with failing merged code exits 0 and prints nothing about it. A merge made with `evaluate: false` can lift a red-head halt and report "checks passed" while an earlier task's check still fails.
 - **The rule that a worker is refused the review of work it wrote has holes:**
   - two reviewers in one tree;
@@ -198,7 +198,7 @@ The full list is in the release notes. The ones most likely to matter:
 
   Do not stash in the project during a run.
 - **A run with `"policy": null` gets no stall wake.**
-- **Starting a run again with the same run id** overwrites the first launch's `run.json`, and the new orchestrator is not told the run already has tasks. Start a new run id instead.
+- **Starting a run again with the same run id** is refused once that run has ended or holds tasks. `--continue` starts it anyway, and then the first launch's `run.json` is overwritten and the new orchestrator is not told what the run holds.
 - **A large run's task list can pass Claude Code's size limit for one tool answer.**
 - **A merge can run with no checks** when the run sets no `merge_checks` and its tasks name no acceptance commands. Set `merge_checks` in the run spec, or as `run.merge_checks` in `belay.config.json`.
 - **A crashed run leaves its worktrees**, and reads "never ended" in status, until the next `belay run` in that project, which cleans up its trees and records its end once it can prove the run's processes are gone. `belay worktree prune --yes` removes the trees sooner.
@@ -221,9 +221,9 @@ The commands a first run needs:
 |---|---|
 | `init [--spec] [--gitignore] [--fetch\|--no-fetch]` | Write `belay.config.json` and create the data folder |
 | `doctor [--fix]` | Check what a run needs; `--fix` only creates a missing data folder |
-| `run [<spec.json>] [--interactive] [--effort <level>]` | Start a run |
+| `run [<spec.json>] [--interactive] [--continue] [--effort <level>]` | Start a run |
 | `status`, `agents`, `tasks`, `notices` | What is running, what it costs, what happened |
-| `receipts [run-id]` | Per-agent model, tokens, cost, tool calls and checks for a run |
+| `receipts [run-id]` | Per-agent model, tokens, cost, tool calls and checks for a run, and what each Claude Code worker's session had (tools, servers, plugins, first-call size) |
 | `transcript [run-id]` | A headless orchestrator's stream, readable, with its closing report |
 | `stop <run-id>` | Stop a live run and its workers |
 | `pause` / `resume <worker-id\|run-id>` | Park a worker or a whole run, and bring it back |

@@ -138,10 +138,9 @@ async function standDownNow(manager, ctx, a) {
     if (e && e.code === 'E_PAUSED') return out({ ...base, ...bg, how: 'paused', because: e.message });
     return stopIt(`it did not take the notice: ${e && e.message}`);
   }
-  // The notice turn has to finish before the new holder is sent anything. During a compaction the notice is held and written when it ends, as the turn after it: that turn
-  // is waited for (waitTurn, not the landed flag, which is the turn before the compaction's), within the same bound.
-  const end = m && m.queued ? await W.waitTurn(w, endMs) : await waitTurnOrLanded(w, endMs);
-  if (!end) return stopIt(m && m.queued ? `the notice was held for a compaction and the turn that read it did not end within ${endMs} ms` : `the turn that read the notice did not end within ${endMs} ms`);
+  // The notice turn has to finish before the new holder is sent anything.
+  const end = await waitTurnOrLanded(w, endMs);
+  if (!end) return stopIt(`the turn that read the notice did not end within ${endMs} ms`);
   if (end.exited) return out({ ...base, ...bg, how: 'not_running', because: `worker ${worker_id} exited while reading the notice` });
   const again = await BG.stopTasks(w, { boundMs: interruptMs }).catch(() => []); // a task the notice turn itself started
   if (again.some((s) => !s.sent || !BG.ended(s.status_after))) return stopIt('a background task the worker started would not stop');

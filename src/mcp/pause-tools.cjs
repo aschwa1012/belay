@@ -24,7 +24,6 @@ const TOOLS = [
 
 const CODEX_WORDS = (tool, id) => `${tool}: worker ${id} is a Codex worker, and pause is not built for Codex (a Codex turn has no interrupt channel); worker_stop ends it, then worker_restart brings it back`;
 const noop = () => {};
-const dropped = (w) => ((w && w.queuedDropped) || []).reduce((n, d) => n + (d.count || 0), 0);
 
 // WHO MAY LIFT A PAUSE: one place to change. The orchestrator resumes only a worker the orchestrator paused (a pause records `by` as
 // `<role>:<pid>`, control.cjs). A worker the operator parked, or that a run pause (the operator's, a budget's, an embedder failure's)
@@ -83,8 +82,6 @@ function createPauseTools({ manager, caller, callCore = null, budgetMs = 100000,
     const r = await manager();
     await codexRefusal('worker_pause', r, id);
     const w = r._worker(id);
-    const compacting = !!(w && w.cp && w.cp.inflight);
-    const droppedBefore = dropped(w); // a harness /compact in flight when the pause arrived
     const call = r.pause({ worker_id: id, by: by() });
     let rec;
     try {
@@ -108,10 +105,6 @@ function createPauseTools({ manager, caller, callCore = null, budgetMs = 100000,
       }),
       ...(rec.parked_by_run_pause ? { parked_by_run_pause: rec.parked_by_run_pause } : {}),
     };
-    if (compacting && !rec.already) {
-      const lost = dropped(r._worker(id)) - droppedBefore; // this pause's own, not the worker's whole life
-      out.compaction = { in_flight: true, note: 'a /compact was running; the process ended, so it did not finish, and it is not counted as a turn' + (lost > 0 ? `; ${lost} queued message(s) were dropped` : '') };
-    }
     if (rec.already) out.note = `already paused by ${rec.paused_by}; nothing was done${mayResume(rec.paused_by) ? '' : `. Only the operator can resume it (belay resume ${id}); worker_resume refuses it`}`;
     const task = await taskNote(r, id, false, mayResume(rec.paused_by));
     if (task) out.task = task;

@@ -3,7 +3,6 @@
 // `fix_cutoff`), their substitution into the orchestrator's prompt text, and the receipt's
 // `review_rounds` audit. Used only by cmd-run.cjs.
 
-const CP = require('../run/compaction.cjs');
 const ML = require('../run/memory-levers.cjs');
 const MN = require('../core/memory-notice.cjs'); // pure; the shared wording of the no-project notice
 const ML_CORE = require('../core/memory-levers.cjs'); // pure: the removed-key messages
@@ -94,8 +93,7 @@ function mergeMemory(specBlock, config) {
   return { block: cfg === null && own === null ? undefined : block, sources, fromConfig: cfg !== null && Object.keys(cfg).length > 0, ...(dropped.length ? { dropped } : {}) };
 }
 
-// Returns { max_fix_rounds, fix_cutoff, on_embedder_failure, fix_hard_cap, fix_hard_cap_source[, compact_at_tokens] } or { error }. `compact_at_tokens` (ADR 0007 decision 3,
-// null by default) is present only when set, so a run without it has the receipt it always had.
+// Returns { max_fix_rounds, fix_cutoff, on_embedder_failure, fix_hard_cap, fix_hard_cap_source[, warnings] } or { error }.
 // { name, source } when this run's project is to be derived, else null. Needs `opts.projectDir` (a prompt check or a test that gives none derives nothing).
 function deriveProject(spec, merged, opts) {
   if (!opts.projectDir || !merged.sources || spec.memory === null) return null;
@@ -159,9 +157,11 @@ function parseLevers(spec, opts = {}) {
   }
   const out = { max_fix_rounds: maxFixRounds, max_follow_ups: maxFollowUps, max_conflict_rounds: maxConflictRounds, fix_cutoff: fixCutoff, on_embedder_failure: onEmbedderFailure };
   out.fix_hard_cap = fixHardCap; out.fix_hard_cap_source = fixHardCapSource; // null: no cap
-  const ca = CP.parseCompactAt(spec.compact_at_tokens);
-  if (ca.error) return { error: ca.error };
-  if (ca.value !== null) out.compact_at_tokens = ca.value;
+  // A removed key (headless sessions compact natively): null is ignored with a warning that names it, anything else is refused before the run starts.
+  if (spec.compact_at_tokens !== undefined) {
+    if (spec.compact_at_tokens !== null) return { error: 'compact_at_tokens was removed and cannot be turned on (headless sessions compact on their own): delete the key' };
+    out.warnings = ['compact_at_tokens was removed and is ignored (headless sessions compact on their own); delete the key'];
+  }
   // ADR 0058 decision 8: off by default, and absent from the levers (and the receipt) unless the spec turns it on.
   if (spec.stop_idle_on_done !== undefined && typeof spec.stop_idle_on_done !== 'boolean') return { error: 'stop_idle_on_done must be true or false' };
   if (spec.stop_idle_on_done === true) out.stop_idle_on_done = true;

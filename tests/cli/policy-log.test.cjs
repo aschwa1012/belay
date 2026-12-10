@@ -133,7 +133,7 @@ test('a run with no policy step shows nothing new, and neither command writes a 
 
 test('no CLI command or status path requires the executor, the embedder or a run module', () => {
   const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
-  const bad = /require\([^)]*(policy-exec|policy-steps-run|embedder|\.\.\/run\/(?!compaction)|transformers)/;
+  const bad = /require\([^)]*(policy-exec|policy-steps-run|embedder|\.\.\/run\/|transformers)/;
   for (const f of ['src/core/policy-log.cjs', 'src/core/status.cjs', 'src/cli/cmd-status.cjs', 'src/cli/cmd-receipts.cjs']) assert.ok(!bad.test(read(f)), `${f} reaches a forbidden module`);
   for (const f of fs.readdirSync(path.join(ROOT, 'src/cli'))) if (f.endsWith('.cjs')) assert.ok(!/require\([^)]*policy-exec/.test(read(`src/cli/${f}`)), `${f} requires policy-exec`);
 });

@@ -349,6 +349,8 @@ const MIGRATIONS = [
   'ALTER TABLE worker ADD COLUMN turn_error TEXT',
   // 1 while a background task of the worker is running, from its own stream's task events (background.cjs); 0 otherwise, null on a row written before the column.
   'ALTER TABLE worker ADD COLUMN bg_running INTEGER',
+  // What a Claude Code worker's session had (surface-record.cjs): JSON text, bounded; null on a row written before the column and on a Codex row.
+  'ALTER TABLE worker ADD COLUMN surface TEXT',
 ];
 
 // Indexes over the columns above. They run after MIGRATIONS because a store that predates a column cannot

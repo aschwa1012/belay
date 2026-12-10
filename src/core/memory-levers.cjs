@@ -19,7 +19,7 @@ const DEFAULTS = Object.freeze({
   index_min_relevance: 0.45, // provisional (research 2026-11-09, nano cosine): the floor of the SEARCH-LINE leg: a note is listed when its best cosine to the task's memory_queries lines is at least this and within 0.05 of the best such note. 0 turns the whole bar off (rank order up to the cap)
   index_min_relevance_spec: 0.6, // provisional: the floor of the SPEC leg when the task has search lines: a note whose cosine to the whole task spec is at least this is listed whatever the lines say. 0 turns that leg's bar off
   index_spec_only_floor: 0.55, // provisional: the floor when the task has NO search lines: the cosine to the whole task spec. 0 turns that bar off
-  index_max_notes: 3, // the most notes the first-message index lists, inside index_bytes
+  index_max_notes: 5, // the most notes the first-message index lists, inside index_bytes
   // ADR 0047: notes workers mean to share. Every behaviour below sits behind `notes`.
   notes: false, // the lever as a block states it; an unstated `notes` resolves ON when the block has a project and keeps redaction (resolveNotes), so a run with no memory.project behaves as before. This is the one default: the run side re-exports it
   notes_match_threshold: 0.8, // operator 2026-10-15 from the planted-duplicate study (offline/duplicates): valid only for the embedder it was measured on (voyage-4-nano q4, 1024); re-measure if the embedder changes
