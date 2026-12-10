@@ -62,6 +62,19 @@ function runFacts(E, runId) {
   return { setting: r && r.merge_into === 'allowed' ? 'allowed' : 'ask', mode: r && r.run_mode === 'interactive' ? 'interactive' : 'headless' };
 }
 
+// What to tell the user about uncommitted paths: belay's own data folder is never to be committed (ignore it), any other path is
+// theirs to commit or set aside. `d` is relative to the tree; the data folder is compared when it sits inside the tree.
+function dirtyHint(dataDir, tree, d) {
+  const rel = dataDir ? require('node:path').relative(tree, dataDir).split(/[\\/]/).join('/') : '';
+  const own = (p) => !!rel && !rel.startsWith('..') && !/^[A-Za-z]:/.test(rel) && (p === rel || p.startsWith(`${rel}/`));
+  const mine = d.filter(own), other = d.filter((p) => !own(p));
+  const show = (l) => `${l.slice(0, 3).join(', ')}${l.length > 3 ? ', ...' : ''}`;
+  const parts = [];
+  if (other.length) parts.push(`${show(other)}: commit them or set them aside`);
+  if (mine.length) parts.push(`${rel}/ is belay's run store and must not be committed: keep it out of git with belay init --gitignore, or add ${rel}/ to .gitignore`);
+  return parts.length ? ` (${parts.join('; ')})` : '';
+}
+
 // Where `into` stands now, under the branch lock: its head (null when it does not exist), the base a new branch is cut from, and the
 // tree it is checked out in (null when none). A checked-out tree with a live worker or uncommitted paths is refused here, before
 // anything is written. Existence is the exact spelling in the branch listing.
@@ -83,7 +96,7 @@ async function placement(E, repo, into, args, tasks, fold = (s) => s) {
     const w = W.liveWorkerIn(E, found.path);
     if (w) throw err('E_WORKER_LIVE', `worker ${w.id} (${w.state}) works in ${found.path}, where ${into} is checked out; belay does not merge under a live worker`, { worker_id: w.id, state: w.state, path: found.path });
     const d = await G.dirtyPaths(found.path);
-    if (d.length) throw err('E_PRECONDITION', `${into} is checked out at ${found.path} with ${d.length} uncommitted path(s); belay will not prepare a merge into a branch someone is editing`, { path: found.path, dirty: d.slice(0, 50) });
+    if (d.length) throw err('E_PRECONDITION', `${into} is checked out at ${found.path} with ${d.length} uncommitted path(s)${dirtyHint(E.dataDir, found.path, d)}; belay will not prepare a merge into a branch someone is editing`, { path: found.path, dirty: d.slice(0, 50) });
   }
   return { exists, head, base, checkout: found ? found.path : null };
 }
@@ -159,4 +172,4 @@ function authorize(E, caller, args, input) {
   return { response: ask(E, caller, input) };
 }
 
-module.exports = { isUserBranch, runFacts, placement, requestOf, authorize, folder, refuseVariant, branchNames, checkList };
+module.exports = { isUserBranch, runFacts, placement, requestOf, authorize, folder, refuseVariant, branchNames, checkList, dirtyHint };

@@ -25,7 +25,7 @@ const { callWorkerAdapter, pauseBoundMs, resumeBoundMs } = require('./adapter-pi
 const { closeRunWorkers, workersClosedBlock, finalizeCut } = require('./run-close.cjs');
 const { warmEmbedder, createEmbedderGuard } = require('../run/embedder-guard.cjs');
 const { RESUME_WARM_MS } = require('./embedder-bounds.cjs');
-const { liveRunRow, liveRunMessage } = require('./run-live-guard.cjs');
+const { liveRunRow, liveRunMessage, refuseReused } = require('./run-live-guard.cjs');
 const { attachMemory, substituteLevers, stripMarkers, countReviewRounds } = require('./run-levers.cjs');
 const fwd = (p) => String(p).split('\\').join('/');
 
@@ -44,7 +44,7 @@ const openCore = resolveOpenCore();
 function usageError(message) {
   return {
     code: 2,
-    text: `belay run: ${message}\n\nusage: belay run [<spec.json>] [--interactive] [--effort <level>] [--data <dir>] [--json]\n`,
+    text: `belay run: ${message}\n\nusage: belay run [<spec.json>] [--interactive] [--continue] [--effort <level>] [--data <dir>] [--json]\n`,
     json: { error: message },
   };
 }
@@ -102,6 +102,7 @@ async function run(ctx) {
   if (parsed.levers.memory_project && !ctx.json) process.stderr.write(`belay: notes project ${parsed.levers.memory_project.name} (derived from ${parsed.levers.memory_project.source}); set memory.project to change it
 `); // the run's own choice of name, said once
   if (parsed.levers.memory_notice && !ctx.json) process.stderr.write(`${require('../core/memory-notice.cjs').noticeLines(parsed.levers.memory_notice, 'belay: ').join('\n')}\n`); // once, before anything launches; under --json stderr carries failure receipts, so the notice stays out of it
+  if (parsed.levers.warnings && !ctx.json) process.stderr.write(parsed.levers.warnings.map((w) => `belay: warning: ${w}\n`).join('')); // removed run keys, ignored
   if (parsed.levers.memory_warnings && !ctx.json) process.stderr.write(parsed.levers.memory_warnings.map((w) => `belay: warning: ${w}\n`).join('')); // removed keys, ignored; under --json the receipt's levers carry them
   if (parsed.promptWarnings.length && !ctx.json) process.stderr.write(`${parsed.promptWarnings.map((w) => `belay: warning: ${w.message}`).join('\n')}\n`); // once; under --json the receipt's prompt_warnings carries it
   const dataDir = C.dataDirOf(found, ctx);
@@ -238,6 +239,8 @@ async function run(ctx) {
     Object.assign(receipt.store, { shutdown: sd });
     return { code: 1, text: renderText(receipt), json: receipt };
   }
+  const reuse = await refuseReused({ core, runId: parsed.runId, cont: fl.continue, refusal, renderText }); // an ended run, or one with tasks, is carried on only with --continue
+  if (reuse) return reuse;
   // the embedder is warmed (or, with memory off, not) before anything is spawned; run-start-checks.cjs
   const { warm, refused } = await START.warmAtStart({ core, guard, memOff, refusal, renderText });
   if (refused) return refused;
@@ -305,7 +308,7 @@ async function run(ctx) {
           model: parsed.model, allowedTools: parsed.allowedTools, effort: eff.effort, agentDefaults: parsed.agentDefaults,
           startupTimeoutMs: parsed.startup_timeout_ms, timeoutMs: parsed.timeout_ms,
           mcpToolTimeoutMs: parsed.mcp_tool_timeout_ms, pollMs: parsed.poll_ms, silentAfterMs: parsed.levers.silent_after_ms, // silentAfterMs: undefined unless the spec set it (orchestrator-silence.cjs: five minutes)
-          closeGraceMs: parsed.close_grace_ms, compactAtTokens: parsed.levers.compact_at_tokens, stopIdleOnDone: !!parsed.levers.stop_idle_on_done, permissionPrompt: !!parsed.levers.permission_prompt, // ADR 0007 decision 3; ADR 0058; ADR 0020
+          closeGraceMs: parsed.close_grace_ms, stopIdleOnDone: !!parsed.levers.stop_idle_on_done, permissionPrompt: !!parsed.levers.permission_prompt, // ADR 0058; ADR 0020
           interactiveSurfaceMs: parsed.interactive_surface_ms, fullscreen: parsed.fullscreen,
           policy: !!parsed.levers.policy_default, // the run's plan arms the policy watcher from the start: a plan-first run's first step is a build, before any turn end
           notes: !!(parsed.levers.memory_levers && parsed.levers.memory_levers.notes), // wave 4: the refuted-note wake reads receipts only for a notes run

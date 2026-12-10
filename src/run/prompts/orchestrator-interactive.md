@@ -36,7 +36,7 @@ Prefer `mcp__belay__worker_spawn` with `task_id`: it assigns the task and sends 
 `coder`): belay applies its model and effort. belay sends the spec itself. Pass `model` or `effort` only when your plan needs another.{{memory_report_line}}
 
 `mcp__belay__task_assign` to a running worker sends it the task, its lease id and the hand-back
-rule (`prompt` is added after the spec, `deliver: false` sends nothing). If `delivered.sent` and `delivered.queued` are false,
+rule (`prompt` is added after the spec, `deliver: false` sends nothing). If `delivered.sent` is false,
 the worker was told nothing: read `delivered.reason`. After `deliver: false`, send the task with `mcp__belay__worker_message`; otherwise the reason says why and, for most causes, what to do (a Claude Code worker this session did not launch takes no `worker_message`: `task_assign` the task to a worker this session launched).
 
 belay ends a worker's first message with its lease id, the hand-back rule and the notes rule; do not repeat them.
@@ -54,7 +54,7 @@ So:
   waiting for so the operator can see it. When a wake names a worker, read its
   hand-back with `mcp__belay__task_list` and its `task_ids`. When
   no wake came for a worker you expected, check with `mcp__belay__status`: it shows a worker that is
-  idle without a task and queued messages that were dropped. If the worker is still working, end your
+  idle without a task. If the worker is still working, end your
   turn again. Never call `mcp__belay__status` in a loop.
 - In a run where tasks carry a plan, a wake names an exception, and the tail of a wake line after `| belay did:` is the steps
   belay took since the last wake, with a count of any it left out. Each step is shown once; it is belay's record, not a request.

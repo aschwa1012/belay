@@ -277,10 +277,9 @@ test('every worker settings file carries the push check; the headless orchestrat
     const mcpPath = L.mcpServerPath();
     const cmd = (f) => JSON.parse(fs.readFileSync(f, 'utf8')).hooks.PreToolUse[0].hooks[0].command;
     const w = L.writeWorkerFiles({ dir: `${dir}/w`, workerId: 'w1', runId: 'r', dataDir: `${dir}/data`, mcpPath, settingsPath: null });
-    const c = L.writeWorkerFiles({ dir: `${dir}/c`, workerId: 'w2', runId: 'r', dataDir: `${dir}/data`, mcpPath, settingsPath: null, compactAt: 1000 });
     const o = L.writeOrchestratorFiles({ dir: `${dir}/o`, runId: 'r', dataDir: `${dir}/data`, mcpPath, settingsPath: null, killGuard: true });
     const i = L.writeOrchestratorFiles({ dir: `${dir}/i`, runId: 'r', dataDir: `${dir}/data`, mcpPath, settingsPath: null });
-    for (const f of [w.settingsPath, c.settingsPath]) assert.match(cmd(f), / --push$/);
+    assert.match(cmd(w.settingsPath), / --push$/);
     assert.doesNotMatch(cmd(o.settingsPath), /--push/);
     assert.match(cmd(o.settingsPath), /guard-hook\.cjs"$/);
     assert.strictEqual(JSON.parse(fs.readFileSync(i.settingsPath, 'utf8')).hooks, undefined);

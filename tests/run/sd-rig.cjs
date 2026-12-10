@@ -18,7 +18,7 @@ const FAKE = fwd(path.join(__dirname, 'fakes', 'fake-claude.cjs'));
 const USER_SETTINGS = fwd(path.join(__dirname, 'fixtures', 'user-settings.json'));
 const RUN = 'sd-real-run';
 
-// env.gated: the fake holds every answer until `open()`. mgrOpts: more arguments for the run manager (compactAtTokens).
+// env.gated: the fake holds every answer until `open()`. mgrOpts: more arguments for the run manager.
 async function rig(t, env = {}, mgrOpts = {}) {
   const dir = sandbox();
   const recv = fwd(path.join(dir, 'recv.jsonl'));

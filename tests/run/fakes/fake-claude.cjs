@@ -106,6 +106,7 @@ function initEvent() {
   const ev = { type: 'system', subtype: 'init', session_id: SESSION, tools: surfaceTools(),
     permissionMode: PERMISSION_MODE, claude_code_version: VERSION, plugins: PLUGINS, model: MODEL,
     apiKeySource: process.env.FAKE_API_KEY_SOURCE || 'none', cwd: process.cwd() }; // a real system/init names the folder the session started in
+  if (process.env.FAKE_INIT_LISTS === '1') Object.assign(ev, { skills: ['s-one', 's-two'], agents: ['a-one'], slash_commands: ['c1', 'c2', 'c3'], messaging_socket_path: 'C:/fake/sock' }); // the lists a real init carries (surface-record.cjs)
   if (MCP === 'absent') return ev;
   ev.mcp_servers = MCP === 'none' || !launchedBelay().present ? [] : [{ name: 'belay', status: MCP }];
   if (FAKE_SURFACE && (!FAKE_SURFACE_ON_RESUME || isResume)) {
@@ -128,39 +129,7 @@ function initEvent() {
 // separate writes let the pipe split the burst once the wake-correlation fix added lifecycle lines.
 let batch = null;
 const say = (o) => { const l = JSON.stringify(o) + '\n'; if (batch) batch.push(l); else process.stdout.write(l); };
-// Build 12 (ADR 0007 decision 3, the compact_at_tokens lever): with FAKE_CTX_START the final call of each turn reports
-// a per-call context of ctxNow tokens, growing by FAKE_CTX_STEP per turn; a user message `/compact ...` answers as the
-// real binary does (PreCompact hook, compact_boundary, SessionStart/PostCompact hooks, a result) and resets the context;
-// FAKE_AUTO_COMPACT_AT makes a turn compact on its own, mid-turn, once the context is that high; FAKE_NO_POST_TOKENS
-// leaves post_tokens out of the boundary; FAKE_RECV_FILE records every user text with whether a turn was running.
-// The hooks come from the --settings file, run as shell commands with the payload on stdin. All of it is off by default.
-const CTX_START = process.env.FAKE_CTX_START === undefined ? null : Number(process.env.FAKE_CTX_START);
-const CTX_STEP = Number(process.env.FAKE_CTX_STEP || 0);
-const AUTO_AT = process.env.FAKE_AUTO_COMPACT_AT ? Number(process.env.FAKE_AUTO_COMPACT_AT) : null;
-const NO_POST = process.env.FAKE_NO_POST_TOKENS === '1';
-let ctxNow = CTX_START;
-let lastCtx = CTX_START; // what the last reported call said: a manual compaction's pre_tokens
-function runHooks(event, trigger) {
-  const at = process.argv.indexOf('--settings');
-  if (at < 0) return;
-  let hooks;
-  try { hooks = JSON.parse(require('node:fs').readFileSync(process.argv[at + 1], 'utf8')).hooks; } catch { return; }
-  for (const ent of (hooks && hooks[event]) || []) {
-    if (ent.matcher && ent.matcher !== trigger) continue;
-    for (const h of ent.hooks || []) {
-      require('node:child_process').spawnSync(h.command, { shell: true, input: JSON.stringify({ trigger, hook_event_name: event }), encoding: 'utf8' });
-    }
-  }
-}
-function boundary(trigger) {
-  runHooks('PreCompact', trigger);
-  const meta = { trigger, pre_tokens: trigger === 'manual' ? lastCtx : ctxNow, duration_ms: 7 };
-  if (!NO_POST) meta.post_tokens = 900;
-  say({ type: 'system', subtype: 'compact_boundary', session_id: SESSION, compact_metadata: meta });
-  runHooks('SessionStart', 'compact');
-  runHooks('PostCompact', trigger);
-  ctxNow = 900;
-}
+// FAKE_RECV_FILE records every user text with whether a turn was running (off by default).
 let turn = 0;
 let cumIn = 0;
 let cumOut = 0;
@@ -303,20 +272,15 @@ function answer(text, uuid) {
       });
       say({ type: 'user', session_id: SESSION, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: tid, content: [{ type: 'text', text: 'file contents here' }] }] } });
     }
-    if (CTX_START !== null && AUTO_AT !== null && ctxNow >= AUTO_AT) boundary('auto');
     say({
       type: 'assistant',
       session_id: SESSION,
       message: {
         role: 'assistant',
-        ...(CTX_START !== null ? { id: 'msg_fake_' + turn } : {}),
         content: [{ type: 'text', text: 'echo: ' + text }],
-        usage: CTX_START !== null
-          ? { input_tokens: 10, output_tokens: 10, cache_read_input_tokens: ctxNow - 10, cache_creation_input_tokens: 0 }
-          : { input_tokens: 10, output_tokens: 10, cache_read_input_tokens: 1000, cache_creation_input_tokens: 0 },
+        usage: { input_tokens: 10, output_tokens: 10, cache_read_input_tokens: 1000, cache_creation_input_tokens: 0 },
       },
     });
-    if (CTX_START !== null) { lastCtx = ctxNow; ctxNow += CTX_STEP; }
     // FAKE_ERROR_TURNS=2,4: those answers (1-based) end in an error result, subtype FAKE_ERROR_SUBTYPE, as a turn that failed on its own does.
     const failed = String(process.env.FAKE_ERROR_TURNS || '').split(',').includes(String(turn));
     say({
@@ -433,20 +397,6 @@ process.stdin.on('data', (d) => {
     const text = (((j.message || {}).content || []).find((c) => c.type === 'text') || {}).text || '';
     if (process.env.FAKE_RECV_FILE) require('node:fs').appendFileSync(process.env.FAKE_RECV_FILE, JSON.stringify({ text, in_turn: inTurn }) + '\n');
     lifecycle(j.uuid, 'queued');
-    if (CTX_START !== null && text.startsWith('/compact')) {
-      lifecycle(j.uuid, 'started');
-      turn += 1;
-      say(initEvent());
-      const doCompact = () => {
-        boundary('manual');
-        say({ type: 'result', subtype: 'success', is_error: false, session_id: SESSION, num_turns: turn, duration_ms: 5, total_cost_usd: cumCost, result: '', usage: { input_tokens: 5, output_tokens: 5 } });
-        lifecycle(j.uuid, 'completed');
-        inTurn = false;
-      };
-      inTurn = true; // a real /compact takes seconds (7 to 28 s measured); FAKE_COMPACT_DELAY_MS models that
-      if (Number(process.env.FAKE_COMPACT_DELAY_MS || 0) > 0) setTimeout(doCompact, Number(process.env.FAKE_COMPACT_DELAY_MS)); else doCompact();
-      continue;
-    }
     if (QUEUE && inTurn) { lifecycle(j.uuid, 'queued'); queuedTexts.push([text, j.uuid]); continue; }
     if (FOLD && inTurn) { lifecycle(j.uuid, 'started'); if (j.uuid) folded.push(j.uuid); continue; }
     answer(text, j.uuid); // ANSWER_DELAY_MS is now inside answer(), between its immediate init and the rest

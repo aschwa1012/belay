@@ -110,7 +110,7 @@ async function handOver(env, args, ref, pausedOk = false, wait = null) { // `wai
   try { a = await env.assign(args); } catch (e) { if (pausedOk && e && e.code === 'E_PAUSED') return paused(`the run was paused as review task ${args.task_id} was assigned; it stands unassigned and the retake assigns it`); const w = wait && require('./step-wait.cjs').outcomeFor(wait, e, args.task_id); if (w) return w; return exception(`the task could not be assigned: ${errText(e)}`, ref); }
   if (a && a.existing === true) return a.superseded === true && a.new_lease ? { outcome: 'superseded', row_ref: `lease:${a.new_lease.id}` } : { outcome: 'done', row_ref: ref };
   const d = a && a.delivered;
-  if (d && d.sent !== true && d.queued !== true) return exception(`assigned, but the worker was not told: ${d.reason || d.error || 'no reason'}`, ref);
+  if (d && d.sent !== true) return exception(`assigned, but the worker was not told: ${d.reason || d.error || 'no reason'}`, ref);
   return { outcome: 'done', row_ref: ref };
 }
 async function fix(c, env) {

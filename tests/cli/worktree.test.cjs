@@ -134,6 +134,8 @@ test('the operator sees unchecked and not merged work: in merge output and in be
   assert.strictEqual(stopped.code, 1); // a stopped merge exits 1, and its receipt goes to stderr
   assert.ok(stopped.err.includes(`not merged ${b.id} (conflict)`), stopped.err);
   assert.match(stopped.err, /merged work unchecked/);
+  assert.match(stopped.err, new RegExp(`review at merge: ${a.id} not reviewed`), 'a hand merge says what it skipped');
+  assert.match(stopped.err, /merge checks were not run/);
   const checked = await belay(['worktree', 'merge', a.id, b.id, '--into', 'belay/integrate/cli-stop2', '--data', data], repo);
   assert.strictEqual(checked.code, 1);
   assert.match(checked.err, /pass .*\n {2}passed: false/, 'a stopped integration prints the checks of what landed');
@@ -182,4 +184,16 @@ test('the prune text names the remove command for a kept unmerged tree', () => {
   const base = { runs: [], pins: [], pins_dropped: [], removed: [], would_remove: [], failed: [], dry_run: true };
   const t = pruneText({ ...base, kept: [{ task_ids: ['t9'], path: 'C:/t/t9', branch: 'b', run_id: 'r', reason: 'not_merged' }] });
   assert.match(t, /belay worktree remove t9/);
+});
+
+test('the merge text names each review state, and prints nothing false for an earlier plan merge', () => {
+  const { mergeText } = require('../../src/cli/cmd-worktree.cjs');
+  const e = (task_id, review_at_merge) => ({ task_id, branch: `b-${task_id}`, by_this_call: true, review_at_merge });
+  const row = (merged, extra = {}) => ({ id: 'i1', into_branch: 'x', worktree: 'C:/t', state: 'merged', merged, ...extra });
+  const t = mergeText(row([e('a', { state: 'holds', review_id: 'r1' }), e('b', { state: 'pending', review_id: 'r1', unreviewed_fix: 'f9' }),
+    e('c', { state: 'refuted', review_id: 'r2' }), e('d', { state: 'pending', review_id: 'r3' }), e('f', { state: null, review_id: null })]), new Map([['r2', 'w7']]));
+  assert.match(t, /review at merge: a held; b held, but not for fix f9; c refuted by w7; d review not decided; f not reviewed\n/);
+  assert.match(t, /merge checks were not run/);
+  assert.doesNotMatch(mergeText(row([e('a', null)], { existing: true })), /review at merge|were not run/, 'an earlier plan merge handed back');
+  assert.doesNotMatch(mergeText(row([e('a', null)], { checks: [{ argv: ['x'], task_ids: ['a'], passed: true, run_level: true }], passed: true })), /were not run/);
 });
