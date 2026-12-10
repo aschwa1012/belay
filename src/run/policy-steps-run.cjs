@@ -246,7 +246,10 @@ async function deliver(c, env, made, ref, { spawn, tree, reviewer }) {
   return { outcome: 'done', row_ref: ref, ...(c.fallback_review && row ? { worker_id: row.id, spawned: row.id } : {}) }; // a replacement for the raiser is named on the step and retired like any reviewer a step spawns
 }
 
-// A named builder's task with no tree: cut it one now, exactly as the spawn path does (from the run's branch when it depends on merged work, else HEAD). The worker is
+// Where a dependent's tree is cut from: the run's branch when work it depends on merged, else the branch of its one done dependency when neither its plan nor the dependency's merges, else HEAD.
+const baseOf = (c, env) => (c.from_run && env.runId ? { base: `belay/integrate/${env.runId}` } : c.base_branch ? { base: c.base_branch } : {});
+
+// A named builder's task with no tree: cut it one now, exactly as the spawn path does (see baseOf: the run's branch, a finished dependency's branch, else HEAD). The worker is
 // checked first, so a refusal leaves no orphan tree: a worker launched inside a tree, or a Codex worker, cannot work in a tree cut for another task (tree-lease.cjs).
 async function namedTree(c, env, t) {
   if (t.worktree && t.worktree.path && !t.worktree.removed_at) return null; // its own tree, or one it works in through tree_of
@@ -261,7 +264,7 @@ async function namedTree(c, env, t) {
   const why = !w ? null : w.substrate !== 'claude-code' ? 'is not a Claude Code worker' : inTree ? 'was launched inside a tree' : null;
   if (why) return exception(`task ${c.task_id} needs a tree of its own and ${c.worker} ${why}, which cannot work in a tree cut for another task, so no tree was cut: name a Claude Code worker launched from a home folder, give the plan a spawn for its builder, or make the task with tree_of a task that has a tree`);
   if (w && w.substrate === 'claude-code' && trees(false)) return null; // a builder left in the tree of a cancelled task is handed the task as it always was, with no tree
-  try { await env.core.task.worktreeCreate({ task_id: c.task_id, ...(c.from_run && env.runId ? { base: `belay/integrate/${env.runId}` } : {}) }); } catch (e) {
+  try { await env.core.task.worktreeCreate({ task_id: c.task_id, ...baseOf(c, env) }); } catch (e) {
     if (e && e.code === 'E_ARGS' && /records no project directory/.test(String(e.message))) return null; // a run with no repository has no tree to cut: the task goes to the worker as it always did
     return exception(`task ${c.task_id} has no belay worktree and one could not be made: ${errText(e)}`);
   }
@@ -279,9 +282,9 @@ async function build(c, env) {
   if (spawn) {
     if (!env.spawn) return exception('the plan spawns its builder and this run has no spawn path');
     tree = await reviewTree(env, c);
-    // A task with no tree gets one now: cut from the run's branch when it depends on merged work (so the dependencies are in it), else from HEAD.
+    // A task with no tree gets one now, cut from the base baseOf names (so the work it depends on is in it), else from HEAD.
     if (!tree && env.core.task.worktreeCreate) {
-      try { const made = await env.core.task.worktreeCreate({ task_id: c.task_id, ...(c.from_run && env.runId ? { base: `belay/integrate/${env.runId}` } : {}) }); tree = made && made.worktree && made.worktree.path; } catch (e) { return exception(`task ${c.task_id} has no belay worktree and one could not be made: ${errText(e)}`); }
+      try { const made = await env.core.task.worktreeCreate({ task_id: c.task_id, ...baseOf(c, env) }); tree = made && made.worktree && made.worktree.path; } catch (e) { return exception(`task ${c.task_id} has no belay worktree and one could not be made: ${errText(e)}`); }
     }
     if (!tree) return exception(`task ${c.task_id} has no belay worktree to start a builder in, so nothing was spawned: create it with worktree: true, or assign it yourself`);
   } else {
