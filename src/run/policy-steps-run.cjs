@@ -151,7 +151,7 @@ async function reReview(c, env) {
   const ref = `task:${made.id}`;
   if (made.existing === true && !mine) return { outcome: made.superseded === true ? 'superseded' : 'done', row_ref: ref }; // a review of the fix stands: it is not assigned again
   const given = await require('./policy-rounds-run.cjs').giveTask(c, env, b, { taskId: made.id, ref, prompt, written: true });
-  // The plan does not take a refused re-review again (the step's exception halts it): the words say what finishes it, in the sentence's own tail, which survives the wake's cut.
+  // The plan does not take a refused re-review again (the step's exception halts it): the words say what finishes it, in the sentence's own tail; the wake (review-refused-wake.cjs) says the same: another reviewer, then integrate the fix once it holds.
   return given.outcome === 'exception' && /E_SELF_REVIEW/.test(String(given.error)) ? { ...given, error: String(given.error).replace(/ so give the review to a different worker$/, ' so integrate after the review is given to a different worker') } : given;
 }
 
