@@ -11,7 +11,7 @@ const PROCESS_LINE = '\n\nOther processes on this machine are not yours: stop a 
 // A worker whose built-in tools were narrowed at spawn (by its agent type or by the spawn's allowed_tools) is told what it has and why,
 // so it does not guess ("the Bash tool was disabled"). A worker with all six, or a harness job, gets nothing added.
 function toolsLine(w) {
-  if (!w || !Array.isArray(w.tools) || w.tools.length === 0) return '';
+  if (!w || !Array.isArray(w.tools) || w.tools.length === 0 || w.surfaceMode === 'pass') return ''; // a pass worker has no --tools, so nothing was narrowed
   // toolsBy is known to the manager that made the spawn; a worker adopted from its row has not got it, and then no source is claimed.
   const why = w.toolsBy === 'spawn' ? 'by the spawn that started you' : w.toolsBy === 'type' && w.agentType ? `by your agent type (${w.agentType})` : 'when you were spawned';
   return `

@@ -470,7 +470,7 @@ function noteInit(w, ready) {
     w.permissionModeEffective = f.permission_mode_effective;
     w.claudeCodeVersion = f.claude_code_version;
     w.apiKeySource = (ready && typeof ready.api_key_source === 'string' && ready.api_key_source) || null; // as Claude Code reports it: "none" is the subscription; any other name is a billing source the user opted in to
-    w.surface = require('../core/surface-record.cjs').build(ready, { settingSources: [], denied: [], exclusions: [], userSettingsFile: w.userSettingsFile || L.userSettingsPath() }); // locked launch: no setting sources, no denied list, no exclusions
+    w.surface = require('./pass-argv.cjs').record(w, ready); // a locked launch records no setting sources, denied list or exclusions; a pass one its own (pass-argv.cjs)
   }
   return f;
 }

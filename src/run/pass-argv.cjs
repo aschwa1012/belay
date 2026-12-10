@@ -1,0 +1,89 @@
+'use strict';
+// pass-argv.cjs — what `worker_surface: "pass"` changes for a Claude Code builder worker, in one place. Pure apart from the one
+// read of the run's frozen-global record. The mode is never stored where a worker can write it: a spawn, a relaunch and an adoption
+// each compute it with modeFor from the agent type, the task and the run's agent defaults.
+//
+// Pass mode gives the worker the user's own Claude Code setup: no `--tools`, no `--setting-sources=`, no `--strict-mcp-config`,
+// no plugin-disable block in belay's settings file, and no refusal of an unreadable user settings file. What stays: belay's own
+// settings file, its adapter by `--mcp-config` (the last MCP flag), the permission mode, the effort, the model, the instructions
+// file, and a denied list for the tools that start other agents or message other sessions (off unless the config allows them).
+// Account connectors are off by environment. Reviewers, researchers, a worker on a review task, stage jobs and Codex stay on today's launch.
+
+const WS = require('./worker-surface.cjs'); // pure
+
+// The tools that start another agent or reach another session, denied to a worker unless `workers.allow_subagents` is true.
+// New spawning tools a Claude Code upgrade adds are not here until this list names them; the surface record lists them.
+const SUBAGENT_TOOLS = ['Agent', 'Task', 'Workflow', 'SendMessage', 'ListAgents', 'TeamCreate', 'TeamDelete', 'RemoteTrigger', 'CronCreate', 'ScheduleWakeup'];
+
+// Set in the worker's environment in pass mode: no claude.ai account connector loads (an allowlist comes later).
+const CONNECTORS_OFF = Object.freeze({ ENABLE_CLAUDEAI_MCP_SERVERS: 'false' });
+
+const denied = (allowSubagents) => (allowSubagents === true ? [] : [...SUBAGENT_TOOLS]);
+
+// The mode a spawn launches with. Pass only for a Claude Code builder worker: not a stage job, and not a reviewer or a worker on a
+// review task (`readsTree` answers that, asked only when the config says pass), which keep the locked launch.
+async function modeFor({ defaults, agentType, substrate, id, readsTree }) {
+  if (substrate !== 'claude-code' || require('./job-prefixes.cjs').isJobId(id)) return 'locked';
+  if (agentType === 'reviewer' || agentType === 'researcher' || WS.forType(defaults, agentType) !== 'pass') return 'locked';
+  return (await readsTree()) ? 'locked' : 'pass';
+}
+
+// A relaunch (restart, resume, park-resume, a message to a stopped worker): the mode again, from the worker's CURRENT type and task, so
+// a pass coder given a review task relaunches locked. Only a run with a pass setting can differ from a locked launch, so any other
+// run answers false without an await. True when the mode changed (the caller then rewrites the worker's launch files).
+function refresh(w, { defaults, core }) {
+  if (w.substrate !== 'claude-code' || !(w.surfaceMode === 'pass' || WS.anyPass(defaults))) return false;
+  return modeFor({ defaults, agentType: w.agentType, substrate: w.substrate, id: w.id, readsTree: () => require('./trusted-instructions.cjs').readsReviewedTree({ core, agentType: w.agentType, taskId: w.taskId }) })
+    .then((mode) => { if (mode === w.surfaceMode) return false; w.surfaceMode = mode; return true; });
+}
+
+// What a pass launch carries beyond today's: null for a locked one. `excludes` keeps the live global instruction file out of a
+// worker that was given the frozen copy (the default setting sources would load it twice).
+function launchOptions({ mode, allowSubagents, dataDir, runId }) {
+  if (mode !== 'pass') return null;
+  let g = null;
+  try { g = require('../core/frozen-instructions-view.cjs').readGlobal(dataDir, runId); } catch { /* none frozen */ }
+  const excludes = g && g.rec && g.rec.sha256 && g.rec.path ? WS.globalExcludes({ settingSources: null, file: g.rec.path }) : [];
+  return { denied: denied(allowSubagents), excludes };
+}
+
+// belay's settings file for a pass launch: no plugin-disable block, and the live global file excluded.
+function settingsFor(settings, pass) {
+  if (!pass) return settings;
+  const { enabledPlugins, ...rest } = settings; // eslint-disable-line no-unused-vars
+  if (pass.excludes.length) rest.claudeMdExcludes = [...new Set([...(rest.claudeMdExcludes || []), ...pass.excludes])];
+  return rest;
+}
+
+// The start check of a pass launch: belay's adapter connected with exactly its own tool set (the earlier checks in ready.cjs
+// already hold the subscription, the version floor, the permission mode and the adapter's connection), and none of the denied
+// tools in the init. Everything else is the surface record's to state. Same evidence shape as surface.cjs checkSurface.
+function checkPass(ready, { expectBelay = null, denied: list = [], cwd: wantCwd = null } = {}) {
+  const tools = ready && ready.tools;
+  if (!Array.isArray(tools)) return { ok: false, reason: `the system/init surface is not the one belay allows: tools is not an array (system/init carried ${JSON.stringify(tools)})` };
+  const reasons = [];
+  const belayTools = tools.filter((t) => String(t).startsWith('mcp__belay__'));
+  if (Array.isArray(expectBelay)) {
+    const have = new Set(belayTools); const want = new Set(expectBelay);
+    const absent = [...want].filter((t) => !have.has(t)); const unexpected = [...have].filter((t) => !want.has(t));
+    if (absent.length || unexpected.length) reasons.push(`the mcp__belay__ tools are not the adapter's own listing (missing: ${absent.join(', ') || 'none'}; unexpected: ${unexpected.join(', ') || 'none'})`);
+  } else if (!belayTools.length) reasons.push('no mcp__belay__* tool is listed (at least one is expected)');
+  const present = list.filter((t) => tools.includes(t));
+  if (present.length) reasons.push(`tool(s) belay denied for this launch are present: ${present.join(', ')}`);
+  if (wantCwd != null && !require('./surface.cjs').sameDir(ready && ready.cwd, wantCwd)) reasons.push(`cwd is ${JSON.stringify(ready && ready.cwd !== undefined ? ready.cwd : null)}, and this launch asked for its home folder ${wantCwd}`); // a home-folder worker must start in its home
+  if (reasons.length) return { ok: false, reason: `the system/init surface is not the one belay allows: ${reasons.join('; ')}` };
+  const builtins = tools.filter((t) => !String(t).startsWith('mcp__'));
+  const toolsHash = require('node:crypto').createHash('sha256').update([...tools].sort().join('\n')).digest('hex');
+  return { ok: true, evidence: { tools_hash: toolsHash, builtins: [...builtins].sort(), belay_tools: belayTools.sort(), plugins: (Array.isArray(ready.plugins) ? ready.plugins : []).map((p) => ({ name: p && p.name, source: p && p.source })) } }; // names only: a plugin's path is under the user folder
+}
+
+// The worker row's surface record for a launch: pass mode records the denied list, the sources left at Claude Code's default and
+// that the live global file was excluded (a label: the path is under the user folder). Locked mode is as before.
+function record(w, ready) {
+  const SR = require('../core/surface-record.cjs');
+  const userSettingsFile = w.userSettingsFile || require('./launch.cjs').userSettingsPath();
+  if (w.surfaceMode !== 'pass') return SR.build(ready, { settingSources: [], denied: [], exclusions: [], userSettingsFile }); // locked launch: no setting sources, no denied list, no exclusions
+  return SR.build(ready, { settingSources: ['default'], denied: w.deniedTools || [], exclusions: w.passExcludes && w.passExcludes.length ? ['global instructions (frozen copy given)'] : [], userSettingsFile });
+}
+
+module.exports = { SUBAGENT_TOOLS, CONNECTORS_OFF, denied, modeFor, refresh, launchOptions, settingsFor, checkPass, record };

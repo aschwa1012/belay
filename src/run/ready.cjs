@@ -75,7 +75,8 @@ function verifyClaudeReady(w, ready) {
   }
   // ADR 0024, build step S2: a surface other than the one it allows fails this same gate, for a
   // fresh launch, a restart, a resume and the orchestrator alike (extends the gate; adds no new one).
-  const surface = S.checkSurface(ready, { expectBelay: expectedBelayTools(w), permissionPrompt: !!(w && w.permissionPrompt), tools: (w && w.tools) || null, job: !!(w && require('./job-prefixes.cjs').isJobId(w.id)), cwd: w && require('./home.cjs').isHome(w) ? w.worktree : null });
+  // A pass-mode worker keeps only belay's own invariants here (the surface record states the rest): pass-argv.cjs checkPass.
+  const surface = w && w.surfaceMode === 'pass' ? require('./pass-argv.cjs').checkPass(ready, { expectBelay: expectedBelayTools(w), denied: w.deniedTools || [], cwd: require('./home.cjs').isHome(w) ? w.worktree : null }) : S.checkSurface(ready, { expectBelay: expectedBelayTools(w), permissionPrompt: !!(w && w.permissionPrompt), tools: (w && w.tools) || null, job: !!(w && require('./job-prefixes.cjs').isJobId(w.id)), cwd: w && require('./home.cjs').isHome(w) ? w.worktree : null });
   if (!surface.ok) return { ok: false, reason: surface.reason };
   return { ok: true, evidence: { mcp_servers: seen, ...surface.evidence } };
 }

@@ -162,7 +162,7 @@ function workerSettings(pluginNames, { cwd, extraDirs = null, allowAttribution =
   return { enabledPlugins, ...noAttribution, ...S.hygieneSettings(cwd, { extraDirs }) };
 }
 
-function writeWorkerFiles({ dir, workerId, runId, dataDir, mcpPath, settingsPath, logPath = null, permit = false, permitWaitMs = null, cwd = null, notes = false, bind = null, extraDirs = null, allowAttribution = false }) {
+function writeWorkerFiles({ dir, workerId, runId, dataDir, mcpPath, settingsPath, logPath = null, permit = false, permitWaitMs = null, cwd = null, notes = false, bind = null, extraDirs = null, allowAttribution = false, pass = null, allowSessions = false }) {
   fs.mkdirSync(dir, { recursive: true });
   const mcpJsonPath = fwd(path.join(dir, 'mcp.json'));
   const workerSettingsPath = fwd(path.join(dir, 'settings.json'));
@@ -171,8 +171,8 @@ function writeWorkerFiles({ dir, workerId, runId, dataDir, mcpPath, settingsPath
     JSON.stringify(mcpConfig({ workerId, runId, dataDir, mcpPath, logPath, permit, permitWaitMs, notes, bind }), null, 2) + '\n'
   );
   const plugins = readPluginConfig(settingsPath);
-  const hooks = { ...guardHooks({ push: true }) }; // the guard hook, with the worker flag, which turns on the push and stash checks (ADR 0085 and 0087: a worker, not the orchestrator)
-  fs.writeFileSync(workerSettingsPath, JSON.stringify({ ...workerSettings(plugins.names, { cwd, extraDirs, allowAttribution, userAttribution: plugins.attribution }), hooks }, null, 2) + '\n');
+  const hooks = { ...guardHooks({ push: true, allowSessions }) }; // the guard hook, with the worker flag, which turns on the push and stash checks (ADR 0085 and 0087: a worker, not the orchestrator); allowSessions: workers.allow_subagents
+  fs.writeFileSync(workerSettingsPath, JSON.stringify(require('./pass-argv.cjs').settingsFor({ ...workerSettings(plugins.names, { cwd, extraDirs, allowAttribution, userAttribution: plugins.attribution }), hooks }, pass), null, 2) + '\n'); // pass: no plugin-disable block (pass-argv.cjs); the attribution block is as the lever decides, in either mode
   return { mcpJsonPath, settingsPath: workerSettingsPath, plugins };
 }
 
@@ -198,6 +198,7 @@ function claudeLaunchArgv(opts) {
     effort = null,
     tools = null,
     maxBudgetUsd = null, addDirs = null,
+    pass = null, // pass-argv.cjs launchOptions: the user's own setup for a builder worker; null is the locked launch
   } = opts;
   const argv = [
     '-p',
@@ -212,14 +213,17 @@ function claudeLaunchArgv(opts) {
     model,
     '--settings',
     fwd(settingsPath), ...(Array.isArray(addDirs) && addDirs.length ? ['--add-dir', ...addDirs.map(fwd)] : []), // ADR 0089 piece 1: a worker in its home folder is given the folder that holds the trees, on every call, a resume included
-    '--tools', // ADR 0024 decisions 1 and 3: on every call, with or without a resume.
-    (S.narrowTools(tools) || S.CLAUDE_TOOLS).join(','),
-    S.SETTING_SOURCES_ARG, // ADR 0024 amendment 1: one token, no setting sources
+    ...(pass ? [] : [
+      '--tools', // ADR 0024 decisions 1 and 3: on every call, with or without a resume.
+      (S.narrowTools(tools) || S.CLAUDE_TOOLS).join(','),
+      S.SETTING_SOURCES_ARG, // ADR 0024 amendment 1: one token, no setting sources
+    ]),
     '--allowedTools',
     ...allowedTools,
     '--permission-mode',
     permissionMode,
   ];
+  if (pass && pass.denied.length) argv.push('--disallowedTools', pass.denied.join(',')); // pass: the tools that start agents or message sessions
   if (effort) argv.push('--effort', effort); // ADR 0028: on every launch, a resume included
   if (maxBudgetUsd) argv.push('--max-budget-usd', String(maxBudgetUsd)); // the review job's cost cap (a spawn argument)
   // build step 6d, ADR 0020 decision 1: the worker adapter's own prompt tool, named after the MCP
@@ -229,7 +233,7 @@ function claudeLaunchArgv(opts) {
   if (appendSystemPromptFile) argv.push('--append-system-prompt-file', fwd(appendSystemPromptFile));
   // belay's adapter configuration is the last MCP configuration, on a fresh launch and a resume: when two configurations name a
   // server `belay`, the later one wins, and it must be this one.
-  argv.push('--strict-mcp-config', '--mcp-config', fwd(mcpJsonPath));
+  argv.push(...(pass ? [] : ['--strict-mcp-config']), '--mcp-config', fwd(mcpJsonPath)); // pass: the user's own servers load beside belay's
   if (resumeSessionId) argv.push('--resume', resumeSessionId);
   return argv;
 }

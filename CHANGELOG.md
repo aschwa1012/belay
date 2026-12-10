@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- worker_surface "pass" now launches a Claude Code builder worker on the
+  user's own Claude Code setup (their settings, plugins, servers, skills
+  and built-in tools), with account connectors off and the tools that
+  start agents or message other sessions denied. The default stays
+  "locked". workers.allow_subagents: true lifts the denied tools and the
+  guard against a worker's shell starting its own session. Reviewers,
+  researchers, stage jobs and Codex workers keep the locked launch.
+- In pass mode a worker outside a home folder loads the tree's own
+  instruction file and also gets the frozen copy of the project's.
+- A pass worker given a review task keeps its launch until its process
+  ends, then relaunches locked.
+
 ## 0.6.0
 
 A run says what it cost and what needs a look, and belay carries less.

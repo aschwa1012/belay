@@ -70,7 +70,13 @@ const KEYS = {
   worker_surface: {
     default: 'locked',
     allowed: ['pass', 'locked'],
-    describe: 'what a Claude Code agent is given: locked is the fixed surface; pass adds the user\'s global instructions (more of the user\'s setup follows in later releases); agents.<type>.worker_surface overrides it per type',
+    describe: 'what a Claude Code agent is given: locked is the fixed surface; pass launches a Claude Code builder worker on the user\'s own setup (reviewers, researchers, stage jobs and Codex stay locked); agents.<type>.worker_surface overrides it per type',
+    kind: 'enum',
+  },
+  'workers.allow_subagents': {
+    default: false,
+    allowed: [true, false],
+    describe: 'true lets a pass-mode worker start agents and message other sessions, and lets a worker\'s shell start its own claude or codex session; false (the default) denies both',
     kind: 'enum',
   },
   // The panel's display settings (ADR 0036 amendment 1 §6). Stored nested in the file,

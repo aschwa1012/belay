@@ -31,6 +31,7 @@ const legacyNote = (m) => `${JSON.stringify(m.from)} is the 0.2.0 name of ${JSON
 // What a key accepts: { type, allowed (array or null), text (for the listing) }.
 function shape(key) {
   const kind = kindOf(key);
+  if (key === 'workers.allow_subagents') return { type: 'boolean', allowed: [true, false], text: 'true | false' };
   if (kind === 'mod') return { type: 'enum', allowed: C.KEYS[key].allowed, text: C.KEYS[key].allowed.join(' | ') };
   if (kind === 'agents') {
     if (fieldOf(key) === AD.TOOLS_FIELD) return { type: 'tools', allowed: null, text: `comma-separated tools from ${TP.POLICY_TOOLS.join(', ')} | null (the built-in policy)` };
