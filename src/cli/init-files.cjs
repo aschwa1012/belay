@@ -91,7 +91,9 @@ function lines({ spec, ignore, dataRel, model, mode = 'required', repo = null })
   if (ignore.action === 'suggested') out.push(`${ignore.line} is not in ${ignore.path}: add that line, or run belay init --gitignore to have it appended (belay does not edit your .gitignore otherwise)`);
   if (ignore.action === 'not_git') out.push(`this is not a git repository, so ${ignore.path} was not touched; if you make one, keep ${ignore.line} out of it`);
   if (ignore.action === 'failed') out.push(`${ignore.path} was not changed: ${ignore.error}; add this line to it by hand: ${ignore.line}`);
-  out.push(`commit belay.config.json (and ${SPEC_NAME} if you made one); do not commit ${dataRel ? `${dataRel}/` : 'the data directory'}, which holds the run store`);
+  const git = ignore.action !== 'not_git';
+  const files = `belay.config.json${ignore.action === 'added' ? `, ${path.basename(ignore.path)}` : ''} (and ${SPEC_NAME} if you made one)`;
+  out.push(`commit ${files}${git ? ' before your first run: a merge into your branch is refused while they are uncommitted' : ''}; do not commit ${dataRel ? `${dataRel}/` : 'the data directory'}, which holds the run store`);
   out.push('');
   const steps = nextSteps(model, mode, repo);
   const note = (c) => {
