@@ -178,6 +178,7 @@ The full list is in the release notes. The ones most likely to matter:
 
 - **Keep the machine awake for long runs.** The silent-worker, stall and orchestrator-silence checks count only awake time, and a busy worker keeps its lease through a sleep. The run's time limit, the merge check budget and a few internal wait bounds still run on the clock, so a sleep may count against them.
 - **A worker waiting on its own background command looks idle** to the stall check and the idle close.
+- **`belay worktree prune` only recognises work merged into a branch the run merged into (its integration branch, or yours).** Work that landed another way, such as a squash pull request, is kept; `belay worktree remove <task-id>` removes it.
 - **A worker's writes are not fenced to its tree.** That covers Edit, Write and shell commands.
 - **Merges run one at a time.** All the check commands of a merge you or the orchestrator make share a 540-second budget, so keep checks short. A merge the run's plan makes gets the sum of its commands' own time-outs instead, at most 6 hours.
 - **A merge made by hand is accepted for unreviewed or refuted work, and does not say so.** belay records the review state at the merge (`review_at_merge`, in `belay worktree merge --json`), but `belay worktree merge` does not print it and skips the run's merge checks.

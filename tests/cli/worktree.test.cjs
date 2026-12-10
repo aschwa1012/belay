@@ -176,3 +176,10 @@ test('the prune text names integration trees, and a failed integration tree does
   const d = pruneText({ ...base, dry_run: true, integration_would_remove: [{ id: 'i4', path: 'C:/t/i4', branch: 'b', run_id: 'r' }] });
   assert.match(d, /would remove 1 tree\(s\)/);
 });
+
+test('the prune text names the remove command for a kept unmerged tree', () => {
+  const { pruneText } = require('../../src/cli/cmd-worktree.cjs');
+  const base = { runs: [], pins: [], pins_dropped: [], removed: [], would_remove: [], failed: [], dry_run: true };
+  const t = pruneText({ ...base, kept: [{ task_ids: ['t9'], path: 'C:/t/t9', branch: 'b', run_id: 'r', reason: 'not_merged' }] });
+  assert.match(t, /belay worktree remove t9/);
+});
