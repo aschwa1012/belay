@@ -106,6 +106,21 @@ test('ask, headless: the first call writes a merge request and no ref; the opera
   assert.match(reuse.message, /has been used/);
 });
 
+test('ask, headless: a request still pending when the run ends is closed as expired, not listed, and cannot be approved', async () => {
+  const s = await scenario({ setting: 'ask', mode: 'headless' });
+  const repo = makeRepo(dir);
+  const t = await doneTask(s, repo, { 'a.txt': 'a\n' }, [exists('a.txt')]);
+  const ask = await s.orch.integration.merge({ task_ids: [t.id], into: 'feature/e' });
+  assert.strictEqual(ask.state, 'awaiting_approval');
+  const ended = await s.opRun.run.end({ exit_reason: 'test: run over' });
+  assert.deepStrictEqual(ended.merges_expired, [ask.permission_id]);
+  assert.strictEqual((await s.op.permission.list({})).requests.length, 0, 'nothing pending is listed');
+  const [row] = (await s.op.permission.list({ states: ['expired'] })).requests;
+  assert.strictEqual(row.id, ask.permission_id);
+  assert.match(row.reason, /run ended/);
+  await rejectsCode(s.op.permission.decide({ id: ask.permission_id, verdict: 'allow' }), 'E_ARGS');
+});
+
 test('an approval is matched exactly: another task set, another branch, or a branch that moved is refused; a denial is final', async () => {
   const s = await scenario({});
   const repo = makeRepo(dir);
