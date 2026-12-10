@@ -46,16 +46,28 @@ function hooksIn(text) {
   return ran;
 }
 
+// Trace files of git calls still running. The trace holds git's argv and paths, so a process that exits mid-call (the plan
+// executor gives up on a step after 2 s and the adapter then exits) removes them in an exit handler, registered on first use.
+// Known limit: a git that starts after the exit (from a hook, say) can write the file again; the sweep removes it later.
+const live = new Set();
+let exitHandler = false;
+function removeLive() {
+  for (const f of live) { try { fs.unlinkSync(f); } catch { /* gone, or not ours to remove */ } }
+}
+
 // Runs git with trace2 events written to a temporary file. -> the run result plus `hooks`: the hooks that ran with their exit
 // codes (null when the trace could not be read).
 async function runTraced(cwd, args, opts = {}) {
   const file = path.join(os.tmpdir(), T.traceFileName(process.pid, rows.newId()));
+  if (!exitHandler) { exitHandler = true; process.on('exit', removeLive); }
+  live.add(file);
   try {
     const r = await G.run(cwd, args, { ...opts, register: 'check', env: { ...(opts.env || {}), GIT_TRACE2_EVENT: file } }); // hooks are the repository's code: a process they start is not the operator
     let hooks = null;
     try { hooks = hooksIn(fs.readFileSync(file, 'utf8')); } catch { /* no trace written */ }
     return { ...r, hooks };
   } finally {
+    live.delete(file);
     fs.rmSync(file, { force: true });
     try { T.sweepOnce(); } catch { /* never fails the git call */ } // after the git run, not awaited: sweeps the temp folder of traces whose writer died
   }
