@@ -110,18 +110,6 @@ test('a message to a worker that has not finished starting says it is still star
   assert.match(a.note, /still starting its first turn/);
 });
 
-test('a message while the worker compacts is still queued, and says nothing about the turn', async (t) => {
-  const { m, worktree } = setup(t, 'run-mid-compact', { FAKE_CTX_START: '500', FAKE_CTX_STEP: '0', FAKE_COMPACT_DELAY_MS: '60000' }, { compactAtTokens: 1 });
-  await spawn1(m, worktree);
-  const w = m._worker('w1');
-  await until(() => w.cp && w.cp.inflight);
-  const a = await m.message({ worker_id: 'w1', text: 'during compact' });
-  assert.equal(a.channel, 'queued');
-  assert.equal(a.queued, true);
-  assert.equal(a.mid_turn, undefined);
-  assert.equal(a.interrupt, undefined);
-});
-
 test('a paused worker still refuses the message E_PAUSED', async (t) => {
   const { m, worktree } = setup(t, 'run-mid-paused');
   await spawn1(m, worktree);

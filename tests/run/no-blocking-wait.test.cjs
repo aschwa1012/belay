@@ -16,7 +16,7 @@ test('the headless prompt waits by the wake: no blocking wait, at most a short c
   assert.ok(h.includes('To wait for a worker that is working, end your turn: belay wakes you'));
   assert.ok(h.includes('Every result, exception, death and digest you act on reaches you by a wake.'));
   assert.ok(h.includes('only while some worker is mid-turn or, under a plan, belay holds the run for a step'));
-  assert.ok(h.includes('check with `mcp__belay__status` and `mcp__belay__task_list`; `status` also shows a worker that is idle without a task and queued messages that were dropped. If the worker is still working, end your turn; do not poll in a loop.'));
+  assert.ok(h.includes('check with `mcp__belay__status` and `mcp__belay__task_list`; `status` also shows a worker that is idle without a task. If the worker is still working, end your turn; do not poll in a loop.'));
   assert.ok(!h.includes('already: true'), 'the prompt does not carry the wait tool\'s answer field');
   assert.ok(!h.includes('worker_wait'),'the prompt does not name the wait tool');
   // A delivered wake is claimed: the prompt does not offer a second source of exceptions or digests.
@@ -29,7 +29,7 @@ test('the interactive prompt reads the steps no wake showed with status steps_si
   const t = read('orchestrator-interactive.md');
   assert.ok(t.includes('`mcp__belay__status` with `steps_since` (the last #seq you saw, or 0 for the whole log; while the answer\'s `not_shown` is above 0, call again with its `last_seq`) lists the steps no wake showed or counted.'), 'a check for steps a wake had no room for, not a way to wait');
   assert.ok(!t.includes('worker_wait'), 'the prompt does not name the wait tool');
-  assert.ok(t.includes('check with `mcp__belay__status`: it shows a worker that is idle without a task and queued messages that were dropped.'));
+  assert.ok(t.includes('check with `mcp__belay__status`: it shows a worker that is idle without a task.'));
   assert.ok(!t.includes('returns the same exceptions'), 'no claim that a wait returns what a wake delivered');
   assert.ok(t.includes('Never call `mcp__belay__status` in a loop.'));
 });

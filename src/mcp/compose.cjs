@@ -120,7 +120,7 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
     try {
       const m = await r.message({ worker_id: coreArgs.worker_id, text });
       if (sentKey) DELIVERED.add(sentKey);
-      return { ...out, delivered: { ...m, sent: !m.queued, queued: !!m.queued } }; // queued: held for a compaction, written when it ends
+      return { ...out, delivered: { ...m, sent: true } };
     } catch (e) {
       return not(`the task is assigned but the message was not sent: ${e && e.message}; once ${coreArgs.worker_id} can take a message, call task_assign for ${coreArgs.task_id} to ${coreArgs.worker_id} again, which sends it`, { error: (e && e.code) || 'E_INTERNAL' });
     }
@@ -137,7 +137,7 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
     if (!workerId || !row || !row.assigned || !row.assigned.new_lease) return row;
     const { assigned, ...fix } = row;
     const sent = await deliverTask({ task: fix, new_lease: assigned.new_lease }, { task_id: fix.id, worker_id: workerId }, null, true);
-    return { ...fix, assigned: { worker_id: workerId, lease: assigned.new_lease.id, delivered: sent && sent.delivered ? sent.delivered : null, ...(sent && sent.delivered && sent.delivered.sent === false && !sent.delivered.queued ? { note: 'the fix is leased to the worker but the task was not sent to it; the lease stands: delivered.reason says why; task_assign the fix again, to the same worker once it can take a message, else to a worker this session launched' } : {}) } };
+    return { ...fix, assigned: { worker_id: workerId, lease: assigned.new_lease.id, delivered: sent && sent.delivered ? sent.delivered : null, ...(sent && sent.delivered && sent.delivered.sent === false ? { note: 'the fix is leased to the worker but the task was not sent to it; the lease stands: delivered.reason says why; task_assign the fix again, to the same worker once it can take a message, else to a worker this session launched' } : {}) } };
   }
 
 
@@ -232,7 +232,7 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
     const rr = manager(); if (launchedHere(rr, l.holder) && typeof rr.dropLease === 'function') rr.dropLease({ worker_id: l.holder, task_id: out.task.id });
     const sd = await standDownHolder(l.holder, { task_id: out.task.id, kind: 'cancelled', reason: args && args.reason, lease_id: l.id }); // the worker is told and a running turn is cut; one that does not answer is stopped
     const told = sd.how === 'interrupted' || sd.how === 'told';
-    const notified = told ? { sent: !sd.queued, queued: !!sd.queued, how: sd.how }
+    const notified = told ? { sent: true, how: sd.how }
       : { sent: false, how: sd.how, reason: sd.how === 'stopped' ? `the worker did not take the notice (${sd.because}), so it was stopped` : sd.how === 'paused' ? `worker ${l.holder} is paused, so it runs nothing; the pause stays as it is and its resume text names the task as cancelled` : sd.how === 'not_running' ? `worker ${l.holder} runs nothing (${sd.because})` : `the task is cancelled but worker ${l.holder} could not be stood down (${SD.why(sd)}): it may still be writing; stop it with belay worker kill ${l.holder} (by exact pid)`, ...(sd.error ? { error: sd.error.code } : {}) };
     return { ...out, notified, previous_holder: sd };
   }

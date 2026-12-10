@@ -263,6 +263,15 @@ test('memory levers: a removed key is ignored with a warning that names the key 
   assert.strictEqual(parseLevers({ memory: { alpha: 0.7 } }).memory_warnings, undefined, 'no warning without a removed key');
 });
 
+test('compact_at_tokens was removed: null is ignored with a warning that names it, any other value is refused', () => {
+  const off = parseLevers({ compact_at_tokens: null });
+  assert.ifError(off.error);
+  assert.match(off.warnings[0], /compact_at_tokens was removed and is ignored/);
+  assert.ok(!('compact_at_tokens' in off));
+  for (const v of [150000, 0, '1', false]) assert.match(parseLevers({ compact_at_tokens: v }).error, /cannot be turned on/, String(v));
+  assert.strictEqual(parseLevers({}).warnings, undefined, 'no warning without the key');
+});
+
 test('memory levers: an eval-only key is refused by name, in the spec block and in the config', () => {
   for (const k of ['native_memory', 'handback_question']) {
     assert.match(parseLevers({ memory: { [k]: k === 'native_memory' ? 'C:/x' : true } }).error, new RegExp(`memory\.${k} was removed`));

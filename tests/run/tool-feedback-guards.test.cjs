@@ -1,7 +1,7 @@
 'use strict';
 require('../helpers/tmp.cjs'); // a plain `node --test` of this file keeps its temp dirs out of the real temp dir
 // tool-feedback-guards.test.cjs — ADR 0058: the guards of the tool-feedback code, each in isolation, so a mutation of any one fails
-// here rather than surviving: the compaction queue's drops, stop_idle_on_done's idleness checks, worker_last_reply's role and cut,
+// here rather than surviving: stop_idle_on_done's idleness checks, worker_last_reply's role and cut,
 // the release evaluation's filters and start guard, and a cancel that lands while a command is being spawned.
 
 const test = require('node:test');
@@ -10,7 +10,6 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const CP = require('../../src/run/compaction.cjs');
 const RE = require('../../src/run/release-eval.cjs');
 const { stopIfIdleDone } = require('../../src/run/idle-stop.cjs');
 const tools = require('../../src/mcp/tools.cjs');
@@ -18,30 +17,6 @@ const LR = require('../../src/mcp/last-reply.cjs');
 const { runAcceptance } = require('../../src/core/evaluate.cjs');
 
 const tmp = (tag) => fs.mkdtempSync(path.join(os.tmpdir(), `belay-guard-${tag}-`));
-const fail = (code, msg, detail) => { throw Object.assign(new Error(msg), { code, detail }); };
-const lines = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
-
-test('M6: a relaunch drops a queued message on the record', () => {
-  const dir = tmp('relaunch');
-  const w = { id: 'w', substrate: 'claude-code', dir, cp: { inflight: { at: Date.now() }, pending: null, hookLines: 0, sent: 1, records: [], sentIdx: new Set() } };
-  CP.queueIfCompacting(w, 'held', fail);
-  CP.onAttach(w, { compactAt: 100 });
-  assert.deepStrictEqual([w.cp.queue.length, w.queuedDropped.length, w.queuedDropped[0].count], [0, 1, 1]);
-  assert.match(w.queuedDropped[0].reason, /relaunched/);
-  assert.deepStrictEqual(lines(path.join(dir, 'queued-messages.jsonl')).map((r) => r.event), ['queued', 'dropped']);
-  fs.rmSync(dir, { recursive: true, force: true });
-});
-
-test('M7: a park during the compaction drops the queue, and writes no row and no message', async () => {
-  const dir = tmp('park');
-  const writes = [];
-  let rows = 0;
-  const w = { id: 'w', substrate: 'claude-code', dir, parkRequested: { at: 1 }, child: { stdin: { destroyed: false, write: (l) => writes.push(l) } }, cp: { inflight: null, queue: [{ text: 'held', bytes: 4, at: 1 }] } };
-  await CP.afterCompact(w, { compactAt: 100, writeRow: async () => { rows += 1; } }, () => { throw new Error('no turn may start'); });
-  assert.deepStrictEqual([w.cp.queue.length, rows, writes.length], [0, 0, 0]);
-  assert.match(w.queuedDropped[0].reason, /pause parked/);
-  fs.rmSync(dir, { recursive: true, force: true });
-});
 
 function idleCase(over = {}, tasks = [], onList = null) {
   const stops = [];
