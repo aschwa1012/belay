@@ -28,10 +28,9 @@ function boundOf(timeoutMs, env = process.env) {
     : null;
   return { ms, capNote };
 }
-// ADR 0058: messages queued during a compaction that a pause, park or relaunch dropped are named in every answer about the worker.
 // The previous process's terminal row a relaunch overtook (exit.cjs lifeWrite): its exit facts, on the answers about this life only.
-// Both are derived in wait-facts.cjs, which the orchestrator's `status` reads too.
-const { dropped, priorRow } = require('./wait-facts.cjs');
+// Derived in wait-facts.cjs, which the orchestrator's `status` reads too.
+const { priorRow } = require('./wait-facts.cjs');
 
 function createWait({ workers, get, core = null }) {
   // ADR 0015 §1. Blocks until one of the named workers (or any worker this manager launched)
@@ -61,7 +60,7 @@ function createWait({ workers, get, core = null }) {
       established_by: w.settledState === 'paused'
         ? `${w.deathEstablishedBy}; parked by ${w.parkRequested ? w.parkRequested.by : 'unknown'} at ${w.parkRequested ? w.parkRequested.at : null}`
         : w.deathEstablishedBy,
-      exit_code: w.exitCode, exit_signal: w.exitSignal, turn: w.turns, ...dropped(w),
+      exit_code: w.exitCode, exit_signal: w.exitSignal, turn: w.turns,
     });
     // build step 6e-4: `v.paused` is onTurnEnd's own `!!w.parkRequested` at the turn's own end (worker.cjs);
     // a paused worker never reaches here through the already-finished path below, since it is always
@@ -75,7 +74,7 @@ function createWait({ workers, get, core = null }) {
           : 'result event on the worker stream',
         turn: w.turns,
         checkpoint_id: (v && v.checkpoint_id) || w.lastCheckpointId, is_error: !!(v && v.is_error),
-        usage: (v && v.usage) || w.lastTurnUsage || null, ...dropped(w), ...priorRow(w), ...require('./release-eval.cjs').evalOf(w), // ADR 0058: evaluated once it lands, evaluating while it runs
+        usage: (v && v.usage) || w.lastTurnUsage || null, ...priorRow(w), ...require('./release-eval.cjs').evalOf(w), // ADR 0058: evaluated once it lands, evaluating while it runs
       };
     };
     const done = async (r) => ({ ...r, waited_ms: now() - t0, timed_out: false, watched: ids, ...capNote, ...(await idleOf()) });

@@ -2,7 +2,7 @@
 // cmd-receipts.cjs — build step S4c.
 // CLI slice, mode R. The contract is in src/cli/belay.cjs: run(ctx) -> { code, text, json }, never
 // printing, never calling process.exit. Reads run.list, worker.list and task.list only: no embedder, no
-// git, no process, and no file but a worker's own compactions.jsonl when it has one. A column that is absent or null is null in JSON and "not recorded" in text,
+// git, no process and no file. A column that is absent or null is null in JSON and "not recorded" in text,
 // never 0. Every string a row supplies passes through clean() before it reaches the text output.
 
 const C = require('./config.cjs');
@@ -10,7 +10,6 @@ const WC = require('../core/worker-cost.cjs');
 const { openCore } = require('../core/index.cjs');
 const { WORKER_STATES } = require('../core/schema.cjs');
 const RCK = require('./run-checks.cjs'); // ADR 0069: the integrate calls' own checks
-const CP = require('../run/compaction.cjs'); // fs and path only: summarize() reads a worker's compactions.jsonl
 
 const USAGE = 'usage: belay receipts [run-id] [--data <dir>] [--json]\n';
 const TOKEN_FIELDS = ['input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_creation_tokens'];
@@ -71,12 +70,6 @@ function orchestratorView(r) {
   };
 }
 
-// A plain file read; no key at all for a worker that never compacted, so every other receipt is as it was.
-function compactionsOf(dataDir, id) {
-  const c = dataDir ? CP.summarize(dataDir, id) : null;
-  return c ? { compactions: c } : {};
-}
-
 // cost_usd is what Claude Code reported. The estimate (messages no result line reported) is beside it, never inside it.
 function costParts(w) {
   const e = w.cost_estimate && typeof w.cost_estimate === 'object' ? w.cost_estimate : null;
@@ -99,7 +92,6 @@ function workerView(w, tasksById, dataDir, since = null, inFlight = null) { // a
     exit_code: nn(w.exit_code), base_sha: nn(w.base_sha), head_sha: nn(w.head_sha), task,
     ...(w.model_fallback ? { model_fallback: w.model_fallback } : {}),
     ...(w.surface && typeof w.surface === 'object' ? { surface: w.surface } : {}), // what the session had (surface-record.cjs); no key for a row with none
-    ...(compactionsOf(dataDir, w.id)), // ADR 0007 decision 7: only a worker with compactions carries the key
   };
 }
 
@@ -272,7 +264,6 @@ function renderText(rc) {
     lines.push(tokensLine(w));
     if (w.surface) lines.push(`  ${clean(require('../core/surface-record.cjs').line(w.surface), Infinity)}`);
     if (w.model_fallback) lines.push(`  ${require('../core/model-switch.cjs').line('', w.model_fallback)}`);
-    if (w.compactions) lines.push(`  compactions ${w.compactions.count} (harness ${w.compactions.harness}, auto ${w.compactions.auto})  last ${v(w.compactions.last_pre_tokens)} -> ${v(w.compactions.last_post_tokens)} tokens  max hook ${w.compactions.max_hook_bytes} B`);
     lines.push(`  base ${v(w.base_sha)}  head ${v(w.head_sha)}`);
     if (w.task) {
       lines.push(`  task ${v(w.task.id)} (${v(w.task.state)})`);

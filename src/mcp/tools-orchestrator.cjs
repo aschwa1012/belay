@@ -27,7 +27,7 @@ const ORCHESTRATOR = [
   },
   {
     name: 'worker_message',
-    description: 'Send text to a live worker. Returns channel, bytes, pid, turn; Claude Code adds mid_turn, tool_open, note (a mid-turn text is read at a tool result or starts the next turn); while it compacts, channel queued. interrupt: true cuts a Claude Code worker\'s running turn first; interrupt.applied says if one was.',
+    description: 'Send text to a live worker. Returns channel, bytes, pid, turn; Claude Code adds mid_turn, tool_open, note (a mid-turn text is read at a tool result or starts the next turn). interrupt: true cuts a Claude Code worker\'s running turn first; interrupt.applied says if one was.',
     inputSchema: S({ worker_id: str(), text: str(), interrupt: bool() }, ['worker_id', 'text']),
   },
   {

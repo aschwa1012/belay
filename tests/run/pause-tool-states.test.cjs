@@ -26,9 +26,9 @@ function sandbox() {
   fs.mkdirSync(path.join(d, 'wt'), { recursive: true });
   return { data: d.replace(/\\/g, '/'), worktree: path.join(d, 'wt').replace(/\\/g, '/') };
 }
-function mgr(sb, core, { exe = FAKE, adapterPid, compactAtTokens } = {}) {
+function mgr(sb, core, { exe = FAKE, adapterPid } = {}) {
   return createRunManager({
-    core, dataDir: sb.data, runId: 'run-pts', ...(compactAtTokens ? { compactAtTokens } : {}),
+    core, dataDir: sb.data, runId: 'run-pts',
     paths: { claudeExe: exe, codexExe: exe, userSettings: path.join(__dirname, 'fixtures', 'user-settings.json'), ...(adapterPid ? { adapterPid } : {}) },
   });
 }
@@ -91,18 +91,6 @@ test('mid-turn: the interrupt cut the running turn, and the answer says so', () 
   const r = await t.resume({ worker_id: 'w1' });
   assert.deepStrictEqual([r.resumed, r.turn_was_cut, r.message_sent], [true, true, false]);
 })));
-
-test('compacting: the pause ends the harness /compact, which is no turn, and the answer says a compaction was in flight', () => withEnv({ FAKE_CTX_START: '1200', FAKE_CTX_STEP: '0', FAKE_COMPACT_DELAY_MS: '20000' }, () => rig(async ({ sb, core, m, t }) => {
-  await spawnOne(m, sb);
-  await until(() => m._worker('w1').cp && m._worker('w1').cp.inflight);
-  const a = await t.pause({ worker_id: 'w1' });
-  assert.deepStrictEqual([a.paused, a.state, a.interrupt.sent], [true, 'paused', true]);
-  assert.strictEqual(a.compaction.in_flight, true);
-  assert.match(a.compaction.note, /did not finish.*not counted as a turn/);
-  assert.doesNotMatch(a.compaction.note, /interrupt ended/, 'the interrupt is not claimed to have ended it: the fake ignores it and the close ends the process');
-  assert.strictEqual(a.compaction.note.includes('dropped'), false, 'nothing was queued by this pause');
-  assert.strictEqual((await core.worker.get({ worker_id: 'w1' })).turns, 1, 'the compaction was no turn');
-}, { compactAtTokens: 1000 })));
 
 test('starting: a pause during a launch answers pending and not paused; the worker is parked once it is up', () => rig(async ({ sb, core, m, t }) => {
   let release; const gate = new Promise((res) => { release = res; });

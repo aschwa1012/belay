@@ -69,7 +69,7 @@ test('interactive prompt: says what the mode is', () => {
     '  waiting for so the operator can see it. When a wake names a worker, read its',
     '  hand-back with `mcp__belay__task_list` and its `task_ids`. When',
     '  no wake came for a worker you expected, check with `mcp__belay__status`: it shows a worker that is',
-    '  idle without a task and queued messages that were dropped. If the worker is still working, end your',
+    '  idle without a task. If the worker is still working, end your',
     '  turn again. Never call `mcp__belay__status` in a loop.',
     '- In a run where tasks carry a plan, a wake names an exception, and the tail of a wake line after `| belay did:` is the steps',
     '  belay took since the last wake, with a count of any it left out. Each step is shown once; it is belay\'s record, not a request.',
