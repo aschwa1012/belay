@@ -128,7 +128,7 @@ test('E8 of a refused review names the reviewer and the way out at real id lengt
   for (const step of ['review', 're_review']) for (const error of causes) {
     const text = PW.wakeOf({ exception: 'E8', task_id: T, trigger: { table: 'task', id: TR, seq: 12 }, field: step, seq: 1, key: 'k', detail: { step, error } }).text;
     assert.ok(text.includes(W), text);
-    assert.ok(/its own work|dead/.test(text), text);
+    assert.ok(/cannot judge its own work|dead/.test(text), text);
     assert.strictEqual(/integrate/.test(text), step === 're_review', text);
     assert.ok(B(text) <= 221, `${B(text)} bytes: ${text}`);
   }

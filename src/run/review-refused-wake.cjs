@@ -10,11 +10,13 @@ const up = (s) => s[0].toUpperCase() + s.slice(1);
 // The cause cut to `max` bytes, keeping its start (which reviewer) and its end (a cause names itself last), cut at word boundaries.
 function cut(s, max, bytes) {
   if (bytes(s) <= max) return s;
-  const head = s.slice(0, Math.min(40, Math.floor(max * 0.6))).replace(/\s+\S*$/, '');
-  let tail = s.slice(-Math.max(8, max - bytes(head) - 5));
-  while (bytes(`${head} ... ${tail}`) > max && tail.length > 1) tail = tail.slice(1);
-  const sp = tail.indexOf(' ');
-  return `${head} ... ${sp > -1 && sp < tail.length - 6 ? tail.slice(sp + 1) : tail}`;
+  const words = s.split(' ');
+  const hmax = Math.min(46, Math.floor(max * 0.75));
+  let h = 0, head = '';
+  while (h < words.length && bytes(head ? `${head} ${words[h]}` : words[h]) <= hmax) head = head ? `${head} ${words[h++]}` : words[h++];
+  let t = words.length, tail = '';
+  while (t > h && bytes(`${head} ... ${tail ? `${words[t - 1]} ${tail}` : words[t - 1]}`) <= max) tail = tail ? `${words[--t]} ${tail}` : words[--t]; // whole words only: no id or word is left as a fragment
+  return tail ? `${head} ... ${tail}` : `${head} ...`;
 }
 
 function of(d, room, bytes) {
@@ -26,19 +28,21 @@ function of(d, room, bytes) {
     ? [`assign a named reviewer${again ? ', then integrate the fix once it holds' : ''}`, `assign a named reviewer${again ? ', then integrate' : ''}`]
     : [`spawn or assign another reviewer${again ? ', then integrate the fix once it holds' : ''}`, `assign another reviewer${again ? ', then integrate once it holds' : ''}`];
   const lead = ` Step ${d.step} failed: `;
+  // A tier is { t, strong }: a strong one still names the reviewer and the cause, so it is kept under the full head (the trigger, which is the fix a re_review integrates,
+  // stays in the wake); only when none fits does the caller drop the trigger, and a weak tier is the last resort.
   let tiers = [];
-  if (/E_SELF_REVIEW\b/.test(err)) {
-    const w = (/\bworker (\S+) (?:held|left|committed|wrote)\b/.exec(err) || [])[1];
-    const who = w ? `reviewer ${w}` : 'the reviewer';
-    tiers = [`${lead}${who} cannot judge its own work; ${ways[0]}.`, ` ${up(who)} cannot judge its own work; ${ways[0]}.`, ` ${up(who)} cannot judge its own work; ${ways[1]}.`, ` ${up(who)} judged its own work; ${ways[1]}.`, ` The reviewer cannot judge its own work; ${ways[1]}.`]; // a long id goes before the advice does
+  const w = /E_SELF_REVIEW\b/.test(err) ? (/\bworker (\S+) (?:held|left|committed|wrote)\b/.exec(err) || [])[1] : null;
+  if (w) { // the cause is long (the lease, the task, the advice the error already carries): the reviewer and "its own work" say it, with the code
+    const who = `reviewer ${w}`, code = 'E_SELF_REVIEW: ';
+    tiers = [[`${lead}${code}${who} cannot judge its own work; ${ways[0]}.`, 1], [` ${code}${up(who)} cannot judge its own work; ${ways[0]}.`, 1], [` ${code}${up(who)} cannot judge its own work; ${ways[1]}.`, 1], [` ${code}${up(who)} cannot judge its own work; assign another reviewer${again ? ', then integrate' : ''}.`, 1], [` ${code}The reviewer cannot judge its own work; ${ways[1]}.`, 0]]; // a long id goes before the advice does
   } else {
-    const cause = err || 'no reason';
-    tiers = [`${lead}${cause}. ${up(ways[0])}.`, `${lead}${cause}. ${up(ways[1])}.`, ` ${cause[0].toUpperCase() + cause.slice(1)}. ${up(ways[1])}.`];
-    const tail = `. ${up(ways[1])}.`;
-    tiers.push(` ${up(cut(cause, Math.max(24, room - bytes(tail) - 1), bytes))}${tail}`);
+    const cause = (err || 'no reason').replace(/, so (?:give|integrate after)[^,;]*different worker(?: \([^)]*\))?$/, ''); // the error's own advice gives way to the wake's
+    const tail = `. ${up(ways[1])}.`, budget = room - bytes(tail) - 1;
+    tiers = [[`${lead}${cause}. ${up(ways[0])}.`, 1], [`${lead}${cause}. ${up(ways[1])}.`, 1], [` ${up(cause)}. ${up(ways[1])}.`, 1], [` ${up(cut(cause, Math.max(24, budget), bytes))}${tail}`, budget >= 48 ? 1 : 0]];
   }
-  const body = tiers.find((t) => bytes(t) <= room);
-  return { body: body || tiers[tiers.length - 1], core: tiers[tiers.length - 1], tight: body !== tiers[0] };
+  const hit = tiers.find(([t]) => bytes(t) <= room);
+  const last = tiers[tiers.length - 1];
+  return { body: (hit || last)[0], core: last[0], tight: !hit || !hit[1] };
 }
 
 module.exports = { of };
