@@ -114,7 +114,7 @@ function reportOf(a) {
   const openRequests = s.follow_up_requests_open || [];
   const base = {
     note: NOTE,
-    head: newest ? { branch: own, commit: String(newest.head_sha).slice(0, 12), checks: newest.passed === true ? 'passed' : require('../core/integration-checks.cjs').unfinishedOf(newest.checks).length ? 'did not finish' : 'not run', land: landCommand(own) } : null,
+    head: newest ? { branch: own, commit: String(newest.head_sha).slice(0, 12), checks: newest.passed === true ? (require('./lifted-halt.cjs').unrerun(integrations, runId).length ? 'halt lifted by hand; the failed check was not re-run' : 'passed') : require('../core/integration-checks.cjs').unfinishedOf(newest.checks).length ? 'did not finish' : 'not run', land: landCommand(own) } : null,
     works_total: roots.length,
     works: [],
     open_findings: { severity: 'should_fix', count: findings, listed: listedF, ...(findings > listedF.length ? { more: `and ${findings - listedF.length} more: task_list task_ids [the review above]` } : {}) },

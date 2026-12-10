@@ -25,8 +25,8 @@ function sandbox() {
   return { data: fwd(d), worktree: fwd(path.join(d, 'wt')) };
 }
 
-const mgr = (sb, core, agentDefaults) => createRunManager({
-  core, dataDir: sb.data, runId: 'run-pass', agentDefaults,
+const mgr = (sb, core, agentDefaults, allowCommitAttribution = false) => createRunManager({
+  core, dataDir: sb.data, runId: 'run-pass', agentDefaults, allowCommitAttribution,
   paths: { claudeExe: FAKE, codexExe: FAKE, userSettings: path.join(__dirname, 'fixtures', 'user-settings.json') },
 });
 const PASS = { types: {}, path: null, surface: 'pass' };
@@ -46,6 +46,13 @@ test('pass: a fresh launch and a resume drop the fixed surface, deny the agent t
     check(argvOf(sb, 'w-pass'), false);
     const settings = JSON.parse(fs.readFileSync(path.join(sb.data, 'workers', 'w-pass', 'settings.json'), 'utf8'));
     assert.ok(!('enabledPlugins' in settings), 'no plugin-disable block');
+    assert.ok(settings.attribution, 'the attribution-off block stays without the lever');
+    const m2 = mgr(sb, createFakeCore(), PASS, true); // the lever: main decides the attribution block, pass only drops the plugin block
+    try {
+      await m2.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-attr' });
+      const s2 = JSON.parse(fs.readFileSync(path.join(sb.data, 'workers', 'w-attr', 'settings.json'), 'utf8'));
+      assert.ok(!('enabledPlugins' in s2) && !('attribution' in s2), 'pass with the lever: neither block');
+    } finally { await m2.shutdown(); }
     await m.restart({ worker_id: 'w-pass' });
     const args = argvOf(sb, 'w-pass');
     assert.ok(args.includes('--resume'));

@@ -49,7 +49,7 @@ const { POLL_MS } = require('./exit-hold.cjs');
 const RR = require('./relaunch-refused.cjs'); const AL = require('./argv-limit.cjs'); const LS = require('./launch-spec.cjs'); const now = () => Date.now(); // AL: the Windows command-line limit, and a spawn that throws
 
 // `memoryLevers`: the run's levers when the caller holds the run row (ADR 0041); `worktree`: the run's (ADR 0043).
-function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = null, worktree = null, agentDefaults = null, stopIdleOnDone = false, permissionPrompt = false, silentAfterMs = null }) {
+function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = null, worktree = null, agentDefaults = null, stopIdleOnDone = false, permissionPrompt = false, silentAfterMs = null, allowCommitAttribution = false }) {
   if (!core) fail('E_ARGS', 'createRunManager needs a core');
   if (!dataDir) fail('E_ARGS', 'createRunManager needs a dataDir');
   if (!runId) fail('E_ARGS', 'createRunManager needs a runId');
@@ -73,7 +73,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
 
   // 6i-2 fix round (item 3, should-fix): `shutdownFlags` carried on ctx itself, so worker.cjs's onTurnEnd
   // (through turn-record.cjs) can gate its own checkpoint/memory write on it exactly as writeRow does.
-  const ctx = { core, runId, dataDir: root, adapterPid: paths.adapterPid || process.pid, writeRow: null, shutdownFlags, memoryLevers, worktree, stopIdleOnDone: stopIdleOnDone === true, permissionPrompt: permissionPrompt === true, silentAfterMs, awake: require('./awake-clock.cjs').createAwakeClock() }; // silentAfterMs: a test's own threshold, else the run row's lever (silent-worker.cjs); stopIdleOnDone: ADR 0058; permissionPrompt: the run lever, the default of a Claude Code spawn's permission_prompt
+  const ctx = { core, runId, dataDir: root, adapterPid: paths.adapterPid || process.pid, writeRow: null, shutdownFlags, memoryLevers, worktree, stopIdleOnDone: stopIdleOnDone === true, permissionPrompt: permissionPrompt === true, allowCommitAttribution: allowCommitAttribution === true,silentAfterMs, awake: require('./awake-clock.cjs').createAwakeClock() }; // silentAfterMs: a test's own threshold, else the run row's lever (silent-worker.cjs); stopIdleOnDone: ADR 0058; permissionPrompt: the run lever, the default of a Claude Code spawn's permission_prompt
   const writeRow = createWriteRow(ctx, shutdownFlags);
   ctx.writeRow = writeRow;
   const doStop = createDoStop({ ctx, writeRow });
@@ -117,7 +117,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
       pass, allowSessions: allowSubagents,
       dir: w.dir, workerId: w.id, runId, dataDir: root, mcpPath, settingsPath: settingsSource, logPath: adapterLog,
       permit: w.permissionPrompt, permitWaitMs: w.permitWaitMs, cwd: w.worktree, extraDirs: HM.hygieneDirs(w), // ADR 0024; ADR 0089 piece 1: a home-folder worker's trees
-      notes: w.notesOn, // ADR 0047
+      notes: w.notesOn, allowAttribution: ctx.allowCommitAttribution, // ADR 0047; the run lever allow_commit_attribution
     });
     // ADR 0007 §6 hygiene never degrades quietly: an unreadable/unparseable user settings file would
     // disable nothing, so the launch fails instead (a file that just does not exist is not a failure).

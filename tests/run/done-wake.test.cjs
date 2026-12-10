@@ -89,6 +89,27 @@ test('the run branch only; a merge whose checks were not run is done and says so
   assert.deepStrictEqual(d.summary.not_merged, [{ id: 'A', why: 'plan merges nothing' }], 'the summary names it; the line does not repeat the plan');
 });
 
+test('a red head lifted by a merge with a check of its own is not reported as checks passed', () => {
+  const own = (id, seq, checks, passed) => merged({ id, seq, state: 'evaluated', began_seq: seq, passed, checks });
+  const red = own('i1', 20, [{ argv: ['npm', 'test'], task_ids: ['A'], passed: false }], false);
+  const lifted = own('i2', 30, [{ argv: ['true'], source: 'integrate', passed: true }], true);
+  const d = doneOf(snap({ integrations: [red, lifted] }));
+  assert.ok(d);
+  assert.strictEqual(d.checks, 'lifted');
+  assert.match(d.text, /not re-run/);
+  assert.doesNotMatch(d.text, /checks passed/);
+  const rerun = own('i3', 40, [{ argv: ['npm', 'test'], task_ids: ['A'], passed: true }], true);
+  assert.strictEqual(doneOf(snap({ integrations: [red, lifted, rerun] })).checks, 'passed', 'the failed check ran again and passed');
+  // Covered, not lifted: a later plain merge ran the failed command inside a broader node --test one (the stored check lists it under `covered`).
+  const nt = ['node', '--test', 'x.test.cjs'];
+  const failedNt = own('i1', 20, [{ argv: nt, task_ids: ['A'], passed: false }], false);
+  const folded = own('i2', 30, [{ argv: [...nt, 'y.test.cjs'], task_ids: ['A', 'C'], passed: true, covered: [{ argv: nt, task_ids: ['A'] }] }], true);
+  assert.strictEqual(doneOf(snap({ integrations: [failedNt, folded] })).checks, 'passed');
+  // Not lifted: a command that is both a task's acceptance and a run check runs once, stamped run-level, and keeps the task ids.
+  const both = own('i2', 30, [{ argv: ['npm', 'run', 'other'], task_ids: ['A'], source: 'integrate', run_level: true, passed: true }], true);
+  assert.strictEqual(doneOf(snap({ integrations: [red, both] })).checks, 'passed');
+});
+
 test('a refuted review a later review settled does not hold done back; an undecided one does', () => {
   const refuted = { ...review('R-old', 'A'), state: 'released', results: { trigger: 'release', evaluated_at: 5, executable: true, passed: false, checks: [{ kind: 'verdict', executable: true, passed: false }] } };
   assert.ok(doneOf(snap({ tasks: [work('A'), refuted, review('R-A', 'A')] })), 'A is decided by R-A: R-old is settled');

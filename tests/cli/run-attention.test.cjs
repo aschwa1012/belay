@@ -30,6 +30,12 @@ test('a run that ends on a red head says so, naming the blamed task; a later gre
   assert.strictEqual(head.integration, 'i1');
   assert.match(attentionLine(attentionBlock({ wakes: [], redHead: head })), /^needs a look: the run ended on a red head \(task w1\)/);
   assert.strictEqual(await redHeadOf(core([red, { ...red, id: 'i2', began_seq: 2, passed: true, head_sha: 'c', base_sha: 'b' }]), 'r'), null);
+  // A merge that passed on a check of its own, with the failed check never run again, is still red.
+  const argv = ['npm', 'test'];
+  const failed = { ...red, checks: [{ argv, task_ids: ['w1'], passed: false }] };
+  const hand = { ...red, id: 'i2', began_seq: 2, passed: true, head_sha: 'c', base_sha: 'b', checks: [{ argv: ['true'], source: 'integrate', passed: true }] };
+  assert.strictEqual((await redHeadOf(core([failed, hand]), 'r')).task, 'w1');
+  assert.strictEqual(await redHeadOf(core([failed, { ...hand, checks: [{ argv, task_ids: ['w1'], passed: true }] }]), 'r'), null);
 });
 
 test('workers whose latest turn failed are counted and named, at most three', async () => {

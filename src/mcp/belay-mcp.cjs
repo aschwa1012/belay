@@ -200,7 +200,7 @@ function openRunManagerOnce() {
         // BELAY_FAKE_PATHS, honoured only when set, merges over it so a test can point the run
         // manager at a fake substrate binary without touching the environment the workers inherit.
         agentDefaults: opts.agentDefaults || null, // the config's agents block, resolved by belay run
-        worktree: opts.worktree || null, stopIdleOnDone: !!opts.stopIdleOnDone, permissionPrompt: !!opts.permissionPrompt, // ADR 0043 decision 1; ADR 0058
+        worktree: opts.worktree || null, stopIdleOnDone: !!opts.stopIdleOnDone, permissionPrompt: !!opts.permissionPrompt, allowCommitAttribution: !!(attachedRun() && attachedRun().allow_commit_attribution), // ADR 0043 decision 1; ADR 0058
         memoryLevers: attachedRun() ? require('../run/memory-levers.cjs').leversOfRow(attachedRun()) : null,
         paths: { mcpBinary: __filename.split(path.sep).join('/'), ...FAKE_PATHS },
       }))
