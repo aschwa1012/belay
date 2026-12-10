@@ -81,9 +81,9 @@ test('the leak, closed: wa wrote on a cancelled follow-up, refuted W, and the re
     const wakes = await e.poll();
     const e8 = wakes.filter((x) => x.exception === 'E8' && x.field === 're_review');
     assert.strictEqual(e8.length, 1, `the orchestrator is woken once for the refused re-review: ${JSON.stringify(wakes)}`);
-    // The step's own row says both halves; the wake is cut to its cap in the middle and keeps only the tail (pinned by the other re-review wake tests).
+    // The step's own row says both halves; the wake names the reviewer and says to spawn or assign another.
     assert.match(refused.error, /so integrate after the review is given to a different worker$/, refused.error);
-    assert.match(e8[0].text, /ifferent worker\. Halted\.$/, e8[0].text);
+    assert.match(e8[0].text, /then integrate the fix once it holds\. Halted\.$/, e8[0].text);
     assert.strictEqual(M.stepsOf(e).filter((s) => s.step === 're_review').length, 1, 'the step is not retried in silence');
     assert.strictEqual(anc(repo, sha, INTO), false, 'wa\'s commit is not on the integration branch');
     // The direct assignment is refused the same way, and the remedy works: another worker's review of the fix lets the work proceed.

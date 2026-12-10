@@ -93,8 +93,8 @@ function refused(f, sTask, hand = false) {
   } else assert.deepStrictEqual(rest, [], `nothing else wakes it: ${JSON.stringify(rest)}`);
   // The wake carries the step's failure in 221 bytes (the task named by the step row above); its remedy survives the cut.
   assert.strictEqual(e8[0].field, 'review');
-  // The wake text cuts the failure in the middle to fit, and the tail (the remedy) survives, one letter short of "different".
-  assert.match(e8[0].text, /Step review failed: [\s\S]*ifferent worker\. Halted\.$/);
+  // The wake names the reviewer and the way out: another reviewer is the orchestrator's to spawn or assign.
+  assert.match(e8[0].text, /reviewer \S+ cannot judge its own work; spawn or assign another reviewer\. Halted\.$/);
   assert.ok(Buffer.byteLength(e8[0].text) <= 221, `${Buffer.byteLength(e8[0].text)} bytes`);
 }
 
