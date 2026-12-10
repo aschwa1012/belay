@@ -91,6 +91,7 @@ class Parser {
     this.toolNames = new Map(); // tool_use_id -> tool name (Claude Code)
     this.lastCallUsage = null;
     this.contextTokens = null;
+    this.firstCallTokens = null; // the first assistant call's input size of this launch
     this.lastMessage = '';
     this.buf = '';
     // A multi-byte character can straddle two stdout chunks. Decoding each chunk on its own would
@@ -242,6 +243,8 @@ class Parser {
           rawType
         );
       // The folder the session started in (ADR 0089 piece 1: a home-folder launch is held to it by checkSurface). Not enumerable: it is read by the ready gate and is no part of the event a stream, a digest or a fixture hash sees.
+      // The init's lists the surface record keeps (surface-record.cjs); not enumerable, like cwd.
+      Object.defineProperty(readyEv, 'extra', { value: { skills: j.skills, agents: j.agents, slash_commands: j.slash_commands, messaging: typeof j.messaging_socket_path === 'string' && j.messaging_socket_path !== '' }, enumerable: false });
       Object.defineProperty(readyEv, 'cwd', { value: typeof j.cwd === 'string' ? j.cwd : null, enumerable: false });
       out.push(readyEv);
       return out;
@@ -268,6 +271,7 @@ class Parser {
         this.lastCallUsage = usage;
         const ctx = contextTokensOf(usage);
         if (ctx != null) this.contextTokens = ctx;
+        if (ctx != null && this.firstCallTokens == null) this.firstCallTokens = ctx; // the launch's first call, for the surface record
         // The first call after a boundary: the fallback for a boundary that reports no post_tokens.
         if (this.awaitPostCall && ctx != null) {
           this.awaitPostCall = false;
@@ -346,6 +350,7 @@ class Parser {
           rawType
         )
       );
+      Object.defineProperty(out[out.length - 1], 'first_call_tokens', { value: this.firstCallTokens, enumerable: false }); // no part of the event a stream or a digest sees
       return out;
     }
 

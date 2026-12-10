@@ -48,6 +48,33 @@ test('run: a run id with a verified live adapter is refused, the run row is unto
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('run: an ended run id is refused naming --continue, and goes on with it', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-run-reuse-')).split(path.sep).join('/');
+  const dataDir = `${dir}/.belay`;
+  const runId = 'reused-run-id';
+  try {
+    const seed = await openCore({ dataDir, caller: { role: 'operator', run_id: runId, pid: process.pid }, embed: false });
+    await seed.run.attach({ adapter_pid: process.pid });
+    await seed.run.end({ exit_reason: 'done' });
+    await seed.shutdownOwner();
+    await seed.close();
+
+    fs.mkdirSync(`${dir}/wt`, { recursive: true });
+    fs.writeFileSync(`${dir}/prompt.txt`, 'a prompt\n');
+    const spec = { worktree: `${dir}/wt`, prompt_file: `${dir}/prompt.txt`, run_id: runId, orchestrator_dir: `${dir}/orch`, poll_ms: 300, startup_timeout_ms: 20000, on_embedder_failure: 'continue' };
+    fs.writeFileSync(`${dir}/spec.json`, JSON.stringify(spec));
+    const go = (extra) => spawnSync(process.execPath, [CLI, 'run', `${dir}/spec.json`, ...extra, '--data', dataDir, '--json'], { cwd: ROOT, env: { ...process.env, BELAY_CLAUDE_EXE: FAKE_CLAUDE }, encoding: 'utf8', windowsHide: true, timeout: 90000 });
+    const refused = go([]);
+    assert.strictEqual(refused.status, 1, `stdout: ${refused.stdout} stderr: ${refused.stderr}`);
+    const receipt = JSON.parse(refused.stderr);
+    assert.match(receipt.ended_by, /has ended.*--continue/);
+    assert.strictEqual(receipt.store.attach, null);
+    assert.ok(!fs.existsSync(`${dir}/orch`), 'nothing was started');
+    const again = go(['--continue']);
+    assert.strictEqual(again.status, 0, `stdout: ${again.stdout} stderr: ${again.stderr}`);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('run: an adapter that cannot be verified does not stop the run, and the warning reaches stderr and the --json receipt', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-run-unverified-')).split(path.sep).join('/');
   const dataDir = `${dir}/.belay`;
