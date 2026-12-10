@@ -283,7 +283,7 @@ test('an entry whose review the operator cancelled is an exception the orchestra
       assert.strictEqual(ex[0].exception, 'E8');
       assert.strictEqual(ex[0].lifted, false);
       assert.match(ex[0].detail.error, /entry 0's review .* was cancelled by the operator: amend the plan's review list or make the review/);
-      assert.match(PW.wakeOf(ex[0]).text, /entry 0/, 'and the wake line names the entry');
+      assert.match(PW.wakeOf(ex[0]).text, /[Ee]ntry 0/, 'and the wake line names the entry');
       assert.ok(PW.haltedIds(ex, await tasksNow(e)).has(work.id), 'the work is halted');
       await amend(e, work.id, LIST.review);
       const after = (await exceptionsOf(e)).filter((d) => d.task_id === work.id);
