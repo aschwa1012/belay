@@ -114,7 +114,7 @@ function deferrable(row, it, list) {
 
 // The answer's word for an item whose tree this call had no time for. M counts the items of this call that asked for a tree.
 function deferredNotice(row, madeCount, askedCount) {
-  return `no tree was made for ${row.id} in this call (${madeCount} of the ${askedCount} trees asked for fit its time); belay makes belay/${row.id}'s tree when its build starts, cut from the repository's head as it is then (the run's integration branch when the task depends on merged work)`;
+  return `no tree was made for ${row.id} in this call (${madeCount} of the ${askedCount} trees asked for fit its time); belay makes belay/${row.id}'s tree when its build starts, cut from the repository's head as it is then (the run's integration branch when the task depends on merged work, the branch of its one finished dependency when neither plan merges)`;
 }
 
 // Removes what this call made, newest first. Never throws; the receipts name what is left.
