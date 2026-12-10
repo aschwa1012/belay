@@ -216,6 +216,7 @@ test('run: the orchestrator is a child of the CLI, the run row is written, stdin
     assert.ok(!fs.existsSync(`${dataDir}/owner.lock`), 'owner.lock is still present after shutdownOwner');
     const runJson = JSON.parse(fs.readFileSync(`${orchestratorDir}/run.json`, 'utf8'));
     assert.deepStrictEqual(runJson, receipt);
+    assert.deepStrictEqual(fs.readdirSync(dataDir).filter((f) => /-global\./.test(f)), [], 'a default run copies no global instruction file into the data directory');
     // Gone means: no process holds the pid, or the one that does is not the orchestrator (a later creation time).
     await G.assertGone(orchIdentity, 'the orchestrator process is still alive after the CLI exited');
   } finally {

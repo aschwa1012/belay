@@ -10,6 +10,7 @@ const ML = require('../core/memory-levers.cjs');
 const AD = require('../run/agent-defaults.cjs');
 const EM = require('../core/embedder-mode.cjs');
 const TP = require('../run/tool-policy.cjs'); // pure
+const WS = require('../run/worker-surface.cjs'); // pure
 
 const MOD_NAMES = C.KEY_NAMES.filter((k) => C.KEYS[k].allowed);
 const MEMORY_NAMES = Object.keys(ML.DEFAULTS).map((k) => `memory.${k}`);
@@ -33,6 +34,7 @@ function shape(key) {
   if (kind === 'mod') return { type: 'enum', allowed: C.KEYS[key].allowed, text: C.KEYS[key].allowed.join(' | ') };
   if (kind === 'agents') {
     if (fieldOf(key) === AD.TOOLS_FIELD) return { type: 'tools', allowed: null, text: `comma-separated tools from ${TP.POLICY_TOOLS.join(', ')} | null (the built-in policy)` };
+    if (fieldOf(key) === AD.SURFACE_FIELD) return { type: 'enum', allowed: [...WS.MODES, null], text: `${WS.MODES.join(' | ')} | null (the top-level worker_surface)` };
     if (fieldOf(key) === AD.CODEX_EFFORT_FIELD) return { type: 'enum', allowed: [...AD.CODEX_EFFORTS, null], text: `${AD.CODEX_EFFORTS.join(' | ')} | null (no default: the Codex config decides)` };
     return fieldOf(key) === 'effort'
       ? { type: 'enum', allowed: [...AD.EFFORT_LEVELS, null], text: `${AD.EFFORT_LEVELS.join(' | ')} | null` }
@@ -110,6 +112,7 @@ function checkStored(key, value) {
   if (kindOf(key) === 'agents') {
     if (value === null) return { ok: true, unset: true };
     if (fieldOf(key) === AD.TOOLS_FIELD) { const c = TP.checkList(value, key); return c.error ? { ok: false, reason: c.error } : { ok: true }; }
+    if (fieldOf(key) === AD.SURFACE_FIELD) return WS.check(value) ? { ok: true } : { ok: false, reason: `${JSON.stringify(value)} is not one of ${WS.MODES.join(', ')}` };
     if (fieldOf(key) === 'effort') return AD.EFFORT_LEVELS.includes(value) ? { ok: true } : { ok: false, reason: `${JSON.stringify(value)} is not one of ${AD.EFFORT_LEVELS.join(', ')}` };
     if (!(typeof value === 'string' && value)) return { ok: false, reason: `${JSON.stringify(value)} is not a model name` };
     return fieldOf(key) === 'model' && AD.NOT_CLAUDE.test(value) ? { ok: false, reason: `${JSON.stringify(value)} is not a Claude model; a Codex model goes in ${key.replace(/model$/, AD.CODEX_FIELD)}` } : { ok: true };

@@ -104,4 +104,18 @@ async function fillMissingHeads(E, runId, by, skip) {
   return filled;
 }
 
-module.exports = { closeEpochWorkers, fillMissingHeads, headOf };
+// A merge request waits for the user's approval only while its run is open: once the run has ended, an approval could not be used
+// (integrate needs a live run), so each still-pending one is closed `expired` with a reason that says the run ended. It is neither
+// approved nor denied. Rows of other kinds and of other runs are left alone.
+function expirePendingMerges(E, runId, by) {
+  const expired = [];
+  const t = Date.now();
+  for (const r of rows.currentAll(E.store, 'permission')) {
+    if (r.kind !== 'merge' || r.run_id !== runId || r.state !== 'pending') continue;
+    rows.append(E.store, 'permission', { ...r, state: 'expired', verdict_by: 'run.end', reason: 'the run ended before this merge was approved; the work stays on the run\'s integration branch', decided_at: t }, by, t);
+    expired.push(r.id);
+  }
+  return expired;
+}
+
+module.exports = { closeEpochWorkers, fillMissingHeads, headOf, expirePendingMerges };
