@@ -118,6 +118,29 @@ test('a dependent task waits until its dependencies are merged, and its tree is 
   assert.deepStrictEqual([res.outcome, res.row_ref], ['done', 'lease:L1']);
 });
 
+test('under a plan that does not merge, a dependent task\'s tree is cut from its done dependency\'s branch', async () => {
+  const { due } = require('../../src/run/policy-exec.cjs');
+  const STEPS = require('../../src/run/policy-steps-run.cjs');
+  const plan = { build: { spawn: { agent_type: 'coder' } }, review: { worker: 'rv' } };
+  const dep = { id: 'A', run_id: RUN, state: 'done', policy: plan, policy_rev: 1, depends_on: [], lease: null, acceptance: { commands: [] }, integration: null, worktree: { path: 'C:/wt/A', branch: 'belay/A', removed_at: null } };
+  const t = { id: 'B', seq: 3, run_id: RUN, state: 'open', policy: plan, policy_rev: 1, depends_on: ['A'], lease: null, acceptance: { commands: [] } };
+  const [c] = due({ runId: RUN, tasks: [dep, t] }).filter((x) => x.step === 'build');
+  assert.ok(c, 'B is due: A is done and its plan does not merge');
+  const [m] = due({ runId: RUN, tasks: [dep, { ...t, policy: { ...plan, integrate: 'on_hold' } }] }).filter((x) => x.step === 'build');
+  assert.ok(m && !m.base_branch, 'a dependent whose own plan merges is not based on unreviewed work');
+  const calls = [];
+  const env = {
+    runId: RUN,
+    core: {
+      task: { get: async () => ({ ...t, ...(calls.length ? { worktree: { path: 'C:/wt/B' }, lease: { id: 'L1', holder: 'bld-1' } } : {}) }), worktreeCreate: async (a) => { calls.push(a); return { worktree: { path: 'C:/wt/B' } }; } },
+      run: { get: async () => ({ run: { paused_at: null } }) },
+    },
+    spawn: async () => ({ id: 'bld-1' }),
+  };
+  await STEPS.run({ ...c, worker: 'bld-1' }, env);
+  assert.deepStrictEqual(calls[0], { task_id: 'B', base: 'belay/A' }, 'the tree is cut from the branch of the work it depends on');
+});
+
 test('six ready tasks and a cap of four: four builds now, two carried as capped (not untaken), built as slots free', async () => {
   const { due, MAX_PARALLEL_BUILDS } = require('../../src/run/policy-exec.cjs');
   assert.strictEqual(MAX_PARALLEL_BUILDS, 10, 'the default since 2026-11-12');
