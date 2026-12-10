@@ -52,7 +52,7 @@ test('usage errors exit 2: a task id, an option another verb takes', async () =>
   for (const args of [['worktree', 'prune', 't1'], ['worktree', 'prune', '--force'], ['worktree', 'prune', '--run']]) {
     const r = await belay([...args, '--data', data], repo);
     assert.strictEqual(r.code, 2, `${args.join(' ')}: ${r.err}`);
-    assert.match(r.err, /belay worktree prune \[--run <id>\] \[--yes\]/);
+    assert.match(r.err, /belay worktree prune \[--run <id>\]/);
   }
 });
 

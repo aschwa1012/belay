@@ -21,7 +21,7 @@ function unprovenWorkers(closed) {
 
 // Returns the `worktrees_closed` block. `endedRow` is run.end's answer (null when it failed); `ce` the console (interactive)
 // or null. `late` is unused on purpose: a cut sweep is named in `skipped` and never changes the exit code.
-async function closeTrees({ core, runId, keep = false, endedRow, closed, ce, late, say, deps = {} }) {
+async function closeTrees({ core, runId, keep = false, landedOn = null, endedRow, closed, ce, late, say, deps = {} }) {
   if (!endedRow || endedRow.ended_at == null) return empty('run_end_failed');
   if (keep) return { ...empty('keep_task_worktrees'), keep_lever: true }; // the run spec's keep_task_worktrees: nothing is judged or removed, and the receipt says so
   const fast = RI.fastOf(ce);
@@ -46,7 +46,7 @@ async function closeTrees({ core, runId, keep = false, endedRow, closed, ce, lat
       if (n > 0) { announced = true; say(`worktrees: clean-up of ${n} tree${n === 1 ? '' : 's'} is running; it can take a while, keep this window open`); }
     }
     const t0 = Date.now();
-    const call = Promise.resolve().then(() => (deps.sweep || ((a) => core.task.worktreeSweep(a)))({ run_id: runId, unproven_workers: unprovenWorkers(closed), ...(Number.isFinite(left) ? { deadline_ms: left } : {}) }));
+    const call = Promise.resolve().then(() => (deps.sweep || ((a) => core.task.worktreeSweep(a)))({ run_id: runId, unproven_workers: unprovenWorkers(closed), ...(landedOn ? { landed_on: landedOn } : {}), ...(Number.isFinite(left) ? { deadline_ms: left } : {}) }));
     // A cut sweep exits no sooner than its call settles: the owner's store closes after this returns, and a removal still running
     // would finish its git and then fail to record it. The call stops before its next tree once told to, so the wait is at most one
     // tree's git. The fast close's late-message is not chained here: a cut sweep is named in `skipped`, never in the exit code.
@@ -96,7 +96,7 @@ function lines(receipt) {
     ...named('removed', w.removed, 'worktree'), ...named('removed', iRem, 'integration worktree'),
     ...named('kept', w.kept, 'worktree'), ...named('kept', iKept, 'integration worktree'),
     ...w.failed.map((f) => `worktree not removed: ${f.path} (${f.code}: ${f.error})${f.remedy ? `; ${f.remedy}` : ''}`),
-    ...w.orphans.map((o) => `worktree recorded by no row: ${o.path} (${o.branch})`)];
+    ...w.orphans.map((o) => `worktree recorded by no row: ${o.path} (${o.branch})`), ...(w.landed_note ? [`worktrees: ${w.landed_note}`] : [])];
 }
 
 module.exports = { closeTrees, lines, unprovenWorkers };

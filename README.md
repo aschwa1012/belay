@@ -148,7 +148,7 @@ A run spends your Claude subscription usage. Every worker is a full Claude Code 
   - `.belay\` inside the project;
   - run files in `%TEMP%\belay-run\<run-id>\`.
 
-  At the end of a run, belay removes the finished worktrees and keeps every branch. At the start of a run, it removes the finished worktrees earlier runs left behind. Set `"keep_task_worktrees": true` in a spec to keep them.
+  At the end of a run, belay removes the finished worktrees and keeps every branch. At the start of a run, it removes the finished worktrees earlier runs left behind. Set `"keep_task_worktrees": true` in a spec to keep them. Work that landed some other way, such as a squash pull request, reads as not merged unless you name a ref you keep current: `"landed_on": "origin/main"` in the spec, `run.landed_on` in `belay.config.json`, or `belay worktree prune --landed-on origin/main`. belay never fetches it. The checks lean toward "not landed", with one exception: the merge check runs the merge drivers your repository's config names, so a driver such as `merge=ours` can make it read a change as landed that the ref overrode.
 - **Commit attribution lines fail a task.** A worker's commit with a `Co-Authored-By` or "Generated with Claude Code" line fails that task's check. Set `"allow_commit_attribution": true` to allow them.
 - **Checks run without a shell.**
   - `npm` and `npx` start only when npm is installed beside the Node that runs belay, as the standard Node.js installer does.
@@ -178,7 +178,7 @@ The full list is in the release notes. The ones most likely to matter:
 
 - **Keep the machine awake for long runs.** The silent-worker, stall and orchestrator-silence checks count only awake time, and a busy worker keeps its lease through a sleep. The run's time limit, the merge check budget and a few internal wait bounds still run on the clock, so a sleep may count against them.
 - **A worker waiting on its own background command looks idle** to the stall check and the idle close.
-- **`belay worktree prune` only recognises work merged into a branch the run merged into (its integration branch, or yours).** Work that landed another way, such as a squash pull request, is kept; `belay worktree remove <task-id>` removes it.
+- **`belay worktree prune` only recognises work merged into a branch the run merged into (its integration branch, or yours), or landed on the ref you name with `landed_on`.** Work that landed another way, such as a squash pull request with no `landed_on` set, is kept; `belay worktree remove <task-id>` removes it.
 - **A worker's writes are not fenced to its tree.** That covers Edit, Write and shell commands.
 - **Merges run one at a time.** All the check commands of a merge you or the orchestrator make share a 540-second budget, so keep checks short. A merge the run's plan makes gets the sum of its commands' own time-outs instead, at most 6 hours.
 - **A merge made by hand is accepted for unreviewed or refuted work, and does not say so.** belay records the review state at the merge (`review_at_merge`, in `belay worktree merge --json`), but `belay worktree merge` does not print it and skips the run's merge checks.
@@ -231,7 +231,7 @@ The commands a first run needs:
 | `settings [<key> [<value>]]` | Model, effort, memory and panel defaults, written to `belay.config.json` |
 | `prompt [--interactive\|--headless] [--out <file> [--force]]` | Print or copy the orchestrator instructions belay ships |
 | `embedder fetch\|verify` | Download or re-check the embedding model |
-| `worktree prune [--run <id>] [--yes] [--drop-pins]` | Remove worktrees of runs that are gone; a dry run without `--yes` |
+| `worktree prune [--run <id>] [--landed-on <ref>] [--yes] [--drop-pins]` | Remove worktrees of runs that are gone; a dry run without `--yes` |
 
 ## How this repository is built
 

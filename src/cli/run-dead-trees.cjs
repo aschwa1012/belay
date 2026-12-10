@@ -17,7 +17,7 @@ const LISTS = ['removed', 'failed', 'integration_removed', 'integration_kept'];
 
 const blank = (skipped) => ({ skipped, runs_checked: [], removed: [], kept: [], failed: [], integration_removed: [], integration_kept: [], orphans: [], untouched: 0, left: [], possibly_unrecorded: [], unsettled: false, error: null, ms: 0 });
 
-async function sweepDead({ core, runId, keep = false, boundMs = START_BOUND_MS, deps = {}, print = null }) {
+async function sweepDead({ core, runId, keep = false, landedOn = null, boundMs = START_BOUND_MS, deps = {}, print = null }) {
   const t0 = Date.now();
   if (keep) return blank('keep_task_worktrees');
   const out = blank(null);
@@ -34,12 +34,13 @@ async function sweepDead({ core, runId, keep = false, boundMs = START_BOUND_MS, 
       if (st.stop) return;
       st.current = id;
       try {
-        const got = await prune({ run_id: id, yes: true, budget_ms: Math.max(0, boundMs - (Date.now() - t0)) });
+        const got = await prune({ run_id: id, yes: true, ...(landedOn ? { landed_on: landedOn } : {}), budget_ms: Math.max(0, boundMs - (Date.now() - t0)) });
         if (st.closed) return; // the step has been reported: a late result is not added to it
         out.runs_checked.push(id);
         for (const k of LISTS) for (const e of got[k] || []) out[k].push({ run_id: id, ...e });
         // a run that may still be alive is not dead: its trees are counted, not named as kept
         for (const e of got.kept || []) { if (e.reason === 'run_not_lapsed') out.untouched += 1; else out.kept.push({ run_id: id, ...e }); }
+        if (got.landed_note && !out.landed_note) out.landed_note = got.landed_note;
         for (const o of got.orphans || []) if (!out.orphans.some((x) => x.path === o.path)) out.orphans.push(o);
         st.current = null;
       } catch (e) {
@@ -95,6 +96,7 @@ function lines(b) {
       ...name('removed', b.removed), ...name('removed (integration)', iRem), ...name('kept', b.kept), ...name('kept (integration)', iKept), ...name('not removed', b.failed));
   }
   if (orphans.length) out.push(`dead-run trees at start: ${orphans.length} tree(s) recorded by no row, untouched${orphans.slice(0, NAMED).map((o) => `; ${o.path} (${o.branch})`).join('')}`);
+  if (b.landed_note) out.push(`dead-run trees at start: ${b.landed_note}`);
   for (const p of b.possibly_unrecorded || []) out.push(`worktree possibly removed but not recorded: ${p}`);
   if (b.error || b.left.length || b.skipped) {
     const why = b.error ? `check failed (${b.error})` : b.skipped === 'interrupted' ? 'interrupted' : 'cut by its time bound';

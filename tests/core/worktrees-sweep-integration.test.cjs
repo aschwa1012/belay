@@ -209,3 +209,62 @@ test('two merges into one tree: the close removes it and marks both rows, so a l
   const again = await sweep();
   assert.deepStrictEqual([again.integration_kept.length, again.integration_removed.length], [0, 0], JSON.stringify(again.integration_kept));
 });
+
+test('work that landed on a ref the user names (squash, squash after the ref moved, cherry-pick, squash then edited) is removed with landed_on; unlanded work stays; a dry run writes no object', async () => {
+  const run = 'landed-run';
+  await call('run.attach', { adapter_pid: process.pid, project_dir: repo }, orch(run));
+  git(repo, 'branch', 'landing', 'main');
+  const land = `${dir}/landing-wt`;
+  git(repo, 'worktree', 'add', '-q', land, 'landing');
+  const squash = (t, msg) => { git(land, 'merge', '--squash', t.w.branch); commit(land, msg); };
+  const a = await doneTask({ run_id: run });
+  write(a.w.path, 'extra-a.txt', 'more\n'); commit(a.w.path, 'second commit'); // a squash of two commits: git cherry misses it
+  const b = await doneTask({ run_id: run });
+  const c = await doneTask({ run_id: run });
+  const e = await doneTask({ run_id: run });
+  const d = await doneTask({ run_id: run }); // never landed
+  squash(a, 'squash a');
+  write(land, 'other.txt', 'someone else\n'); commit(land, 'the ref moves');
+  squash(b, 'squash b');
+  git(land, 'cherry-pick', git(c.w.path, 'rev-parse', 'HEAD'));
+  squash(e, 'squash e');
+  write(land, `i${n - 1}.txt`, 'edited later\n'); commit(land, 'a later edit of e');
+  const objects = () => git(repo, 'count-objects', '-v').split('\n').filter((l) => /^(count|in-pack):/.test(l)).join(',');
+  const plain = await sweep({ dry_run: true }, run);
+  assert.ok([a, b, c, e, d].every((t) => entry(plain.kept, t.id).reason === 'not_merged'), 'with no landed_on, nothing is read as landed');
+  const before = objects();
+  const dry = await sweep({ dry_run: true, landed_on: 'landing' }, run);
+  assert.strictEqual(objects(), before, 'a dry run writes no object into the repository');
+  assert.deepStrictEqual(dry.would_remove.map((x) => x.task_ids[0]).sort(), [a, b, c, e].map((t) => t.id).sort(), JSON.stringify(dry.kept));
+  assert.match(entry(dry.kept, d.id).detail, /not landed on landing/);
+  const bad = await sweep({ dry_run: true, landed_on: 'no-such-ref' }, run);
+  assert.match(bad.landed_note, /does not name a commit.*nothing was treated as landed/, 'an unknown ref is said once, not read as not landed');
+  assert.strictEqual(bad.would_remove.length, 0);
+  // The ref changed the same thing in a different way: none of these may read as landed (a binary file, a space in a literal, an indent).
+  const rival = async (files, task, other) => {
+    const r = makeRepo(dir);
+    for (const [f, t] of Object.entries(files)) write(r, f, t);
+    commit(r, 'base');
+    git(r, 'checkout', '-q', '-b', 'task');
+    for (const [f, t] of Object.entries(task)) write(r, f, t);
+    commit(r, 'task');
+    const head = git(r, 'rev-parse', 'HEAD');
+    git(r, 'checkout', '-q', 'main');
+    for (const [f, t] of Object.entries(other)) write(r, f, t);
+    commit(r, 'rival');
+    return (await core('landed.cjs').landed(r, 'main', head)).landed;
+  };
+  const cases = [
+    ['binary file changed to other bytes', { 'logo.bin': Buffer.from([0, 1, 2, 0, 9]) }, { 'logo.bin': Buffer.from([0, 1, 2, 0, 7, 7]) }, { 'logo.bin': Buffer.from([0, 5, 5, 0, 8]) }],
+    ['binary file added with other bytes', { 'a.txt': 'a\n' }, { 'img.bin': Buffer.from([0, 1, 1]) }, { 'img.bin': Buffer.from([0, 2, 2, 2]) }],
+    ['a space inside a literal', { 'm.js': 'const a = 1;\nconst msg = "x";\nconst b = 2;\n' }, { 'm.js': 'const a = 1;\nconst msg = "hello world";\nconst b = 2;\n' }, { 'm.js': 'const a = 1;\nconst msg = "helloworld";\nconst b = 2;\n' }],
+    ['an indent of another width', { 'p.py': 'if x:\n    a()\nb()\nend()\n' }, { 'p.py': 'if x:\n    a()\n    b()\nend()\n' }, { 'p.py': 'if x:\n    a()\n  b()\nend()\n' }],
+  ];
+  for (const [name, base, task, other] of cases) assert.strictEqual(await rival(base, task, other), false, `${name} reads as not landed`);
+  const how = async (t) => (await core('landed.cjs').landed(repo, 'landing', git(repo, 'rev-parse', `refs/heads/${t.w.branch}`))).how;
+  assert.deepStrictEqual([await how(a), await how(c), await how(e), await how(d)], ['tree', 'tree', 'patch', undefined]);
+  const out = await sweep({ landed_on: 'landing' }, run);
+  assert.ok([a, b, c, e].every((t) => entry(out.removed, t.id) && !fs.existsSync(t.w.path)), JSON.stringify(out.kept));
+  assert.ok(fs.existsSync(d.w.path) && entry(out.kept, d.id).reason === 'not_merged');
+  git(repo, 'worktree', 'remove', '--force', land);
+});

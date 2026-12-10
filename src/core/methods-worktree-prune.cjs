@@ -17,7 +17,9 @@ const PIN_PREFIX = 'refs/belay/kept/';
 
 // Every pin (refs/belay/kept/*) in the repositories these tasks recorded, with the local branches that already reach its commit: a pin
 // whose commit a branch keeps is redundant and droppable; one no branch reaches is the only keeper and is never dropped by belay.
-async function pinsOf(tasks) {
+// With `landedOn`, a pin whose commit landed on that ref (landed.cjs) is redundant too, whatever branches reach it.
+// `st` is { skip, note, ms }: a ref that does not resolve, or checks that ran long, stop the landed test for the rest and are noted once.
+async function pinsOf(tasks, landedOn = null, st = { skip: false, note: null, ms: 0 }) {
   const owners = new Set(tasks.map((t) => t.id));
   const repos = [...new Set(tasks.map((t) => t.worktree && t.worktree.repo).filter(Boolean))];
   const pins = [];
@@ -30,7 +32,14 @@ async function pinsOf(tasks) {
       const b = await G.run(repo, ['for-each-ref', '--format=%(refname:short)', '--contains', sha, 'refs/heads/']);
       // a belay/ branch is the task's own, which the sweep always keeps: it does not make the pin redundant
       const branches = (b.ok ? b.stdout.split('\n').filter(Boolean) : []).filter((n) => !n.startsWith('belay/'));
-      pins.push({ repo, ref, sha, kept_by_branches: branches, droppable: branches.length > 0 });
+      let l = null;
+      if (!branches.length && landedOn && !st.skip) {
+        const t1 = Date.now();
+        l = await require('./landed.cjs').landed(repo, landedOn, sha);
+        st.ms += Date.now() - t1;
+        if (l.error) { st.skip = true; st.note = st.note || `${l.error}; nothing was treated as landed`; } else if (st.ms > 10000) { st.skip = true; st.note = st.note || `landed_on ${landedOn}: the checks took more than 10 s, so the remaining pins were not checked against it and stay`; }
+      }
+      pins.push({ repo, ref, sha, kept_by_branches: branches, droppable: branches.length > 0 || !!(l && l.landed), ...(l && l.landed ? { landed_on: landedOn, landed_how: l.how } : {}) });
     }
   }
   return pins;
@@ -41,6 +50,8 @@ async function prune(E, caller, args) {
   if (args.yes !== undefined && typeof args.yes !== 'boolean') throw err('E_ARGS', 'task.worktreePrune: yes must be a boolean', { field: 'yes' });
   if (args.drop_pins !== undefined && typeof args.drop_pins !== 'boolean') throw err('E_ARGS', 'task.worktreePrune: drop_pins must be a boolean', { field: 'drop_pins' });
   if (args.budget_ms !== undefined && !(Number.isFinite(args.budget_ms) && args.budget_ms >= 0)) throw err('E_ARGS', 'task.worktreePrune: budget_ms must be a number of milliseconds', { field: 'budget_ms' });
+  if (args.landed_on !== undefined && !(typeof args.landed_on === 'string' && args.landed_on && !args.landed_on.startsWith('-'))) throw err('E_ARGS', 'task.worktreePrune: landed_on must be a ref that does not begin with a dash', { field: 'landed_on' });
+  const landedOn = args.landed_on || null;
   const yes = args.yes === true;
   const cap = args.budget_ms === undefined ? S.SWEEP_BUDGET_MS : Math.min(S.SWEEP_BUDGET_MS, args.budget_ms); // a caller's own bound (the start of a run) can only shorten the sweep's
   const t0 = Date.now();
@@ -58,13 +69,16 @@ async function prune(E, caller, args) {
       continue;
     }
     const left = cap - (Date.now() - t0);
-    const r = await S.sweep(E, caller, { run_id: runId, dry_run: !yes, ...(yes ? { lapsed_seq: j.seq, budget_ms: Math.max(0, left) } : {}) });
+    const r = await S.sweep(E, caller, { run_id: runId, dry_run: !yes, ...(landedOn ? { landed_on: landedOn } : {}), ...(yes ? { lapsed_seq: j.seq, budget_ms: Math.max(0, left) } : {}) });
     for (const k of ['removed', 'would_remove', 'kept', 'failed', 'integration_removed', 'integration_would_remove', 'integration_kept']) for (const e of r[k] || []) out[k].push(tag(e));
     for (const o of r.orphans || []) if (!out.orphans.some((x) => x.path === o.path)) out.orphans.push(o);
     if (r.skipped) out.skipped = r.skipped;
+    if (r.landed_note && !out.landed_note) out.landed_note = r.landed_note;
   }
   // The pins are listed after the removals, so this call's own are in the list. Dropping one is the operator's, with yes and drop_pins.
-  out.pins = await pinsOf(allTasks.filter((t) => args.run_id === undefined || t.run_id === args.run_id));
+  const pinState = { skip: false, note: null, ms: 0 };
+  out.pins = await pinsOf(allTasks.filter((t) => args.run_id === undefined || t.run_id === args.run_id), landedOn, pinState);
+  if (pinState.note && !out.landed_note) out.landed_note = pinState.note;
   if (yes && args.drop_pins === true) {
     for (const p of out.pins.filter((x) => x.droppable)) {
       const d = await G.run(p.repo, ['-c', `core.hooksPath=${NO_HOOKS}`, 'update-ref', '-d', p.ref, p.sha]);
