@@ -62,14 +62,14 @@ test('run: --effort reaches the orchestrator argv, the run row and the receipt, 
     assert.strictEqual(one.receipt.orch_effort_requested, 'low', 'the receipt names it');
     assert.ok(one.rows.length >= 2 && one.rows.every((r) => r.orch_effort_requested === 'low'), JSON.stringify(one.rows));
 
-    const two = go('orch2', []);
+    const two = go('orch2', ['--continue']);
     assert.strictEqual(two.argv, null, 'no flag, no --effort on the argv');
     assert.strictEqual(two.receipt.orch_effort_requested, null);
     const secondEpoch = two.rows.filter((r) => r.epoch === 2);
     assert.ok(secondEpoch.length >= 2, JSON.stringify(two.rows));
     assert.ok(secondEpoch.every((r) => r.orch_effort_requested === null), `the second epoch inherited: ${JSON.stringify(two.rows)}`);
 
-    const three = go('orch3', ['--effort=high']);
+    const three = go('orch3', ['--effort=high', '--continue']);
     assert.strictEqual(three.argv, 'high');
     assert.ok(three.rows.filter((r) => r.epoch === 3).every((r) => r.orch_effort_requested === 'high'), JSON.stringify(three.rows));
   } finally { cleanup(dir); }
