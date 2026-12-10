@@ -13,7 +13,8 @@ const I = require('./instructions.cjs');
 
 const NAMES = ['CLAUDE.md', 'CLAUDE.local.md'];
 const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
-const { base, readFrozen, summary, statusLine } = require('../core/frozen-instructions-view.cjs'); // the read side, which `belay status` loads too
+const RV = require('../core/frozen-instructions-view.cjs'); // the read side, which `belay status` loads too
+const { base, readFrozen, summary, statusLine } = RV;
 
 // One file of the project folder: its bytes, or why it gives none. A symbolic link is refused as in instructions.cjs.
 function readPart(projectDir, name) {
@@ -57,10 +58,44 @@ function copyFrozen(frozen, dir) {
   return { ...I.writeCopy(bytes, dir), parts, source: 'run start' };
 }
 
-// An orchestrator launch: the same frozen text, else its own copy of the project folder's CLAUDE.md as before.
-function forOrchestrator({ dataDir, runId, worktree, dir }) {
-  const frozen = dataDir && runId ? readFrozen(dataDir, runId) : null;
-  return (frozen && copyFrozen(frozen, dir)) || I.snapshotInstructions(worktree, dir);
+// Run start: the user's global instruction file (`globalFile`, worker-surface.cjs) copied beside the project's. Written once, as the
+// project record is. A missing, non-regular or unreadable file is recorded with its reason and the run goes on; the symbolic link
+// a dotfile setup uses is followed, since it is the user's own file and Claude Code reads it too. Never throws.
+function fixGlobalInstructions({ dataDir, runId, file }) {
+  try {
+    const rec = `${base(dataDir, runId)}-global.json`;
+    if (!file || fs.existsSync(rec)) return { ok: !!file };
+    let bytes = null; let reason = null;
+    try {
+      if (!fs.statSync(file).isFile()) reason = 'the global instruction file is not a regular file';
+      else bytes = fs.readFileSync(file);
+    } catch (e) { reason = e && e.code === 'ENOENT' ? 'no global instruction file' : `the global instruction file is unreadable: ${e && e.code ? e.code : e}`; }
+    fs.mkdirSync(dataDir, { recursive: true });
+    if (bytes) fs.writeFileSync(`${base(dataDir, runId)}-global.md`, bytes, { flag: 'wx' });
+    fs.writeFileSync(rec, JSON.stringify({ path: file, bytes: bytes ? bytes.length : 0, sha256: bytes ? sha256(bytes) : null, reason, at: Date.now() }), { flag: 'wx' });
+    return { ok: true };
+  } catch (e) { return { ok: false, reason: (e && e.message) || String(e) }; }
 }
 
-module.exports = { fixRunInstructions, readFrozen, copyFrozen, forOrchestrator, summary, statusLine };
+// A spawn: the instructions result `inst` (the project's text, or its reason for none) with the frozen global file after it, when
+// `surface` is "pass" and the run froze one that still matches its record. Any other agent, and any run without one, gets `inst`
+// back untouched. The combined text is the one file the launch passes, so an adoption keeps it.
+function withGlobal(inst, { dataDir, runId, dir, surface }) {
+  if (surface !== 'pass' || !dataDir || !runId) return inst;
+  const g = RV.readGlobal(dataDir, runId);
+  if (!g || !g.rec.sha256) return inst;
+  let bytes;
+  try { bytes = fs.readFileSync(g.file); } catch { bytes = null; }
+  if (!bytes || sha256(bytes) !== g.rec.sha256) return { ...inst, global: { path: null, reason: 'the frozen global instructions are missing or changed since run start, so none were added' } };
+  const project = inst && inst.path ? fs.readFileSync(inst.path) : null;
+  const copy = I.writeCopy(project ? Buffer.concat([project, Buffer.from('\n\n'), bytes]) : bytes, dir);
+  return { ...inst, ...copy, global: { path: g.rec.path, bytes: bytes.length, sha256: g.rec.sha256 } };
+}
+
+// An orchestrator launch: the same frozen text, else its own copy of the project folder's CLAUDE.md as before; `surface` is its mode.
+function forOrchestrator({ dataDir, runId, worktree, dir, surface = null }) {
+  const frozen = dataDir && runId ? readFrozen(dataDir, runId) : null;
+  return withGlobal((frozen && copyFrozen(frozen, dir)) || I.snapshotInstructions(worktree, dir), { dataDir, runId, dir, surface });
+}
+
+module.exports = { fixRunInstructions, fixGlobalInstructions, withGlobal, readFrozen, copyFrozen, forOrchestrator, summary, statusLine };
