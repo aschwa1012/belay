@@ -119,7 +119,11 @@ function due(snap) {
     // made is open in its own tree, and is built here like any other planned task.
     if (BG.buildBlock(x, plan, gateCtx) === null) {
       const spent = taken.has(keyOf('build', tref(x))) || !!(snap.halted && snap.halted.has(x.id)); // a claimed or halted candidate will not be taken this pass: it does not hold a slot
-      const cand = { step: 'build', task_id: x.id, trigger: tref(x), policy_rev: rev, build: plan.build, worker: plan.build.worker || (plan.build.spawn && plan.build.spawn.worker_id) || null, from_run: (Array.isArray(x.depends_on) ? x.depends_on : []).some((d) => merged(byId.get(d) || {})), ...(plan.integrate ? { integrate: true } : {}) };
+      const deps = Array.isArray(x.depends_on) ? x.depends_on : [];
+      const fromRun = deps.some((d) => merged(byId.get(d) || {}));
+      const dw = deps.length === 1 ? (byId.get(deps[0]) || {}) : null; // one done dependency, when neither its plan nor the dependency's merges: its branch holds the work, so the tree is cut from it
+      const depBranch = !fromRun && !plan.integrate && dw && dw.state === 'done' && !(planOf(dw, byId) || { plan: {} }).plan.integrate && dw.worktree && typeof dw.worktree.branch === 'string' ? dw.worktree.branch : null;
+      const cand = { step: 'build', task_id: x.id, trigger: tref(x), policy_rev: rev, build: plan.build, worker: plan.build.worker || (plan.build.spawn && plan.build.spawn.worker_id) || null, from_run: fromRun, ...(depBranch ? { base_branch: depBranch } : {}), ...(plan.integrate ? { integrate: true } : {}) };
       const at = BSR.place(cand, plan, { spent, steps: snap.steps, st: bst, out }); // a build share label: one task spawns the builder, the others are handed to it (build-share-run.cjs)
       if (at === 'skip') out.push(BW.spawnWait(cand, BS.labelOf(plan), bst.waitOn));
       if (at === 'replaced') { const pv = bst.replaced; if (pv && !pv.waits) out.push(BW.spawnWait(pv, BS.labelOf(plan), x.id)); }
