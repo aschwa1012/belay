@@ -231,7 +231,7 @@ test('the worker settings file disables every plugin named in the user settings,
   fs.writeFileSync(userSettings, JSON.stringify({ enabledPlugins: { 'example-plugin@example': true, 'codex@openai-codex': true } }));
   assert.deepEqual(L.readEnabledPluginNames(userSettings), ['example-plugin@example', 'codex@openai-codex']);
   assert.deepEqual(L.workerSettings(L.readEnabledPluginNames(userSettings)), {
-    enabledPlugins: { 'example-plugin@example': false, 'codex@openai-codex': false },
+    enabledPlugins: { 'example-plugin@example': false, 'codex@openai-codex': false, 'claude-platform@builtin': false }, // the built-in plugin Claude Code ships is switched off too
     attribution: { commit: '', pr: '' }, includeCoAuthoredBy: false,
   });
   // A missing or unreadable user settings file yields no plugins rather than throwing.
@@ -246,7 +246,7 @@ test('writeWorkerFiles puts mcp.json and settings.json beside the worker', () =>
   const wdir = path.join(dir, 'workers', 'w4');
   const r = L.writeWorkerFiles({ dir: wdir, workerId: 'w4', runId: 'run-1', dataDir: dir, settingsPath: userSettings });
   const written = JSON.parse(fs.readFileSync(r.settingsPath, 'utf8'));
-  assert.deepEqual(written.enabledPlugins, { 'p@m': false });
+  assert.deepEqual(written.enabledPlugins, { 'p@m': false, 'claude-platform@builtin': false });
   assert.deepEqual(Object.keys(written.hooks), ['PreToolUse'], 'the kill guard is in every worker settings file');
   assert.equal(Object.keys(JSON.parse(fs.readFileSync(r.mcpJsonPath, 'utf8')).mcpServers)[0], 'belay');
   fs.rmSync(dir, { recursive: true, force: true });

@@ -150,7 +150,7 @@ function readEnabledPluginNames(settingsPath) {
 // ADR 0024: a caller that passes `cwd` gets the hygiene block merged in; one that does not is unchanged.
 function workerSettings(pluginNames, { cwd, extraDirs = null, allowAttribution = false, userAttribution = null } = {}) {
   const enabledPlugins = {};
-  for (const n of pluginNames || []) enabledPlugins[n] = false;
+  for (const n of [...(pluginNames || []), ...S.BUILTIN_PLUGINS_OFF]) enabledPlugins[n] = false;
   // No Co-Authored-By trailer and no "Generated with" line on a commit or a pull request, whatever a model's habit: `attribution`
   // (commit and pr empty) is the current key and `includeCoAuthoredBy` the deprecated one that Claude Code still reads (2.1.321).
   // A run that sets allow_commit_attribution leaves that block out. A launch reads no user settings file, so belay copies the
