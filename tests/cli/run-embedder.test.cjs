@@ -93,6 +93,30 @@ test('warm-up: a fake warm-up failure refuses the run under required, the defaul
   } finally { cleanup(dir); }
 });
 
+test('memory off: a failing embedder does not refuse the run (it runs as keyword); with notes on the default spec is refused', { timeout: 240000 }, async () => {
+  let ctx;
+  const dir = sandbox();
+  try {
+    ctx = await startRun(dir, { memory: null, on_embedder_failure: 'required' }, { FAKE_EMBEDDER_MODE: 'warm-fails' });
+    await cli(['stop', ctx.runId], ctx.dataDir);
+    await waitForExit(ctx.run.proc, 20000);
+    const receipt = JSON.parse(fs.readFileSync(`${ctx.orchestratorDir}/run.json`, 'utf8'));
+    assert.match(receipt.embedder.skipped, /memory is off/);
+    assert.strictEqual(receipt.levers.on_embedder_failure, 'keyword');
+    assert.notStrictEqual(receipt.orchestrator.pid, null, 'the run started');
+  } finally { await finish({ ...ctx, dir }); }
+  const dir2 = sandbox();
+  try {
+    const { specPath } = makeSpec(dir2, { on_embedder_failure: 'required' });
+    const r = spawnSync(process.execPath, [CLI, 'run', specPath, '--data', `${dir2}/.belay`, '--json'], {
+      cwd: ROOT, encoding: 'utf8', windowsHide: true, timeout: 90000,
+      env: { ...process.env, BELAY_CLAUDE_EXE: FAKE_CLAUDE, BELAY_FAKE_CORE: FAKE_CORE, FAKE_EMBEDDER_MODE: 'warm-fails' },
+    });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(JSON.parse(r.stderr).ended_by, /could not be warmed/);
+  } finally { cleanup(dir2); }
+});
+
 test('required (the default): an embedder failure mid-run pauses the run, records the event, and status and receipts show it', { timeout: 240000 }, async () => {
   const dir = sandbox();
   let ctx;
