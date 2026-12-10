@@ -15,6 +15,12 @@ const crypto = require('node:crypto');
 const RE = require('../../src/run/release-eval.cjs');
 const { wakeText } = require('../../src/run/wake.cjs');
 const { startWakePublisher } = require('../../src/run/wake-pipe.cjs');
+const { guarded } = require('../core/worktree-helpers.cjs');
+const M = require('./policy-matrix-env.cjs');
+const TT = require('../../src/run/task-tree.cjs');
+const { runOrchestrator } = require('../../src/run/orchestrator.cjs');
+const { createFakeCore } = require('./fake-core.cjs');
+const { cleanup } = require('../core/helpers.cjs');
 
 const HOLD = 30000;
 const released = (id, by = 'w1') => ({ id, run_id: 'r', state: 'released', handoff: { by, at: 10 }, results: null });
@@ -303,3 +309,72 @@ test('a stale cancel event of an earlier attempt does not end the next attempt: 
   assert.deepStrictEqual(out.map((e) => e.event), ['evaluated'], 'the re-run lands and is waked');
   assert.deepStrictEqual(RE.evaluatingHolds(seen, liveW, 'r'), []);
 });
+
+// ---- release-eval-home-no-tree: a worker whose folder is its home folder (<data>/workers/<id>/home) is in no tree. A task of its ... ----
+{
+const { test: nodeTest } = require('node:test');
+
+const test = guarded(nodeTest);
+// The check writes ran.txt in its working directory and passes: if it ever runs, ran.txt says where.
+const WRITES = { commands: [{ argv: [process.execPath, '-e', "require('fs').writeFileSync('ran.txt', process.cwd()); process.exit(0)"], timeout_ms: 20000 }] };
+
+test('a home worker\'s tree-less task is not evaluated in the home: no check runs, the hand-back is not passed, the remedy is named', async () => {
+  const e = await M.env({ label: 'rel-home-no-tree' });
+  try {
+    const home = path.join(e.dir, 'workers', 'builder', 'home').split(path.sep).join('/'); fs.mkdirSync(home, { recursive: true });
+    const t = await e.orch.task.create({ spec: 'work with no tree', acceptance: WRITES, files_owned: [] });
+    const w = await e.worker('builder', home);
+    const a = await e.orch.task.assign({ task_id: t.id, worker_id: 'builder' });
+    await w.lease.release({ lease_id: a.new_lease.id, reason: 'done', result: { branch: 'b', head: 'h' } });
+    const row = { id: 'builder', substrate: 'claude-code', worktree: home, turns: 1, releaseIds: { turn: 1, ids: [t.id] } };
+    const out = await RE.startRelease(row, { core: e.h }).promise;
+    assert.strictEqual(out.length, 1);
+    assert.strictEqual(out[0].error, 'E_NO_TREE', JSON.stringify(out));
+    assert.match(out[0].message, /task_assign it to a worker in a tree/);
+    assert.ok(!fs.existsSync(path.join(home, 'ran.txt')), 'the check did not run in the home');
+    const after = await M.rowOf(e, t.id);
+    assert.notStrictEqual(after.state, 'done', 'the hand-back is not passed');
+    assert.ok(!after.results || after.results.passed !== true);
+    assert.strictEqual(await TT.treeFor(e.h, t.id, home, row), null);
+  } finally { await e.close(); }
+});
+}
+
+// ---- release-eval-hold-headless: the same hold in the headless orchestrator ----
+{
+const fwd = (p) => String(p).split(path.sep).join('/');
+const FAKE = fwd(path.join(__dirname, 'fakes', 'fake-claude.cjs'));
+const RUN = 'run-hold';
+
+test('the headless orchestrator holds a turn_end wake for its release evaluation and sends one wake', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-hold-headless-'));
+  const sb = { worktree: fwd(path.join(root, 'wt')), dataDir: fwd(path.join(root, '.belay')), orchestratorDir: fwd(path.join(root, 'orch')) };
+  fs.mkdirSync(sb.worktree, { recursive: true });
+  fs.mkdirSync(sb.dataDir, { recursive: true });
+  const core = createFakeCore();
+  // One worker of the run that has finished turn 1, alive and not mid-turn; its task released with a hand-back.
+  core.worker = { ...core.worker, list: async () => ({ workers: [{ id: 'w1', run_id: RUN, state: 'running', turns: 1, seq: 2, pid: process.pid, pid_alive: true, mid_turn: 0 }] }) };
+  let reads = 0;
+  const released = { id: 't1', run_id: RUN, state: 'released', handoff: { by: 'w1', at: 10 }, results: null };
+  const done = { ...released, state: 'done', results: { trigger: 'release', evaluated_at: 20, passed: true, executable: true, checks: [] } };
+  core.task = { ...(core.task || {}), list: async () => { reads += 1; return { tasks: [reads > 4 ? done : released] }; } }; // lands on the fifth read
+  const savedExe = process.env.BELAY_CLAUDE_EXE;
+  const savedHold = process.env.BELAY_RELEASE_WAKE_HOLD_MS;
+  process.env.BELAY_CLAUDE_EXE = FAKE;
+  delete process.env.BELAY_RELEASE_WAKE_HOLD_MS; // the shipped hold
+  try {
+    const out = await runOrchestrator({ core, runId: RUN, dataDir: sb.dataDir, onAttached: async () => ({ ok: true }), spec: {
+      worktree: sb.worktree, promptText: 'hello', orchestratorDir: sb.orchestratorDir, model: 'claude-sonnet-5', allowedTools: null,
+      startupTimeoutMs: 8000, timeoutMs: 60000, mcpToolTimeoutMs: 60000, pollMs: 50, closeGraceMs: 3000,
+    } });
+    assert.ok(reads > 4, `the evaluation landed before the run closed (${reads} task reads)`);
+    const about = out.wakes.filter((w) => w.worker_id === 'w1' || String(w.worker_id).startsWith('eval:'));
+    assert.deepStrictEqual(about.map((w) => w.event), ['turn_end'], `one wake for the release: ${JSON.stringify(out.wakes)}`);
+    assert.ok(out.holds.some((h) => JSON.stringify(h).includes('wake:w1')), 'the held wake held the idle close');
+  } finally {
+    if (savedExe === undefined) delete process.env.BELAY_CLAUDE_EXE; else process.env.BELAY_CLAUDE_EXE = savedExe;
+    if (savedHold !== undefined) process.env.BELAY_RELEASE_WAKE_HOLD_MS = savedHold;
+    cleanup(root);
+  }
+});
+}

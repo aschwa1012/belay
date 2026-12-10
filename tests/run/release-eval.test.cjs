@@ -1,5 +1,5 @@
 'use strict';
-require('../helpers/temp-root.cjs').enforceSafeTemp(process.env); // scratch never lands in an indexed folder, even for a bare `node file`
+require('../helpers/tmp.cjs'); // a plain `node --test` of this file keeps its temp dirs out of the real temp dir
 // release-eval.test.cjs — ADR 0058 decision 5: a worker that releases its task with a hand-back has it evaluated by the run
 // manager once its turn's row is written, detached from the worker's queue; the run manager's wait and the wakes carry the result as facts,
 // and a lifecycle operation cancels an evaluation in flight without waiting on its commands. Real core, real run manager, the fake
@@ -15,6 +15,7 @@ const { openCore } = require('../../src/core/index.cjs');
 const { sandbox, cleanup, callerFor } = require('../core/helpers.cjs');
 const RE = require('../../src/run/release-eval.cjs');
 const { wakeText } = require('../../src/run/wake.cjs');
+const os = require('node:os');
 
 const FAKE = path.join(__dirname, 'fakes', 'fake-claude.cjs').split(path.sep).join('/');
 const RUN = 'release-eval-run';
@@ -209,3 +210,208 @@ test('F: a hand-back released while an earlier one is still being evaluated wait
     }
   }
 });
+
+// ---- release-eval-fix-rounds: a refuted review's wake data names the work task a chain of fixes began from. ----
+{
+const review = { used: 2, max: 2, fix_hard_cap: null };
+const task = (id, extra = {}) => ({ id, repairs: null, ...extra });
+
+test('fix_rounds.work is the root work task for a chain of fixes, with the count unchanged', () => {
+  const root = task('work');
+  const fix1 = task('fix-1', { repairs: 'work' });
+  const fix2 = task('fix-2', { repairs: 'fix-1', review: { fix_rounds_used: review.used, max_fix_rounds: review.max, fix_hard_cap: null } });
+  const refuted = { id: 'rev-2', state: 'open', depends_on: ['fix-2'], results: { passed: false, executable: true, checks: [{ kind: 'verdict', passed: false }] } };
+  const byId = new Map([root, fix1, fix2, refuted].map((t) => [t.id, t]));
+  const s = RE.summaryOf(refuted, byId);
+  assert.deepStrictEqual(s.fix_rounds, { work: 'work', used: 2, max: 2, hard: null });
+});
+
+test('a run with only a hard cap still prints the used and max (the limit is the hard cap) and the cap', () => {
+  const root = task('work', { review: { fix_rounds_used: 0, max_fix_rounds: 3, fix_hard_cap: 3 } });
+  const refuted = { id: 'rev-1', state: 'open', depends_on: ['work'], results: { passed: false, executable: true, checks: [{ kind: 'verdict', passed: false }] } };
+  const s = RE.summaryOf(refuted, new Map([root, refuted].map((t) => [t.id, t])));
+  assert.deepStrictEqual(s.fix_rounds, { work: 'work', used: 0, max: 3, hard: 3 });
+});
+
+test('a first-round fix and the work itself name the work', () => {
+  const root = task('work', { review: { fix_rounds_used: 1, max_fix_rounds: 2, fix_hard_cap: 5 } });
+  const refuted = { id: 'rev-1', state: 'open', depends_on: ['work'], results: { passed: false, executable: true, checks: [{ kind: 'verdict', passed: false }] } };
+  const s = RE.summaryOf(refuted, new Map([root, refuted].map((t) => [t.id, t])));
+  assert.deepStrictEqual(s.fix_rounds, { work: 'work', used: 1, max: 2, hard: 5 });
+});
+
+test('the release evaluation of a hand-back reaches the root through the repairs chain, not just the judged fix', async () => {
+  const tasks = new Map([
+    ['work', task('work')],
+    ['fix-1', task('fix-1', { repairs: 'work' })],
+    ['fix-2', task('fix-2', { repairs: 'fix-1', review: { fix_rounds_used: 2, max_fix_rounds: 2, fix_hard_cap: null } })],
+  ]);
+  const gets = [];
+  const core = { task: { get: async ({ task_id }) => { gets.push(task_id); const t = tasks.get(task_id); if (!t) throw new Error('none'); return t; } } };
+  const row = { id: 'rev-2', state: 'open', depends_on: ['fix-2'], results: { passed: false, executable: true, checks: [{ kind: 'verdict', passed: false }] } };
+  const byId = await RE.workOf(core, row);
+  assert.deepStrictEqual([...byId.keys()], ['fix-2', 'fix-1', 'work']);
+  assert.strictEqual(RE.summaryOf(row, byId).fix_rounds.work, 'work');
+});
+}
+
+// ---- release-eval-convention: the commit-convention fact on the release wake. A passed hand-back whose recorded results name ... ----
+{
+const wt = (id) => ({ repo: '/nowhere', branch: `belay/${id}` });
+const released = (id, by = 'w1') => ({ id, run_id: 'r', state: 'released', handoff: { by, at: 10 }, worktree: wt(id), results: null });
+const doneWith = (id, extra = {}) => ({ ...released(id), state: 'done', results: { trigger: 'release', evaluated_at: 20, passed: true, executable: true, checks: [], ...extra } });
+const BASE = 'belay: worker w1\'s hand-back: task t1 evaluated at release: passed, done.';
+const settle = () => new Promise((r) => setImmediate(r));
+
+async function landed(evaluated) {
+  const s = { tasks: [released('t1')] }; const seen = new Map();
+  const core = { task: { list: async () => ({ tasks: s.tasks }) } };
+  const poll = (events) => RE.enrichWakes(core, 'r', events, seen, { holdMs: 0, forecaster: async () => null });
+  await poll([{ worker_id: 'w1', event: 'turn_end', turn: 1, seq: 1 }]); await settle();
+  s.tasks = [evaluated];
+  return (await poll([])).find((e) => e.event === 'evaluated');
+}
+
+test('a passed hand-back with commits that break the convention says how many', async () => {
+  const one = await landed(doneWith('t1', { commit_convention: { count: 1, commits: ['abc'] } }));
+  assert.strictEqual(one.text, 'belay: worker w1\'s hand-back: task t1 evaluated at release: passed, done; 1 commit breaks the convention.');
+  const three = await landed(doneWith('t1', { commit_convention: { count: 3, commits: [] } }));
+  assert.match(three.text, /passed, done; 3 commits break the convention\.$/);
+  assert.ok(Buffer.byteLength(three.text, 'utf8') <= RE.WAKE_TEXT_MAX);
+});
+
+test('no fact, a zero count or an unreadable one adds nothing', async () => {
+  for (const cc of [undefined, { count: 0 }, { count: 'x' }, null]) assert.strictEqual((await landed(doneWith('t1', { commit_convention: cc }))).text, BASE);
+});
+
+test('the tail gives way when the line has no room for it, and a not-done clause carries none', async () => {
+  const id = `task-${'x'.repeat(200)}`;
+  const long = { ...doneWith(id, { commit_convention: { count: 2 } }) };
+  const s = { tasks: [{ ...released(id) }] }; const seen = new Map();
+  const core = { task: { list: async () => ({ tasks: s.tasks }) } };
+  const poll = (events) => RE.enrichWakes(core, 'r', events, seen, { holdMs: 0, forecaster: async () => null });
+  await poll([{ worker_id: 'w1', event: 'turn_end', turn: 1, seq: 1 }]); await settle();
+  s.tasks = [long];
+  const ev = (await poll([])).find((e) => e.event === 'evaluated');
+  assert.ok(Buffer.byteLength(ev.text, 'utf8') <= RE.WAKE_TEXT_MAX, ev.text);
+  const notDone = await landed({ ...doneWith('t1', { commit_convention: { count: 2 }, passed: false, checks: [{ kind: 'command', argv: ['npm', 'test'], exit_code: 1, passed: false }] }), state: 'open' });
+  assert.ok(!/convention/.test(notDone.text), notDone.text);
+});
+}
+
+// ---- release-eval-queued: a wake's evaluation clause says when a failing command ran beside other evaluations, and when ----
+{
+const row = (over = {}) => ({ id: 't1', state: 'released', results: { passed: false, executable: true, checks: [{ kind: 'command', argv: ['node', '--test'], exit_code: 1, passed: false, concurrent: [{ task_id: 'a', overlap_ms: 5 }, { task_id: 'b', overlap_ms: 9 }] }], ...over } });
+
+test('a failing check that overlapped other evaluations names how many', () => {
+  const s = RE.summaryOf(row());
+  assert.deepStrictEqual(s.failing, ['command node --test exit 1 (ran beside 2 other evaluations)']);
+  assert.match(RE.clause([s], 400), /failing: command node --test exit 1 \(ran beside 2 other evaluations\)/);
+  const alone = RE.summaryOf(row({ checks: [{ kind: 'command', argv: ['node'], exit_code: 1, passed: false }] }));
+  assert.deepStrictEqual(alone.failing, ['command node exit 1']);
+});
+
+test('an evaluation that waited for a slot says behind how many and for how long', () => {
+  const s = RE.summaryOf({ id: 't2', state: 'done', results: { passed: true, executable: true, checks: [], queued: { ahead: 2, waited_ms: 4600 } } });
+  assert.deepStrictEqual(s.queued, { ahead: 2, waited_ms: 4600 });
+  assert.match(RE.clause([s], 400), /passed, done \(queued behind 2, waited 5 s\)\.$/);
+  assert.ok(!/queued/.test(RE.clause([RE.summaryOf({ id: 't3', state: 'done', results: { passed: true, executable: true, checks: [] } })], 400)));
+});
+}
+
+// ---- release-eval-not-started: A hand-back whose release evaluation never starts (a failed turn-end read, or an operation that ... ----
+{
+const { test } = require('node:test');
+
+const RUN = 'r1';
+const mk = () => ({ id: 't1', run_id: RUN, state: 'released', seq: 5, spec: 's', handoff: { by: 'w1', at: 1000, lease_id: 'l1', result: { summary: 'done' } }, results: null });
+const liveRow = { id: 'w1', run_id: RUN, pid_alive: true, state: 'running', mid_turn: 0, turns: 3 };
+const idle = () => ({ items: [], stale: false });
+const AGED = RE.PENDING_MAX_MS + 1;
+
+async function watched(opts, task = mk()) {
+  const core = { task: { list: async () => ({ tasks: [task] }), get: async () => task }, memory: { events: async () => ({ events: [] }), recordEvent: async () => ({}) } };
+  const seen = new Map();
+  let clock = 0;
+  const o = { holdMs: 0, now: () => clock, workers: [liveRow], ...opts };
+  const first = await RE.enrichWakes(core, RUN, [{ event: 'turn_end', worker_id: 'w1', turn: 3, seq: 10, text: 'belay: worker w1 ended a turn.' }], seen, o);
+  assert.deepStrictEqual(first[0].evaluating, ['t1']);
+  return { task, seen, poll: (at) => { clock = at; return RE.enrichWakes(core, RUN, [], seen, o); } };
+}
+
+test('an aged hand-back with an idle owner is a wake naming task_evaluate, once; it stays watched, holds the close, and a late result still wakes', async () => {
+  const { task, seen, poll } = await watched({ activity: idle });
+  assert.deepStrictEqual(await poll(RE.PENDING_MAX_MS), [], 'not before the entry has aged out');
+  const out = await poll(AGED);
+  assert.strictEqual(out.length, 1);
+  assert.strictEqual(out[0].event, 'evaluated');
+  assert.strictEqual(out[0].task_id, 't1');
+  assert.match(out[0].text, /task t1 could not be evaluated at release \(E_NOT_STARTED\); call task_evaluate to run it/);
+  assert.deepStrictEqual([...seen.pending.keys()], ['t1'], 'still watched');
+  assert.deepStrictEqual(RE.evaluatingHolds(seen, [liveRow], RUN), ['eval:t1'], 'still holds the close');
+  assert.deepStrictEqual(await poll(AGED + 60000), [], 'said once');
+  // the evaluation was queued after all, gets its slot and lands
+  task.state = 'done';
+  task.results = { trigger: 'release', evaluated_at: 5000, passed: true, executable: true, checks: [{ kind: 'command', passed: true, executable: true }], queued: { ahead: 2, waited_ms: 950000 } };
+  const later = await poll(AGED + 200000);
+  assert.strictEqual(later.length, 1);
+  assert.match(later[0].text, /task t1 evaluated at release: passed, done/);
+  assert.deepStrictEqual([...seen.pending.keys()], []);
+  assert.deepStrictEqual(RE.evaluatingHolds(seen, [liveRow], RUN), []);
+});
+
+test('a told entry leaves the watch when a called evaluation wrote a result', async () => {
+  const { task, seen, poll } = await watched({ activity: idle });
+  assert.strictEqual((await poll(AGED)).length, 1);
+  task.results = { evaluated_at: 5000, passed: false, executable: true, checks: [] }; // the orchestrator's task_evaluate: its answer is the call's own
+  assert.deepStrictEqual(await poll(AGED + 1000), []);
+  assert.deepStrictEqual([...seen.pending.keys()], []);
+});
+
+test('no wake while the owner runs any check: its own, or another task\'s (a queue for a slot, the worker\'s own chain)', async () => {
+  for (const ids of [['t1'], ['other'], ['t0']]) {
+    const w = await watched({ activity: () => ({ stale: false, items: [{ kind: 'evaluation_check', task_ids: ids, ms: 300000 }] }) });
+    assert.deepStrictEqual(await w.poll(AGED), [], `check of ${ids[0]} running`);
+    assert.deepStrictEqual([...w.seen.pending.keys()], ['t1']);
+  }
+});
+
+test('no wake when the owner\'s activity is unknown: no data dir, a failed read, a stale reading, a stale stamp on disk', async () => {
+  const cases = { none: {}, threw: { activity: () => { throw new Error('read failed'); } }, stale: { activity: () => ({ items: [], stale: true }) } };
+  for (const [name, opts] of Object.entries(cases)) {
+    const w = await watched(opts);
+    assert.deepStrictEqual(await w.poll(AGED), [], name);
+    assert.deepStrictEqual([...w.seen.pending.keys()], ['t1']);
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'not-started-'));
+  try {
+    // a check that IS running, in a file a live owner stamped 11 s ago (the set clock is what activity.read compares updated_at with)
+    fs.writeFileSync(path.join(dir, 'activity.json'), JSON.stringify({ owner_pid: process.pid, updated_at: AGED - 11000, items: [{ id: 'x', kind: 'evaluation_check', task_ids: ['t1'], argv: ['node', 'slow.js'], since: AGED - 400000 }] }));
+    const w = await watched({ dataDir: dir });
+    assert.deepStrictEqual(await w.poll(AGED), []);
+    assert.deepStrictEqual([...w.seen.pending.keys()], ['t1']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('an announced release evaluation kept from starting is recorded at once: a failure for an operation, a cancel for a park or a close', async () => {
+  const start = async (hold) => {
+    const events = [], task = mk();
+    const core = { task: { list: async () => ({ tasks: [task] }), evaluate: async () => { throw new Error('must not run'); }, get: async () => task }, memory: { recordEvent: async (e) => { events.push(e); return {}; } } };
+    const ctx = { core, runId: RUN, shutdownFlags: {} };
+    const w = { id: 'w1', turns: 3, op: null, substrate: 'claude-code' };
+    assert.deepStrictEqual((await RE.notePending(w, ctx)).ids, ['t1']); // the turn's answer says evaluating t1
+    hold(w, ctx); // taken between the turn's row and the start
+    assert.strictEqual(RE.startRelease(w, ctx), null);
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(events.length, 1);
+    assert.strictEqual(events[0].kind, 'release_failed');
+    assert.strictEqual(events[0].task_id, 't1');
+    assert.strictEqual(JSON.parse(events[0].message).turn, 3);
+    return events[0].code;
+  };
+  assert.strictEqual(await start((w) => { w.op = { name: 'resume' }; }), 'E_NOT_STARTED');
+  assert.strictEqual(await start((w) => { w.stopRequested = true; }), 'E_NOT_STARTED');
+  assert.strictEqual(await start((w) => { w.parkRequested = true; }), 'E_CANCELLED');
+  assert.strictEqual(await start((w, ctx) => { ctx.shutdownFlags.closing = true; }), 'E_CANCELLED');
+});
+}
