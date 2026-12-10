@@ -3,7 +3,7 @@
 const { err } = require('./errors.cjs');
 const rows = require('./rows.cjs');
 const { resolveParks, parseRunRow, clearedPause, pauseFields } = require('./pause-parks.cjs');
-const { closeEpochWorkers, fillMissingHeads } = require('./run-close-rows.cjs');
+const { closeEpochWorkers, fillMissingHeads, expirePendingMerges } = require('./run-close-rows.cjs');
 const M = () => require('./methods-run.cjs'); // read at call time: methods-run.cjs requires this file
 
 // build step 6f, ADR 0023 amendment 3 decision 4.1, extended by build step 6i-2 design item 1 (amendment
@@ -99,8 +99,9 @@ async function end(E, caller, args) {
   const treeKill = caller.role === 'operator' ? treeKillOf(args.tree_kill) : null;
   const workersMarkedDead = await closeEpochWorkers(E, caller.run_id, E.writtenBy(caller), M().LIFE_CLAIMING_STATES, treeKill);
   const headsFilled = await fillMissingHeads(E, caller.run_id, E.writtenBy(caller), new Set(workersMarkedDead.map(m => m.worker_id)));
-  if (workersMarkedDead.length || headsFilled.some(h => h.head_sha != null)) E.noteWrite();
-  const out = { ...row, workers_marked_dead: workersMarkedDead, heads_filled: headsFilled };
+  const mergesExpired = expirePendingMerges(E, caller.run_id, E.writtenBy(caller)); // a merge request nobody can approve any more is closed, not left listed
+  if (workersMarkedDead.length || mergesExpired.length || headsFilled.some(h => h.head_sha != null)) E.noteWrite();
+  const out = { ...row, workers_marked_dead: workersMarkedDead, heads_filled: headsFilled, ...(mergesExpired.length ? { merges_expired: mergesExpired } : {}) };
   return invalid.length ? { ...out, invalid_usage: invalid } : out;
 }
 module.exports = { setPaused, setEmbedderMode, setModelFallback, end, usageColumns };

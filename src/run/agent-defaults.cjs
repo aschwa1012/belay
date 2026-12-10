@@ -8,6 +8,7 @@
 // Every resolution names where the value came from, so a receipt never shows a bare model.
 
 const TP = require('./tool-policy.cjs'); // pure
+const WS = require('./worker-surface.cjs'); // pure
 
 const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max']; // ADR 0028 decision 1; launch.cjs re-exports
 const WORKER_TYPES = ['coder', 'tester', 'reviewer', 'researcher'];
@@ -20,7 +21,8 @@ const CODEX_EFFORT_FIELD = 'codex_effort'; // a Codex worker's reasoning effort:
 const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh'];
 // ADR 0054 decision 4: a worker type's tool list (its ceiling and default). The orchestrator's list is fixed by decision 1.
 const TOOLS_FIELD = 'tools';
-const fieldsOf = (type) => (type === 'orchestrator' ? FIELDS : [...FIELDS, CODEX_FIELD, CODEX_EFFORT_FIELD, TOOLS_FIELD]);
+const SURFACE_FIELD = 'worker_surface'; // pass | locked, for any type (worker-surface.cjs); the top-level key is the default for all
+const fieldsOf = (type) => (type === 'orchestrator' ? [...FIELDS, SURFACE_FIELD] : [...FIELDS, CODEX_FIELD, CODEX_EFFORT_FIELD, TOOLS_FIELD, SURFACE_FIELD]);
 const NOT_CLAUDE = /^(gpt|codex|o[0-9])/i; // a Codex model named under `model` would be passed to Claude Code coders
 const ORCHESTRATOR_MODEL = 'claude-opus-5-5'; // ADR 0021 amendment 4; launch.cjs's DEFAULT_ORCHESTRATOR_MODEL. The orchestrator has no built-in effort.
 
@@ -51,6 +53,11 @@ function parseAgentsBlock(block) {
         (value[type] = value[type] || {})[f] = c.value;
         continue;
       }
+      if (f === SURFACE_FIELD) {
+        if (!WS.check(v)) return { error: `agents.${type}.${f} must be one of ${WS.MODES.join(', ')} or null` };
+        (value[type] = value[type] || {})[f] = v;
+        continue;
+      }
       if ((f === 'model' || f === CODEX_FIELD) && !(typeof v === 'string' && v.length > 0)) return { error: `agents.${type}.${f} must be a non-empty string or null` };
       if (f === 'model' && NOT_CLAUDE.test(v)) return { error: `agents.${type}.model ${JSON.stringify(v)} is not a Claude model: Claude Code workers would be launched with it; a Codex model goes in agents.${type}.${CODEX_FIELD}` };
       if (f === CODEX_EFFORT_FIELD && !CODEX_EFFORTS.includes(v)) return { error: `agents.${type}.${f} must be one of ${CODEX_EFFORTS.join(', ')} or null` };
@@ -66,7 +73,9 @@ function fromConfig(found) {
   const block = found && found.found && found.config ? found.config.agents : undefined;
   const parsed = parseAgentsBlock(block);
   if (parsed.error) return { error: `${found.path}: ${parsed.error}` };
-  return { types: parsed.value, path: found && found.found ? found.path : null };
+  const top = found && found.found && found.config ? found.config.worker_surface : undefined; // the default for every type
+  if (top !== undefined && !WS.check(top)) return { error: `${found.path}: worker_surface must be one of ${WS.MODES.join(', ')}` };
+  return { types: parsed.value, path: found && found.found ? found.path : null, surface: top === undefined ? null : top };
 }
 
 // One value and its source: the explicit one if given (an empty string is not given), else the configured default,
@@ -106,13 +115,13 @@ function forOrchestrator(defaults, { model, effort, builtinModel }) {
   return { model: m, effort: pick(defaults, 'orchestrator', 'effort', effort, '--effort') };
 }
 
-// Written beside the adapter's mcp.json only when the config sets a worker type's default, so a run without any has the
-// argv and files it always had. Returns the file's path, or null.
+// Written beside the adapter's mcp.json only when the config sets a worker type's default or a top-level worker_surface, so a run
+// without any has the argv and files it always had. `surface` is in the file only when set. Returns the file's path, or null.
 function writeFile(dir, defaults) {
-  if (!defaults || !Object.keys(defaults.types).some((t) => t !== 'orchestrator')) return null;
+  if (!defaults || !(Object.keys(defaults.types).some((t) => t !== 'orchestrator') || defaults.surface)) return null;
   const file = `${String(dir).split('\\').join('/')}/agent-defaults.json`;
-  require('node:fs').writeFileSync(file, `${JSON.stringify({ path: defaults.path, types: defaults.types }, null, 2)}\n`);
+  require('node:fs').writeFileSync(file, `${JSON.stringify({ path: defaults.path, types: defaults.types, ...(defaults.surface ? { surface: defaults.surface } : {}) }, null, 2)}\n`);
   return file;
 }
 
-module.exports = { CODEX_FIELD, CODEX_EFFORT_FIELD, CODEX_EFFORTS, TOOLS_FIELD, fieldsOf, NOT_CLAUDE, ORCHESTRATOR_MODEL, BUILTIN, forOrchestrator, writeFile, EFFORT_LEVELS, WORKER_TYPES, AGENT_KEYS, FIELDS, parseAgentsBlock, fromConfig, pick, forWorker };
+module.exports = { SURFACE_FIELD, CODEX_FIELD, CODEX_EFFORT_FIELD, CODEX_EFFORTS, TOOLS_FIELD, fieldsOf, NOT_CLAUDE, ORCHESTRATOR_MODEL, BUILTIN, forOrchestrator, writeFile, EFFORT_LEVELS, WORKER_TYPES, AGENT_KEYS, FIELDS, parseAgentsBlock, fromConfig, pick, forWorker };
