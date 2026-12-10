@@ -17,6 +17,7 @@ const ML = require('../core/memory-levers.cjs'); // pure data: the removed keys
 
 const fwd = (p) => String(p).split('\\').join('/');
 
+// compact_at_tokens stays listed so a removed key reaches run-levers.cjs, which ignores null with a warning and refuses any other value.
 const KNOWN_KEYS = new Set([
   'worktree', 'prompt_file', 'brief_file', 'run_id', 'model', 'allowed_tools', 'orchestrator_dir',
   'startup_timeout_ms', 'timeout_ms', 'mcp_tool_timeout_ms', 'poll_ms', 'close_grace_ms',
