@@ -20,7 +20,7 @@ Status: **0.6.0, early.** belay is built and used by one developer. Spec keys, d
 - **Not a replacement for Claude Code's own subagents or agent teams.** For most single tasks those are simpler. belay works differently, and is not shown to be better: nothing has measured it against native Claude Code.
 - **Not a sandbox.** A worker acts with your user's permissions. Its Edit and Write tools, and its shell commands, can write anywhere you can, including other tasks' trees and your main checkout. Worktrees and tool lists keep agents apart from each other. They do not contain them.
 - **Not a service.** There is no daemon. belay runs while a run or a command runs, and stops when it ends.
-- **Not an API client.** belay runs Claude Code on your subscription login. It does not pass API keys to the sessions it starts, and it refuses a worker that reports any API key source.
+- **Not an API client, unless you say so.** By default belay runs Claude Code on your subscription login. It does not pass API keys to the sessions it starts, and it refuses a worker that reports any API key source. To bill a run to an API key instead, start it with `belay run --allow-api-key` (or your own `BELAY_ALLOW_API_KEY=1`). A file cannot turn it on. belay says so when the run starts and shows the billing source in `belay status` and `belay agents`.
 
 ## Requirements
 
@@ -114,7 +114,7 @@ A headless run has no chat. The orchestrator works from a brief you write in a f
 
 ## What a run costs, and how workers are sized
 
-A run spends your Claude subscription usage. Every worker is a full Claude Code session, so the number of workers drives most of the cost.
+A run spends your Claude subscription usage, or, if you start it with `--allow-api-key`, bills your API key (the costs shown are then real dollars). Every worker is a full Claude Code session, so the number of workers drives most of the cost.
 
 - **Default models.** The orchestrator runs Opus 5.5. Coders and testers run Sonnet 5.5. Reviewers and researchers run Opus 5.5 at effort high. Change them per agent type with `belay settings agents.<type>.model <id>` and `agents.<type>.effort <level>`.
 - **Default plan.** Each piece of work gets its own builder and its own reviewer, and up to 10 builds run at once. Use `"max_parallel_builds"` in a spec to change the limit; on a small or busy machine, try 4.

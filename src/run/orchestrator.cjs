@@ -347,7 +347,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
         abortForReadyFailure(`the orchestrator's ready check failed: ${gate.reason}`);
         return;
       }
-      state.readyVerified = true;
+      state.readyVerified = true; require('./api-billing-note.cjs').noteOrchestratorSource(core, ev, (m) => streamFiles.stderr(`belay: ${m}\n`)); // opted in: its reported source is a fact on the run row
       state.readyMs = Date.now() - t0;
       state.surface = S.surfaceFields(gate.evidence); // F4
       if (readyTimer) { clearTimeout(readyTimer); readyTimer = null; }
