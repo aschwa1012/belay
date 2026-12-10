@@ -275,7 +275,7 @@ async function index(E, caller, c) {
   // (keyword only), no note qualifies by the bar, and the receipt says so.
   const num = (v, d) => (typeof v === 'number' ? v : d);
   const minRel = num(lv.index_min_relevance, 0.45), minSpec = num(lv.index_min_relevance_spec, 0.6), specOnly = num(lv.index_spec_only_floor, 0.55);
-  const maxNotes = Number.isInteger(lv.index_max_notes) ? lv.index_max_notes : 3;
+  const maxNotes = Number.isInteger(lv.index_max_notes) ? lv.index_max_notes : 5;
   // The cosine comes from the vectors stored under the namespace, so the gate is the namespace's own embedding model: the bar was measured on nano.
   const models = namespaces.map((ns) => E.store.db.prepare('SELECT embedding_model FROM namespace_models WHERE namespace = ?').get(ns)).filter(Boolean).map((m) => m.embedding_model);
   const nano = models.length === 0 || models.every((m) => m === c.nanoModel);
