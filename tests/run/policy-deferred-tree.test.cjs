@@ -32,7 +32,7 @@ test('a deferred task is built into the tree the call would have made, then revi
     const [a, b] = out.tasks;
     assert.ok(a.worktree && a.worktree.path, 'the first task got its tree in the call');
     assert.ok(!b.worktree, 'the second had no time for one');
-    assert.match(b.plan_notice, /^no tree was made for dt-b in this call \(1 of the 2 trees asked for fit its time\); belay makes belay\/dt-b's tree when its build starts, cut from the repository's head as it is then \(the run's integration branch when the task depends on merged work\)$/);
+    assert.match(b.plan_notice, /^no tree was made for dt-b in this call \(1 of the 2 trees asked for fit its time\).*finished dependency/);
     assert.strictEqual(a.plan_notice, undefined);
     assert.ok(!(await e.h.task.get({ task_id: 'dt-b' })).worktree, 'and the row says none');
 

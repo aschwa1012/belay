@@ -67,6 +67,12 @@ const KEYS = {
     describe: 'Codex CLI binary; null means BELAY_CODEX_EXE, else codex on PATH',
     kind: 'path',
   },
+  worker_surface: {
+    default: 'locked',
+    allowed: ['pass', 'locked'],
+    describe: 'what a Claude Code agent is given: locked is the fixed surface; pass adds the user\'s global instructions (more of the user\'s setup follows in later releases); agents.<type>.worker_surface overrides it per type',
+    kind: 'enum',
+  },
   // The panel's display settings (ADR 0036 amendment 1 §6). Stored nested in the file,
   // { "mod": { "pane": "docked" } }, and addressed by the dotted key. A stored value outside `allowed`
   // is reported as invalid and the default is used, never silently accepted.
