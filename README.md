@@ -198,7 +198,7 @@ The full list is in the release notes. The ones most likely to matter:
 
   Do not stash in the project during a run.
 - **A run with `"policy": null` gets no stall wake.**
-- **Starting a run again with the same run id** overwrites the first launch's `run.json`, and the new orchestrator is not told the run already has tasks. Start a new run id instead.
+- **Starting a run again with the same run id** is refused once that run has ended or holds tasks. `--continue` starts it anyway, and then the first launch's `run.json` is overwritten and the new orchestrator is not told what the run holds.
 - **A large run's task list can pass Claude Code's size limit for one tool answer.**
 - **A merge can run with no checks** when the run sets no `merge_checks` and its tasks name no acceptance commands. Set `merge_checks` in the run spec, or as `run.merge_checks` in `belay.config.json`.
 - **A crashed run leaves its worktrees**, and reads "never ended" in status, until the next `belay run` in that project, which cleans up its trees and records its end once it can prove the run's processes are gone. `belay worktree prune --yes` removes the trees sooner.
@@ -221,7 +221,7 @@ The commands a first run needs:
 |---|---|
 | `init [--spec] [--gitignore] [--fetch\|--no-fetch]` | Write `belay.config.json` and create the data folder |
 | `doctor [--fix]` | Check what a run needs; `--fix` only creates a missing data folder |
-| `run [<spec.json>] [--interactive] [--effort <level>]` | Start a run |
+| `run [<spec.json>] [--interactive] [--continue] [--effort <level>]` | Start a run |
 | `status`, `agents`, `tasks`, `notices` | What is running, what it costs, what happened |
 | `receipts [run-id]` | Per-agent model, tokens, cost, tool calls and checks for a run, and what each Claude Code worker's session had (tools, servers, plugins, first-call size) |
 | `transcript [run-id]` | A headless orchestrator's stream, readable, with its closing report |

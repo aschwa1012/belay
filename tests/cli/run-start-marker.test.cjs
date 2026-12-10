@@ -46,11 +46,11 @@ test('the reader keeps its epoch rule: an adapter re-attach in the same session 
 
 // A headless run drives the real CLI with the fake orchestrator. Two launches on one run id and one orchestrator dir; between them the
 // operator's earlier interactive life leaves a marker (epoch 1) and a transcript. The second launch must not let them answer.
-function headless(dir, runId, name = 'orch') {
+function headless(dir, runId, name = 'orch', extra = []) {
   const specPath = `${dir}/spec-${name}.json`;
   fs.writeFileSync(specPath, JSON.stringify({ on_embedder_failure: 'continue', worktree: `${dir}/wt`, prompt_file: `${dir}/prompt.txt`, run_id: runId, orchestrator_dir: `${dir}/${name}`, poll_ms: 300, startup_timeout_ms: 20000 }));
   const env = { ...process.env, BELAY_CLAUDE_EXE: FAKE, FAKE_SESSION_ID: 'fake-runstart', CLAUDE_CONFIG_DIR: `${dir}/claude-config` };
-  return spawnSync(process.execPath, [CLI, 'run', specPath, '--data', `${dir}/.belay`, '--json'], { cwd: dir, env, encoding: 'utf8', windowsHide: true, timeout: 90000 });
+  return spawnSync(process.execPath, [CLI, 'run', specPath, ...extra, '--data', `${dir}/.belay`, '--json'], { cwd: dir, env, encoding: 'utf8', windowsHide: true, timeout: 90000 });
 }
 
 test('end, then a headless re-run on the same run id and directory: the old marker is gone and no session answers', () => {
@@ -66,7 +66,7 @@ test('end, then a headless re-run on the same run id and directory: the old mark
     const stale = `${projects}/old.jsonl`;
     fs.writeFileSync(stale, `${JSON.stringify({ type: 'assistant', timestamp: '2026-10-23T11:59:00.000Z', message: { model: 'claude-opus-5-5', id: 'm1', usage: { input_tokens: 5, output_tokens: 5 } } })}\n`);
     fs.writeFileSync(`${dir}/orch/run-start.json`, JSON.stringify({ run_id: runId, epoch: 1, mode: 'interactive', started_at: 1, launcher_pid: 1, session_id: 'old', session_file: stale }));
-    const second = headless(dir, runId);
+    const second = headless(dir, runId, 'orch', ['--continue']);
     assert.strictEqual(second.status, 0, (second.stderr || '').slice(-600));
     assert.ok(!fs.existsSync(`${dir}/orch/run-start.json`), 'the headless launch left the earlier life\'s marker in place');
     const env = { ...process.env, CLAUDE_CONFIG_DIR: `${dir}/claude-config` };
@@ -107,7 +107,7 @@ test('a headless run reports mode headless, on its first life and on a re-run of
     fs.writeFileSync(`${dir}/prompt.txt`, 'hi\n');
     const runId = `runmode-${Date.now()}`;
     for (const n of [1, 2]) {
-      const r = headless(dir, runId);
+      const r = headless(dir, runId, 'orch', n === 2 ? ['--continue'] : []);
       assert.strictEqual(r.status, 0, (r.stderr || '').slice(-600));
       const j = agentsJson(dir, runId, `${dir}/orch`);
       assert.strictEqual(j.mode, 'headless', `launch ${n}: ${j.mode_source}`);
