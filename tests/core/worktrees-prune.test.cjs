@@ -298,6 +298,12 @@ test('prune lists the pins, drops one only with yes and drop_pins and only when 
   assert.strictEqual(mineA.droppable, true, 'its branch reaches the commit');
   assert.strictEqual(mineB.droppable, false, 'no branch reaches the detached commit');
   assert.deepStrictEqual(all.pins_dropped, [], 'a preview drops nothing');
+  git(repo, 'update-ref', 'refs/remotes/origin/main', git(repo, 'rev-parse', 'main')); // a ref no branch of the user's is: the pin is droppable only if its commit landed there
+  assert.strictEqual((await prune({ landed_on: 'origin/main' })).pins.find((p) => p.ref === mineB.ref).droppable, false, 'a commit that has not landed and no branch reaches stays');
+  git(repo, 'update-ref', 'refs/remotes/origin/main', mineB.sha);
+  const landedPin = (await prune({ landed_on: 'origin/main' })).pins.find((p) => p.ref === mineB.ref);
+  assert.deepStrictEqual([landedPin.droppable, landedPin.landed_on], [true, 'origin/main'], 'a commit that landed is droppable');
+  git(repo, 'update-ref', '-d', 'refs/remotes/origin/main');
   assert.deepStrictEqual((await prune({ yes: true })).pins_dropped, [], 'drop_pins is its own request');
   const dropped = await prune({ yes: true, drop_pins: true });
   assert.ok(dropped.pins_dropped.includes(mineA.ref) && !dropped.pins_dropped.includes(mineB.ref), JSON.stringify(dropped.pins_dropped));

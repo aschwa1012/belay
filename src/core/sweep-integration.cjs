@@ -11,6 +11,7 @@ const W = require('./methods-worktree.cjs');
 const TH = require('./tree-holder.cjs');
 
 const NAMED = 20;
+const LANDED_BUDGET_MS = 10000; // what the landed checks of one clean-up pass may take in all; trees after that are kept, unchecked, and it is said once
 const key = (p) => G.fwd(p).toLowerCase();
 
 // The run's integration rows that record a tree not removed, grouped by path. `made` is the row whose call made the tree.
@@ -118,9 +119,23 @@ async function workMerged(group, ctx, E = null) {
     if (r.ok) return { merged: true };
     if (r.exit_code !== 1 && !checkError) checkError = `git merge-base against ${b} failed (exit ${r.exit_code}): ${String(r.stderr || '').trim().slice(0, 200)}`;
   }
+  // Work that landed another way (a squash pull request) is on a ref the user names, when they name one (landed.cjs).
+  let landedNote = null;
+  const st = ctx.landedState;
+  if (ctx.landedOn && st && !st.skip) {
+    if (st.ms > LANDED_BUDGET_MS) { st.skip = true; st.note = `landed_on ${ctx.landedOn}: the checks took more than ${LANDED_BUDGET_MS / 1000} s, so the remaining trees were not checked against it and are kept`; }
+    else {
+      const t0 = Date.now();
+      const l = await require('./landed.cjs').landed(rec.repo, ctx.landedOn, sha);
+      st.ms += Date.now() - t0;
+      if (l.landed) return { merged: true, landed_on: ctx.landedOn, how: l.how };
+      if (l.error) { st.skip = true; st.note = `${l.error}; nothing was treated as landed`; } else landedNote = `not landed on ${ctx.landedOn}`;
+    }
+  }
   if (checkError) return { merged: false, detail: `done task ${done.map((t) => t.id).join(', ')} could not be checked: ${checkError}` };
   const own = `belay/integrate/${ctx.runId}`;
-  return { merged: false, ...(await unmergedDetail(E, rec, done, sha, existing.includes(own) ? own : existing[0] || null, ctx)) };
+  const u = await unmergedDetail(E, rec, done, sha, existing.includes(own) ? own : existing[0] || null, ctx);
+  return { merged: false, detail: landedNote ? `${u.detail}; ${landedNote}` : u.detail };
 }
 
 // Which done tasks of the tree no integration row names (as merged, or inside another task's merge, at any head), and how many commits of the branch are not on `target`

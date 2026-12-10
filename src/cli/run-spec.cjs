@@ -21,7 +21,7 @@ const fwd = (p) => String(p).split('\\').join('/');
 const KNOWN_KEYS = new Set([
   'worktree', 'prompt_file', 'brief_file', 'run_id', 'model', 'allowed_tools', 'orchestrator_dir',
   'startup_timeout_ms', 'timeout_ms', 'mcp_tool_timeout_ms', 'poll_ms', 'close_grace_ms',
-  'max_fix_rounds', 'max_follow_ups', 'max_conflict_rounds', 'fix_hard_cap', 'fix_cutoff', 'on_embedder_failure', 'compact_at_tokens', 'stop_idle_on_done', 'max_parallel_evaluations', 'max_parallel_builds', 'silent_after_ms', 'allow_commit_attribution', 'permission_prompt', 'merge_into', 'cross_run_merge', 'keep_review_scratch', 'keep_task_worktrees', 'memory', 'mode', 'interactive_surface_ms', 'fullscreen',
+  'max_fix_rounds', 'max_follow_ups', 'max_conflict_rounds', 'fix_hard_cap', 'fix_cutoff', 'on_embedder_failure', 'compact_at_tokens', 'stop_idle_on_done', 'max_parallel_evaluations', 'max_parallel_builds', 'silent_after_ms', 'allow_commit_attribution', 'permission_prompt', 'merge_into', 'cross_run_merge', 'keep_review_scratch', 'keep_task_worktrees', 'landed_on', 'memory', 'mode', 'interactive_surface_ms', 'fullscreen',
   'budget_usd', // the run's dollar limit (run-budget-levers.cjs)
   'policy', // the user's default plan for the run's tasks (run-policy-levers.cjs)
   'merge_checks', // commands every integration of the run must pass on the merged head (run-merge-checks-levers.cjs)
@@ -120,6 +120,8 @@ function parseSpec(specPath, cwd, opts = {}) {
   if (agents.error) return { error: agents.error };
   const levers = parseLevers(spec, { timeoutMs: numeric.timeout_ms, projectDir: found.found ? found.dir : C.writeDirOf(cwd), config: found.found ? { path: found.path, memory: found.config.memory, run: found.config.run } : null }); // ADR 0031 decisions 3 and 5
   if (levers.error) return { error: levers.error };
+  const landedOn = require('./landed-on.cjs').resolve(spec, found);
+  if (landedOn.error) return { error: landedOn.error };
   const modeKeys = RI.parseModeKeys(spec); // ADR 0037 decision 1
   if (modeKeys.error) return { error: modeKeys.error };
 
@@ -128,7 +130,7 @@ function parseSpec(specPath, cwd, opts = {}) {
   if (!isPathId(runId)) return { error: pathIdMessage('run_id', runId) };
   if (runId.length > RUN_ID_MAX) return { error: `run_id ${JSON.stringify(runId.slice(0, 50))} is ${runId.length} characters and the limit is ${RUN_ID_MAX}: belay's own job worker ids carry it (archreview-<run_id>-<time>) and must stay within 64` }; // it names the orchestrator's temp directory and prefixes job worker ids
   return {
-    specPath: opts.defaultSpec ? null : specPath, shippedOnly: given.length === 0, worktree, promptFile, promptText, briefFile, briefText, runId, levers,
+    specPath: opts.defaultSpec ? null : specPath, shippedOnly: given.length === 0, worktree, promptFile, promptText, briefFile, briefText, runId, levers, landedOn: landedOn.value,
     model: orch.model.value, effort: orch.effort.value, agentSettings: { orchestrator: orch }, agentDefaults: agents,
     allowedTools: spec.allowed_tools === undefined ? null : spec.allowed_tools,
     orchestratorDirRaw: spec.orchestrator_dir ? resolveRel(spec.orchestrator_dir) : null,

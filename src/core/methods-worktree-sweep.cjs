@@ -158,6 +158,7 @@ async function dryRun(E, groups, ctx, out, t0) {
     } catch (e) { out.failed.push({ ...base, code: e.code || 'E_INTERNAL', error: e.message }); }
   }
   out.ms = Date.now() - t0;
+  if (ctx.landedState.note) out.landed_note = ctx.landedState.note;
   return out;
 }
 
@@ -180,12 +181,13 @@ async function sweep(E, caller, args) {
   if (args.deadline_ms !== undefined && !(Number.isFinite(args.deadline_ms) && args.deadline_ms >= 0)) throw err('E_ARGS', 'task.worktreeSweep: deadline_ms must be a non-negative number', { field: 'deadline_ms' });
   if (args.lapsed_seq !== undefined && !Number.isSafeInteger(args.lapsed_seq)) throw err('E_ARGS', 'task.worktreeSweep: lapsed_seq must be an integer', { field: 'lapsed_seq' });
   if (args.close_pending !== undefined && !(args.close_pending === true && args.dry_run === true)) throw err('E_ARGS', 'task.worktreeSweep: close_pending is true and only with dry_run', { field: 'close_pending' });
+  if (args.landed_on !== undefined && !(typeof args.landed_on === 'string' && args.landed_on && !args.landed_on.startsWith('-'))) throw err('E_ARGS', 'task.worktreeSweep: landed_on must be a ref that does not begin with a dash', { field: 'landed_on' });
   const t0 = Date.now();
   let slowest = EXPECT_TREE_MS;
   const budget = Number.isFinite(args.budget_ms) ? args.budget_ms : SWEEP_BUDGET_MS;
   const allTasks = rows.currentAll(E.store, 'task');
   const allIntegrations = rows.currentAll(E.store, 'integration');
-  const ctx = { runId, allTasks, allIntegrations, views: TH.taskViews(E.store), integrations: allIntegrations.filter((i) => !i.removed_at), workers: rows.currentAll(E.store, 'worker'), unproven: new Set(args.unproven_workers || []), closePending: args.close_pending === true, liveness: holds.runLiveness(E.store) };
+  const ctx = { runId, allTasks, allIntegrations, views: TH.taskViews(E.store), integrations: allIntegrations.filter((i) => !i.removed_at), workers: rows.currentAll(E.store, 'worker'), unproven: new Set(args.unproven_workers || []), closePending: args.close_pending === true, landedOn: args.landed_on || null, landedState: { skip: false, note: null, ms: 0 }, liveness: holds.runLiveness(E.store) };
   const groups = treeGroups(allTasks, runId);
   const out = { removed: [], kept: [], failed: [], orphans: [], integration_kept: [], integration_removed: [], skipped: null, ms: 0 };
   if (args.dry_run === true) return dryRun(E, groups, ctx, out, t0);
@@ -257,6 +259,7 @@ async function sweep(E, caller, args) {
     out.orphans = await findOrphans(repos, recorded);
   } catch { /* an orphan scan that fails reports none */ }
   out.ms = Date.now() - t0;
+  if (ctx.landedState.note) out.landed_note = ctx.landedState.note;
   return out;
 }
 
