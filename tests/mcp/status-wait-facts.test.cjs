@@ -1,7 +1,7 @@
 'use strict';
 require('../helpers/tmp.cjs');
 // status-wait-facts.test.cjs: the orchestrator's `status` carries, per worker, the facts no wake carries
-// (idle_without_task, queued_dropped, previous_row_dropped): exactly when they hold, absent otherwise, from a run
+// (idle_without_task, previous_row_dropped): exactly when they hold, absent otherwise, from a run
 // manager the adapter already has open and never by opening one. Through the built adapter with the fake Claude Code, and the merge
 // itself against rows shaped as the manager writes them.
 
@@ -30,7 +30,7 @@ const spawnW1 = async (a, data) => {
   assert.strictEqual(s.isError, false, JSON.stringify(s.structuredContent));
 };
 const worker = async (a) => (await a.call('status', {})).structuredContent.workers.find((w) => w.id === 'w1');
-const FACTS = ['idle_without_task', 'queued_dropped', 'previous_row_dropped'];
+const FACTS = ['idle_without_task', 'previous_row_dropped'];
 
 test('adapter: status names an idle worker with no task once its first turn has ended and the threshold has passed', { timeout: 120000 }, async (t) => {
   const { a, data } = await start(t, { BELAY_TEST_MODE: '1', BELAY_IDLE_REMIND_MS: '0' });
@@ -57,13 +57,12 @@ test('adapter: a status call opens no run manager, and says nothing of workers b
   for (const w of s.structuredContent.workers || []) assert.deepStrictEqual(FACTS.filter((k) => k in w), []);
 });
 
-const dropRec = { event: 'dropped', count: 2, bytes: 10, reason: 'pause', at: 5 };
 const rec = (o) => ({ id: 'x', launches: 2, child: null, settled: false, ...o });
 
-test('the facts of a manager\'s records: queued_dropped, and previous_row_dropped for the current life only', async () => {
+test('the facts of a manager\'s records: previous_row_dropped for the current life only', async () => {
   const prior = { state: 'dead', exit_code: 3, exit_signal: null, established_by: 'exit-event', launch: 2 };
-  const out = await WF.byWorker(null, [rec({ id: 'a', queuedDropped: [dropRec] }), rec({ id: 'b', droppedRow: prior }), rec({ id: 'c', droppedRow: { ...prior, launch: 1 } }), rec({ id: 'd', queuedDropped: [] })]);
-  assert.deepStrictEqual(out, { a: { queued_dropped: [dropRec] }, b: { previous_row_dropped: prior } }, 'a worker with nothing to say is absent');
+  const out = await WF.byWorker(null, [rec({ id: 'b', droppedRow: prior }), rec({ id: 'c', droppedRow: { ...prior, launch: 1 } }), rec({ id: 'd' })]);
+  assert.deepStrictEqual(out, { b: { previous_row_dropped: prior } }, 'a worker with nothing to say is absent');
 });
 
 test('status-facts adds a fact to its worker only, leaves an answer with nothing to say as it was, and survives a failing derivation', async () => {
@@ -71,8 +70,8 @@ test('status-facts adds a fact to its worker only, leaves an answer with nothing
   assert.strictEqual(await SF.add(answer, null), answer, 'no open manager: the answer as it was');
   assert.strictEqual(await SF.add(answer, { waitFacts: async () => ({}) }), answer, 'nothing to say: the same object');
   assert.strictEqual(await SF.add(answer, { waitFacts: async () => { throw new Error('boom'); } }), answer, 'a failed derivation leaves the ladder alone');
-  const out = await SF.add(answer, { waitFacts: async () => ({ a: { queued_dropped: [dropRec] }, gone: { idle_without_task: true } }) });
-  assert.deepStrictEqual(out.workers, [{ id: 'a', state: 'running', queued_dropped: [dropRec] }, { id: 'b', state: 'running' }]);
+  const out = await SF.add(answer, { waitFacts: async () => ({ a: { idle_without_task: true }, gone: { idle_without_task: true } }) });
+  assert.deepStrictEqual(out.workers, [{ id: 'a', state: 'running', idle_without_task: true }, { id: 'b', state: 'running' }]);
   assert.strictEqual(out.verdict, 'alive');
   const noWorkers = { verdict: 'stopped' };
   assert.strictEqual(await SF.add(noWorkers, { waitFacts: async () => ({ a: { idle_without_task: true } }) }), noWorkers);
@@ -80,10 +79,10 @@ test('status-facts adds a fact to its worker only, leaves an answer with nothing
 
 test('a fact goes onto an entry of this run only: another run that reuses the id is left as it is', async () => {
   const answer = { workers: [{ id: 'coder-1', run_id: 'runB', state: 'running' }, { id: 'coder-1', run_id: 'runA', state: 'idle' }] };
-  const manager = { waitFacts: async () => ({ 'coder-1': { idle_without_task: true, queued_dropped: [dropRec] } }) };
+  const manager = { waitFacts: async () => ({ 'coder-1': { idle_without_task: true } }) };
   const out = await SF.add(answer, manager, 'runA');
   assert.deepStrictEqual(out.workers[0], { id: 'coder-1', run_id: 'runB', state: 'running' }, 'the other run\'s worker is not labelled idle');
-  assert.deepStrictEqual(out.workers[1], { id: 'coder-1', run_id: 'runA', state: 'idle', idle_without_task: true, queued_dropped: [dropRec] });
+  assert.deepStrictEqual(out.workers[1], { id: 'coder-1', run_id: 'runA', state: 'idle', idle_without_task: true });
   const onlyOther = { workers: [{ id: 'coder-1', run_id: 'runB' }] };
   assert.deepStrictEqual((await SF.add(onlyOther, manager, 'runA')).workers, onlyOther.workers);
 });

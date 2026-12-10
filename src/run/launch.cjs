@@ -33,7 +33,6 @@ const { SCRUB_EXACT, SCRUB_PREFIXES, SCRUB_CWD, CODEX_RUST_LOG, buildEnv, fwd } 
 const { wireLogPath, wireLogHasToolsList, WIRE_LOG_NAME, TOOLS_LIST } = require('./wire-log.cjs');
 const S = require('./surface.cjs'); // ADR 0024: the tool list, setting-sources and cwd hygiene.
 const guardHooks = require('./guard.cjs').hooksBlock; // ADR 0024 amendment 7 and ADR 0084: one PreToolUse hook that refuses kill-by-name and a write to the drive-root \tmp
-const CP = require('./compaction.cjs'); // ADR 0007 decision 3: the compact_at_tokens lever's hooks block
 
 
 function claudeExe() {
@@ -152,7 +151,7 @@ function workerSettings(pluginNames, { cwd, extraDirs = null } = {}) {
   return { enabledPlugins, ...noAttribution, ...S.hygieneSettings(cwd, { extraDirs }) };
 }
 
-function writeWorkerFiles({ dir, workerId, runId, dataDir, mcpPath, settingsPath, logPath = null, permit = false, permitWaitMs = null, cwd = null, compactAt = null, notes = false, bind = null, extraDirs = null }) {
+function writeWorkerFiles({ dir, workerId, runId, dataDir, mcpPath, settingsPath, logPath = null, permit = false, permitWaitMs = null, cwd = null, notes = false, bind = null, extraDirs = null }) {
   fs.mkdirSync(dir, { recursive: true });
   const mcpJsonPath = fwd(path.join(dir, 'mcp.json'));
   const workerSettingsPath = fwd(path.join(dir, 'settings.json'));
@@ -161,7 +160,7 @@ function writeWorkerFiles({ dir, workerId, runId, dataDir, mcpPath, settingsPath
     JSON.stringify(mcpConfig({ workerId, runId, dataDir, mcpPath, logPath, permit, permitWaitMs, notes, bind }), null, 2) + '\n'
   );
   const plugins = readPluginConfig(settingsPath);
-  const hooks = { ...(CP.hooksBlock({ dir, compactAt }) || {}), ...guardHooks({ push: true }) }; // the guard hook always, with the worker flag, which turns on the push and stash checks (ADR 0085 and 0087: a worker, not the orchestrator); the compaction hooks only with the lever on
+  const hooks = { ...guardHooks({ push: true }) }; // the guard hook, with the worker flag, which turns on the push and stash checks (ADR 0085 and 0087: a worker, not the orchestrator)
   fs.writeFileSync(workerSettingsPath, JSON.stringify({ ...workerSettings(plugins.names, { cwd, extraDirs }), hooks }, null, 2) + '\n');
   return { mcpJsonPath, settingsPath: workerSettingsPath, plugins };
 }
@@ -242,7 +241,7 @@ function claudeLaunchArgv(opts) {
 // ADR 0021 amendment 4: the orchestrator is Opus 5.5. Sonnet 5 is retired.
 const DEFAULT_ORCHESTRATOR_MODEL = ORCHESTRATOR_MODEL;
 
-function orchestratorAdapterArgs({ runId, dataDir, mcpPath, logPath = null, compactAt = null, worktree = null, agentDefaultsPath = null, stopIdleOnDone = false, permissionPrompt = false }) {
+function orchestratorAdapterArgs({ runId, dataDir, mcpPath, logPath = null, worktree = null, agentDefaultsPath = null, stopIdleOnDone = false, permissionPrompt = false }) {
   const argv = [
     mcpPath || mcpServerPath(),
     '--role',
@@ -253,20 +252,19 @@ function orchestratorAdapterArgs({ runId, dataDir, mcpPath, logPath = null, comp
     fwd(path.resolve(dataDir)),
   ];
   if (logPath) argv.push('--log', fwd(logPath));
-  if (compactAt != null) argv.push('--compact-at', String(compactAt)); // ADR 0007 decision 3: the workers' lever
   if (worktree) argv.push('--worktree', fwd(path.resolve(worktree))); // the run's worktree: git_read's default (ADR 0054)
   if (agentDefaultsPath) argv.push('--agent-defaults', fwd(agentDefaultsPath)); // the config's per-agent-type defaults; absent when none are set
   if (permissionPrompt) argv.push('--permission-prompt'); // the run lever permission_prompt: the adapter lists the permission tools; absent when off
   return stopIdleOnDone ? [...argv, '--stop-idle-on-done'] : argv; // ADR 0058: the run lever stop_idle_on_done; absent when off
 }
 
-function orchestratorMcpConfig({ runId, dataDir, mcpPath, logPath = null, compactAt = null, worktree = null, agentDefaultsPath = null, bind = null, stopIdleOnDone = false, permissionPrompt = false }) {
+function orchestratorMcpConfig({ runId, dataDir, mcpPath, logPath = null, worktree = null, agentDefaultsPath = null, bind = null, stopIdleOnDone = false, permissionPrompt = false }) {
   return {
     mcpServers: {
       [MCP_SERVER_NAME]: {
         type: 'stdio',
         command: fwd(process.execPath),
-        args: [...orchestratorAdapterArgs({ runId, dataDir, mcpPath, logPath, compactAt, worktree, agentDefaultsPath, stopIdleOnDone, permissionPrompt }), ...(bind ? ['--bind', bind] : [])], // ADR 0045
+        args: [...orchestratorAdapterArgs({ runId, dataDir, mcpPath, logPath, worktree, agentDefaultsPath, stopIdleOnDone, permissionPrompt }), ...(bind ? ['--bind', bind] : [])], // ADR 0045
       },
     },
   };
@@ -284,7 +282,7 @@ function assertOutsideDataDir(dir, dataDir) {
 }
 
 // The adapter is told the run's worktree (`cwd`): git_read's default directory (ADR 0054 decision 2).
-function writeOrchestratorFiles({ dir, runId, dataDir, mcpPath, settingsPath, logPath = null, cwd = null, compactAt = null, agentDefaults = null, bind = null, stopIdleOnDone = false, permissionPrompt = false, killGuard = false }) {
+function writeOrchestratorFiles({ dir, runId, dataDir, mcpPath, settingsPath, logPath = null, cwd = null, agentDefaults = null, bind = null, stopIdleOnDone = false, permissionPrompt = false, killGuard = false }) {
   const outDir = assertOutsideDataDir(dir, dataDir);
   fs.mkdirSync(outDir, { recursive: true });
   const agentDefaultsPath = require('./agent-defaults.cjs').writeFile(outDir, agentDefaults); // null unless the config sets a worker type's default
@@ -292,7 +290,7 @@ function writeOrchestratorFiles({ dir, runId, dataDir, mcpPath, settingsPath, lo
   const orchSettingsPath = fwd(path.join(outDir, 'settings.json'));
   fs.writeFileSync(
     mcpJsonPath,
-    JSON.stringify(orchestratorMcpConfig({ runId, dataDir, mcpPath, logPath, compactAt, worktree: cwd, agentDefaultsPath, bind, stopIdleOnDone, permissionPrompt }), null, 2) + '\n'
+    JSON.stringify(orchestratorMcpConfig({ runId, dataDir, mcpPath, logPath, worktree: cwd, agentDefaultsPath, bind, stopIdleOnDone, permissionPrompt }), null, 2) + '\n'
   );
   // Same hygiene as a worker (ADR 0007 §6): the operator's plugins and their hooks are disabled, so
   // the orchestrator's own context is not shaped by whatever is installed on the host. For the
