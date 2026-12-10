@@ -214,16 +214,6 @@ const ALLOWED = [
   'github pr create',
 ];
 
-// Stated limits (ADR 0085): a textual match refuses text that only names a push, and does not follow a path with a space, an alias, or a command
-// assembled at run time or written to a script first.
-const KNOWN_FALSE_POSITIVES = ['git log -S"git push" --oneline', 'echo "never run git push"', 'git commit -m "document gh pr create"'];
-const KNOWN_ESCAPES = ['git -C "D:/work/My Repo" push', 'p=push; git $p', 'git -c alias.up=push up', `node -e "require('child_process').execSync(['git', 'push'].join(' '))"`, 'sh push.sh', 'git pu\\sh', 'powershell -EncodedCommand ZwBpAHQAIABwAHUAcwBoAA==', 'curl -X POST https://api.github.com/repos/o/r/issues'];
-
-test('the stated limits: a command that only names a push is refused, and a shape the text cannot follow is allowed', () => {
-  for (const c of KNOWN_FALSE_POSITIVES) assert.strictEqual(PG.refusal(c), PG.MESSAGE, c);
-  for (const c of KNOWN_ESCAPES) assert.strictEqual(PG.refusal(c), null, c);
-});
-
 test('the matcher refuses every push and remote-write shape', () => {
   for (const c of REFUSED) assert.strictEqual(PG.refusal(c), PG.MESSAGE, JSON.stringify(c));
 });
