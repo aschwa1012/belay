@@ -4,7 +4,7 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
 
 ## Status
 
-- **0.6.0, early.** belay is built and used by one developer. Spec keys, defaults and the store layout can still change between releases. Read [CHANGELOG.md](../CHANGELOG.md) before you upgrade.
+- **0.6.1, early.** belay is built and used by one developer. Spec keys, defaults and the store layout can still change between releases. Read [CHANGELOG.md](../CHANGELOG.md) before you upgrade.
 - **Windows only.** belay runs on Windows 10 and 11. It does not work on macOS or Linux yet.
 
 ## What belay is not
@@ -22,7 +22,7 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
 - **Notes are on.** Workers hand back short notes for later runs of the same project. `belay settings memory.notes false` turns them off.
 - **Uncommitted changes are not in the workers' trees.** Each task's worktree is cut from your last commit. Commit what the workers should see before you start.
 - **Your own Claude Code setup is off inside a run, by default.** The orchestrator and workers run with belay's tools and belay's one MCP server. They do not get your settings, plugins, skills, other MCP servers, global `CLAUDE.md` or auto memory. The orchestrator can also message other Claude sessions on this machine (`SendMessage`, `ListAgents`). Your project's own `CLAUDE.md` and `CLAUDE.local.md` are passed in, as they are on disk when the run starts. With `worker_surface` set to `pass` (opt-in, in `belay.config.json`, or per agent type), an agent also gets a copy of your global `CLAUDE.md` frozen at the run's start.
-- **The `pass` worker surface covers Claude Code builders only.** With `worker_surface: "pass"`, a Claude Code builder worker launches on your own Claude Code setup (settings, plugins, servers, skills and built-in tools). A reviewer, a researcher, a worker on a review task, belay's stage jobs and Codex workers still launch locked. Account connectors stay off. The tools that start agents or message other sessions stay denied unless `workers.allow_subagents: true` is set. A spawn's `allowed_tools` narrows no built-in tool in pass mode yet.
+- **The `pass` worker surface covers Claude Code workers other than reviewers and researchers.** With `worker_surface: "pass"`, a Claude Code worker other than a reviewer or researcher, whose task is not a review, launches on your own Claude Code setup (settings, plugins, servers, skills and built-in tools). A reviewer, a researcher, a worker on a review task, belay's stage jobs and Codex workers still launch locked. Account connectors stay off. The tools that start agents or message other sessions stay denied unless `workers.allow_subagents: true` is set. A spawn's `allowed_tools` narrows no built-in tool in pass mode yet. If rewriting a worker's launch files fails when its mode changes, the next launch is refused with an error that names the settings file, not the failed write. The size of the frozen global instruction file is not bounded.
 - **Permission mode.** belay starts the orchestrator and every worker in Claude Code's `auto` permission mode. If Claude Code gives the orchestrator another mode, belay ends the session and says which mode it got.
 - **`/model` and `/effort` are checked at the first reply only.**
   - A `/model` typed before the orchestrator's first reply is recorded, and the run still ends normally.
@@ -35,13 +35,14 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
   - `.belay\` inside the project;
   - run files in `%TEMP%\belay-run\<run-id>\`.
 
-  At the end of a run, belay removes the finished worktrees and keeps every branch. At the start of a run, it removes the finished worktrees earlier runs left behind. Set `"keep_task_worktrees": true` in a spec to keep them. Work that landed some other way, such as a squash pull request, reads as not merged unless you name a ref you keep current: `"landed_on": "origin/main"` in the spec, `run.landed_on` in `belay.config.json`, or `belay worktree prune --landed-on origin/main`. belay never fetches it. The checks lean toward "not landed", with one exception: the merge check runs the merge drivers your repository's config names, so a driver such as `merge=ours` can make it read a change as landed that the ref overrode.
-- **Commit what `belay init` wrote before your first run.** A merge into your branch is refused while `belay.config.json` and `.gitignore` (and `belay-spec.json`, if you made one) are uncommitted.
+  At the end of a run, belay removes the finished worktrees and keeps every branch. At the start of a run, it removes the finished worktrees earlier runs left behind. Set `"keep_task_worktrees": true` in a spec to keep them. Work that landed some other way, such as a squash pull request, reads as not merged unless you name a ref you keep current: `"landed_on": "origin/main"` in the spec, `run.landed_on` in `belay.config.json`, or `belay worktree prune --landed-on origin/main`. belay never fetches it. The checks lean toward "not landed", with two exceptions: the merge check runs the merge drivers your repository's config names, so a driver such as `merge=ours` can make it read a change as landed that the ref overrode, and a change that only switches line endings can match a commit of the ref that reverses it.
+- **Commit what `belay init` wrote before your first run.** A merge into your branch is refused while `belay.config.json` and `.gitignore` (and `belay-spec.json`, if you made one) are uncommitted. The refusal names up to three such paths and never lists the run store. If the configured data folder and the folder on disk differ only in letter case, the store's paths are listed among yours, and the refusal for the run's integration tree keeps its old wording, without paths.
 
 ## Workers
 
 - **Builders do not start in the worktree.** A Claude Code builder's session starts in a folder of its own, `.belay\workers\<id>\home`. The folder that holds the run's worktrees is added to the session, and the builder works in its task's worktree by absolute path. Git hooks and git config in the worktree still apply to its commits.
 - **A worker's writes are not fenced to its tree.** That covers Edit, Write and shell commands.
+- **A worker's shell cannot start its own `claude` or `codex` session, but the guard is a textual net.** It covers Claude Code workers only (a Codex worker has no guard hook), and `workers.allow_subagents: true` lifts it. A script written to disk, a command built at run time, an alias, or a substitution inside double quotes escapes it. `start "" claude -p x`, `Start-Process` with its arguments as one quoted string and `codex "prompt"` with no subcommand are not caught, and `claude --debug mcp list` is refused.
 - **Commit attribution lines fail a task.** A worker's commit with a `Co-Authored-By` or "Generated with Claude Code" line fails that task's check. Set `"allow_commit_attribution": true` to allow them.
 - **Checks run without a shell.**
   - `npm` and `npx` start only when npm is installed beside the Node that runs belay, as the standard Node.js installer does.
@@ -58,6 +59,8 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
 - **A worker spawned by hand is not stopped when its work is done**, unless the run sets `stop_idle_on_done`. A worker the plan spawned is stopped once its work is merged or cancelled.
 - **A red merged head holds the tasks that depend on it.** While the merged code's checks fail and the plan's own fix rounds cannot repair it, tasks that depend on the red tasks wait until the head is green.
 - **A silent worker is restarted only if it is a Claude Code worker.**
+- **A dependent task is cut when its dependency is done.** Under a plan that does not merge, a task with one finished dependency is cut from the dependency's branch, possibly before its review, so a later fix to the dependency is not in the dependent's tree. A dependent whose tree the orchestrator makes at task creation is still cut from the repository's head. If the dependency's tree and branch were removed, the dependent's build fails. Merging both tasks by hand into a new branch needs an explicit base.
+- **A failed-review wake leaves the merge to the orchestrator.** After another reviewer holds a re-review, the orchestrator's own merge of the fix does not lift the halt. A very long cause is cut to its start and end.
 - **Other wakes.** Besides the cases the README names, the orchestrator is also woken for a step the plan leaves to it (a plan with no review step), an evaluation the plan cannot carry (a commit refused for a reason other than a hook, or a review with no verdict after one re-ask), and a silent worker the plan did not start.
 
 ## Reviews
@@ -69,6 +72,7 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
   - review leases that end with no comparison.
 
   For work that matters, read the merged diff before you land it.
+- **A reviewer's notes may name no tree.** A Claude Code reviewer has no tree of its own, so belay uses the live tree of the work its task depends on when that is exactly one tree. A review whose task depends on work in two different trees records no tree for its notes and head, and a home builder whose own tree was removed while its dependency's tree is live resolves to the dependency's tree.
 - **belay can refuse a re-review because it could not read the reviewer's tree.** The refusal names the cause:
   - a `git stash` in the repository during the review;
   - a flagged file;
@@ -81,8 +85,8 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
 
 - **Merges run one at a time.** All the check commands of a merge you or the orchestrator make share a 540-second budget, so keep checks short. A merge the run's plan makes gets the sum of its commands' own time-outs instead, at most 6 hours.
 - **A merge can run with no checks** when the run sets no `merge_checks` and its tasks name no acceptance commands. Set `merge_checks` in the run spec, or as `run.merge_checks` in `belay.config.json`.
-- **A merge made by hand is accepted for unreviewed or refuted work.** `belay worktree merge` is your override: it prints the review state it merged over (held, refuted by which worker, not reviewed, or not yet decided; also `review_at_merge` in `--json`) and that the run's merge checks were not run, but it does not refuse.
-- **Read the last merge's result before you land.** A headless run that ends with failing merged code still exits 0; only its closing "needs a look" line and the receipt say the head is red. A merge made with `evaluate: false` and a check of its own lifts a red-head halt; the done wake and the closing report then say which earlier check was not re-run, and the "needs a look" line still reads the head as red.
+- **A merge made by hand is accepted for unreviewed or refuted work.** `belay worktree merge` is your override: it prints the review state it merged over (held, refuted by which worker, not reviewed, or not yet decided; also `review_at_merge` in `--json`) and that the run's merge checks were not run, but it does not refuse. A run whose id is literally `cli` has its merge checks run on every hand merge.
+- **Read the last merge's result before you land.** A headless run that ends with failing merged code still exits 0; only its closing "needs a look" line and the receipt say the head is red. A merge made with `evaluate: false` and a check of its own lifts a red-head halt; the done wake and the closing report then say which earlier check was not re-run, and the "needs a look" line still reads the head as red. A done wake that runs short of room drops that clause; it never falls back to "checks passed".
 - **Landing when your branch has moved.** If `git merge --ff-only belay/integrate/<run-id>` refuses because your branch has moved, `git merge belay/integrate/<run-id>` makes a merge that belay has not checked.
 - **After you quit, belay's exit text does not say what merged or give the land command.** It prints what the run cost and, when something needs it, a "needs a look" line. When the work is done, the orchestrator tells you what merged and gives the command that lands it: ask it for the closing report before you quit if you have not seen it. For the rest use the orchestrator's closing report (`belay transcript <run-id>` for a headless run) and `belay receipts <run-id>`.
 
@@ -90,7 +94,7 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
 
 - **Keep the machine awake for long runs.** The silent-worker, stall and orchestrator-silence checks count only awake time, and a busy worker keeps its lease through a sleep. The run's time limit, the merge check budget and a few internal wait bounds still run on the clock, so a sleep may count against them.
 - **A run with `"policy": null` gets no stall wake.**
-- **A large run's task list is cut to fit.** The orchestrator's task list keeps a finished task to one short row. When the answer is still over about 9 KB, the oldest finished rows are named by id only, or rows that still need a look become stubs; the orchestrator asks for a task by id to see it in full.
+- **A large run's task list is cut to fit.** The orchestrator's task list keeps a finished task to one short row. When the answer is still over about 9 KB, the oldest finished rows are named by id only, or rows that still need a look become stubs; the orchestrator asks for a task by id to see it in full. At 400 tasks the answer can still be 23 to 40 KB with every open row a stub.
 - **The close takes a while.** belay prints a line when the tree clean-up starts. It can take a while, so wait for the receipt.
 - **Ctrl-C during the close** cuts the clean-up stages short.
 - **A git trace file can stay in the temp folder.** belay traces some git calls to a file in the temp folder that holds git's arguments and repository paths. It removes the file when it exits during such a call, but a killed belay process leaves it until a later belay command that runs git removes it, and a git command started after the exit (from a hook, say) can write it again.
@@ -128,9 +132,9 @@ Codex CLI workers are supported, with limits:
 
 - A builder or reviewer shared by several tasks must be Claude Code.
 - Codex workers cannot be interrupted or paused. Stop them and restart them instead.
-- belay's push, stash, kill-by-name and drive-root `/tmp` refusals apply only to Claude Code workers.
+- belay's push, stash, kill-by-name and drive-root `/tmp` refusals, and the guard against starting a session, apply only to Claude Code workers.
 - Codex reports no dollars, so `belay agents` and `belay receipts` show its cost as not priced (with its tokens), and the panel shows it as `$ —`, not yet recorded. A budget cannot limit a Codex-only run. `belay agents` shows the effort it was given, but `belay agents` and `belay receipts` show no model for it: belay keeps the model it asked for, not the one Codex used. Its token counts across resumed turns may be counted twice; this is not verified.
-- The one-writer-per-tree rule covers Claude Code workers only, so a Codex worker can be given a task in a tree another worker is using.
+- The one-writer-per-tree rule is only partly enforced for Codex. A Codex worker cannot take a task in a tree where another worker holds a work lease, but between a Codex worker's release and belay's commit of its tree no lease is held, so another worker could take a sibling task in that gap.
 - A Codex worker whose working folder is the project root can write the project's `.belay` folder. Give Codex workers a task tree.
 - A fix for a merge conflict or a failed merge check in Codex work goes to a Claude Code coder.
 
@@ -141,4 +145,4 @@ Codex support has had far less use than Claude Code support.
 - **`belay worktree prune` only recognises work merged into a branch the run merged into (its integration branch, or yours), or landed on the ref you name with `landed_on`.** Work that landed another way, such as a squash pull request with no `landed_on` set, is kept; `belay worktree remove <task-id>` removes it.
 - **A crashed run leaves its worktrees**, and reads "never ended" in status, until the next `belay run` in that project, which cleans up its trees and records its end once it can prove the run's processes are gone. `belay worktree prune --yes` removes the trees sooner.
 - **An old run cannot be resumed with its orchestrator's conversation.** Start a new run. Its branches and kept worktrees stay.
-- **Starting a run again with the same run id** is refused once that run has ended or holds tasks. `--continue` starts it anyway, and then the first launch's `run.json` is overwritten and the new orchestrator is not told what the run holds.
+- **Starting a run again with the same run id** is refused once that run has ended or holds tasks. `--continue` starts it anyway, and then the first launch's `run.json` is overwritten and the new orchestrator is not told what the run holds. A crashed run with no tasks is taken over without the flag, but needs `--continue` once another run has recorded its end.

@@ -97,7 +97,7 @@ belay runs on **Windows 10 and 11 only**. It runs Claude Code on your **Claude s
 belay also uses one embedding model, about 252 MB, downloaded once per machine, for searching notes. A run with notes on (the default) needs it; `belay init` offers the download and `belay doctor` checks it.
 
 ```powershell
-npm install -g github:aschwa1012/belay#v0.6.0
+npm install -g github:aschwa1012/belay#v0.6.1
 cd C:\path\to\your-project                      # a git repository with a commit
 belay init --gitignore                          # writes belay.config.json, creates .belay\, offers the model download
 belay doctor                                    # should say "ready to run"

@@ -1,18 +1,421 @@
 # Changelog
 
-## Unreleased
+## 0.6.1
 
-- worker_surface "pass" now launches a Claude Code builder worker on the
-  user's own Claude Code setup (their settings, plugins, servers, skills
-  and built-in tools), with account connectors off and the tools that
-  start agents or message other sessions denied. The default stays
-  "locked". workers.allow_subagents: true lifts the denied tools and the
-  guard against a worker's shell starting its own session. Reviewers,
-  researchers, stage jobs and Codex workers keep the locked launch.
-- In pass mode a worker outside a home folder loads the tree's own
-  instruction file and also gets the frozen copy of the project's.
-- A pass worker given a review task keeps its launch until its process
-  ends, then relaunches locked.
+A worker can run on your own Claude Code setup, and a run can bill an
+API key when you say so. Setting worker_surface to "pass" launches a
+builder worker with your settings, plugins, MCP servers and skills (the
+default stays "locked"), and belay receipts shows what each worker's
+session had. belay run --allow-api-key opts one run in to API-key
+billing. A task that depends on another is cut from that task's work,
+the orchestrator's task list is compact so a large run no longer
+overflows it, work that landed by a squash pull request can be named
+with landed_on so its tree is removed, and a worker gets up to five
+matching notes at task start. belay run refuses a run id that has ended
+unless you pass --continue. The compaction trigger compact_at_tokens is
+removed.
+
+Upgrade note (from 0.6.0)
+- end open runs before you upgrade. The worker tool list changed (three
+  old memory tools are gone), and a run left open across the upgrade can
+  have a worker launch refused by the launch check of 0.6.0
+- the store needs nothing from you. The schema version stays 3. 0.6.1
+  adds four nullable columns, three on the worker row (bg_running, a
+  flag for a background command; surface, the session record; and
+  api_key_source) and one on the run row (api_billing), and adds them
+  itself the first time a store owner opens a 0.6.0 store; no row is
+  rewritten. A store 0.6.1 has opened still opens in 0.6.0: the schema
+  version is unchanged, so it is not refused, and 0.6.0 does not read
+  the new columns. A 0.6.0 build that writes a worker or run row may
+  not keep their values, and moving back is untested
+- the first-message notes index lists up to five matching notes
+  (index_max_notes defaults to 5; it was 3). The byte bound of the index
+  is unchanged and still drops whole notes that do not fit. A spec or
+  config that sets index_max_notes keeps its value, and a run attached
+  again keeps the value it started with
+- compact_at_tokens was removed. In a spec, null is ignored with the
+  warning "compact_at_tokens was removed and is ignored (headless
+  sessions compact on their own); delete the key", printed by belay run
+  as "belay: warning: ...". Any other value refuses the run before it
+  starts: "compact_at_tokens was removed and cannot be turned on
+  (headless sessions compact on their own): delete the key". In the
+  config file or a stored run the key is not read and nothing is said.
+  The --compact-at adapter flag, the queued flag on a delivery
+  (delivered.queued), the queued_dropped fact in status and wait answers
+  and the compactions line of belay receipts are gone: a script or a
+  copied prompt that reads them gets nothing
+- belay run --continue: a run id that has ended, or that already holds
+  tasks, is now refused ("run <id> has ended and holds 3 tasks: to carry
+  it on, start it again with --continue; otherwise use another run_id
+  in the spec") and exits 1 with nothing written. Pass --continue to
+  carry the run on as before. A run id whose earlier start never ended
+  and holds no task is still taken over without it. The default run id
+  is fresh for every start, so an ordinary run never meets this
+- --allow-api-key and BELAY_ALLOW_API_KEY=1. Before, a Claude Code
+  session that reported an API credential was refused and belay removed
+  ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN from every launch. That
+  is still the default and nothing changes without the opt-in. With
+  belay run --allow-api-key, or BELAY_ALLOW_API_KEY=1 in the shell that
+  starts belay run, the run's Claude Code sessions, orchestrator
+  included, receive those two variables and the start check accepts any
+  credential source a session reports. belay run prints one line on
+  stderr before any session starts, naming where the opt-in came from
+  and which credential variables are present (names only, never a
+  value). Each worker row records the source its session reported, the
+  run row records the opt-in, and belay status shows both while belay
+  agents shows each worker's source. Only the person who starts belay
+  run can opt in: allow_api_key in a config file or a spec is refused
+  by name ("allow_api_key cannot be set in a file: start the run with
+  --allow-api-key"), and a process inside a worker's session, or inside
+  a run that already opted in, honours neither the flag nor the
+  variable.
+  Base-URL redirects, other vendors' keys and Codex launches stay
+  scrubbed either way
+- landed_on (new): a ref you keep current, such as origin/main, given
+  as landed_on in a run spec, run.landed_on in belay.config.json or
+  belay worktree prune --landed-on <ref>. Work counts as landed when its
+  head is an ancestor of the ref, merging it would change nothing, or
+  its combined patch equals one commit of the ref byte for byte apart
+  from line endings. A landed tree is removed like a merged one. With
+  no landed_on set nothing changes, and belay never fetches
+- the orchestrator's task_list answer is compact by default. A finished
+  task with nothing left to do is one short row, and when the answer is
+  still long the oldest finished rows are left out and named by id
+  (settled_left_out), then the oldest other rows are cut to a stub
+  (stub: true) until it fits. A caller that read the full list must now
+  ask for what it needs: task_ids returns any task whole, and view
+  debug returns the core's answer as it is. belay tasks, the panel and
+  every other reader are unchanged
+- worker_surface is a new setting, "locked" (the default) or "pass",
+  at the top of the config or per agent type
+  (agents.<type>.worker_surface), and workers.allow_subagents is a new
+  setting, false by default. belay settings lists both. With "locked"
+  nothing changes. "pass" launches a Claude Code worker that is not a
+  reviewer or researcher, and whose task is not a review, on your own
+  setup: your settings, plugins, skills, hooks, MCP servers and built-in
+  tools, with claude.ai account connectors turned off. What stays: the
+  subscription check, the version floor, the permission mode, belay's
+  own MCP server with exactly its own tools, and the home-folder
+  working directory. Reviewers, researchers, a worker on a review task,
+  stage jobs and Codex workers keep the locked launch, so a reviewer
+  sees only what belay gives it. The tools that start agents or message
+  other sessions (Agent, Task, Workflow, SendMessage, ListAgents,
+  TeamCreate, TeamDelete, RemoteTrigger, CronCreate, ScheduleWakeup)
+  are denied to a pass worker. workers.allow_subagents: true lifts that
+  denial
+- a worker's shell can no longer start its own Claude Code or Codex
+  session (claude -p, claude --print, codex exec and the like): the
+  guard hook refuses the command in Bash and PowerShell, in every
+  Claude Code worker in either surface (a Codex worker has no guard
+  hook), because belay has no row, budget or stop for such a session.
+  workers.allow_subagents: true lifts the guard
+- the instructions: with any agent set to pass, belay freezes your
+  global instruction file (CLAUDE.md in your Claude Code config folder)
+  at run start and gives it after the project's, to workers and both
+  orchestrators, also on a resume; belay status names the file. With
+  nothing set to pass, belay reads and copies nothing
+- allow_commit_attribution now also reaches belay's settings file for
+  workers and both orchestrators: with it on, your own attribution
+  settings apply (off stays off, your own text is used, no setting
+  leaves Claude Code's default, and a file belay cannot read keeps it
+  off). Off, the default, the file is as before
+- the orchestrator prompt templates changed and now carry
+  <!-- belay-prompt 0.6.1 -->, so belay run reports a prompt_file copied
+  from 0.6.0 or earlier as older. Make a fresh copy with belay prompt
+  --interactive (or --headless) --out <file> --force and re-add your own
+  text. What changed in each template since 0.6.0:
+  - both: the sentences about a delivery no longer mention a queued
+    delivery ("If delivered.sent is false" where it said "delivered.sent
+    and delivered.queued are false", twice in the headless prompt and
+    once in the interactive one), and the sentence on status no longer
+    says it shows queued messages that were dropped
+  - both: the sentence on reading task_list says a finished task that
+    needs nothing is one short row, how the oldest rows are named by id
+    or cut to a stub, and that task_ids gives any task whole
+  - both: a sentence says a build or review spawn in a plan may name
+    the worker's model and effort
+  - both: the sentence on the done wake says the head's checks passed,
+    "or you lifted its halt by hand; the wake says which check was not
+    re-run"
+  - interactive: the sentence on a merge awaiting approval says the
+    request expires when the run ends and the work then stays on the
+    integration branch
+- refusals and texts a script could match that changed: the new
+  --continue refusal and the allow_api_key refusal above; a worker's
+  call to memory_timeline, memory_list or memory_delete now fails
+  E_ROLE with "is no longer offered to a worker: memory_search finds
+  rows, memory_retrieve opens one by id"; the failed-review wake of a
+  self-review reads "Step review failed: E_SELF_REVIEW: reviewer <id>
+  cannot judge its own work; spawn or assign another reviewer. Halted."
+  where the error's long text was cut off at its size bound (it still
+  begins "Step review failed: E_SELF_REVIEW:"), and a reviewer that
+  died or whose work has no tree gives "Step review failed: <cause>.
+  Spawn or assign another reviewer." or "... Assign a named reviewer.";
+  the done wake after a halt lifted by hand reads "halt lifted by
+  hand, <check names> not re-run" where it said "checks passed"; belay
+  stop words a worker whose process was gone differently (see
+  Changed); a merge into your branch that is refused for a dirty tree
+  now names up to three of the uncommitted paths
+
+Added
+- belay receipts <run-id> prints one line per Claude Code worker: its
+  tool count, how many MCP servers, plugins, skills and agents it had,
+  its setting sources and the size of its first call. --json carries
+  the whole record: the built-in tools, each server and its status, the
+  plugin, skill and agent names, the denied tools, the memory paths
+  Claude Code reported, and the names (never the values) of your hook
+  events and env keys. A worker row holds it in its surface column (1
+  to 3 KB per worker, lists cut at fixed caps with the cut lists
+  named). A list a Claude Code version does not report is left out. A
+  Codex worker has no record
+- a build or review spawn in a task's plan can name model and effort
+  (build: { spawn: { agent_type: "coder", model: "<id>", effort:
+  "high" } }). They are checked as worker_spawn checks them and reach
+  every step that starts that worker, including a relaunch and a
+  replacement. Tasks that share a build label must name the same model
+  and effort. A plan that names neither is unchanged
+- belay run, belay init and belay doctor treat a run with memory off
+  (notes off and no first-message index) as needing no embedding model:
+  the run starts without it, the receipt says why (embedder.skipped), a
+  doctor check no longer counts a missing model as blocking and init no
+  longer lists the download
+
+Changed
+- the README is now a short introduction. Every caveat moved to
+  docs/known-limits.md, grouped by topic, and the package now ships
+  that page and CHANGELOG.md
+- a task that depends on another is cut from that task's work. Under a
+  plan that does not merge (integrate: null), a task with one finished
+  dependency, where neither plan merges, had its tree cut from the
+  repository's head and was built without the code it depends on. It is
+  now cut from the dependency's branch. A plan that merges is unchanged:
+  the dependent is cut from the run's integration branch, and a
+  dependent whose own plan merges is never cut from an unmerged branch
+- the orchestrator is woken once when you stop a worker with belay
+  worker stop: "belay: worker <id> was stopped by the operator after N
+  finished turns; it takes no more turns unless restarted." Before, it
+  found out from an error on its next call to that worker. A stop the
+  orchestrator asked for, a restart, the plan retiring a worker, the
+  idle close, the close of the run and a pause wake no one. belay worker
+  stop --kill gives this wake and no death wake
+- the wake for a review that cannot go ahead (the reviewer wrote the
+  work, died or has no tree) names the reviewer, keeps the cause and
+  says what to do, within the same size bound; a re-review says to
+  integrate once it holds
+- a worker waiting on its own background command, while it still holds
+  its task, counts as busy for the stall check, the stall reminder and
+  the headless idle close, for at most 30 minutes from the command's
+  start. Before, it read as idle: the orchestrator was woken needlessly
+  and a headless run could close under it. A worker that handed back its
+  task and left a command running still reads as idle. belay agents and
+  the status line still show such a worker as idle
+- when a run ends, its still-pending merge requests are closed as
+  expired, with a reason. They drop out of belay pending (belay pending
+  --all still shows them), belay approve cannot use them, and run.end
+  lists them in merges_expired. The answer the orchestrator gets for a
+  merge awaiting approval says the request expires when the run ends and
+  must not be offered to you afterwards. A pause closes nothing
+- a halt that the orchestrator lifts by hand (an integrate with
+  evaluate: false and a check of its own, after a merge failed its
+  checks) is no longer reported as "checks passed". The done wake says
+  "halt lifted by hand, <check names> not re-run", the closing report
+  says the failed check was not re-run, and the needs-a-look line still
+  reads the head as red. Nothing is refused and the halt lifts as before
+- the needs-a-look line at the end of belay run also reports a red head:
+  the newest merge that moved the run's integration branch failed its
+  checks and no later merge passed them, naming the task belay blames
+  when it knows one. The receipt's attention block carries it as
+  red_head. The exit code is unchanged. A later merge whose checks pass
+  clears it
+- belay worktree merge, your override, now prints what it went over,
+  after the merged entries: "review at merge: a held; b held, but not
+  for fix f9; c refuted by w7; d review not decided; f not reviewed",
+  and "the run's merge checks were not run" when they were not. It
+  prints nothing for a call that only hands back a merge the run's plan
+  already made. The merge, its exit code and --json are unchanged
+- belay init ends with what to commit before your first run:
+  belay.config.json, .gitignore (named only when init changed it) and
+  belay-spec.json if you made one, and that .belay/ is not to be
+  committed. A merge into your own branch refused for uncommitted files
+  now names up to three of them, and never lists the run store
+- belay worktree prune, the clean-up at the end of a run and the one at
+  the start of the next print "belay worktree remove <task-id>" beside a
+  tree they kept as not merged. The start-of-run line no longer says
+  prune removes every tree an earlier run left behind
+- belay stop words a worker whose process was gone by the time it looked
+  as one sentence: "worker w-5 pid 13: its process had already ended
+  when the stop checked its workers; nothing recorded its exit", or
+  "ended by this stop's kill of the orchestrator's process tree;
+  nothing recorded its exit" where it printed three facts that read as
+  a contradiction. The --json receipt is unchanged
+- a reviewer's notes keep their evidence paths: a Claude Code reviewer
+  has no tree of its own, so belay now uses the live tree of the work
+  its task depends on, when that is exactly one tree. Before, a path the
+  reviewer gave as an absolute path was dropped from its note, a false
+  "the worker row names no worktree" was recorded, a file citation
+  against its note could never uphold it, and its closed row had no
+  head.
+  Several trees or none are as before. The reviewer still loads nothing
+  from the tree it judges
+
+Fixed
+- a git trace file left in the temp folder: when the orchestrator's
+  session ended while belay was creating a worktree or merging, the
+  adapter exited before git's call returned and the file stayed.
+  belay now removes the files of its live git calls when the process
+  exits
+- an interactive run no longer ends at start on a Claude Code that
+  ships the claude-platform plugin built in: belay switches it off
+
+Removed
+- the compaction trigger: the compact_at_tokens spec key, the
+  --compact-at adapter flag, the queue of messages held for a worker
+  while it compacted, the queued flag on a delivery, queued_dropped in
+  status and wait answers and the compactions line of belay receipts.
+  Claude Code sessions compact on their own, and belay still reads their
+  compaction events and shows a compacted worker. A message sent while a
+  worker compacts goes straight to it, as it did without the key. The
+  "queued message can be dropped" limit of earlier releases is gone
+- memory_timeline, memory_list and memory_delete are no longer listed to
+  workers (the default worker listing drops from 8 tools to 5, 3244 to
+  2451 bytes). The core methods and the belay memory commands stay
+
+Tests and CI
+- tests that repeated a proof another test gives, or tested a stated
+  limit, were removed, and about 40 review-round test files were folded
+  into the files they belong to. No product code changed
+- tests of the removed compaction paths went with them
+
+Known limits
+- pass mode: a spawn's allowed_tools narrows no built-in tool; a pass
+  worker given a review task keeps its running process and relaunches
+  locked after it ends; a pass worker outside a home folder loads the
+  tree's own instruction file and also gets the frozen copy of the
+  project's; the frozen copy of your global instructions, like the
+  project's, stays in the run's data folder, so keep that folder out of
+  version control, and a top-level pass with every type set back to
+  locked still makes the copy; the denied-tool check matches exact tool
+  names, so a tool a Claude Code upgrade adds is not denied until named;
+  your own hooks, plugins and servers run as they do for you. Pass
+  launches were checked against the test executable and earlier
+  measurements of the same flags, not a live Claude Code session; if
+  rewriting a worker's launch files fails when its mode changes, the
+  next launch is refused with an error that names the settings file,
+  not the failed write; the size of the frozen global instruction file
+  is not bounded
+- the surface record is what the session reports about itself; its first
+  call size covers the latest launch only, null after a resume or
+  restart until that launch's first turn ends
+- the guard against a worker's shell starting a session is a textual
+  net: a script written to disk, a command built at run time, an alias,
+  or a substitution inside double quotes escapes it. start "" claude -p
+  and Start-Process with its arguments as one quoted string are not
+  caught, codex "prompt" with no subcommand is not caught, and claude
+  --debug mcp list is refused
+- allow_commit_attribution: a project's own .claude/settings.json
+  attribution is not read, your attribution text is written into the
+  worker's settings file under belay's data folder, and memory stage
+  jobs do not get it
+- API-key billing: the orchestrator of a run without the opt-in can
+  start a nested run with the flag, though its environment holds no key
+  and a default run refuses a login that reports one; the billing record
+  on a run can be rewritten by a local process that claims the
+  operator's role, though it cannot turn billing on; an interactive
+  orchestrator does not report its credential source and status says
+  so. A run that sets ANTHROPIC_API_KEY without the opt-in is not
+  refused: belay removes the variable and the session runs on your
+  login
+- the dependent task's tree: a dependent whose tree the orchestrator
+  makes at task creation is still cut from the repository's head; it is
+  cut when the dependency is done, possibly before its review, so a
+  later fix to the dependency is not in it; and when the dependency's
+  tree and branch were removed its build now fails, where it was built
+  from the head; merging both tasks by hand into a new branch needs an
+  explicit base
+- a reviewer's notes: a home builder whose own tree was removed while
+  its dependency's tree is still live resolves to the dependency's
+  tree, and a review whose task depends on work in two different trees
+  still records no tree for its notes and head
+- the failed-review wake: after another reviewer holds a re-review, the
+  orchestrator's own merge of the fix does not lift the halt, and a
+  very long cause is cut to its start and end
+- a red head halt lifted by hand: a check whose command was changed
+  before it ran again reads as passed once any later merge with task
+  checks is green, a later merge made with evaluate: false makes a red
+  head read as not red, and a merge of several tasks that stops on a
+  conflict after earlier work landed and failed its checks is not
+  counted on the needs-a-look line. A merge into your own branch is not
+  counted as the run's head. A done wake that runs short of room drops
+  the "halt lifted by hand" clause, and never falls back to "checks
+  passed"
+- belay init and the dirty-branch refusal: if the configured data
+  folder and the folder on disk differ only in letter case, the run
+  store's paths are listed among yours, and the refusal for the run's
+  integration tree keeps its old wording without paths
+- belay worktree merge: a run whose id is literally cli has its merge
+  checks run on every hand merge, and "refuted by" names the reviewing
+  worker's id
+- pending merge requests at run end: an approval given while the run is
+  closing is recorded and never used, and a later belay approve says the
+  request expired only while another run is open
+- a worker waiting on a background command is marked busy for up to 30
+  minutes from the command's start, not from its last output, and also
+  when store reads keep failing
+- the git trace file: a process that is killed, or ended by Ctrl-C or a
+  closed console, runs no exit handler and leaves the file until a later
+  belay command that runs git removes it, and a git command that starts
+  after belay exited can write it again
+- an operator's stop is announced when an interactive orchestrator runs
+  belay worker stop through its own shell, a stop that lands before a
+  worker's death is recorded reads as stopped, and no test shows the
+  wake reaching a real orchestrator session
+- landed_on: the merge check runs the merge drivers your repository's
+  config names, so a driver such as merge=ours can make work read as
+  landed; a change that only switches line endings can match a commit
+  that reverses it; in a repository with SHA-256 object ids the patch
+  comparison never matches (the other two checks still work); the checks
+  of one clean-up stop after ten seconds, trees not reached are kept and
+  that is said once; prune still does not recognise a squash merge
+  unless landed_on names the ref
+- a plan spawn's model is not checked when the task is created: a
+  mistyped id fails when the worker starts; tasks that share a review
+  label get the first reviewer's model
+- the compact task list: at 400 tasks the answer is still 23 to 40 KB
+  with every open row a stub, a stubbed row needs one more call to read
+  in full, and under a states filter the state of a task's dependency
+  may not be in the answer
+- belay run --continue still overwrites the earlier launch's run.json
+  and does not tell the new orchestrator what the run holds, and
+  --continue on a run id with no earlier run starts a fresh run without
+  saying so, and a crashed run with no tasks, which a start takes over
+  without the flag, needs --continue once another run has recorded its
+  end
+- a run with memory off: doctor reads the configuration only, so a spec
+  that turns notes on over a configuration that turns them off is
+  refused at the model check; with notes off and a heavy retrieval
+  profile set the heavy models are still warmed; the first legacy
+  memory call in such a run loads the model inside the call
+- a worker's notes index of five notes: whether the fourth and fifth
+  notes help a worker has not been measured, and a note dropped for the
+  byte bound is not announced to the worker
+- belay worktree prune after a cut or failed clean-up can list a tree
+  with uncommitted changes, which belay worktree remove refuses without
+  --force, saying so
+- right after the upgrade, until the next store owner starts, a read
+  opens its copy of the store twice, because the stamp of the build that
+  last wrote the store differs: about 50 ms slower with a 70 MB log
+- a worker session left open across the upgrade keeps its old tool list
+  until it is relaunched; a call by a removed name is refused with the
+  remedy
+- a later built-in plugin that belay does not know ends an interactive
+  run at start, with a message naming it: update belay, or name it
+  false under enabledPlugins in your own Claude Code settings
+- carried from 0.6.0: the limits listed under 0.6.0 still apply, and so
+  do those it carried from 0.5.3 and 0.5.0. Three limits of earlier
+  releases are gone: a message held while a worker compacts can be
+  dropped, a worker waiting on its own background command reads as
+  idle (belay agents and the status line still show it so), and a hand
+  merge says nothing about the review it skipped
 
 ## 0.6.0
 
