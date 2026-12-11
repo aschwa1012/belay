@@ -39,7 +39,6 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const crypto = require('node:crypto');
 
 const L = require('./launch.cjs');
 const P = require('./process.cjs');
@@ -131,6 +130,8 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
   const leftovers = require('./orchestrator-leftovers.cjs').createLeftovers({ child, P, state, core, runId }); // ADR 0054 amendment 2
   const preClose = require('./pre-close-wake.cjs').createPreCloseNotice({ core, runId }); // ADR 0065 amendment 1
   const callWatcher = require('./call-wake.cjs').createCallWatcher({ core, runId });
+  const { writeStdinLine, writeWake } = require('./orchestrator-writes.cjs').createWrites({ child, state, parser, silence, t0, getHold: () => hold, planned: { value: () => planned.value() }, dataDir, runId, wakeText });
+  const bg = require('./orchestrator-bg.cjs').createOrchestratorBg(); // its own background work holds the idle close (orchestrator-bg.cjs)
   const outage = require('./headless-outage.cjs').create({ runId, writeWake }); // a store that cannot be read, told to the orchestrator (headless-outage.cjs)
   const policyWatcher = require('./policy-wakes.cjs').createPolicyWatcher({ core, runId, enabled: !!spec.policy, dataDir }); // ADR 0073: the exceptions of a run under a plan
   const planned = require('./planned.cjs').createPlanned({ core, runId }); // whether the run has a plan, read from the store (the same rule on every delivery path)
@@ -214,46 +215,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
   const expireStalePendingWrites = () => PW.expireStale(state, Date.now() - t0, mcpToolTimeoutMs);
   const awaitingWakeIds = () => PW.awaitingIds(state, Date.now() - t0, mcpToolTimeoutMs);
 
-  // Writes one line to the child's stdin in the shape both the prompt and a wake take, and records
-  // what was written on the FIFO, keyed by the parser's own write index (5b-2: the parser correlates
-  // a turn to this exact write by the order of `system/init`, not by FIFO position), so a later turn
-  // end can tell what it answered. `forWorkerId` is null for the prompt itself; `wakeRecord` is the
-  // exact object pushed to `state.wakes` for a worker's wake, so a later match can stamp it directly.
-  function writeStdinLine(text, forWorkerId, wakeRecord) {
-    if (child.stdin && child.stdin.destroyed || state.stdinError) return false; // the pipe is broken: nothing was written, so nothing is recorded
-    try {
-      // The uuid is what the substrate's `command_lifecycle` events name this write by (pending-writes.cjs).
-      const uuid = crypto.randomUUID(); silence.wrote(uuid); // before the write: Claude Code's acknowledgement of it is not output (orchestrator-silence.cjs)
-      const line = JSON.stringify({ type: 'user', uuid, message: { role: 'user', content: [{ type: 'text', text }] } }) + '\n';
-      child.stdin.write(line);
-      const index = parser.noteStdinWrite(uuid);
-      state.pendingWrites.push({ index, worker_id: forWorkerId, at_ms: Date.now() - t0, wakeRecord: wakeRecord || null });
-      return true;
-    } catch { return false; } // the child died before it could take this write; the exit handler settles the run
-  }
-  // One wake event from diffWorkers: render its text, write it to stdin (unless the run is already finishing, in which case it is
-  // suppressed and named why), and record it either way. No worker output reaches `text`: `wakeText` carries only the id, the turn and the exit facts.
-  // `orchestrator_idle_at_write` reads `state.idle` HERE, at the instant of the write, not a snapshot a store round trip can leave stale (5b).
-  function writeWake(ev) {
-    if (state.finishing) {
-      state.wakesSuppressed.push({ ...ev, reason: 'stdin already closed when this event was found' });
-      return;
-    }
-    // ADR 0074: a policy exception is delivered once: the wake claims it (run-digest.cjs), and a claim already held means it was told. A claim that
-    // cannot be made delivers the wake: an exception is never lost for want of a file.
-    // A worker death or stale record has the same key, and is claimed only once a plan is in force (the plan's relaunch and silence steps read the claim).
-    const uid = require('./run-digest.cjs').wakeUid(ev);
-    if (uid && (ev.exception || ev.event === 'policy_done' || planned.value())) {
-      let won = true;
-      try { won = require('./run-digest.cjs').claimException({ dataDir, runId, uid }); } catch { won = true; }
-      if (!won) { state.wakesSuppressed.push({ ...ev, reason: 'already delivered (its claim is held)' }); return; }
-    }
-    const text = wakeText(ev);
-    const rec = require('./wake-record.cjs').wakeRecord(ev, text, Date.now() - t0, state.idle);
-    if (!ev.unheld && hold.holdWake(rec, text)) return; // 6f design item 2: held while paused, never suppressed; the budget pause's own wake is the one not held
-    if (writeStdinLine(text, ev.worker_id, rec)) state.wakes.push(rec);
-    else state.wakesSuppressed.push({ ...ev, reason: 'stdin was broken when this event was found' });
-  }
+  // The stdin writes (writeStdinLine, writeWake) live in orchestrator-writes.cjs, built where `outage` below needs them.
 
   // 5b: one poll chain for the run's whole life, from the moment the ready check begins until the
   // run is finishing — not only while the orchestrator is idle, because a worker can finish a turn
@@ -310,7 +272,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
     outage.read(policyWatcher.snapshot()); if (state.finishing) return; // a wake's own write may have found the child already gone
 
     if (pollAgain) { pollHandle = setTimeout(pollOnce, pollMs); return; } // a turn ended after the read: decide on the re-poll's rows
-    if ((state.idle || silence.check()) && await require('./orchestrator-idle-close.cjs').idleClose({ silence, state, rows, runId, pending_deaths, turnAtCall, hold, awaitingWakeIds, callWatcher, recordHold, preClose, writeWake, closeThenKillOnDeadline, policyWatcher, stall: require('./stall-wake.cjs').of(state, { core, runId, planned: () => planned.value() }), flushDigest: require('./digest-wake.cjs').closer({ core, dataDir, runId, state, writeWake, armed: () => !!policyWatcher.snapshot() || planned.value() }) })) return;
+    if ((state.idle || silence.check()) && await require('./orchestrator-idle-close.cjs').idleClose({ silence, state, rows, runId, pending_deaths, turnAtCall, hold, awaitingWakeIds, callWatcher, bg, recordHold, preClose, writeWake, closeThenKillOnDeadline, policyWatcher, stall: require('./stall-wake.cjs').of(state, { core, runId, planned: () => planned.value() }), flushDigest: require('./digest-wake.cjs').closer({ core, dataDir, runId, state, writeWake, armed: () => !!policyWatcher.snapshot() || planned.value() }) })) return;
     pollHandle = setTimeout(pollOnce, pollMs);
   }
 
@@ -359,6 +321,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
       pollOnce();
       return;
     }
+    if (ev.kind === 'bg_task') { bg.note(ev); return; }
     if (ev.kind === 'control_response') { hold.onControlResponse(ev); return; } // 6f amendment 3 decision 4.3
     if (ev.kind === 'turn_end') {
       state.turns += 1; usage.onTurnEnd(ev); if (spec.budgetWake) spec.budgetWake.noteOrchestratorCost(usage.snapshot().orch_cost_usd); // a budgeted run counts the orchestrator's cost
