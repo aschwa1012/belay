@@ -17,6 +17,7 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
 ## Setting up and starting a run
 
 - **Claude Code version.** Below 2.1.280, the session is ended at or soon after your first message. Check with `claude --version` and update Claude Code first.
+- **A new built-in plugin in Claude Code.** belay switches off the built-in plugin it knows of (`claude-platform`). If a later Claude Code adds another, an interactive run ends at start with a message naming it. Update belay, or add `"<name>@builtin": false` under `enabledPlugins` in your own Claude Code settings: belay carries every name there into its launch as off.
 - **The embedding model.** belay downloads one embedding model, about 252 MB, once per machine. A run with notes on warms the model before anything starts, and refuses to start if it cannot load it. `belay embedder fetch` downloads it. To start without it, use `belay settings memory.on_embedder_failure keyword` (keyword search only) or `off` (no memory). A run with notes off (and no first-message index) does not need the model.
 - **Notes are on.** Workers hand back short notes for later runs of the same project. `belay settings memory.notes false` turns them off.
 - **Uncommitted changes are not in the workers' trees.** Each task's worktree is cut from your last commit. Commit what the workers should see before you start.

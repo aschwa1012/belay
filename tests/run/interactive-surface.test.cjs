@@ -161,6 +161,8 @@ test('debug: user_plugins_disabled needs 0 enabled user plugins and Commands: 0'
   const user = S.checkDebugLog(DEBUG + '2026-10-07T18:28:35.289Z [DEBUG] Checking plugin example-plugin: skillsPath=exists, skillsPaths=0 paths\n', REQ);
   assert.deepStrictEqual(failedNames(user), ['user_plugins_disabled']);
   assert.match(user.checks.find((c) => c.name === 'user_plugins_disabled').detail, /example-plugin/);
+  const shipped = S.checkDebugLog(DEBUG + '2026-10-07T18:28:35.289Z [DEBUG] Checking plugin claude-platform: skillsPath=exists, skillsPaths=1 paths\n', REQ);
+  assert.match(shipped.checks.find((c) => c.name === 'user_plugins_disabled').detail, /ships built in/);
   const builtin = S.checkDebugLog(DEBUG + '2026-10-07T18:28:35.289Z [DEBUG] Checking plugin cc-plugin-diff: skillsPath=none, skillsPaths=0 paths\n', REQ);
   assert.strictEqual(builtin.ok, true, 'the builtin cc-plugin-* entries C1 shows enabled are not user plugins');
   const cmds = S.checkDebugLog(DEBUG.replace('Commands: 0', 'Commands: 11'), REQ);
