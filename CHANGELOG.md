@@ -264,6 +264,8 @@ Fixed
   adapter exited before git's call returned and the file stayed.
   belay now removes the files of its live git calls when the process
   exits
+- an interactive run no longer ends at start on a Claude Code that
+  ships the claude-platform plugin built in: belay switches it off
 
 Removed
 - the compaction trigger: the compact_at_tokens spec key, the
@@ -405,6 +407,9 @@ Known limits
 - a worker session left open across the upgrade keeps its old tool list
   until it is relaunched; a call by a removed name is refused with the
   remedy
+- a later built-in plugin that belay does not know ends an interactive
+  run at start, with a message naming it: update belay, or name it
+  false under enabledPlugins in your own Claude Code settings
 - carried from 0.6.0: the limits listed under 0.6.0 still apply, and so
   do those it carried from 0.5.3 and 0.5.0. Three limits of earlier
   releases are gone: a message held while a worker compacts can be
