@@ -23,7 +23,7 @@ const DEFAULTS = { path: CFG, types: { coder: { model: 'cfg-coder', codex_model:
 test('the block accepts codex_model on a worker type, apart from model, and refuses it on the orchestrator', () => {
   const ok = AD.parseAgentsBlock({ coder: { model: 'claude-sonnet-5-5', codex_model: 'gpt-6-sol' }, tester: { codex_model: null } });
   assert.deepStrictEqual(ok.value, { coder: { model: 'claude-sonnet-5-5', codex_model: 'gpt-6-sol' } }, 'a null is unset');
-  assert.match(AD.parseAgentsBlock({ orchestrator: { codex_model: 'gpt-6-sol' } }).error, /agents\.orchestrator\.codex_model is not a setting \(known: model, effort, worker_surface\)/);
+  assert.match(AD.parseAgentsBlock({ orchestrator: { codex_model: 'gpt-6-sol' } }).error, /agents\.orchestrator\.codex_model is not a setting \(known: model, effort, worker_surface, exclude\)/);
   assert.match(AD.parseAgentsBlock({ coder: { codex_model: '' } }).error, /agents\.coder\.codex_model must be a non-empty string or null/);
   assert.match(AD.parseAgentsBlock({ coder: { codex_model: 3 } }).error, /agents\.coder\.codex_model must be a non-empty string/);
 });

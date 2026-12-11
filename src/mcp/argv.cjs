@@ -26,7 +26,9 @@ function readAgentDefaults(file) {
   if (checked.error) die(`--agent-defaults ${file}: ${checked.error}`);
   if (parsed.surface !== undefined && !require('../run/worker-surface.cjs').check(parsed.surface)) die(`--agent-defaults ${file}: surface must be pass or locked`);
   if (parsed.allow_subagents !== undefined && parsed.allow_subagents !== true) die(`--agent-defaults ${file}: allow_subagents must be true when present`);
-  return { path: parsed.path || null, types: checked.value, ...(parsed.surface ? { surface: parsed.surface } : {}), ...(parsed.allow_subagents ? { allowSubagents: true } : {}) };
+  const ex = require('../run/exclusions.cjs').parse(parsed.exclude, 'exclude'); // the config's workers.exclude, as the run wrote it
+  if (ex.error) die(`--agent-defaults ${file}: ${ex.error}`);
+  return { path: parsed.path || null, types: checked.value, ...(parsed.surface ? { surface: parsed.surface } : {}), ...(parsed.allow_subagents ? { allowSubagents: true } : {}), ...(parsed.exclude ? { exclude: ex.value } : {}) };
 }
 
 function parseArgv(argv) {

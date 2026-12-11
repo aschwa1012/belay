@@ -75,7 +75,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
     startupTimeoutMs, timeoutMs, mcpToolTimeoutMs, pollMs, closeGraceMs, effort = null,
   } = spec;
 
-  const mcpPath = L.mcpServerPath(); const PO = require('./pass-orchestrator.cjs'), passMode = PO.modeFor(spec.agentDefaults || null), pass = PO.options({ mode: passMode, dataDir, runId }); // worker_surface pass: the user's own setup (pass-orchestrator.cjs)
+  const mcpPath = L.mcpServerPath(); const PO = require('./pass-orchestrator.cjs'), passMode = PO.modeFor(spec.agentDefaults || null), pass = PO.options({ mode: passMode, dataDir, runId, defaults: spec.agentDefaults || null }); // worker_surface pass: the user's own setup (pass-orchestrator.cjs)
   const bind = await require('./bind-launch.cjs').bindOrchestrator(core, runId); // ADR 0045 decision 2: the owner is this process's own, so the bind is in process
   const written = L.writeOrchestratorFiles({
     dir: orchestratorDir, runId, dataDir, mcpPath, settingsPath: L.userSettingsPath(), cwd: worktree, // ADR 0024
@@ -89,7 +89,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
   require('./permission-modes.cjs').checkRequested(permissionMode);
   const argv = L.orchestratorLaunchArgv({
     mcpJsonPath: written.mcpJsonPath, settingsPath: written.settingsPath, model, allowedTools, permissionMode,
-    appendSystemPromptFile: instructions.path, effort, pass: !!pass, // ADR 0028 decision 5
+    appendSystemPromptFile: instructions.path, effort, pass: !!pass, disallowed: pass ? pass.denied : [], // ADR 0028 decision 5
   });
   const { command, prefixArgs } = L.resolveExe(L.claudeExe());
   const fullArgs = [...prefixArgs, ...argv];
@@ -304,7 +304,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
       // the Claude Code orchestrator: verifyReady's own `.then`/`.catch` are gone (nothing else used
       // them), and a turn ending before this line can no longer race it, because there is nothing left
       // to race — the whole check has already run by the time `pollOnce` is reached.
-      const gate = verifyClaudeReady({ substrate: 'claude-code', tools: S.ORCHESTRATOR_TOOLS, permissionMode, ...PO.gateFields(passMode, spec) }, ev); // ADR 0054: held to its list; pass: belay's own invariants only
+      const gate = verifyClaudeReady({ substrate: 'claude-code', tools: S.ORCHESTRATOR_TOOLS, permissionMode, ...PO.gateFields(passMode, spec, pass) }, ev); // ADR 0054: held to its list; pass: belay's own invariants only
       if (!gate.ok) {
         abortForReadyFailure(`the orchestrator's ready check failed: ${gate.reason}`);
         return;

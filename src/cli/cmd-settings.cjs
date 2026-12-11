@@ -47,6 +47,8 @@ const USAGE = [
   '      agents.<type>.model | .effort | .worker_surface | .codex_model | .codex_effort   a default for coder, tester, reviewer, researcher or orchestrator;',
   '      agents.<type>.tools   a worker type\'s tools, comma-separated; a spawn may narrow them, never widen them;',
   '          null returns a key to the built-in roster default; it cannot select the substrate\'s own default',
+  '      workers.exclude | agents.<type>.exclude   what a pass-mode agent leaves out, as a JSON object of the lists tools, mcp_servers, plugins, instructions;',
+  '          a type\'s lists add to workers.exclude; the headless orchestrator\'s apply to it; the interactive one stays locked',
   '',
 ].join('\n');
 

@@ -16,7 +16,8 @@ const DT = require('../run/deny-tools.cjs'); // pure at load
 const MOD_NAMES = C.KEY_NAMES.filter((k) => C.KEYS[k].allowed);
 const MEMORY_NAMES = Object.keys(ML.DEFAULTS).map((k) => `memory.${k}`);
 const AGENT_NAMES = AD.AGENT_KEYS.flatMap((t) => AD.fieldsOf(t).map((f) => `agents.${t}.${f}`));
-const NAMES = [...MOD_NAMES, ...MEMORY_NAMES, ...AGENT_NAMES];
+const EXCLUDE_TEXT = 'a JSON object of lists {"tools":[],"mcp_servers":[],"plugins":[],"instructions":[]} | null (nothing excluded); a type\'s lists add to workers.exclude; pass mode only';
+const NAMES = [...MOD_NAMES, ...MEMORY_NAMES, ...AGENT_NAMES, 'workers.exclude'];
 
 const kindOf = (key) => (MOD_NAMES.includes(key) ? 'mod' : key.startsWith('memory.') ? 'memory' : 'agents');
 const leverOf = (key) => key.slice('memory.'.length);
@@ -33,6 +34,7 @@ const legacyNote = (m) => `${JSON.stringify(m.from)} is the 0.2.0 name of ${JSON
 function shape(key) {
   const kind = kindOf(key);
   if (key === 'workers.allow_subagents') return { type: 'boolean', allowed: [true, false], text: 'true | false' };
+  if (fieldOf(key) === AD.EXCLUDE_FIELD) return { type: 'exclude', allowed: null, text: EXCLUDE_TEXT };
   if (kind === 'mod') return { type: 'enum', allowed: C.KEYS[key].allowed, text: C.KEYS[key].allowed.join(' | ') };
   if (kind === 'agents') {
     if (fieldOf(key) === AD.DENY_FIELD) return { type: 'deny', allowed: null, text: 'comma-separated built-in tool names | none | null (the built-in deny list)' };
@@ -94,6 +96,12 @@ function parseValue(key, raw) {
       const c = DT.checkList(raw === 'none' ? [] : raw.split(',').map((t) => t.trim()).filter(Boolean), key);
       return c.error ? { error: `${JSON.stringify(raw)} is not a value of ${key}: ${c.error}` } : { value: c.value };
     }
+    case 'exclude': {
+      if (raw === 'null') return { value: null };
+      let v; try { v = JSON.parse(raw); } catch { return bad('JSON'); }
+      const c = checkStored(key, v);
+      return c.ok ? { value: v } : { error: `${JSON.stringify(raw)} is not a value of ${key}: ${c.reason}` };
+    }
     case 'tools': {
       if (raw === 'null') return { value: null };
       const c = TP.checkList(raw.split(',').map((t) => t.trim()).filter(Boolean), key);
@@ -121,6 +129,7 @@ function checkStored(key, value) {
   if (kindOf(key) === 'agents') {
     if (value === null) return { ok: true, unset: true };
     if (fieldOf(key) === AD.DENY_FIELD) { const c = DT.checkList(value, key); return c.error ? { ok: false, reason: c.error } : { ok: true }; }
+    if (fieldOf(key) === AD.EXCLUDE_FIELD) { const c = require('../run/exclusions.cjs').parse(value, key); return c.error ? { ok: false, reason: c.error } : { ok: true }; }
     if (fieldOf(key) === AD.TOOLS_FIELD) { const c = TP.checkList(value, key); return c.error ? { ok: false, reason: c.error } : { ok: true }; }
     if (fieldOf(key) === AD.SURFACE_FIELD) return WS.check(value) ? { ok: true } : { ok: false, reason: `${JSON.stringify(value)} is not one of ${WS.MODES.join(', ')}` };
     if (fieldOf(key) === 'effort') return AD.EFFORT_LEVELS.includes(value) ? { ok: true } : { ok: false, reason: `${JSON.stringify(value)} is not one of ${AD.EFFORT_LEVELS.join(', ')}` };
@@ -173,6 +182,7 @@ function effective(found, key) {
     key, value: dflt, source: 'default', default: dflt, allowed: sh.allowed, type: sh.text,
     describe: kindOf(key) === 'memory' ? 'notes lever: the default every run inherits; the run spec\'s memory block overrides it key by key'
       : fieldOf(key) === AD.DENY_FIELD ? 'the built-in tools this agent type leaves out when worker_surface is pass, beside the agent and messaging tools; a spawn\'s allowed_tools cannot name them'
+      : fieldOf(key) === AD.EXCLUDE_FIELD ? 'what a pass-mode agent leaves out: tools and MCP tool names, MCP server names, plugin names, instruction-file paths; belay adds none of its own, and a list set on a type adds to workers.exclude'
       : fieldOf(key) === AD.TOOLS_FIELD ? 'the agent type\'s tools: a spawn of that type gets them, and its allowed_tools may narrow them, never widen them'
         : 'default for the agent type; an explicit model or effort always wins',
   };

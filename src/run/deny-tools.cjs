@@ -47,7 +47,7 @@ const fail = (message, detail) => Object.assign(new Error(message), { code: 'E_A
 // mode a web tool is otherwise judged per call). Throws E_ARGS before anything is written for a name that is not a built-in tool name,
 // one this launch denies, or a list with no built-in tool in it. `mcp__*` names are pre-approval only and never narrow.
 function passSurface(defaults, { agent_type = null, allowed_tools = null, defaultAllowed = [] }) {
-  const denied = require('./pass-argv.cjs').denied(!!(defaults && defaults.allowSubagents), forType(defaults, agent_type));
+  const denied = require('./pass-argv.cjs').denied(!!(defaults && defaults.allowSubagents), [...forType(defaults, agent_type), ...require('./exclusions.cjs').forType(defaults, agent_type).tools]); // the type's deny list and the user's excluded tools
   let tools = null;
   if (allowed_tools !== null && allowed_tools !== undefined) {
     if (!Array.isArray(allowed_tools) || allowed_tools.some((t) => typeof t !== 'string')) throw fail('allowed_tools must be an array of strings', { allowed_tools });
@@ -55,7 +55,7 @@ function passSurface(defaults, { agent_type = null, allowed_tools = null, defaul
     const bad = named.filter((t) => !isName(t));
     if (bad.length) throw fail(`allowed_tools names ${bad.join(', ')}, which is not a built-in tool name`, { allowed_tools, refused: bad });
     const out = named.filter((t) => denied.some((d) => d.toLowerCase() === t.toLowerCase())); // a name that differs from a denied one only by case is refused too
-    if (out.length) throw fail(`allowed_tools names ${out.join(', ')}, which this ${agent_type || 'worker'} launch denies (its deny_tools, or the tools that start agents or message sessions); a spawn may narrow, never widen`, { allowed_tools, refused: out, agent_type, denied });
+    if (out.length) throw fail(`allowed_tools names ${out.join(', ')}, which this ${agent_type || 'worker'} launch denies (its deny_tools, the exclude list, or the tools that start agents or message sessions); a spawn may narrow, never widen`, { allowed_tools, refused: out, agent_type, denied });
     if (!named.length) throw fail('allowed_tools names no built-in tool; name at least one, or omit allowed_tools for all of them', { allowed_tools, agent_type });
     tools = named;
   }
