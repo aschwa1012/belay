@@ -15,7 +15,7 @@ function buildSpec(w, exeFor, { resume = null, prompt = null, viaStdin = false }
       model: w.model || L.DEFAULT_CLAUDE_MODEL, allowedTools: w.allowedTools,
       permissionMode: w.permissionMode, resumeSessionId: resume,
       permissionPromptTool: w.permissionPrompt, appendSystemPromptFile: w.instructions && w.instructions.path,
-      pass: w.surfaceMode === 'pass' ? { denied: w.deniedTools || [] } : null, // every launch, fresh or resumed (pass-argv.cjs)
+      pass: w.surfaceMode === 'pass' ? { denied: w.deniedTools || [], settingSources: w.passSources || null } : null, // every launch, fresh or resumed (pass-argv.cjs)
       effort: w.effort, tools: w.tools, maxBudgetUsd: w.maxBudgetUsd, addDirs: require('./home.cjs').dirsOf(w).add_dirs, // ADR 0089 piece 1: a home-folder worker's add-dirs, none for any other; ADR 0028 decision 2: every launch, fresh or resumed; ADR 0024: a narrowed list too
     });
   } else if (resume) {
