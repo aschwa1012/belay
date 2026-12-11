@@ -95,8 +95,8 @@ async function adopt({ core, workerId, dataDir, runId }) {
   const S = require('./surface.cjs');
   let rowTools = null; let toolsRefusal = null;
   if (row.substrate === 'claude-code') {
-    if (row.tools != null) {
-      try { rowTools = S.narrowTools(row.tools); } catch (e) { toolsRefusal = Object.assign(new Error(`worker ${row.id}: the row's tools record is not a valid built-in list; a launch is refused (${e.message})`), { code: 'E_ARGS', detail: { worker_id: row.id, reason: 'tools_record_invalid' } }); }
+    const lockedRaw = require('./deny-tools.cjs').lockedPart(row.tools); if (lockedRaw != null) { // an array, or the locked part of a pass launch's { locked, pass } record
+      try { rowTools = S.narrowTools(lockedRaw); } catch (e) { toolsRefusal = Object.assign(new Error(`worker ${row.id}: the row's tools record is not a valid built-in list; a launch is refused (${e.message})`), { code: 'E_ARGS', detail: { worker_id: row.id, reason: 'tools_record_invalid' } }); }
     } else if (launchOpts.tools != null) {
       toolsRefusal = Object.assign(new Error(`worker ${row.id} has no tools record on its row, and its argv.json names a narrowed list; the harness cannot tell it from an edited file, so a launch is refused (stop is still allowed)`), { code: 'E_ARGS', detail: { worker_id: row.id, reason: 'tools_record_missing' } });
     }
@@ -112,7 +112,7 @@ async function adopt({ core, workerId, dataDir, runId }) {
   });
   // W2-3: every receipt column comes from the row; head_sha is asked of git again if the adopted worker later settles (SF1).
   w.indexQueries = Array.isArray(row.memory_queries) ? row.memory_queries : [];
-  w.initModel = row.model || null;
+  w.initModel = row.model || null; w.rowToolsRaw = row.tools == null ? null : row.tools; // the raw column: a pass worker's narrowing is restored from it once the mode is known (deny-tools.cjs restore)
   if (row.surface && typeof row.surface === 'object') w.surface = row.surface;
   w.cacheReadTokens = row.cache_read_tokens || 0;
   w.cacheCreationTokens = row.cache_creation_tokens || 0;
@@ -200,7 +200,7 @@ function rowOf(w, state, { runId, adapterPid }) {
     api_key_source: w.apiKeySource || null,
     effort_requested: w.effort || null, max_budget_usd: w.maxBudgetUsd == null ? null : w.maxBudgetUsd, model_requested: w.model || null, // ADR 0028 decision 3: the request, not the level the substrate used
     agent_type: w.agentType || null, // spawn's agent_type: the retrieval tier of this worker's searches is read from here
-    ...(w.substrate !== 'claude-code' ? { tools: null } : w.toolsUnknown ? {} : { tools: w.tools || require('./surface.cjs').CLAUDE_TOOLS }), // a refused adopt writes no tools: its row keeps whatever it had, never the six // ADR 0024 amendment 4: the built-in list this worker runs with, on the row; a relaunch reads it here and never from argv.json
+    ...(w.substrate !== 'claude-code' ? { tools: null } : w.toolsUnknown ? {} : { tools: require('./deny-tools.cjs').rowTools(w, require('./surface.cjs').CLAUDE_TOOLS) }), // a refused adopt writes no tools: its row keeps whatever it had, never the six // ADR 0024 amendment 4: the built-in list this worker runs with, on the row; a relaunch reads it here and never from argv.json
     memory_queries: Array.isArray(w.indexQueries) && w.indexQueries.length ? w.indexQueries : null, // the orchestrator's index queries, kept for a relaunch
     // 6e-5 item 3: `paused` dropped — a parked worker has no process, so it is never mid-turn.
     mid_turn: mid ? 1 : 0, bg_running: w.rowBg ? 1 : 0,

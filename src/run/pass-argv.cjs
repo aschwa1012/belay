@@ -7,7 +7,8 @@
 // no plugin-disable block in belay's settings file, and no refusal of an unreadable user settings file. What stays: belay's own
 // settings file, its adapter by `--mcp-config` (the last MCP flag), the permission mode, the effort, the model, the instructions
 // file, and a denied list for the tools that start other agents or message other sessions (off unless the config allows them).
-// Account connectors are off by environment. Reviewers, researchers, a worker on a review task, stage jobs and Codex stay on today's launch.
+// Account connectors are off by environment. Reviewers, a worker on a review task, stage jobs and Codex stay on today's launch.
+// A type's `deny_tools` (the researcher's shells by default) join the denied list; a spawn's narrowing is the one `--tools` (deny-tools.cjs).
 
 const WS = require('./worker-surface.cjs'); // pure
 
@@ -18,13 +19,14 @@ const SUBAGENT_TOOLS = ['Agent', 'Task', 'Workflow', 'SendMessage', 'ListAgents'
 // Set in the worker's environment in pass mode: no claude.ai account connector loads (an allowlist comes later).
 const CONNECTORS_OFF = Object.freeze({ ENABLE_CLAUDEAI_MCP_SERVERS: 'false' });
 
-const denied = (allowSubagents) => (allowSubagents === true ? [] : [...SUBAGENT_TOOLS]);
+// What a pass launch denies: the agent and messaging tools (unless the config allows subagents) and the type's own `deny_tools` (deny-tools.cjs).
+const denied = (allowSubagents, typeDenied = []) => [...new Set([...(allowSubagents === true ? [] : SUBAGENT_TOOLS), ...typeDenied])];
 
-// The mode a spawn launches with. Pass only for a Claude Code builder worker: not a stage job, and not a reviewer or a worker on a
-// review task (`readsTree` answers that, asked only when the config says pass), which keep the locked launch.
+// The mode a spawn launches with. Pass only for a Claude Code builder worker or researcher: not a stage job, and not a reviewer or a
+// worker on a review task (`readsTree` answers that, asked only when the config says pass), which keep the locked launch.
 async function modeFor({ defaults, agentType, substrate, id, readsTree }) {
   if (substrate !== 'claude-code' || require('./job-prefixes.cjs').isJobId(id)) return 'locked';
-  if (agentType === 'reviewer' || agentType === 'researcher' || WS.forType(defaults, agentType) !== 'pass') return 'locked';
+  if (agentType === 'reviewer' || WS.forType(defaults, agentType) !== 'pass') return 'locked';
   return (await readsTree()) ? 'locked' : 'pass';
 }
 
@@ -39,12 +41,12 @@ function refresh(w, { defaults, core }) {
 
 // What a pass launch carries beyond today's: null for a locked one. `excludes` keeps the live global instruction file out of a
 // worker that was given the frozen copy (the default setting sources would load it twice).
-function launchOptions({ mode, allowSubagents, dataDir, runId }) {
+function launchOptions({ mode, allowSubagents, typeDenied = [], dataDir, runId }) {
   if (mode !== 'pass') return null;
   let g = null;
   try { g = require('../core/frozen-instructions-view.cjs').readGlobal(dataDir, runId); } catch { /* none frozen */ }
   const excludes = g && g.rec && g.rec.sha256 && g.rec.path ? WS.globalExcludes({ settingSources: null, file: g.rec.path }) : [];
-  return { denied: denied(allowSubagents), excludes };
+  return { denied: denied(allowSubagents, typeDenied), typeDenied, excludes };
 }
 
 // belay's settings file for a pass launch: no plugin-disable block, and the live global file excluded.

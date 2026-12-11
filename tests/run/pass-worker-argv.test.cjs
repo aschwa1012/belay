@@ -57,8 +57,6 @@ test('pass: a fresh launch and a resume drop the fixed surface, deny the agent t
     const args = argvOf(sb, 'w-pass');
     assert.ok(args.includes('--resume'));
     check(args, true);
-    await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-res', agent_type: 'researcher' });
-    assert.ok(argvOf(sb, 'w-res').includes('--tools'), 'a researcher stays locked in pass mode');
     assert.equal(L.buildEnv({}, { connectorsOff: true }).ENABLE_CLAUDEAI_MCP_SERVERS, 'false');
     assert.equal(L.buildEnv({}, {}).ENABLE_CLAUDEAI_MCP_SERVERS, undefined);
   } finally {

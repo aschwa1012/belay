@@ -213,7 +213,7 @@ function claudeLaunchArgv(opts) {
     model,
     '--settings',
     fwd(settingsPath), ...(Array.isArray(addDirs) && addDirs.length ? ['--add-dir', ...addDirs.map(fwd)] : []), // ADR 0089 piece 1: a worker in its home folder is given the folder that holds the trees, on every call, a resume included
-    ...(pass ? [] : [
+    ...(pass ? (pass.tools ? ['--tools', pass.tools.join(',')] : []) : [ // pass: `--tools` only when the spawn narrowed the built-ins (deny-tools.cjs); MCP tools and skills are not in it
       '--tools', // ADR 0024 decisions 1 and 3: on every call, with or without a resume.
       (S.narrowTools(tools) || S.CLAUDE_TOOLS).join(','),
       S.SETTING_SOURCES_ARG, // ADR 0024 amendment 1: one token, no setting sources

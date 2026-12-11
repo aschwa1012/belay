@@ -11,6 +11,7 @@ const AD = require('../run/agent-defaults.cjs');
 const EM = require('../core/embedder-mode.cjs');
 const TP = require('../run/tool-policy.cjs'); // pure
 const WS = require('../run/worker-surface.cjs'); // pure
+const DT = require('../run/deny-tools.cjs'); // pure at load
 
 const MOD_NAMES = C.KEY_NAMES.filter((k) => C.KEYS[k].allowed);
 const MEMORY_NAMES = Object.keys(ML.DEFAULTS).map((k) => `memory.${k}`);
@@ -34,6 +35,7 @@ function shape(key) {
   if (key === 'workers.allow_subagents') return { type: 'boolean', allowed: [true, false], text: 'true | false' };
   if (kind === 'mod') return { type: 'enum', allowed: C.KEYS[key].allowed, text: C.KEYS[key].allowed.join(' | ') };
   if (kind === 'agents') {
+    if (fieldOf(key) === AD.DENY_FIELD) return { type: 'deny', allowed: null, text: 'comma-separated built-in tool names | none | null (the built-in deny list)' };
     if (fieldOf(key) === AD.TOOLS_FIELD) return { type: 'tools', allowed: null, text: `comma-separated tools from ${TP.POLICY_TOOLS.join(', ')} | null (the built-in policy)` };
     if (fieldOf(key) === AD.SURFACE_FIELD) return { type: 'enum', allowed: [...WS.MODES, null], text: `${WS.MODES.join(' | ')} | null (the top-level worker_surface)` };
     if (fieldOf(key) === AD.CODEX_EFFORT_FIELD) return { type: 'enum', allowed: [...AD.CODEX_EFFORTS, null], text: `${AD.CODEX_EFFORTS.join(' | ')} | null (no default: the Codex config decides)` };
@@ -55,6 +57,7 @@ function defaultOf(key) {
   if (kind === 'mod') return C.KEYS[key].default;
   if (kind === 'memory') return ML.DEFAULTS[leverOf(key)];
   if (key === 'agents.orchestrator.model') return AD.ORCHESTRATOR_MODEL;
+  if (fieldOf(key) === AD.DENY_FIELD) return DT.forType(null, key.split('.')[1]); // the built-in deny list
   if (fieldOf(key) === AD.TOOLS_FIELD) return [...TP.forType(null, key.split('.')[1]).tools]; // the built-in tool policy
   const built = AD.BUILTIN[key.split('.')[1]]; // the built-in roster default, which a stored null falls back to
   return built && built[fieldOf(key)] !== undefined ? built[fieldOf(key)] : null;
@@ -86,6 +89,11 @@ function parseValue(key, raw) {
       try { return { value: JSON.parse(raw) }; } catch { return bad('JSON'); }
     }
     case 'string': return { value: raw === 'null' && sh.nullable ? null : raw };
+    case 'deny': {
+      if (raw === 'null') return { value: null };
+      const c = DT.checkList(raw === 'none' ? [] : raw.split(',').map((t) => t.trim()).filter(Boolean), key);
+      return c.error ? { error: `${JSON.stringify(raw)} is not a value of ${key}: ${c.error}` } : { value: c.value };
+    }
     case 'tools': {
       if (raw === 'null') return { value: null };
       const c = TP.checkList(raw.split(',').map((t) => t.trim()).filter(Boolean), key);
@@ -112,6 +120,7 @@ function storedAt(config, key) {
 function checkStored(key, value) {
   if (kindOf(key) === 'agents') {
     if (value === null) return { ok: true, unset: true };
+    if (fieldOf(key) === AD.DENY_FIELD) { const c = DT.checkList(value, key); return c.error ? { ok: false, reason: c.error } : { ok: true }; }
     if (fieldOf(key) === AD.TOOLS_FIELD) { const c = TP.checkList(value, key); return c.error ? { ok: false, reason: c.error } : { ok: true }; }
     if (fieldOf(key) === AD.SURFACE_FIELD) return WS.check(value) ? { ok: true } : { ok: false, reason: `${JSON.stringify(value)} is not one of ${WS.MODES.join(', ')}` };
     if (fieldOf(key) === 'effort') return AD.EFFORT_LEVELS.includes(value) ? { ok: true } : { ok: false, reason: `${JSON.stringify(value)} is not one of ${AD.EFFORT_LEVELS.join(', ')}` };
@@ -163,6 +172,7 @@ function effective(found, key) {
   const out = {
     key, value: dflt, source: 'default', default: dflt, allowed: sh.allowed, type: sh.text,
     describe: kindOf(key) === 'memory' ? 'notes lever: the default every run inherits; the run spec\'s memory block overrides it key by key'
+      : fieldOf(key) === AD.DENY_FIELD ? 'the built-in tools this agent type leaves out when worker_surface is pass, beside the agent and messaging tools; a spawn\'s allowed_tools cannot name them'
       : fieldOf(key) === AD.TOOLS_FIELD ? 'the agent type\'s tools: a spawn of that type gets them, and its allowed_tools may narrow them, never widen them'
         : 'default for the agent type; an explicit model or effort always wins',
   };
