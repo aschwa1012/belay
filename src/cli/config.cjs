@@ -70,7 +70,7 @@ const KEYS = {
   worker_surface: {
     default: 'locked',
     allowed: ['pass', 'locked'],
-    describe: 'what a Claude Code agent is given: locked is the fixed surface; pass launches a Claude Code builder worker on the user\'s own setup (reviewers, researchers, stage jobs and Codex stay locked); agents.<type>.worker_surface overrides it per type',
+    describe: 'what a Claude Code agent is given: locked is the fixed surface; pass launches a Claude Code builder worker and the headless orchestrator on the user\'s own setup (reviewers, researchers, stage jobs and Codex stay locked; the interactive orchestrator launches locked but is given the user\'s global instructions); agents.<type>.worker_surface overrides it per type',
     kind: 'enum',
   },
   'workers.allow_subagents': {

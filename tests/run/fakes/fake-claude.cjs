@@ -116,6 +116,7 @@ function initEvent() {
     else if (FAKE_SURFACE === 'user-plugin') ev.plugins = [...ev.plugins, { name: 'example-plugin', path: 'user', source: 'example-plugin@example' }];
     // The user's own setup beside belay's (pass mode): extra built-ins, a user plugin, a user MCP server and its tool.
     else if (FAKE_SURFACE === 'pass-extras') { ev.tools = [...ev.tools, 'PowerShell', 'WebSearch', 'mcp__user_srv__query']; ev.plugins = [...ev.plugins, { name: 'p', path: 'user', source: 'p@user' }]; ev.mcp_servers = [...ev.mcp_servers, { name: 'user_srv', status: 'connected' }]; }
+    else if (FAKE_SURFACE === 'pass-subagents') { ev.tools = [...ev.tools, 'Agent', 'Task', 'SendMessage', 'mcp__user_srv__query']; ev.mcp_servers = [...ev.mcp_servers, { name: 'user_srv', status: 'connected' }]; } // a pass orchestrator: the user's server and the agent tools it keeps
     else if (FAKE_SURFACE === 'denied-tool') ev.tools = [...ev.tools, 'SendMessage']; // a tool pass mode denied, listed anyway
     else if (FAKE_SURFACE === 'wrong-cwd') ev.cwd = 'C:/elsewhere/not-the-home'; // a session that started in another folder than it was launched in
     else if (FAKE_SURFACE === 'memory') ev.memory_paths = { auto: 'C:/fake/memory/' };

@@ -16,6 +16,7 @@ function adapterArgs(argv) {
 // The `mcp__belay__*` names for the launch in `argv`; `fallback` when the configuration names no worker adapter.
 function belayToolNames(argv, fallback) {
   const a = adapterArgs(argv);
+  if (a && a[a.indexOf('--role') + 1] === 'orchestrator' && !argv.includes('--strict-mcp-config')) return require('../../../src/mcp/tools.cjs').toolsFor('orchestrator', { permissions: a.includes('--permission-prompt') }).map((t) => `mcp__belay__${t.name}`); // a pass orchestrator is held to its adapter's own listing
   if (!a || a[a.indexOf('--role') + 1] !== 'worker') return fallback;
   const id = a[a.indexOf('--worker-id') + 1];
   return require('../../../src/mcp/tools.cjs').toolsFor('worker', { workerId: id, notes: a.includes('--notes') }).map((t) => `mcp__belay__${t.name}`);
