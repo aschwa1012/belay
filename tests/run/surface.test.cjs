@@ -211,7 +211,7 @@ test('launch: writeWorkerFiles writes the excludes for its cwd and still disable
 
   const r = L.writeWorkerFiles({ dir: wdir, workerId: 'w1', runId: 'run-1', dataDir: dir, settingsPath: userSettings, cwd });
   const settings = JSON.parse(fs.readFileSync(r.settingsPath, 'utf8'));
-  assert.deepStrictEqual(settings.enabledPlugins, { 'example-plugin@example': false });
+  assert.deepStrictEqual(settings.enabledPlugins, { 'example-plugin@example': false, 'claude-platform@builtin': false });
   assert.deepStrictEqual(settings.claudeMdExcludes, S.ancestorExcludes(cwd));
   assert.equal(settings.autoMemoryEnabled, false);
   assert.equal(settings.autoDreamEnabled, false);
@@ -219,7 +219,7 @@ test('launch: writeWorkerFiles writes the excludes for its cwd and still disable
   // No cwd: exactly today's object, unchanged.
   const r2 = L.writeWorkerFiles({ dir: path.join(dir, 'workers', 'w2'), workerId: 'w2', runId: 'run-1', dataDir: dir, settingsPath: userSettings });
   const settings2 = JSON.parse(fs.readFileSync(r2.settingsPath, 'utf8'));
-  assert.deepStrictEqual(settings2, { enabledPlugins: { 'example-plugin@example': false }, attribution: { commit: '', pr: '' }, includeCoAuthoredBy: false, hooks: { PreToolUse: GUARD.hooksBlock({ push: true }).PreToolUse } }); // plus the guard hook
+  assert.deepStrictEqual(settings2, { enabledPlugins: { 'example-plugin@example': false, 'claude-platform@builtin': false }, attribution: { commit: '', pr: '' }, includeCoAuthoredBy: false, hooks: { PreToolUse: GUARD.hooksBlock({ push: true }).PreToolUse } }); // plus the guard hook
 
   fs.rmSync(dir, { recursive: true, force: true });
 });

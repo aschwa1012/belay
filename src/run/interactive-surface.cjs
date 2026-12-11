@@ -8,6 +8,7 @@
 // (invariant 6). The pure checks take text; createInteractiveGate does the polling.
 
 const RR = require('./resume-record.cjs');
+const { BUILTIN_PLUGINS_OFF } = require('./surface.cjs');
 const { encodeCwd, sessionFilePath, findSessionFile } = require('./session-path.cjs'); // where Claude Code keeps a session's file
 const { compareVersions, MIN_CLAUDE_CODE_VERSION } = require('./ready.cjs');
 
@@ -121,7 +122,10 @@ function checkDebugLog(text, requested = {}) {
   }
   if (badPlugins.length) {
     facts.enabled_plugins = badPlugins;
-    checks.push(fail('user_plugins_disabled', `enabled user plugins: ${badPlugins.join(', ')}`));
+    // A name belay knows Claude Code ships built in is not a user plugin: say so, and the way out.
+    const builtin = badPlugins.filter((n) => BUILTIN_PLUGINS_OFF.includes(`${n}@builtin`));
+    const hint = builtin.length ? ` (${builtin.join(', ')} is a plugin Claude Code ships built in; belay switched it off and this Claude Code loaded it anyway: update belay)` : '';
+    checks.push(fail('user_plugins_disabled', `enabled user plugins: ${badPlugins.join(', ')}${hint}`));
   } else if (facts.plugin_commands > 0) {
     checks.push(fail('user_plugins_disabled', `plugin Commands: ${facts.plugin_commands}`));
   } else if (!found || facts.plugin_commands === undefined) {

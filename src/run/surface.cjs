@@ -203,4 +203,9 @@ function surfaceFields(evidence) {
   return { tools_hash: tools_hash ?? null, builtins: builtins ?? null, belay_tools: belay_tools ?? null, plugins: plugins ?? null };
 }
 
-module.exports = { sameDir, CLAUDE_TOOLS, ORCHESTRATOR_TOOLS, narrowTools, SETTING_SOURCES_ARG, ancestorExcludes, hygieneSettings, checkSurface, surfaceFields };
+// Plugins Claude Code ships built in (keyed `<name>@builtin`) that are on unless a settings file says false. The settings file belay
+// writes switches each of these off, so a locked session never loads their servers or skills. Claude Code 2.1.337 added
+// `claude-platform` (an HTTP MCP server and a skill), offered in interactive sessions only.
+const BUILTIN_PLUGINS_OFF = ['claude-platform@builtin'];
+
+module.exports = { BUILTIN_PLUGINS_OFF, sameDir, CLAUDE_TOOLS, ORCHESTRATOR_TOOLS, narrowTools, SETTING_SOURCES_ARG, ancestorExcludes, hygieneSettings, checkSurface, surfaceFields };

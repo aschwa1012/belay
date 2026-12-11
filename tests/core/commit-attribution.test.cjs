@@ -118,7 +118,7 @@ test('a run that allows attribution writes the user\'s own attribution keys, or 
       return JSON.parse(fs.readFileSync(r.settingsPath, 'utf8'));
     };
     const off = written('off', JSON.stringify({ attribution: { commit: '', pr: '' }, includeCoAuthoredBy: false, enabledPlugins: { 'p@m': true } }));
-    assert.deepStrictEqual({ a: off.attribution, c: off.includeCoAuthoredBy, p: off.enabledPlugins }, { a: { commit: '', pr: '' }, c: false, p: { 'p@m': false } });
+    assert.deepStrictEqual({ a: off.attribution, c: off.includeCoAuthoredBy, p: off.enabledPlugins }, { a: { commit: '', pr: '' }, c: false, p: { 'p@m': false, 'claude-platform@builtin': false } });
     assert.deepStrictEqual(written('own', JSON.stringify({ attribution: { commit: 'mine', pr: 'mine' } })).attribution, { commit: 'mine', pr: 'mine' });
     const none = written('none', '{}');
     assert.ok(!('attribution' in none) && !('includeCoAuthoredBy' in none));
