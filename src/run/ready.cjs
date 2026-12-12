@@ -31,6 +31,7 @@ function compareVersions(a, b) {
 // (worker id, notes lever). A caller with no worker id (the orchestrator, whose listing depends on run levers read from the
 // store) gets null and keeps the looser check.
 function expectedBelayTools(w) {
+  if (w && Array.isArray(w.expectBelay)) return w.expectBelay; // a pass orchestrator's own listing (pass-orchestrator.cjs)
   if (!w || typeof w.id !== 'string') return null;
   return require('../mcp/tools.cjs').toolsFor('worker', { workerId: w.id, notes: !!w.notesOn }).map((t) => `mcp__${L.MCP_SERVER_NAME}__${t.name}`);
 }

@@ -70,6 +70,7 @@ test('pass: a researcher launches in pass mode with both shells denied, and its 
     delete process.env.FAKE_SURFACE;
     assert.deepStrictEqual(AD.parseAgentsBlock({ researcher: { deny_tools: [] }, coder: { deny_tools: ['NotebookEdit'] } }).value, { researcher: { deny_tools: [] }, coder: { deny_tools: ['NotebookEdit'] } });
     assert.match(AD.parseAgentsBlock({ coder: { deny_tools: ['mcp__x__y'] } }).error, /built-in tool name/);
+    assert.match(AD.parseAgentsBlock({ orchestrator: { deny_tools: ['Bash'] } }).error, /not a setting/, 'the orchestrator has no deny list: it is refused');
   } finally {
     delete process.env.FAKE_SURFACE;
     if (c) await c.shutdown();
