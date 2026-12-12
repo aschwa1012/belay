@@ -329,6 +329,7 @@ function orchestratorLaunchArgv(opts) {
     appendSystemPromptFile = null,
     effort = null,
     pass = false, // pass-orchestrator.cjs: the headless orchestrator on the user's own setup; false is the locked launch
+    disallowed = [], // pass only: what the user excluded (exclusions.cjs); the orchestrator keeps the agent and messaging tools
   } = opts;
   const argv = [
     '-p',
@@ -352,6 +353,7 @@ function orchestratorLaunchArgv(opts) {
   argv.push('--permission-mode', permissionMode);
   if (effort) argv.push('--effort', effort); // ADR 0028 decision 5
   if (appendSystemPromptFile) argv.push('--append-system-prompt-file', fwd(appendSystemPromptFile));
+  if (pass && disallowed.length) argv.push('--disallowedTools', disallowed.join(','));
   if (pass) argv.push('--mcp-config', fwd(mcpJsonPath)); // pass: the user's own servers load beside belay's, and belay's configuration is the last, as a worker's is
   if (resumeSessionId) argv.push('--resume', resumeSessionId);
   return argv;

@@ -44,20 +44,27 @@ function refresh(w, { defaults, core }) {
 
 // What a pass launch carries beyond today's: null for a locked one. `excludes` keeps the live global instruction file out of a
 // worker that was given the frozen copy (the default setting sources would load it twice).
-function launchOptions({ mode, user = false, allowSubagents, typeDenied = [], dataDir, runId }) {
+// `exclude` is what the user leaves out for this agent's type (exclusions.cjs forType): tools and servers join the ONE denied list,
+// plugins and instruction files go to belay's settings file, and `user` keeps the whole answer for the record.
+function launchOptions({ mode, user = false, allowSubagents, typeDenied = [], dataDir, runId, exclude = null }) {
   if (mode !== 'pass') return null;
   let g = null;
   try { g = require('../core/frozen-instructions-view.cjs').readGlobal(dataDir, runId); } catch { /* none frozen */ }
   const settingSources = user ? 'user' : null; // a reviewer or a worker on a review task: the `user` source does not load the global file (measured), so nothing is excluded and the frozen copy is the only one
   const excludes = g && g.rec && g.rec.sha256 && g.rec.path ? WS.globalExcludes({ settingSources, file: g.rec.path }) : [];
-  return { denied: denied(allowSubagents, typeDenied), typeDenied, excludes, settingSources };
+  const mine = require('./exclusions.cjs').apply(exclude);
+  return { denied: denied(allowSubagents, [...typeDenied, ...mine.denied]), typeDenied, excludes, settingSources, user: mine };
 }
 
-// belay's settings file for a pass launch: no plugin-disable block, and the live global file excluded.
+// belay's settings file for a pass launch: no plugin-disable block unless the user excluded plugins, and the live global file and the
+// user's excluded instruction files in claudeMdExcludes.
 function settingsFor(settings, pass) {
   if (!pass) return settings;
   const { enabledPlugins, ...rest } = settings; // eslint-disable-line no-unused-vars
-  if (pass.excludes.length) rest.claudeMdExcludes = [...new Set([...(rest.claudeMdExcludes || []), ...pass.excludes])];
+  const user = pass.user || { plugins: [], instructions: [] };
+  if (user.plugins.length) rest.enabledPlugins = Object.fromEntries(user.plugins.map((n) => [n, false]));
+  const more = [...pass.excludes, ...user.instructions];
+  if (more.length) rest.claudeMdExcludes = [...new Set([...(rest.claudeMdExcludes || []), ...more])];
   return rest;
 }
 
@@ -89,7 +96,7 @@ function record(w, ready) {
   const SR = require('../core/surface-record.cjs');
   const userSettingsFile = w.userSettingsFile || require('./launch.cjs').userSettingsPath();
   if (w.surfaceMode !== 'pass') return SR.build(ready, { settingSources: [], denied: [], exclusions: [], userSettingsFile }); // locked launch: no setting sources, no denied list, no exclusions
-  return SR.build(ready, { settingSources: w.passSources ? [w.passSources] : ['default'], denied: w.deniedTools || [], exclusions: w.passExcludes && w.passExcludes.length ? ['global instructions (frozen copy given)'] : [], userSettingsFile });
+  return SR.build(ready, { settingSources: w.passSources ? [w.passSources] : ['default'], denied: w.deniedTools || [], exclusions: [...(w.passExcludes && w.passExcludes.length ? ['global instructions (frozen copy given)'] : []), ...(w.passUser || [])], userSettingsFile }); // what belay and the user left out; an excluded server or plugin that the init still lists is recorded, not refused
 }
 
 module.exports = { SUBAGENT_TOOLS, CONNECTORS_OFF, denied, surfaceFor, modeFor, refresh, launchOptions, settingsFor, checkPass, record };
