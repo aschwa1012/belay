@@ -17,6 +17,7 @@ function buildOrchestratorBlock({ child, state, model, argvHash, initFacts, usag
     exit_code: state.exitCode, exit_signal: state.exitSignal,
     usage: usage || null, argv_hash: argvHash, ready_ms: state.readyMs, later_inits: state.laterInits,
     stdin_error: state.stdinError || null, killed_after_close: state.killedAfterClose, kill: state.kill || null, surface: state.surface, instructions: state.instructions, // ADR 0024, S2 fix round F4; amendment 1
+    ...(state.record ? { surface_record: state.record } : {}), // a pass launch only: what the session had (surface-record.cjs); no key for a locked one
     ...(state.init || initFacts(null, null)),
   };
 }

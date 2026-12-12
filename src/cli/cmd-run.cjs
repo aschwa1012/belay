@@ -75,6 +75,8 @@ async function run(ctx) {
   if (chosen.root && !ctx.json) process.stderr.write(specPath ? `belay: spec ${specPath}\n` : `belay: no spec: belay's defaults for ${chosen.root}\n`); // which one a bare --interactive used
   eff.effort = parsed.effort; // --effort, else the config's agents.orchestrator.effort; parsed.agentSettings names which
   const mode = fl.interactive ? 'interactive' : parsed.mode; // ADR 0037 decision 1: the flag wins over the spec key
+  const passNote = mode === 'interactive' ? require('../run/pass-orchestrator.cjs').interactiveNote(parsed.agentDefaults) : null;
+  if (passNote && !ctx.json) process.stderr.write(`belay: ${passNote}\n`); // a setting that does not apply is said, not ignored
   const BR = require('./run-brief.cjs');
   if (parsed.shippedOnly && mode !== 'interactive') return usageError('this headless run has no brief for the orchestrator to work from: the spec names neither "brief_file" nor "prompt_file"; add "brief_file" (the task, in a file), or start an interactive session with --interactive and type the brief yourself');
   const shipped = parsed.briefText !== null || parsed.shippedOnly; // belay's own template for this mode; with brief_file the brief is appended after the lever substitution, with neither key an interactive run's brief is typed
