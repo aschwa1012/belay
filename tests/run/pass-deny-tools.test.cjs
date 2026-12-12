@@ -61,7 +61,8 @@ test('pass: a researcher launches in pass mode with both shells denied, and its 
     c = mgr(sb, core, { types: {}, path: null, surface: null });
     await c.restart({ worker_id: 'w-res', first_turn_timeout_ms: 30000 });
     assert.equal(after(argvOf(sb, 'w-res'), '--tools'), RES);
-    await assert.rejects(() => c.restart({ worker_id: 'w-empty', first_turn_timeout_ms: 30000 }), (e) => e.code === 'E_ARGS' && /Edit/.test(e.message));    process.env.FAKE_SURFACE = 'pass-extras'; // lists PowerShell
+    await assert.rejects(() => c.restart({ worker_id: 'w-empty', first_turn_timeout_ms: 30000 }), (e) => e.code === 'E_ARGS' && /Edit/.test(e.message));
+    process.env.FAKE_SURFACE = 'pass-extras'; // lists PowerShell
     await assert.rejects(
       () => m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-res2', agent_type: 'researcher' }),
       (e) => e.code === 'E_NO_READY' && /PowerShell/.test(e.detail.reason),
@@ -100,7 +101,9 @@ test('pass: a spawn narrows the built-ins with --tools, any name, kept across a 
     await a.stop({ worker_id: 'w-nf', mode: 'kill', timeout_ms: 8000 });
     d = mgr(sb, core, { types: {}, path: null, surface: null });
     await d.restart({ worker_id: 'w-nf', first_turn_timeout_ms: 30000 });
-    assert.equal(after(argvOf(sb, 'w-nf'), '--tools'), 'Read');  } finally {
+    assert.equal(after(argvOf(sb, 'w-nf'), '--tools'), 'Read');
+    assert.doesNotMatch(require('../../src/run/task-body.cjs').toolsLine(d._worker('w-nf')), /Edit|Bash/, 'the first message names what it launches with');
+  } finally {
     if (d) await d.shutdown();
     if (b) await b.shutdown();
     await a.shutdown();

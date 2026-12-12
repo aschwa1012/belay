@@ -17,10 +17,12 @@ function toolsLine(w) {
     if (Array.isArray(w.typeDenied) && w.typeDenied.length) parts.push(`Your agent type (${w.agentType}) does not have ${w.typeDenied.join(', ')}.`);
     return parts.length ? `\n${parts.join(' ')} You cannot add a tool; if the task needs one you lack, say so in your hand-back.` : '';
   }
-  if (!w || !Array.isArray(w.tools) || w.tools.length === 0) return '';
+  if (!w) return '';
+  let tools = w.tools; try { tools = require('./deny-tools.cjs').effectiveLocked(w) || tools; } catch { /* the launch itself was refused */ } // a narrowed pass worker launched locked: what it launches with
+  if (!Array.isArray(tools) || tools.length === 0) return '';
   // toolsBy is known to the manager that made the spawn; a worker adopted from its row has not got it, and then no source is claimed.
   const why = w.toolsBy === 'spawn' ? 'by the spawn that started you' : w.toolsBy === 'type' && w.agentType ? `by your agent type (${w.agentType})` : 'when you were spawned';
   return `
-Your built-in tools are ${w.tools.join(', ')}, set ${why}. You cannot add one; if the task needs a tool you lack, say so in your hand-back.`;
+Your built-in tools are ${tools.join(', ')}, set ${why}. You cannot add one; if the task needs a tool you lack, say so in your hand-back.`;
 }
 module.exports = { body, PROCESS_LINE, toolsLine };

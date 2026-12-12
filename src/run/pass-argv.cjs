@@ -48,7 +48,7 @@ function launchOptions({ mode, user = false, allowSubagents, typeDenied = [], da
   if (mode !== 'pass') return null;
   let g = null;
   try { g = require('../core/frozen-instructions-view.cjs').readGlobal(dataDir, runId); } catch { /* none frozen */ }
-  const settingSources = user ? 'user' : null; // a reviewer: the `user` source does not load the global file (measured), so nothing is excluded and the frozen copy is the only one
+  const settingSources = user ? 'user' : null; // a reviewer or a worker on a review task: the `user` source does not load the global file (measured), so nothing is excluded and the frozen copy is the only one
   const excludes = g && g.rec && g.rec.sha256 && g.rec.path ? WS.globalExcludes({ settingSources, file: g.rec.path }) : [];
   return { denied: denied(allowSubagents, typeDenied), typeDenied, excludes, settingSources };
 }
@@ -83,7 +83,7 @@ function checkPass(ready, { expectBelay = null, denied: list = [], cwd: wantCwd 
   return { ok: true, evidence: { tools_hash: toolsHash, builtins: [...builtins].sort(), belay_tools: belayTools.sort(), plugins: (Array.isArray(ready.plugins) ? ready.plugins : []).map((p) => ({ name: p && p.name, source: p && p.source })) } }; // names only: a plugin's path is under the user folder
 }
 
-// The worker row's surface record for a launch: pass mode records the denied list, the setting sources (Claude Code's default, or `user` for a reviewer) and
+// The worker row's surface record for a launch: pass mode records the denied list, the setting sources (Claude Code's default, or `user` for a reviewer or a review task) and
 // that the live global file was excluded (a label: the path is under the user folder). Locked mode is as before.
 function record(w, ready) {
   const SR = require('../core/surface-record.cjs');

@@ -99,7 +99,7 @@ function restore(w) {
 }
 
 // The built-in list a LOCKED launch of a worker uses (null: the six, as `w.tools` has it). A worker that carries a pass narrowing and
-// launches locked (its task became a review task, or another adapter with a locked config adopted it) gets the intersection of the
+// launches locked (an adapter whose config is locked for its type adopted it) gets the intersection of the
 // narrowing and its type's locked list, never more than either; an empty intersection refuses the launch (E_ARGS), no silent widening.
 function effectiveLocked(w) {
   if (w.surfaceMode === 'pass' || !Array.isArray(w.passTools)) return w.tools;
