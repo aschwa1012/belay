@@ -45,22 +45,23 @@ test('pass: a researcher launches in pass mode with both shells denied, and its 
     check();
     await m.restart({ worker_id: 'w-res' });
     check(); // a relaunch computes it again
-    // a locked launch of a pass-spawned researcher uses the researcher's locked list, never the six: when its task becomes a review task...
+    // a researcher on a review task is still pass mode, and launches on the user source only, with its deny list and no --tools
     await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-flip', agent_type: 'researcher' });
     core.task.get = async ({ task_id }) => ({ id: task_id, acceptance: { verdict: true } });
     m._worker('w-flip').taskId = 't-review';
     await m.restart({ worker_id: 'w-flip', first_turn_timeout_ms: 30000 });
-    assert.equal(after(argvOf(sb, 'w-flip'), '--tools'), RES);
-    // ...and when an adopter whose config is locked reads the pass row
+    const flip = argvOf(sb, 'w-flip');
+    assert.equal(after(flip, '--setting-sources'), 'user');
+    assert.ok(!flip.includes('--tools') && /Monitor/.test(after(flip, '--disallowedTools')));
+    // a launch by an adapter whose config is locked (the one way left to a locked launch of a pass worker) uses the researcher's locked
+    // list, never the six; a narrowing with nothing in that list refuses the launch
+    await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-empty', agent_type: 'researcher', allowed_tools: ['Edit'] });
     await m.stop({ worker_id: 'w-res', mode: 'kill', timeout_ms: 8000 });
+    await m.stop({ worker_id: 'w-empty', mode: 'kill', timeout_ms: 8000 });
     c = mgr(sb, core, { types: {}, path: null, surface: null });
     await c.restart({ worker_id: 'w-res', first_turn_timeout_ms: 30000 });
     assert.equal(after(argvOf(sb, 'w-res'), '--tools'), RES);
-    // a narrowing with nothing in the locked list refuses the locked launch
-    await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-empty', agent_type: 'researcher', allowed_tools: ['Edit'] });
-    m._worker('w-empty').taskId = 't-review';
-    await assert.rejects(() => m.restart({ worker_id: 'w-empty', first_turn_timeout_ms: 30000 }), (e) => e.code === 'E_ARGS' && /Edit/.test(e.message));
-    process.env.FAKE_SURFACE = 'pass-extras'; // lists PowerShell
+    await assert.rejects(() => c.restart({ worker_id: 'w-empty', first_turn_timeout_ms: 30000 }), (e) => e.code === 'E_ARGS' && /Edit/.test(e.message));    process.env.FAKE_SURFACE = 'pass-extras'; // lists PowerShell
     await assert.rejects(
       () => m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-res2', agent_type: 'researcher' }),
       (e) => e.code === 'E_NO_READY' && /PowerShell/.test(e.detail.reason),
@@ -78,7 +79,7 @@ test('pass: a researcher launches in pass mode with both shells denied, and its 
 
 test('pass: a spawn narrows the built-ins with --tools, any name, kept across a relaunch and an adoption; a denied name is refused', async () => {
   const sb = sandbox(); const core = createFakeCore();
-  const a = mgr(sb, core, PASS); let b = null;
+  const a = mgr(sb, core, PASS); let b = null; let d = null;
   try {
     await a.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-n', allowed_tools: ['Read', 'NotebookEdit', 'mcp__belay'] });
     assert.equal(after(argvOf(sb, 'w-n'), '--tools'), 'Read,NotebookEdit', 'any built-in name narrows, in the order given');
@@ -94,13 +95,13 @@ test('pass: a spawn narrows the built-ins with --tools, any name, kept across a 
     assert.ok(!argvOf(sb, 'w-all').includes('--tools'), 'no narrowing, no --tools');
     await assert.rejects(() => a.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-bad', allowed_tools: ['Read', 'Agent'] }), (e) => e.code === 'E_ARGS' && /denies/.test(e.message));
     await assert.rejects(() => a.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-bad2', agent_type: 'researcher', allowed_tools: ['bash'] }), (e) => e.code === 'E_ARGS' && /bash/.test(e.message), 'a denied name in another case is refused too');
-    // a locked launch of this worker uses the intersection of the narrowing and its type's locked list: never Edit, Write or Bash here
+    // a locked launch of a narrowed pass worker uses the intersection of the narrowing and its type's locked list: never Edit, Write or Bash here
     await a.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-nf', allowed_tools: ['Read', 'NotebookEdit'] });
-    core.task.get = async ({ task_id }) => ({ id: task_id, acceptance: { verdict: true } });
-    a._worker('w-nf').taskId = 't-review';
-    await a.restart({ worker_id: 'w-nf', first_turn_timeout_ms: 30000 });
-    assert.equal(after(argvOf(sb, 'w-nf'), '--tools'), 'Read');
-  } finally {
+    await a.stop({ worker_id: 'w-nf', mode: 'kill', timeout_ms: 8000 });
+    d = mgr(sb, core, { types: {}, path: null, surface: null });
+    await d.restart({ worker_id: 'w-nf', first_turn_timeout_ms: 30000 });
+    assert.equal(after(argvOf(sb, 'w-nf'), '--tools'), 'Read');  } finally {
+    if (d) await d.shutdown();
     if (b) await b.shutdown();
     await a.shutdown();
     cleanup(sb.data);

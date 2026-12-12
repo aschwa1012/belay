@@ -65,24 +65,44 @@ test('pass: a fresh launch and a resume drop the fixed surface, deny the agent t
   }
 });
 
-test('pass: an adopted reviewer relaunches locked, whatever files its folder holds', async () => {
+test('pass: a reviewer and a worker on a review task launch on the user source only, and the global file reaches them once', async () => {
   const sb = sandbox(); const core = createFakeCore();
+  const globalFile = `${sb.data}/global-CLAUDE.md`;
+  fs.writeFileSync(globalFile, 'GLOBAL-MARK\n');
+  require('../../src/run/run-instructions.cjs').fixGlobalInstructions({ dataDir: sb.data, runId: 'run-pass', file: globalFile });
   const a = mgr(sb, core, PASS); let b = null;
+  const sourcesOf = (args) => { const i = args.indexOf('--setting-sources'); return i < 0 ? null : args[i + 1]; };
+  const settingsOf = (id) => JSON.parse(fs.readFileSync(path.join(sb.data, 'workers', id, 'settings.json'), 'utf8'));
   try {
-    await a.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-rev', agent_type: 'reviewer' });
-    await a.stop({ worker_id: 'w-rev', mode: 'kill', timeout_ms: 8000 });
-    fs.writeFileSync(path.join(sb.data, 'workers', 'w-rev', 'surface-mode'), 'pass'); // what a reviewer's shell could write
-    b = mgr(sb, core, PASS); // a second adapter of the run adopts it from the row
-    await b.restart({ worker_id: 'w-rev', first_turn_timeout_ms: 30000 });
+    const row = await a.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-rev', agent_type: 'reviewer' });
     const args = argvOf(sb, 'w-rev');
-    assert.ok(args.includes('--tools') && args.includes('--strict-mcp-config') && !args.includes('--disallowedTools'));
-    // and a pass coder whose task becomes a review task relaunches locked, on the same manager
-    await b.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-co', agent_type: 'coder' });
-    assert.ok(!argvOf(sb, 'w-co').includes('--tools'), 'a coder starts pass');
+    assert.equal(sourcesOf(args), 'user');
+    assert.ok(!args.includes('--tools') && !args.includes('--strict-mcp-config') && !args.includes('--setting-sources='), 'the rest of the fixed surface is dropped');
+    assert.ok(args.includes('--disallowedTools'));
+    assert.equal(args.length, args.indexOf('--mcp-config') + 2, 'belay\'s --mcp-config is the last flag');
+    assert.ok(!settingsOf('w-rev').claudeMdExcludes.includes(globalFile), 'the live global file is not excluded: the user source never loads it');
+    assert.deepStrictEqual(a._worker('w-rev').surface.setting_sources, ['user']);
+    const text = fs.readFileSync(a._worker('w-rev').instructions.path, 'utf8');
+    assert.equal(text.split('GLOBAL-MARK').length - 1, 1, 'the frozen copy is appended exactly once');
+    assert.equal(row.state, 'running');
+    // a pass coder given a review task relaunches on the user source, and back again when the task is no longer one, on the same manager
+    await a.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-co', agent_type: 'coder' });
+    assert.equal(sourcesOf(argvOf(sb, 'w-co')), null, 'a coder starts on the default sources');
+    assert.ok(settingsOf('w-co').claudeMdExcludes.includes(globalFile), 'and the live global file is excluded');
     core.task.get = async ({ task_id }) => ({ id: task_id, acceptance: { verdict: true } });
-    b._worker('w-co').taskId = 't-review';
-    await b.restart({ worker_id: 'w-co', first_turn_timeout_ms: 30000 });
-    assert.ok(argvOf(sb, 'w-co').includes('--tools'), 'the relaunch is locked');
+    a._worker('w-co').taskId = 't-review';
+    await a.restart({ worker_id: 'w-co', first_turn_timeout_ms: 30000 });
+    assert.equal(sourcesOf(argvOf(sb, 'w-co')), 'user');
+    assert.ok(!settingsOf('w-co').claudeMdExcludes.includes(globalFile));
+    core.task.get = async ({ task_id }) => ({ id: task_id });
+    await a.restart({ worker_id: 'w-co', first_turn_timeout_ms: 30000 });
+    assert.equal(sourcesOf(argvOf(sb, 'w-co')), null);
+    assert.ok(settingsOf('w-co').claudeMdExcludes.includes(globalFile));
+    // an adopting adapter computes the launch from the row
+    await a.stop({ worker_id: 'w-rev', mode: 'kill', timeout_ms: 8000 });
+    b = mgr(sb, core, PASS);
+    await b.restart({ worker_id: 'w-rev', first_turn_timeout_ms: 30000 });
+    assert.equal(sourcesOf(argvOf(sb, 'w-rev')), 'user');
   } finally {
     if (b) await b.shutdown();
     await a.shutdown();

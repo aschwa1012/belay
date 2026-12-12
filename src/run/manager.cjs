@@ -110,8 +110,8 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
     w.notesOn = !!(ctx.memoryLevers && ctx.memoryLevers.notes) && !NR.isJob(w.id); // a review job gets no notes contract
     const adapterLog = L.wireLogPath(w.dir); // every worker adapter logs here (build 12 A1)
     const allowSubagents = !!(agentDefaults && agentDefaults.allowSubagents === true); // workers.allow_subagents: lifts the denied list and the shell-session guard
-    const pass = PA.launchOptions({ mode: w.surfaceMode, allowSubagents, typeDenied: require('./deny-tools.cjs').forType(agentDefaults, w.agentType), dataDir: root, runId }); // null for a locked worker
-    w.deniedTools = pass ? pass.denied : []; w.typeDenied = pass ? pass.typeDenied : []; w.passExcludes = pass ? pass.excludes : []; // the argv, the start check and the surface record read these
+    const pass = PA.launchOptions({ mode: w.surfaceMode, user: w.surfaceUser, allowSubagents, typeDenied: require('./deny-tools.cjs').forType(agentDefaults, w.agentType), dataDir: root, runId }); // null for a locked worker
+    w.deniedTools = pass ? pass.denied : []; w.typeDenied = pass ? pass.typeDenied : []; w.passExcludes = pass ? pass.excludes : []; w.passSources = pass ? pass.settingSources : null; // the argv, the start check and the surface record read these
     const { mcpJsonPath, settingsPath, plugins } = L.writeWorkerFiles({
       pass, allowSessions: allowSubagents,
       dir: w.dir, workerId: w.id, runId, dataDir: root, mcpPath, settingsPath: settingsSource, logPath: adapterLog,
@@ -196,7 +196,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
     // ADR 0054 decision 4: the agent type's tool list, narrowed by allowed_tools, is the surface (`--tools`); an explicit harness
     // `tools` wins. Checked first: a refusal writes nothing. A Codex worker takes only the six (it has no list to narrow).
     if (agent_type !== null && !AD.WORKER_TYPES.includes(agent_type)) fail('E_ARGS', `spawn agent_type must be one of ${AD.WORKER_TYPES.join(', ')}`, { agent_type });
-    const { mode, tools: spawnTools, allowedTools, passTools } = await require('./deny-tools.cjs').spawnSurface(agentDefaults, { substrate, agent_type, allowed_tools, tools, defaultAllowed: L.DEFAULT_ALLOWED_TOOLS, id: worker_id, readsTree: () => require('./trusted-instructions.cjs').readsReviewedTree({ core, agentType: agent_type, taskId: task_id }) }); // the mode first: pass mode has a deny list and a narrowing, not the type's ceiling (deny-tools.cjs)
+    const { mode, user, tools: spawnTools, allowedTools, passTools } = await require('./deny-tools.cjs').spawnSurface(agentDefaults, { substrate, agent_type, allowed_tools, tools, defaultAllowed: L.DEFAULT_ALLOWED_TOOLS, id: worker_id, readsTree: () => require('./trusted-instructions.cjs').readsReviewedTree({ core, agentType: agent_type, taskId: task_id }) }); // the mode first: pass mode has a deny list and a narrowing, not the type's ceiling (deny-tools.cjs)
     let model = modelArg; let effort = effortArg;
     let agent = null;
     if (agent_type !== null) {
@@ -230,7 +230,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
     } catch (e) { if (made) { try { fs.rmSync(L.workerDir(root, id), { recursive: true, force: true }); } catch { /* the original error is the one to report */ } } throw e; // a refusal writes nothing (ADR 0030): not even the id's directory
     } finally { pendingIds.delete(id); }
     try { await MP.spawnLevers(ctx, w); } catch (e) { await discardUnstarted(workers, w, dirExisted); throw e; } // ADR 0047: the levers are known before the files are written; with the first-message index off the row keeps no situation lines
-    w.surfaceMode = mode; // pass or locked, decided once (with the tools, above) and kept on the record
+    w.surfaceMode = mode; w.surfaceUser = user; // pass or locked, and the sources, as of this spawn (decided with the tools, above); every launch recomputes them
     try { writeFilesFor(w); } catch (e) { await discardUnstarted(workers, w, dirExisted); throw e; } // no row, nothing launched: leave no record and no directory, so a corrected retry with the same id is free
     const scratch = agent_type === 'reviewer' ? require('./review-scratch.cjs').ensure(root, id, runId) : null; // ADR 0054 amendment 1: outside every worktree
     w.scratchDir = scratch; // a Codex launch adds it as a writable root

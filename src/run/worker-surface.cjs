@@ -2,7 +2,7 @@
 // worker-surface.cjs — the `worker_surface` setting ("pass" or "locked") and the two pure facts about the user's global
 // instruction file that follow from it. Pure: no fs, no process; the caller gives the home folder and the environment.
 //
-// `locked` is today's launch. `pass` launches a Claude Code builder worker on the user's own setup (pass-argv.cjs: reviewers, researchers, stage
+// `locked` is today's launch. `pass` launches a Claude Code builder worker on the user's own setup (pass-argv.cjs: a reviewer reads only the user source; researchers, stage
 // jobs and Codex stay locked) and gives every pass agent a copy of the user's global instruction file, frozen at run start (run-instructions.cjs).
 
 const MODES = ['pass', 'locked'];

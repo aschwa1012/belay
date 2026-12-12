@@ -65,17 +65,18 @@ function passSurface(defaults, { agent_type = null, allowed_tools = null, defaul
   return { tools, allowedTools: extra.length ? [...base, ...extra] : allowed_tools };
 }
 
-// The mode and the whole tool decision of a spawn, in one place. Returns { mode, tools, allowedTools, passTools }: in pass mode `tools`
+// The mode, the setting sources (`user`: a reviewer or a worker on a review task) and the whole tool decision of a spawn, in one place.
+// Returns { mode, user, tools, allowedTools, passTools }: in pass mode `tools`
 // is the type's locked list (tool-policy.cjs, with no narrowing: a pass worker that later launches locked has its type's list, never the
 // six by default) and `passTools` the pass narrowing (null when none or locked); see effectiveLocked for what a locked launch of a
 // narrowed pass worker gets. Throws E_ARGS before anything is written.
 async function spawnSurface(defaults, { substrate, agent_type = null, allowed_tools = null, tools = null, defaultAllowed = [], id = null, readsTree }) {
-  const mode = await require('./pass-argv.cjs').modeFor({ defaults, agentType: agent_type, substrate, id, readsTree });
+  const { mode, user } = await require('./pass-argv.cjs').surfaceFor({ defaults, agentType: agent_type, substrate, id, readsTree });
   const locked = (at) => TP.spawnSurface(defaults, { substrate, agent_type, allowed_tools: at, tools, defaultAllowed });
-  if (mode !== 'pass') return { mode, ...locked(allowed_tools), passTools: null };
+  if (mode !== 'pass') return { mode, user, ...locked(allowed_tools), passTools: null };
   const p = passSurface(defaults, { agent_type, allowed_tools, defaultAllowed });
   const l = locked(null);
-  return { mode, tools: l.tools, allowedTools: p.allowedTools, passTools: p.tools };
+  return { mode, user, tools: l.tools, allowedTools: p.allowedTools, passTools: p.tools };
 }
 
 // The row's `tools` column for a Claude Code worker. A worker with no pass narrowing and not in pass mode writes what it always did: its

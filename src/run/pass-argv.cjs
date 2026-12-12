@@ -1,14 +1,15 @@
 'use strict';
-// pass-argv.cjs — what `worker_surface: "pass"` changes for a Claude Code builder worker, in one place. Pure apart from the one
+// pass-argv.cjs — what `worker_surface: "pass"` changes for a Claude Code worker, in one place. Pure apart from the one
 // read of the run's frozen-global record. The mode is never stored where a worker can write it: a spawn, a relaunch and an adoption
-// each compute it with modeFor from the agent type, the task and the run's agent defaults.
+// each compute it with surfaceFor from the agent type, the task and the run's agent defaults.
 //
 // Pass mode gives the worker the user's own Claude Code setup: no `--tools`, no `--setting-sources=`, no `--strict-mcp-config`,
 // no plugin-disable block in belay's settings file, and no refusal of an unreadable user settings file. What stays: belay's own
 // settings file, its adapter by `--mcp-config` (the last MCP flag), the permission mode, the effort, the model, the instructions
 // file, and a denied list for the tools that start other agents or message other sessions (off unless the config allows them).
-// Account connectors are off by environment. Reviewers, a worker on a review task, stage jobs and Codex stay on today's launch.
-// A type's `deny_tools` (the researcher's shells by default) join the denied list; a spawn's narrowing is the one `--tools` (deny-tools.cjs).
+// Account connectors are off by environment. A reviewer and a worker on a review task also get `--setting-sources user`. Stage jobs and
+// Codex stay on today's launch. A type's `deny_tools` (the researcher's command-running tools by default) join the denied list; a spawn's
+// narrowing is the one `--tools` (deny-tools.cjs).
 
 const WS = require('./worker-surface.cjs'); // pure
 
@@ -22,31 +23,34 @@ const CONNECTORS_OFF = Object.freeze({ ENABLE_CLAUDEAI_MCP_SERVERS: 'false' });
 // What a pass launch denies: the agent and messaging tools (unless the config allows subagents) and the type's own `deny_tools` (deny-tools.cjs).
 const denied = (allowSubagents, typeDenied = []) => [...new Set([...(allowSubagents === true ? [] : SUBAGENT_TOOLS), ...typeDenied])];
 
-// The mode a spawn launches with. Pass only for a Claude Code builder worker or researcher: not a stage job, and not a reviewer or a
-// worker on a review task (`readsTree` answers that, asked only when the config says pass), which keep the locked launch.
-async function modeFor({ defaults, agentType, substrate, id, readsTree }) {
-  if (substrate !== 'claude-code' || require('./job-prefixes.cjs').isJobId(id)) return 'locked';
-  if (agentType === 'reviewer' || WS.forType(defaults, agentType) !== 'pass') return 'locked';
-  return (await readsTree()) ? 'locked' : 'pass';
+// The surface a spawn launches with: { mode, user }. Pass for a Claude Code worker that is not a stage job. `user` is true for a reviewer
+// or any worker (a researcher included) on a review task (`readsTree` answers the second,
+// asked only when the config says pass): it launches with `--setting-sources user`, so nothing in the tree it judges loads.
+async function surfaceFor({ defaults, agentType, substrate, id, readsTree }) {
+  if (substrate !== 'claude-code' || require('./job-prefixes.cjs').isJobId(id)) return { mode: 'locked', user: false };
+  if (WS.forType(defaults, agentType) !== 'pass') return { mode: 'locked', user: false };
+  return { mode: 'pass', user: agentType === 'reviewer' || !!(await readsTree()) };
 }
+const modeFor = async (a) => (await surfaceFor(a)).mode;
 
 // A relaunch (restart, resume, park-resume, a message to a stopped worker): the mode again, from the worker's CURRENT type and task, so
-// a pass coder given a review task relaunches locked. Only a run with a pass setting can differ from a locked launch, so any other
-// run answers false without an await. True when the mode changed (the caller then rewrites the worker's launch files).
+// a pass coder given a review task relaunches on the user source only. Only a run with a pass setting can differ from a locked launch,
+// so any other run answers false without an await. True when the mode or the sources changed (the caller then rewrites the launch files).
 function refresh(w, { defaults, core }) {
   if (w.substrate !== 'claude-code' || !(w.surfaceMode === 'pass' || WS.anyPass(defaults))) return false;
-  return modeFor({ defaults, agentType: w.agentType, substrate: w.substrate, id: w.id, readsTree: () => require('./trusted-instructions.cjs').readsReviewedTree({ core, agentType: w.agentType, taskId: w.taskId }) })
-    .then((mode) => { if (mode === w.surfaceMode) return false; w.surfaceMode = mode; return true; });
+  return surfaceFor({ defaults, agentType: w.agentType, substrate: w.substrate, id: w.id, readsTree: () => require('./trusted-instructions.cjs').readsReviewedTree({ core, agentType: w.agentType, taskId: w.taskId }) })
+    .then((s) => { if (s.mode === w.surfaceMode && s.user === !!w.surfaceUser) return false; w.surfaceMode = s.mode; w.surfaceUser = s.user; return true; }); // the sources too: a task that becomes or stops being a review changes them
 }
 
 // What a pass launch carries beyond today's: null for a locked one. `excludes` keeps the live global instruction file out of a
 // worker that was given the frozen copy (the default setting sources would load it twice).
-function launchOptions({ mode, allowSubagents, typeDenied = [], dataDir, runId }) {
+function launchOptions({ mode, user = false, allowSubagents, typeDenied = [], dataDir, runId }) {
   if (mode !== 'pass') return null;
   let g = null;
   try { g = require('../core/frozen-instructions-view.cjs').readGlobal(dataDir, runId); } catch { /* none frozen */ }
-  const excludes = g && g.rec && g.rec.sha256 && g.rec.path ? WS.globalExcludes({ settingSources: null, file: g.rec.path }) : [];
-  return { denied: denied(allowSubagents, typeDenied), typeDenied, excludes };
+  const settingSources = user ? 'user' : null; // a reviewer: the `user` source does not load the global file (measured), so nothing is excluded and the frozen copy is the only one
+  const excludes = g && g.rec && g.rec.sha256 && g.rec.path ? WS.globalExcludes({ settingSources, file: g.rec.path }) : [];
+  return { denied: denied(allowSubagents, typeDenied), typeDenied, excludes, settingSources };
 }
 
 // belay's settings file for a pass launch: no plugin-disable block, and the live global file excluded.
@@ -79,13 +83,13 @@ function checkPass(ready, { expectBelay = null, denied: list = [], cwd: wantCwd 
   return { ok: true, evidence: { tools_hash: toolsHash, builtins: [...builtins].sort(), belay_tools: belayTools.sort(), plugins: (Array.isArray(ready.plugins) ? ready.plugins : []).map((p) => ({ name: p && p.name, source: p && p.source })) } }; // names only: a plugin's path is under the user folder
 }
 
-// The worker row's surface record for a launch: pass mode records the denied list, the sources left at Claude Code's default and
+// The worker row's surface record for a launch: pass mode records the denied list, the setting sources (Claude Code's default, or `user` for a reviewer) and
 // that the live global file was excluded (a label: the path is under the user folder). Locked mode is as before.
 function record(w, ready) {
   const SR = require('../core/surface-record.cjs');
   const userSettingsFile = w.userSettingsFile || require('./launch.cjs').userSettingsPath();
   if (w.surfaceMode !== 'pass') return SR.build(ready, { settingSources: [], denied: [], exclusions: [], userSettingsFile }); // locked launch: no setting sources, no denied list, no exclusions
-  return SR.build(ready, { settingSources: ['default'], denied: w.deniedTools || [], exclusions: w.passExcludes && w.passExcludes.length ? ['global instructions (frozen copy given)'] : [], userSettingsFile });
+  return SR.build(ready, { settingSources: w.passSources ? [w.passSources] : ['default'], denied: w.deniedTools || [], exclusions: w.passExcludes && w.passExcludes.length ? ['global instructions (frozen copy given)'] : [], userSettingsFile });
 }
 
-module.exports = { SUBAGENT_TOOLS, CONNECTORS_OFF, denied, modeFor, refresh, launchOptions, settingsFor, checkPass, record };
+module.exports = { SUBAGENT_TOOLS, CONNECTORS_OFF, denied, surfaceFor, modeFor, refresh, launchOptions, settingsFor, checkPass, record };
