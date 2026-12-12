@@ -7,8 +7,9 @@
 // no plugin-disable block in belay's settings file, and no refusal of an unreadable user settings file. What stays: belay's own
 // settings file, its adapter by `--mcp-config` (the last MCP flag), the permission mode, the effort, the model, the instructions
 // file, and a denied list for the tools that start other agents or message other sessions (off unless the config allows them).
-// Account connectors are off by environment. A reviewer and a worker on a review task also get `--setting-sources user`. Researchers,
-// stage jobs and Codex stay on today's launch.
+// Account connectors are off by environment. A reviewer and a worker on a review task also get `--setting-sources user`. Stage jobs and
+// Codex stay on today's launch. A type's `deny_tools` (the researcher's command-running tools by default) join the denied list; a spawn's
+// narrowing is the one `--tools` (deny-tools.cjs).
 
 const WS = require('./worker-surface.cjs'); // pure
 
@@ -19,14 +20,15 @@ const SUBAGENT_TOOLS = ['Agent', 'Task', 'Workflow', 'SendMessage', 'ListAgents'
 // Set in the worker's environment in pass mode: no claude.ai account connector loads (an allowlist comes later).
 const CONNECTORS_OFF = Object.freeze({ ENABLE_CLAUDEAI_MCP_SERVERS: 'false' });
 
-const denied = (allowSubagents) => (allowSubagents === true ? [] : [...SUBAGENT_TOOLS]);
+// What a pass launch denies: the agent and messaging tools (unless the config allows subagents) and the type's own `deny_tools` (deny-tools.cjs).
+const denied = (allowSubagents, typeDenied = []) => [...new Set([...(allowSubagents === true ? [] : SUBAGENT_TOOLS), ...typeDenied])];
 
-// The surface a spawn launches with: { mode, user }. Pass for a Claude Code worker that is not a stage job and not a researcher
-// (a researcher stays locked for now). `user` is true for a reviewer or a worker on a review task (`readsTree` answers the second,
+// The surface a spawn launches with: { mode, user }. Pass for a Claude Code worker that is not a stage job. `user` is true for a reviewer
+// or any worker (a researcher included) on a review task (`readsTree` answers the second,
 // asked only when the config says pass): it launches with `--setting-sources user`, so nothing in the tree it judges loads.
 async function surfaceFor({ defaults, agentType, substrate, id, readsTree }) {
   if (substrate !== 'claude-code' || require('./job-prefixes.cjs').isJobId(id)) return { mode: 'locked', user: false };
-  if (agentType === 'researcher' || WS.forType(defaults, agentType) !== 'pass') return { mode: 'locked', user: false };
+  if (WS.forType(defaults, agentType) !== 'pass') return { mode: 'locked', user: false };
   return { mode: 'pass', user: agentType === 'reviewer' || !!(await readsTree()) };
 }
 const modeFor = async (a) => (await surfaceFor(a)).mode;
@@ -42,13 +44,13 @@ function refresh(w, { defaults, core }) {
 
 // What a pass launch carries beyond today's: null for a locked one. `excludes` keeps the live global instruction file out of a
 // worker that was given the frozen copy (the default setting sources would load it twice).
-function launchOptions({ mode, user = false, allowSubagents, dataDir, runId }) {
+function launchOptions({ mode, user = false, allowSubagents, typeDenied = [], dataDir, runId }) {
   if (mode !== 'pass') return null;
   let g = null;
   try { g = require('../core/frozen-instructions-view.cjs').readGlobal(dataDir, runId); } catch { /* none frozen */ }
-  const settingSources = user ? 'user' : null; // a reviewer: the `user` source does not load the global file (measured), so nothing is excluded and the frozen copy is the only one
+  const settingSources = user ? 'user' : null; // a reviewer or a worker on a review task: the `user` source does not load the global file (measured), so nothing is excluded and the frozen copy is the only one
   const excludes = g && g.rec && g.rec.sha256 && g.rec.path ? WS.globalExcludes({ settingSources, file: g.rec.path }) : [];
-  return { denied: denied(allowSubagents), excludes, settingSources };
+  return { denied: denied(allowSubagents, typeDenied), typeDenied, excludes, settingSources };
 }
 
 // belay's settings file for a pass launch: no plugin-disable block, and the live global file excluded.
@@ -81,7 +83,7 @@ function checkPass(ready, { expectBelay = null, denied: list = [], cwd: wantCwd 
   return { ok: true, evidence: { tools_hash: toolsHash, builtins: [...builtins].sort(), belay_tools: belayTools.sort(), plugins: (Array.isArray(ready.plugins) ? ready.plugins : []).map((p) => ({ name: p && p.name, source: p && p.source })) } }; // names only: a plugin's path is under the user folder
 }
 
-// The worker row's surface record for a launch: pass mode records the denied list, the setting sources (Claude Code's default, or `user` for a reviewer) and
+// The worker row's surface record for a launch: pass mode records the denied list, the setting sources (Claude Code's default, or `user` for a reviewer or a review task) and
 // that the live global file was excluded (a label: the path is under the user folder). Locked mode is as before.
 function record(w, ready) {
   const SR = require('../core/surface-record.cjs');

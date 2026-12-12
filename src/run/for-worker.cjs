@@ -17,6 +17,7 @@ function createForWorker({ workers, adopting, core, root, runId, ctx, writeFiles
       workers.set(workerId, w); await require('./lease-set.cjs').rebuild(w, core); // the leases it holds, from the store // no launch guard: a stop must always go through, and writeFilesFor below regenerates settings.json from the record
       await MP.levers(ctx, w, { receipt: true }); // ADR 0047: the argv written below carries the notes lever
       const s = await require('./pass-argv.cjs').surfaceFor({ defaults: agentDefaults, agentType: w.agentType, substrate: w.substrate, id: w.id, readsTree: () => require('./trusted-instructions.cjs').readsReviewedTree({ core, agentType: w.agentType, taskId: w.taskId }) }); w.surfaceMode = s.mode; w.surfaceUser = s.user; // computed as the spawn did, from the row and the run's agent defaults; never from a file the worker can write
+      require('./deny-tools.cjs').restore(w); // a pass worker's spawn narrowing, from the row
       writeFilesFor(w); // mcp.json, settings.json, the log path
       if (w.substrate === 'claude-code') w.instructions = I.existingInstructions(w.dir); // never the worktree
       return w;

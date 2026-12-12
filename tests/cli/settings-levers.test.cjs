@@ -51,7 +51,7 @@ test('settings: every memory lever is listed as memory.<key> with its default, d
     }
     const agents = r.out.settings.filter((s) => s.key.startsWith('agents.'));
     assert.deepStrictEqual(agents.map((s) => s.key).slice(0, 4), ['agents.coder.model', 'agents.coder.effort', 'agents.coder.codex_model', 'agents.coder.codex_effort']);
-    assert.strictEqual(agents.length, 27, 'four worker types with model, effort, codex_model, codex_effort, tools and worker_surface, and the orchestrator with model, effort and worker_surface');
+    assert.strictEqual(agents.length, 31, 'four worker types with model, effort, codex_model, codex_effort, tools, deny_tools and worker_surface, and the orchestrator with model, effort and worker_surface');
     assert.deepStrictEqual(agents.filter((s) => s.key.endsWith('.tools')).map((s) => [s.key, s.value.join(',')]), [['agents.coder.tools', 'Read,Edit,Write,Glob,Grep,Bash'], ['agents.tester.tools', 'Read,Edit,Write,Glob,Grep,Bash'], ['agents.reviewer.tools', 'Read,Edit,Write,Glob,Grep,Bash'], ['agents.researcher.tools', 'Read,Glob,Grep,WebFetch,WebSearch']], 'the built-in tool policy');
     assert.deepStrictEqual(agents.filter((s) => s.key.endsWith('codex_model')).map((s) => [s.key, s.value]), ['coder', 'tester', 'reviewer', 'researcher'].map((t) => [`agents.${t}.codex_model`, null]));
     assert.ok(agents.every((s) => s.source === 'default'));

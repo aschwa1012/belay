@@ -247,7 +247,7 @@ function readLaunchOptions(dir) {
     }
     out.permissionPrompt = argv.includes('--permission-prompt-tool');
     const builtinsAt = argv.indexOf('--tools'); // ADR 0024: a narrowed list survives a cross-adapter relaunch
-    if (builtinsAt >= 0) out.tools = require('./surface.cjs').narrowTools(String(argv[builtinsAt + 1]).split(','));
+    if (builtinsAt >= 0) { const list = String(argv[builtinsAt + 1]).split(','); try { out.tools = require('./surface.cjs').narrowTools(list); } catch (e) { if (!require('./deny-tools.cjs').looseList(list)) throw e; } } // a pass launch's narrowing may name any built-in tool (deny-tools.cjs): it is the row's to carry
   } catch (e) {
     out.error = { where: 'argv.json', code: e && e.code, message: e && e.message };
   }
