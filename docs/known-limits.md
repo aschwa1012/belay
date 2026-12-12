@@ -103,6 +103,10 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
 ## Headless runs
 
 - **How a headless run ends.** The run ends when the orchestrator ends it, when a time bound you set runs out, or when an orchestrator turn that never ends has produced no output for `silent_after_ms` (default 5 minutes of awake time) and nothing else holds the run (a worker mid-turn, or a notice belay is still waiting on, up to `mcp_tool_timeout_ms` each, default 2 minutes). That ends the run with exit 1.
+- **The orchestrator's own background work keeps the run open.** While a background subagent or shell command of the orchestrator is listed as running, belay does not close the run's stdin, for at most 30 minutes from the task's start or until `timeout_ms`. The orchestrator's token counts do not include its subagents' tokens; its cost does.
+- **A background command the orchestrator leaves running holds a run with no `timeout_ms` open for up to 30 minutes.** A server or a watcher the orchestrator started used to be ended about 10 seconds after its last turn.
+- **When the 30-minute cap ends a hold, the run's end reason does not name the task that was cut.** The hold records name it.
+- **After an orchestrator's background shell command ends, a close can come before the turn that reports it starts.** The window is a few tens of milliseconds.
 - **A headless spec with neither `brief_file` nor `prompt_file` is refused.**
 - **An interactive spec refuses `timeout_ms`.**
 - **While it runs, the console stays quiet.** With a budget set, the first line is a note about Codex and budgets, whether or not the run uses Codex. belay prints no run id at the start: during the run, `belay status` shows it on its `run:` line, and `belay stop <run-id>` stops the run early.
