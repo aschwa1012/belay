@@ -297,7 +297,7 @@ function assertOutsideDataDir(dir, dataDir) {
 }
 
 // The adapter is told the run's worktree (`cwd`): git_read's default directory (ADR 0054 decision 2).
-function writeOrchestratorFiles({ dir, runId, dataDir, mcpPath, settingsPath, logPath = null, cwd = null, agentDefaults = null, bind = null, stopIdleOnDone = false, permissionPrompt = false, killGuard = false, allowAttribution = false }) {
+function writeOrchestratorFiles({ dir, runId, dataDir, mcpPath, settingsPath, logPath = null, cwd = null, agentDefaults = null, bind = null, stopIdleOnDone = false, permissionPrompt = false, killGuard = false, allowAttribution = false, pass = null }) {
   const outDir = assertOutsideDataDir(dir, dataDir);
   fs.mkdirSync(outDir, { recursive: true });
   const agentDefaultsPath = require('./agent-defaults.cjs').writeFile(outDir, agentDefaults); // null unless the config sets a worker type's default
@@ -312,7 +312,7 @@ function writeOrchestratorFiles({ dir, runId, dataDir, mcpPath, settingsPath, lo
   // context experiment that is not hygiene but the measurement itself — a plugin's hooks would
   // inject bytes into the very token series being compared.
   const plugins = readPluginConfig(settingsPath);
-  fs.writeFileSync(orchSettingsPath, JSON.stringify({ ...workerSettings(plugins.names, { cwd, allowAttribution, userAttribution: plugins.attribution }), ...(killGuard ? { hooks: guardHooks() } : {}) }, null, 2) + '\n'); // headless only: the interactive orchestrator is the operator's own session
+  fs.writeFileSync(orchSettingsPath, JSON.stringify(require('./pass-argv.cjs').settingsFor({ ...workerSettings(plugins.names, { cwd, allowAttribution, userAttribution: plugins.attribution }), ...(killGuard ? { hooks: guardHooks() } : {}) }, pass), null, 2) + '\n'); // headless only: the interactive orchestrator is the operator's own session; pass: no plugin-disable block, the live global file excluded
   return { mcpJsonPath, settingsPath: orchSettingsPath, plugins, dir: outDir };
 }
 
@@ -328,6 +328,7 @@ function orchestratorLaunchArgv(opts) {
     resumeSessionId = null,
     appendSystemPromptFile = null,
     effort = null,
+    pass = false, // pass-orchestrator.cjs: the headless orchestrator on the user's own setup; false is the locked launch
   } = opts;
   const argv = [
     '-p',
@@ -338,19 +339,20 @@ function orchestratorLaunchArgv(opts) {
     '--verbose',
     '--model',
     model,
-    '--strict-mcp-config',
-    '--mcp-config',
-    fwd(mcpJsonPath),
+    ...(pass ? [] : ['--strict-mcp-config', '--mcp-config', fwd(mcpJsonPath)]),
     '--settings',
     fwd(settingsPath),
-    '--tools', // ADR 0024 decisions 1 to 3, with the orchestrator's list (surface.cjs ORCHESTRATOR_TOOLS).
-    S.ORCHESTRATOR_TOOLS.join(','),
-    S.SETTING_SOURCES_ARG,
+    ...(pass ? [] : [
+      '--tools', // ADR 0024 decisions 1 to 3, with the orchestrator's list (surface.cjs ORCHESTRATOR_TOOLS).
+      S.ORCHESTRATOR_TOOLS.join(','),
+      S.SETTING_SOURCES_ARG,
+    ]),
   ];
   if (allowedTools && allowedTools.length) argv.push('--allowedTools', ...allowedTools);
   argv.push('--permission-mode', permissionMode);
   if (effort) argv.push('--effort', effort); // ADR 0028 decision 5
   if (appendSystemPromptFile) argv.push('--append-system-prompt-file', fwd(appendSystemPromptFile));
+  if (pass) argv.push('--mcp-config', fwd(mcpJsonPath)); // pass: the user's own servers load beside belay's, and belay's configuration is the last, as a worker's is
   if (resumeSessionId) argv.push('--resume', resumeSessionId);
   return argv;
 }
