@@ -12,19 +12,7 @@ const { BUILTIN_PLUGINS_OFF } = require('./surface.cjs');
 const { encodeCwd, sessionFilePath, findSessionFile } = require('./session-path.cjs'); // where Claude Code keeps a session's file
 const { compareVersions, MIN_CLAUDE_CODE_VERSION } = require('./ready.cjs');
 
-// A check that could not run because its line (or entry) is not there yet. `missing` lets the gate
-// tell "still waiting" from "decisively wrong"; both have ok false in a debug result.
-const pass = (name, detail) => ({ name, ok: true, detail });
-const fail = (name, detail) => ({ name, ok: false, detail });
-const absent = (name, expected) => ({ name, ok: false, missing: true, detail: `no line matching ${expected}` });
-
-function summarise(checks, facts) {
-  const failedNow = checks.find((c) => c.ok === false && !c.missing);
-  const pending = checks.filter((c) => c.missing).map((c) => c.name);
-  const ok = checks.every((c) => c.ok === true);
-  const failed = (failedNow || checks.find((c) => c.ok === false) || {}).name;
-  return { ok, checks, facts, ...(ok ? {} : { failed }), ...(pending.length ? { pending } : {}) };
-}
+const { pass, fail, absent, summarise, checkSessionFile } = require('./interactive-session.cjs'); // the session-file half and the result helpers
 
 // ------------------------------------------------------------------ debug log
 
@@ -66,10 +54,11 @@ function checkDebugLog(text, requested = {}) {
       : pass('version', v[1]));
   }
 
+  const rec = !!requested.record; // a pass launch: what the user's setup loaded is a fact, not a leak
   const loaded = t.match(RE_LOADED_INSTR);
   if (loaded) {
     facts.instruction_files = Number(loaded[1]);
-    checks.push(fail('instructions', `${loaded[0]}`));
+    checks.push(rec ? pass('instructions', `recorded: ${loaded[0]}`) : fail('instructions', `${loaded[0]}`));
   } else if (RE_NO_INSTR.test(t)) checks.push(pass('instructions', 'No CLAUDE.md/rules files found'));
   else checks.push(absent('instructions', '"No CLAUDE.md/rules files found"'));
 
@@ -77,7 +66,7 @@ function checkDebugLog(text, requested = {}) {
   if (!skills.length) checks.push(absent('skills', '"Loaded <n> unique skills"'));
   else {
     facts.skills = Math.max(...skills);
-    checks.push(facts.skills === 0 ? pass('skills', 'Loaded 0 unique skills') : fail('skills', `Loaded ${facts.skills} unique skills`));
+    checks.push(facts.skills === 0 || rec ? pass('skills', `Loaded ${facts.skills} unique skills`) : fail('skills', `Loaded ${facts.skills} unique skills`));
   }
 
   // The whole text is read: a later line (a second plugins summary, a second server) counts too.
@@ -86,7 +75,7 @@ function checkDebugLog(text, requested = {}) {
   else {
     facts.plugin_agents = Math.max(...pls.map((m) => Number(m[4])));
     facts.plugin_commands = Math.max(...pls.map((m) => Number(m[3])));
-    checks.push(facts.plugin_agents === 0 ? pass('plugin_agents', 'Agents: 0') : fail('plugin_agents', `Agents: ${facts.plugin_agents}`));
+    checks.push(facts.plugin_agents === 0 || rec ? pass('plugin_agents', `Agents: ${facts.plugin_agents}`) : fail('plugin_agents', `Agents: ${facts.plugin_agents}`));
   }
 
   // user_plugins_disabled: no user plugin enabled (a name not cc-plugin-*, the builtin ones C1 shows
@@ -120,22 +109,26 @@ function checkDebugLog(text, requested = {}) {
     else if (unadmittedHooks.includes(want.name)) checks.push(fail('belay_plugin', `hooks.json read for ${want.name} from outside ${requested.plugin.dir}`));
     else checks.push(absent('belay_plugin', `--plugin-dir ${requested.plugin.dir} and hooks.json read for plugin ${want.name} (enabled=true)`));
   }
-  if (badPlugins.length) {
-    facts.enabled_plugins = badPlugins;
+  if (badPlugins.length) facts.enabled_plugins = badPlugins;
+  if (badPlugins.length && !rec) {
     // A name belay knows Claude Code ships built in is not a user plugin: say so, and the way out.
     const builtin = badPlugins.filter((n) => BUILTIN_PLUGINS_OFF.includes(`${n}@builtin`));
     const hint = builtin.length ? ` (${builtin.join(', ')} is a plugin Claude Code ships built in; belay switched it off and this Claude Code loaded it anyway: update belay)` : '';
     checks.push(fail('user_plugins_disabled', `enabled user plugins: ${badPlugins.join(', ')}${hint}`));
-  } else if (facts.plugin_commands > 0) {
+  } else if (facts.plugin_commands > 0 && !rec) {
     checks.push(fail('user_plugins_disabled', `plugin Commands: ${facts.plugin_commands}`));
   } else if (!found || facts.plugin_commands === undefined) {
     checks.push(absent('user_plugins_disabled', '"Found <n> plugins (<e> enabled, <d> disabled)" and "Commands: 0"'));
-  } else checks.push(pass('user_plugins_disabled', '0 enabled user plugins, Commands: 0'));
+  } else checks.push(pass('user_plugins_disabled', rec ? `recorded: ${badPlugins.length} user plugin(s), Commands: ${facts.plugin_commands}` : '0 enabled user plugins, Commands: 0'));
 
   const servers = [...new Set([...t.matchAll(RE_MCP_OK)].map((m) => m[1]))];
   const failedServers = [...new Set([...t.matchAll(RE_MCP_FAILED)].map((m) => m[1]))];
   facts.mcp_servers = servers;
-  if (failedServers.length) {
+  if (rec) { // a pass launch: every server but belay is a fact; belay must be connected
+    if (failedServers.length) facts.mcp_failed = failedServers;
+    if (failedServers.includes('belay')) checks.push(fail('mcp_servers', 'belay failed to connect'));
+    else checks.push(servers.includes('belay') ? pass('mcp_servers', `belay connected; ${servers.length} connected in all`) : absent('mcp_servers', 'MCP server "belay": Successfully connected'));
+  } else if (failedServers.length) {
     facts.mcp_failed = failedServers;
     checks.push(fail('mcp_servers', `failed to connect: ${failedServers.join(', ')} (pattern unverified)`));
   } else if (servers.some((s) => s !== 'belay')) checks.push(fail('mcp_servers', `connected: ${servers.join(', ')}; expected exactly belay`));
@@ -152,134 +145,6 @@ function firstTimestamp(text) {
 }
 
 // ------------------------------------------------------------------ session file
-
-function parseLines(text) {
-  const t = String(text || '');
-  const lines = t.split('\n');
-  const tailOpen = !t.endsWith('\n'); // the last line may be half written; it is not a parse failure yet
-  const entries = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (!lines[i].trim()) continue;
-    let v;
-    try { v = JSON.parse(lines[i]); } catch (e) {
-      if (i === lines.length - 1 && tailOpen) continue;
-      return { entries, error: `line ${i + 1} is not JSON (${e.message.slice(0, 60)})` };
-    }
-    // `null`, a number or an array parses but is no session entry: unrecognised, so the parse check fails.
-    if (v === null || typeof v !== 'object' || Array.isArray(v)) return { entries, error: `line ${i + 1} is not a JSON object (unrecognised entry)` };
-    entries.push(v);
-  }
-  return { entries, error: null };
-}
-
-// What a session file row is. Claude Code writes the file for a local slash command too (`/model`, `/resume`: the real
-// 2.1.321 rows are a meta `<local-command-caveat>`, a `<command-name>` row and a `<local-command-stdout>` row, or a
-// `system` `local_command` row), and no request to the model is made for it. A prompt to the model is an assistant row, or a user
-// row that is not meta and whose text is not one of those wrappers. A user row of a shape nobody has seen counts as a prompt
-// (the checks then run: a gate never skips on what it cannot read).
-const RE_WRAPPED = /^\s*<(?:command-name|command-message|command-args|local-command-|bash-input|bash-stdout|bash-stderr)/;
-const RE_INTERRUPT = /^\s*\[Request interrupted/;
-const RE_MODEL_CMD = /^\s*<command-name>\/?model<\/command-name>/;
-const RE_MODEL_SET = /^\s*<local-command-stdout>\s*Set model to\b/; // the real stdout of a /model that changed the model: "Set model to `Opus 5.5` and saved as your default ..."
-const rowText = (e) => {
-  const c = e.message && e.message.content !== undefined ? e.message.content : e.content;
-  if (typeof c === 'string') return c;
-  if (Array.isArray(c)) return c.map((b) => (b && typeof b.text === 'string' ? b.text : '')).join('\n');
-  return '';
-};
-function isPromptRow(e) {
-  if (e.type === 'assistant') return true;
-  if (e.type !== 'user' || e.isMeta === true) return false;
-  const c = e.message && e.message.content;
-  if (typeof c === 'string') return c.trim() !== '' && !RE_WRAPPED.test(c);
-  if (Array.isArray(c)) return c.some((b) => b && (b.type === 'image' || (b.type === 'text' && typeof b.text === 'string' && !RE_WRAPPED.test(b.text) && !RE_INTERRUPT.test(b.text))));
-  return true;
-}
-
-function checkSessionFile(text, requested = {}) {
-  const floor = requested.versionFloor || MIN_CLAUDE_CODE_VERSION;
-  const { entries, error } = parseLines(text);
-  const checks = [];
-  // `prompted`: the session was reached, a request went to the model (or the file cannot be read, which fails closed).
-  const facts = { permission_mode: null, model: null, version: null, effort: null, prompted: !!error || entries.some(isPromptRow) };
-  if (error) checks.push(fail('parse', error));
-
-  const modes = entries.filter((e) => e.type === 'permission-mode');
-  if (!modes.length) checks.push(absent('permission_mode', '{"type":"permission-mode","permissionMode":...}'));
-  else {
-    facts.permission_mode = modes[0].permissionMode;
-    checks.push(facts.permission_mode === requested.permissionMode
-      ? pass('permission_mode', facts.permission_mode)
-      : fail('permission_mode', `got ${facts.permission_mode}, requested ${requested.permissionMode}`));
-  }
-
-  const att = entries.filter((e) => e.attachment).map((e) => e.attachment);
-  // The model is the assistant entries' `message.model` (E1, I1: claude-sonnet-5-5). A typed-first-message
-  // session carries no `model` or `environment` attachment (E1, I1, I2), so none is required.
-  // A model the user chose with the local /model command before a row is that row's fact, not a failed launch: the rows
-  // are read in order, and one that differs is excused only when a /model that set the model comes before it.
-  // The user's own choice is a command row (`<command-name>/model`) and its stdout row (`Set model to ...`, parentUuid = the command row's
-  // uuid), both starting with their tag and neither a prompt: text a user typed or pasted can carry the tags and excuses nothing. A set
-  // excuses the model of the assistant rows that follow it only while they are on the model it produced (the first reply after it),
-  // so a later switch the user did not make (a refusal fallback, /fast) is not reported as chosen.
-  const rows = [];
-  let cmdUuid = null; let setAt = null; let pendingSet = false; let userModel = null;
-  for (const e of entries) {
-    if (e.type === 'user' || (e.type === 'system' && e.subtype === 'local_command')) {
-      if (isPromptRow(e)) continue;
-      const t = rowText(e);
-      if (RE_MODEL_CMD.test(t)) cmdUuid = e.uuid || null;
-      else if (RE_MODEL_SET.test(t) && cmdUuid !== null && e.parentUuid === cmdUuid) {
-        pendingSet = true; cmdUuid = null;
-        const ts = Date.parse(e.timestamp); setAt = Number.isFinite(ts) ? ts : null;
-      }
-    } else if (e.type === 'assistant' && e.message && e.message.model && !e.message.model.startsWith('<')) {
-      if (pendingSet) { userModel = e.message.model; pendingSet = false; }
-      rows.push({ model: e.message.model, byUser: userModel !== null && e.message.model === userModel });
-    }
-  }
-  if (!rows.length) checks.push(absent('model', '{"type":"assistant","message":{"model":...}}'));
-  else {
-    facts.model = rows[rows.length - 1].model; // the model it is on now
-    const wrong = [...new Set(rows.filter((r) => r.model !== requested.model && !r.byUser).map((r) => r.model))];
-    const chosen = [...new Set(rows.filter((r) => r.model !== requested.model && r.byUser).map((r) => r.model))];
-    // Reported as a switch only when it ended on a model other than the requested one (a /model back to it is no switch).
-    const switched = chosen.length > 0 && facts.model !== requested.model && rows[rows.length - 1].byUser; // a launch that ends on a model the user did not choose records no user switch
-    if (switched) { facts.model_changed_by_user = true; facts.model_changed_at = setAt; }
-    checks.push(wrong.length ? fail('model', `got ${wrong.join(', ')}, requested ${requested.model}`)
-      : pass('model', switched ? `${facts.model}, chosen by the user with /model (requested ${requested.model})` : facts.model));
-  }
-
-  const versioned = entries.find((e) => typeof e.version === 'string');
-  if (!versioned) checks.push(absent('version', '"version":"<x.y.z>" on an entry'));
-  else {
-    facts.version = versioned.version;
-    checks.push(compareVersions(facts.version, floor) < 0
-      ? fail('version', `Claude Code ${facts.version} is below the floor ${floor}`)
-      : pass('version', facts.version));
-  }
-
-  const efforts = [...new Set(entries.filter((e) => e.type === 'assistant' && e.effort).map((e) => e.effort))];
-  if (efforts.length) facts.effort = efforts[0];
-  if (!requested.effort) checks.push(pass('effort', 'none requested'));
-  else if (!efforts.length) checks.push(absent('effort', '"effort":"<level>" on an assistant entry'));
-  else checks.push(efforts.length === 1 && efforts[0] === requested.effort
-    ? pass('effort', efforts[0])
-    : fail('effort', `got ${efforts.join(', ')}, requested ${requested.effort}`));
-
-  const leaks = att.filter((a) => (a.type === 'instructions' && (!a.files || a.files.length)) || /memor|claude_?md/i.test(a.type || ''));
-  if (leaks.length) {
-    const paths = leaks.flatMap((a) => (a.files || []).map((f) => `${f.type}:${f.path}`));
-    checks.push(fail('no_instructions', `attachment ${leaks.map((a) => a.type).join(', ')}${paths.length ? ` (${paths.join(', ')})` : ''}`));
-  } else checks.push(pass('no_instructions', 'no instructions or memory attachment'));
-
-  const r = summarise(checks, facts);
-  // A session file with nothing wrong yet but entries still to come is pending, not failed.
-  const decisivelyBad = checks.some((c) => c.ok === false && !c.missing);
-  if (decisivelyBad) return { ok: false, checks, facts, failed: r.failed };
-  if (r.ok) return { ok: true, checks, facts };
-  return { ok: null, pending: r.pending, checks, facts };
-}
 
 // ------------------------------------------------------------------ the gate
 
@@ -334,6 +199,14 @@ function createInteractiveGate({
   const finish = (h, result) => { if (!h.done) { h.done = true; h.last = result; h.resolve(finalizing ? { ...result, finalized: true } : result); } };
   const pendingResult = (r) => ({ ...r, ok: null });
   const pastDeadline = (ms) => firstAt !== null && (final || now() >= firstAt + ms);
+  // A pass launch records what the session had (interactive-record.cjs): once when the debug half settles, again from the final
+  // files by surfaceRecord() (that one wins). `requested.recordLaunch` is what belay passed; a record that cannot be made is null.
+  let lastRecord = null;
+  const recordNow = (dtext, stext) => {
+    if (!requested.record || !requested.recordLaunch) return null;
+    try { return require('./interactive-record.cjs').build({ debugText: dtext, sessionText: stext, launch: requested.recordLaunch }); } catch { return null; }
+  };
+  const saveRecord = (dtext) => { lastRecord = recordNow(dtext, sessionPath ? read(sessionPath) : null) || lastRecord; };
   let searchedAt = null; // the last directory search for the session file
   // A /resume before the first prompt (resume-record.cjs): the id the debug log says it moved to, whether the gate switched to it
   // (only while the spawned file holds no prompt), a spawned file with a prompt that ruled a switch out, and the resumed
@@ -358,11 +231,13 @@ function createInteractiveGate({
     if (RE_FIRST_PROMPT.test(text) || (switched && RE_VERSION.test(text))) noteReached();
     dbg.last = pendingResult(r);
     // Decisive leak lines fail at any time. A version below the floor is decided once reached.
-    const leak = r.checks.find((c) => c.ok === false && !c.missing && c.name !== 'version');
+    // A recording gate (a pass launch) settles nothing early: belay's own server may connect after the first prompt, so the half waits for reach + surfaceMs.
+    const leak = requested.record ? null : r.checks.find((c) => c.ok === false && !c.missing && c.name !== 'version');
     if (leak) { finish(dbg, { ...r, ok: false, failed: leak.name, detail: leak.detail }); return; }
     if (pastDeadline(surfaceMs)) {
       const bad = r.checks.find((c) => c.ok === false && !c.missing) || r.checks.find((c) => c.ok === false);
       finish(dbg, r.ok ? r : { ...r, ok: false, failed: (bad || {}).name, detail: (bad || {}).detail });
+      saveRecord(text);
     }
   }
 
@@ -474,6 +349,7 @@ function createInteractiveGate({
     firstMessage,
     current: () => ({ debug: dbg.last, session: ses.last, resumed: resumedFact }),
     finalize,
+    surfaceRecord: () => { const d = read(debugFile); return d === null ? lastRecord : (recordNow(d, sessionPath ? read(sessionPath) : null) || lastRecord); },
     stop() {
       if (stopped) return;
       stopped = true;

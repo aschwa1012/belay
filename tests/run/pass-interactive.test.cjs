@@ -1,0 +1,89 @@
+'use strict';
+require('../helpers/temp-root.cjs').enforceSafeTemp(process.env); // scratch never lands in an indexed folder, even for a bare `node file`
+// pass-interactive.test.cjs - worker_surface "pass" for the interactive orchestrator: its argv and settings file, and its surface gate,
+// which records what the session had instead of ending it. No real session: the fixtures are cut from a Claude Code 2.1.321 session
+// (debug log and session file) with every user path, name and id replaced.
+
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const L = require('../../src/run/launch.cjs');
+const PO = require('../../src/run/pass-orchestrator.cjs');
+const S = require('../../src/run/interactive-surface.cjs');
+const { cleanup } = require('../core/helpers.cjs');
+
+const fwd = (p) => String(p).replace(/\\/g, '/');
+const FIX = path.join(__dirname, 'fixtures', 'interactive');
+const DEBUG = fs.readFileSync(path.join(FIX, 'debug-pass-record.log'), 'utf8');
+const SESSION = fs.readFileSync(path.join(FIX, 'session-pass-record.jsonl'), 'utf8');
+const SID = '00000000-0000-0000-0000-000000000000';
+const SPAWN = Date.parse('2026-12-10T00:00:00Z');
+const REQ = { model: 'claude-sonnet-5-5', permissionMode: 'auto', effort: 'medium' };
+const EXPECT = ['mcp__belay__git_read', 'mcp__belay__integrate', 'mcp__belay__worker_spawn'];
+
+test('pass: the interactive argv drops the fixed surface, keeps belay\'s config the last MCP flag, and the settings file has no plugin-disable block', () => {
+  const base = { mcpJsonPath: '/o/mcp.json', settingsPath: '/o/settings.json', appendSystemPromptFile: '/o/p.md', sessionId: SID, debugFile: '/o/d.log', pluginDir: '/o/plugin' };
+  const argv = L.orchestratorInteractiveArgv({ ...base, pass: true, disallowed: ['NotebookEdit'] });
+  for (const gone of ['--tools', '--setting-sources=', '--strict-mcp-config']) assert.ok(!argv.includes(gone), `${gone} is dropped`);
+  assert.strictEqual(argv[argv.indexOf('--disallowedTools') + 1], 'NotebookEdit', 'the user\'s exclusions only');
+  assert.ok(argv.indexOf('--mcp-config') > argv.indexOf('--plugin-dir'), 'belay\'s config comes after the plugin dir');
+  assert.deepStrictEqual(argv.slice(argv.indexOf('--mcp-config') + 2), ['--session-id', SID, '--debug-file', '/o/d.log'], 'only the session id and the debug file follow');
+  assert.ok(L.orchestratorInteractiveArgv(base).includes('--strict-mcp-config'), 'locked is as before');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-pass-inter-'));
+  try {
+    const r = L.writeOrchestratorFiles({ dir: `${fwd(d)}/orch`, runId: 'r', dataDir: `${fwd(d)}/.belay`, mcpPath: 'x.cjs', settingsPath: null, pass: { denied: [], excludes: [] } });
+    assert.ok(!('enabledPlugins' in JSON.parse(fs.readFileSync(r.settingsPath, 'utf8'))), 'the built-in claude-platform plugin loads: nothing disables it');
+    const defaults = require('../../src/run/agent-defaults.cjs').fromConfig({ found: true, path: 'c.json', config: { agents: { orchestrator: { worker_surface: 'pass', exclude: { mcp_servers: ['my-db'], tools: ['NotebookEdit'] } } } } });
+    const opts = PO.options({ mode: PO.modeFor(defaults), dataDir: `${fwd(d)}/.belay`, runId: 'r', defaults });
+    const x = L.writeOrchestratorFiles({ dir: `${fwd(d)}/orch2`, runId: 'r', dataDir: `${fwd(d)}/.belay`, mcpPath: 'x.cjs', settingsPath: null, pass: opts });
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(x.settingsPath, 'utf8')).deniedMcpServers, [{ serverName: 'my-db' }], 'an excluded server is denied in the interactive orchestrator\'s settings file too');
+    assert.deepStrictEqual(opts.denied, ['NotebookEdit']);
+  } finally { cleanup(d); }
+  assert.ok(!('ENABLE_CLAUDEAI_MCP_SERVERS' in L.buildEnv({}, { substrate: 'claude-code', interactive: true, orchestrator: true })), 'the launcher asks for no connectors-off variable');
+});
+
+// The gate over real temp files, as the launcher runs it: debug log and session file written, the gate polling them.
+async function gate(debugText, sessionText, over = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-pass-inter-'));
+  const proj = path.join(dir, 'projects', S.encodeCwd('C:\\w'));
+  fs.mkdirSync(proj, { recursive: true });
+  const dfile = path.join(dir, 'd.log');
+  fs.writeFileSync(dfile, debugText);
+  fs.writeFileSync(path.join(proj, `${SID}.jsonl`), sessionText);
+  const g = S.createInteractiveGate({
+    debugFile: dfile, projectsDir: path.join(dir, 'projects'), cwd: 'C:\\w', sessionId: SID, spawnedAt: SPAWN, surfaceMs: 150, settleMs: 150, pollMs: 20,
+    requested: { ...REQ, record: true, recordLaunch: { settingSources: ['default'], denied: [], exclusions: [], userSettingsFile: null, expectBelay: EXPECT }, ...over },
+  });
+  try {
+    const debug = await g.debug; const session = await g.session;
+    return { debug, session, record: g.surfaceRecord() };
+  } finally { g.stop(); cleanup(dir); }
+}
+
+test('pass: the recording gate settles ok over a pass session and states what it had, with no path', async () => {
+  const r = await gate(DEBUG, SESSION);
+  assert.strictEqual(r.debug.ok, true, JSON.stringify(r.debug.checks.filter((c) => c.ok !== true)));
+  assert.strictEqual(r.session.ok, true, JSON.stringify(r.session.checks.filter((c) => c.ok !== true)));
+  const rec = r.record;
+  assert.strictEqual(rec.skills.n, 15);
+  assert.strictEqual(rec.instruction_files, 1, 'a count');
+  assert.deepStrictEqual(rec.plugins.names, ['belay', 'codex', 'engineering']);
+  assert.deepStrictEqual(rec.servers.list.map((s) => `${s.name}=${s.status}`).sort(), ['asana=left out', 'belay=connected', 'claude-artifacts=failed', 'plugin:engineering:gmail=not configured']);
+  assert.strictEqual(rec.first_call_tokens, 55093);
+  assert.strictEqual(rec.messaging_socket, true);
+  assert.deepStrictEqual(rec.belay_tools, { expected: 3, present: 2, missing: ['mcp__belay__worker_spawn'], unexpected: [] }, 'compared and recorded, never a kill');
+  assert.ok(!JSON.stringify(rec).includes('sandbox'), 'no path');
+  const locked = S.checkDebugLog(DEBUG, { ...REQ, record: false });
+  assert.strictEqual(locked.ok, false, 'the same log still fails the locked check');
+});
+
+test('pass: a Claude Code below the version floor still fails in record mode', async () => {
+  const below = (t) => t.replace(/cc_version=\d+\.\d+\.\d+/g, 'cc_version=2.1.279').replace(/"version":"2\.1\.321"/g, '"version":"2.1.279"');
+  const r = await gate(below(DEBUG), below(SESSION));
+  assert.strictEqual(r.debug.ok, false);
+  assert.strictEqual(r.debug.failed, 'version');
+  assert.strictEqual(r.session.failed, 'version');
+});

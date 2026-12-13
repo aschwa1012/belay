@@ -375,6 +375,8 @@ function orchestratorInteractiveArgv(opts) {
     sessionId,
     debugFile,
     pluginDir = null, // ADR 0037 amendment 5: belay's own mod, the spawn-time copy; the only plugin the gate admits
+    pass = false, // pass-orchestrator.cjs: the operator's own setup loads (no fixed tools, sources or strict config); false is the locked launch
+    disallowed = [], // pass only: what the user excluded (exclusions.cjs); the interactive orchestrator keeps the agent and messaging tools
   } = opts;
   if (!sessionId) throw new Error('orchestratorInteractiveArgv: sessionId is required');
   if (!debugFile) throw new Error('orchestratorInteractiveArgv: debugFile is required');
@@ -382,20 +384,22 @@ function orchestratorInteractiveArgv(opts) {
   const argv = [
     '--model',
     model,
-    '--strict-mcp-config',
-    '--mcp-config',
-    fwd(mcpJsonPath),
+    ...(pass ? [] : ['--strict-mcp-config', '--mcp-config', fwd(mcpJsonPath)]),
     '--settings',
     fwd(settingsPath),
-    '--tools', // ADR 0054 amendment 2: the interactive orchestrator gets the same list
-    S.ORCHESTRATOR_TOOLS.join(','),
-    S.SETTING_SOURCES_ARG,
+    ...(pass ? [] : [
+      '--tools', // ADR 0054 amendment 2: the interactive orchestrator gets the same list
+      S.ORCHESTRATOR_TOOLS.join(','),
+      S.SETTING_SOURCES_ARG,
+    ]),
   ];
   if (allowedTools && allowedTools.length) argv.push('--allowedTools', ...allowedTools);
   argv.push('--permission-mode', permissionMode);
   if (effort) argv.push('--effort', effort);
   argv.push('--append-system-prompt-file', fwd(appendSystemPromptFile));
+  if (pass && disallowed.length) argv.push('--disallowedTools', disallowed.join(','));
   if (pluginDir) argv.push('--plugin-dir', fwd(pluginDir));
+  if (pass) argv.push('--mcp-config', fwd(mcpJsonPath)); // pass: the user's own servers load beside belay's, and belay's configuration is the last MCP flag
   argv.push('--session-id', sessionId, '--debug-file', fwd(debugFile));
   return argv;
 }

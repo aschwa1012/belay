@@ -1,0 +1,22 @@
+2026-12-10T01:48:46.900Z [DEBUG] startup
+2026-12-10T01:48:47.021Z [INFO] [uds-messaging] Listening: \\.\pipe\LOCAL\cc-msg-0000
+2026-12-10T01:48:47.047Z [DEBUG] --plugin-dir C:\sandbox\orch\plugin is one plugin: .claude-plugin at its top marks it
+2026-12-10T01:48:47.060Z [DEBUG] Read hooks.json for plugin codex (enabled=true): C:\home\u\.claude\plugins\codex\hooks\hooks.json
+2026-12-10T01:48:47.066Z [DEBUG] Read hooks.json for plugin belay (enabled=true): C:\sandbox\orch\plugin\hooks\hooks.json
+2026-12-10T01:48:47.070Z [DEBUG] Loaded 1 directory-loaded plugins
+2026-12-10T01:48:47.079Z [DEBUG] Loaded 15 unique skills (15 unconditional, 0 conditional, managed: 0, user: 0, project: 0, additional: 0, legacy commands: 0)
+2026-12-10T01:48:47.094Z [DEBUG] Found 9 plugins (8 enabled, 1 disabled)
+2026-12-10T01:48:47.096Z [DEBUG] Checking plugin belay: skillsPath=none, skillsPaths=0 paths
+2026-12-10T01:48:47.096Z [DEBUG] Checking plugin codex: skillsPath=exists, skillsPaths=0 paths
+2026-12-10T01:48:47.096Z [DEBUG] Checking plugin engineering: skillsPath=exists, skillsPaths=0 paths
+2026-12-10T01:48:47.096Z [DEBUG] Checking plugin cc-plugin-telemetry: skillsPath=none, skillsPaths=0 paths
+2026-12-10T01:48:47.105Z [DEBUG] Left out MCP server "asana" of synced plugin engineering: when last tried, its service offered no way to register Claude Code as an OAuth client
+2026-12-10T01:48:51.376Z [DEBUG] MCP server "claude-artifacts": Initializing HTTP transport
+2026-12-10T01:48:51.408Z [DEBUG] MCP server "plugin:engineering:gmail": No URL configured for this server
+2026-12-10T01:48:51.435Z [DEBUG] "Loaded 1 CLAUDE.md/rules files:\n  [Project] C:\\sandbox\\project\\CLAUDE.md (97 chars)"
+2026-12-10T01:48:51.648Z [DEBUG] MCP server "claude-artifacts": Connection failed after 273ms, 273ms of it awake (404): Error POSTing to endpoint: not found
+2026-12-10T01:48:51.890Z [DEBUG] MCP server "belay": Successfully connected (transport: stdio) in 546ms
+2026-12-10T01:48:51.891Z [DEBUG] MCP server "belay": Connection established with capabilities: {"hasTools":true}
+2026-12-10T01:48:52.183Z [DEBUG] Loaded plugins - Enabled: 8, Disabled: 1, Commands: 8, Agents: 1, Errors: 0
+2026-12-10T01:48:55.554Z [DEBUG] attribution header x-anthropic-billing-header: cc_version=2.1.321.ba4; cc_entrypoint=cli; cch=00000;
+2026-12-10T01:48:55.681Z [DEBUG] attribution header x-anthropic-billing-header: cc_version=2.1.321.512; cc_entrypoint=cli; cc_turn_origin=human; cc_prompt_index=1; cc_turn_index=1;

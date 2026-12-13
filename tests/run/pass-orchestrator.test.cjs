@@ -19,16 +19,14 @@ const FAKE = path.join(__dirname, 'fakes', 'fake-claude.cjs').replace(/\\/g, '/'
 const fwd = (p) => String(p).replace(/\\/g, '/');
 const ORCH_PASS = { types: { orchestrator: { worker_surface: 'pass' } }, path: null, surface: null };
 
-test('pass: the orchestrator drops the fixed surface, keeps belay\'s config last, and the interactive one is told it stays locked', () => {
+test('pass: the orchestrator drops the fixed surface, keeps belay\'s config last', () => {
   const argv = L.orchestratorLaunchArgv({ mcpJsonPath: '/o/mcp.json', settingsPath: '/o/settings.json', pass: true, resumeSessionId: 's-1' });
   for (const gone of ['--tools', '--setting-sources=', '--strict-mcp-config', '--disallowedTools']) assert.ok(!argv.includes(gone), `${gone} is dropped`);
   assert.equal(argv.indexOf('--mcp-config'), argv.indexOf('--resume') - 2, 'belay\'s --mcp-config is the last flag before the resume');
   assert.ok(L.orchestratorLaunchArgv({ mcpJsonPath: '/o/mcp.json', settingsPath: '/o/settings.json' }).includes('--strict-mcp-config'), 'locked is as before');
   assert.equal(PO.modeFor({ types: {}, surface: 'pass' }), 'pass', 'the top-level value applies when the orchestrator has none');
   assert.equal(PO.modeFor({ types: { orchestrator: { worker_surface: 'locked' } }, surface: 'pass' }), 'locked');
-  assert.match(PO.interactiveNote(ORCH_PASS), /still launches locked/);
   assert.equal(L.buildEnv({}, { connectorsOff: true, orchestrator: true }).ENABLE_CLAUDEAI_MCP_SERVERS, 'false', 'connectors are off in the orchestrator\'s environment');
-  assert.equal(PO.interactiveNote(null), null);
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-pass-orch-'));
   try {
     const r = L.writeOrchestratorFiles({ dir: `${fwd(d)}/orch`, runId: 'r', dataDir: `${fwd(d)}/.belay`, mcpPath: 'x.cjs', settingsPath: null, pass: { denied: [], excludes: [] } });
