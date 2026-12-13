@@ -145,7 +145,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
   // now owns it, `onDeadline` the one callback it needs back (function declarations hoist, so this call
   // may name `closeThenKillOnDeadline` ahead of its own textual declaration below).
   const hold = createRunHold({
-    child, getIdle: () => state.idle, onDeadline: (reason) => closeThenKillOnDeadline(reason),
+    child, getIdle: () => state.idle, onDeadline: (reason) => closeThenKillOnDeadline(reason, { own: true }),
     writeStdinLine: (text, id, rec) => writeStdinLine(text, id, rec), wakeText, pushWake: (rec) => state.wakes.push(rec),
     suppressWake: (rec) => state.wakesSuppressed.push({ ...rec, reason: 'stdin was broken when this wake was resumed' }),
     // 6f-2 design item 5 (run-hold.cjs:133): every record's `at_ms` counts from this run's own t0, like
@@ -177,11 +177,12 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
   // `reason` is recorded only the first time (the first rule here owns `ended_by`); the wait-then-kill bound runs
   // exactly once (`state.boundStarted`). `killed_after_close` (5a-2) names whether the bound had to act: a run whose
   // orchestrator ignored its closed stdin returns a non-zero exit code even though `ended_by` is the stdin rule's sentence.
-  async function closeThenKillOnDeadline(reason) {
+  async function closeThenKillOnDeadline(reason, { own = false } = {}) {
     if (!state.finishing) {
       state.finishing = true;
       state.endedBy = reason;
-    }
+      if (own) await require('./orchestrator-git-wait.cjs').waitForGit(state, reason); // an end of the run's own making waits for belay's own git calls (orchestrator-git-wait.cjs); the kill bound below starts after
+    } else require('./orchestrator-git-wait.cjs').cut(state, reason); // a stop or the time bound during that wait ends it, and the record says so
     await leftovers.capture(); // its shell's descendants, before the close orphans them
     try { if (child.stdin && !child.stdin.destroyed) child.stdin.end(); } catch { /* already gone */ }
     if (state.boundStarted) return;

@@ -25,7 +25,9 @@ const fwd = (p) => String(p).split('\\').join('/');
 const HARDENED = new Set(['status', 'diff']);
 // `register` is the spawn-register kind of the call (null: none). Every git call the core makes runs in a worker's or an integration
 // tree, whose config and hooks are a worker's code, so it is a check process.
-async function run(cwd, args, { timeoutMs = GIT_TIMEOUT_MS, env = null, register = 'check', onChild = null } = {}) { // env: extra variables, e.g. a temporary GIT_INDEX_FILE
+// Each call is also listed as in flight (git-inflight.cjs) until it ends, so a run that ends on its own can wait for it.
+const run = (cwd, args, opts = {}) => require('./git-inflight.cjs').track(['git', ...args], runGit(cwd, args, opts));
+async function runGit(cwd, args, { timeoutMs = GIT_TIMEOUT_MS, env = null, register = 'check', onChild = null } = {}) { // env: extra variables, e.g. a temporary GIT_INDEX_FILE
   const argv = ['git', ...args];
   // Every call also runs with core.longpaths=true, per command and never written to a config: a tree whose files pass Windows' 260 characters can be made, read and removed (without it, `worktree add` fails, status calls the files modified and `worktree remove` fails).
   // Every call also runs with no fsmonitor program and no untracked cache, so a global core.fsmonitor=true starts no daemon that outlives the call (invariant 2) and no cache file is written (ADR 0065 amendment 3). `argv` in the result stays as asked.

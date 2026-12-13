@@ -108,6 +108,7 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
 - **A background command the orchestrator leaves running holds a run with no `timeout_ms` open for up to 30 minutes.** A server or a watcher the orchestrator started used to be ended about 10 seconds after its last turn.
 - **When the 30-minute cap ends a hold, the run's end reason does not name the task that was cut.** The hold records name it.
 - **After an orchestrator's background shell command ends, a close can come before the turn that reports it starts.** The window is a few tens of milliseconds.
+- **A run that ends on its own waits for a git call belay is running, such as a merge or a worktree change.** That covers the idle close (a silent turn's included) and the time bound, each call is bounded by its own timeout, and the end reason names the wait. Only the git process in flight is waited for, not the remaining steps of its merge; git that belay runs through its command runner (evaluation and review reads) and git made on the orchestrator's adapter side are not waited for; a stop, Ctrl+C or the time bound during the wait ends it at once.
 - **A headless spec with neither `brief_file` nor `prompt_file` is refused.**
 - **An interactive spec refuses `timeout_ms`.**
 - **While it runs, the console stays quiet.** With a budget set, the first line is a note about Codex and budgets, whether or not the run uses Codex. belay prints no run id at the start: during the run, `belay status` shows it on its `run:` line, and `belay stop <run-id>` stops the run early.
