@@ -50,6 +50,8 @@ const USAGE = [
   '      workers.exclude | agents.<type>.exclude   what a pass-mode agent leaves out, as a JSON object of the lists tools, mcp_servers, plugins, instructions;',
   '          a type\'s lists add to workers.exclude; the headless orchestrator\'s apply to it; the interactive one stays locked;',
   '          an mcp_servers entry is the exact server name (claude.ai Gmail) and keeps that server from connecting',
+  '      workers.connectors | agents.<type>.connectors   the claude.ai account connectors a pass-mode agent may have, comma-separated names (none by default);',
+  '          a worker type\'s list replaces workers.connectors; the headless orchestrator reads only agents.orchestrator.connectors',
   '',
 ].join('\n');
 

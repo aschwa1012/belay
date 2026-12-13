@@ -39,21 +39,28 @@ const modeFor = async (a) => (await surfaceFor(a)).mode;
 function refresh(w, { defaults, core }) {
   if (w.substrate !== 'claude-code' || !(w.surfaceMode === 'pass' || WS.anyPass(defaults))) return false;
   return surfaceFor({ defaults, agentType: w.agentType, substrate: w.substrate, id: w.id, readsTree: () => require('./trusted-instructions.cjs').readsReviewedTree({ core, agentType: w.agentType, taskId: w.taskId }) })
-    .then((s) => { if (s.mode === w.surfaceMode && s.user === !!w.surfaceUser) return false; w.surfaceMode = s.mode; w.surfaceUser = s.user; return true; }); // the sources too: a task that becomes or stops being a review changes them
+    .then((s) => {
+      const C = require('./connectors.cjs'); // the type's CURRENT list and the names known now, against what the files were written with (a config edit, a name an earlier init learned)
+      const cn = s.mode === 'pass' ? C.forLaunch({ defaults, type: w.agentType, narrowing: w.passConnectors }) : null;
+      const same = JSON.stringify(cn) === JSON.stringify(w.connectors || null);
+      if (s.mode === w.surfaceMode && s.user === !!w.surfaceUser && same) return false;
+      w.surfaceMode = s.mode; w.surfaceUser = s.user; return true;
+    }); // the sources too: a task that becomes or stops being a review changes them
 }
 
 // What a pass launch carries beyond today's: null for a locked one. `excludes` keeps the live global instruction file out of a
 // worker that was given the frozen copy (the default setting sources would load it twice).
 // `exclude` is what the user leaves out for this agent's type (exclusions.cjs forType): tools join the ONE denied list,
 // servers, plugins and instruction files go to belay's settings file, and `user` keeps the whole answer for the record.
-function launchOptions({ mode, user = false, allowSubagents, typeDenied = [], dataDir, runId, exclude = null }) {
+// `connectors` is connectors.cjs forLaunch's answer for this agent: the allowed names and the known ones to deny (empty: connectors off).
+function launchOptions({ mode, user = false, allowSubagents, typeDenied = [], dataDir, runId, exclude = null, connectors = null }) {
   if (mode !== 'pass') return null;
   let g = null;
   try { g = require('../core/frozen-instructions-view.cjs').readGlobal(dataDir, runId); } catch { /* none frozen */ }
   const settingSources = user ? 'user' : null; // a reviewer or a worker on a review task: the `user` source does not load the global file (measured), so nothing is excluded and the frozen copy is the only one
   const excludes = g && g.rec && g.rec.sha256 && g.rec.path ? WS.globalExcludes({ settingSources, file: g.rec.path }) : [];
   const mine = require('./exclusions.cjs').apply(exclude);
-  return { denied: denied(allowSubagents, [...typeDenied, ...mine.denied]), typeDenied, excludes, settingSources, user: mine };
+  return { denied: denied(allowSubagents, [...typeDenied, ...mine.denied]), typeDenied, excludes, settingSources, user: mine, connectors: connectors || { allowed: [], denied: [], state: 'unused' } };
 }
 
 // belay's settings file for a pass launch: no plugin-disable block unless the user excluded plugins, and the live global file and the
@@ -66,14 +73,17 @@ function settingsFor(settings, pass) {
   if (user.servers && user.servers.length) rest.deniedMcpServers = user.servers.map((serverName) => ({ serverName })); // the exact name, as `claude mcp list` and the init show it
   const more = [...pass.excludes, ...user.instructions];
   if (more.length) rest.claudeMdExcludes = [...new Set([...(rest.claudeMdExcludes || []), ...more])];
+  const cn = pass.connectors && pass.connectors.allowed.length ? require('./connectors.cjs').deniedEntries(pass.connectors.denied) : []; // an allowlist: every known connector outside it is denied by server name (connectors off needs none: the environment switch)
+  if (cn.length) rest.deniedMcpServers = [...new Map([...(rest.deniedMcpServers || []), ...cn].map((e) => [e.serverName, e])).values()]; // beside the user's excluded servers, no name twice
   return rest;
 }
 
 // The start check of a pass launch: belay's adapter connected with exactly its own tool set (the earlier checks in ready.cjs
 // already hold the subscription, the version floor, the permission mode and the adapter's connection), and none of the denied
 // tools in the init. Everything else is the surface record's to state. Same evidence shape as surface.cjs checkSurface.
-function checkPass(ready, { expectBelay = null, denied: list = [], deniedServers = [], cwd: wantCwd = null } = {}) {
+function checkPass(ready, { expectBelay = null, denied: list = [], deniedServers = [], cwd: wantCwd = null, connectors = null } = {}) {
   const tools = ready && ready.tools;
+  const strayed = connectors && connectors.allowed.length ? require('./connectors.cjs').outside(ready && ready.mcp_servers, connectors.allowed).refusable : []; // names learned first, for the rest of this process; a connector that needs sign-in or failed is recorded by `record`, not refused
   if (!Array.isArray(tools)) return { ok: false, reason: `the system/init surface is not the one belay allows: tools is not an array (system/init carried ${JSON.stringify(tools)})` };
   const reasons = [];
   const belayTools = tools.filter((t) => String(t).startsWith('mcp__belay__'));
@@ -87,8 +97,9 @@ function checkPass(ready, { expectBelay = null, denied: list = [], deniedServers
   const listed = (Array.isArray(ready.mcp_servers) ? ready.mcp_servers : []).map((s) => s && s.name); // a server the user excluded is denied by name in the settings file, so it is absent from the init
   const connected = deniedServers.filter((n) => listed.includes(n));
   if (connected.length) reasons.push(`MCP server(s) the user excluded are present: ${connected.join(', ')}`);
+  if (strayed.length) reasons.push(`account connector(s) outside the allowed set are in the init: ${strayed.map((n) => `claude.ai ${n}`).join(', ')} (allowed: ${connectors.allowed.join(', ')}); to deny one, add it to exclude.mcp_servers as "claude.ai <Name>"`);
   if (wantCwd != null && !require('./surface.cjs').sameDir(ready && ready.cwd, wantCwd)) reasons.push(`cwd is ${JSON.stringify(ready && ready.cwd !== undefined ? ready.cwd : null)}, and this launch asked for its home folder ${wantCwd}`); // a home-folder worker must start in its home
-  if (reasons.length) return { ok: false, reason: `the system/init surface is not the one belay allows: ${reasons.join('; ')}` };
+  if (reasons.length) return { ok: false, reason: `the system/init surface is not the one belay allows: ${reasons.join('; ')}`, ...(strayed.length && reasons.length === 1 ? { connectorsOnly: true } : {}) }; // connectorsOnly: nothing else is wrong, so a worker's start may be retried once with the names denied (connector-retry.cjs)
   const builtins = tools.filter((t) => !String(t).startsWith('mcp__'));
   const toolsHash = require('node:crypto').createHash('sha256').update([...tools].sort().join('\n')).digest('hex');
   return { ok: true, evidence: { tools_hash: toolsHash, builtins: [...builtins].sort(), belay_tools: belayTools.sort(), plugins: (Array.isArray(ready.plugins) ? ready.plugins : []).map((p) => ({ name: p && p.name, source: p && p.source })) } }; // names only: a plugin's path is under the user folder
@@ -100,7 +111,7 @@ function record(w, ready) {
   const SR = require('../core/surface-record.cjs');
   const userSettingsFile = w.userSettingsFile || require('./launch.cjs').userSettingsPath();
   if (w.surfaceMode !== 'pass') return SR.build(ready, { settingSources: [], denied: [], exclusions: [], userSettingsFile }); // locked launch: no setting sources, no denied list, no exclusions
-  return SR.build(ready, { settingSources: w.passSources ? [w.passSources] : ['default'], denied: w.deniedTools || [], exclusions: [...(w.passExcludes && w.passExcludes.length ? ['global instructions (frozen copy given)'] : []), ...(w.passUser || [])], userSettingsFile }); // what belay and the user left out; an excluded plugin that the init still lists is recorded, not refused (an excluded tool or server is refused at the start check)
+  return SR.build(ready, { settingSources: w.passSources ? [w.passSources] : ['default'], denied: w.deniedTools || [], exclusions: [...(w.passExcludes && w.passExcludes.length ? ['global instructions (frozen copy given)'] : []), ...(w.passUser || [])], userSettingsFile, connectors: w.connectors && { ...require('./connectors.cjs').withPresent(w.connectors, ready && ready.mcp_servers), retried: w.connectorRetriedAt === w.launches } }); // what belay and the user left out; an excluded plugin that the init still lists is recorded, not refused (an excluded tool or server is refused at the start check)
 }
 
 module.exports = { SUBAGENT_TOOLS, CONNECTORS_OFF, denied, surfaceFor, modeFor, refresh, launchOptions, settingsFor, checkPass, record };

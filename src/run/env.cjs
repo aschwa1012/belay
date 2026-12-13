@@ -109,7 +109,7 @@ const CODEX_RUST_LOG = 'codex_core=debug,codex_rmcp_client=debug,rmcp=info';
 // the two variables that trail it are dropped. Called without a `cwd` the three are scrubbed, which
 // is wrong for a spawn and right for everything else: better a worker with no `PWD` than one holding
 // the parent's.
-function buildEnv(base, { substrate = 'claude-code', cwd = null, mcpToolTimeoutMs = null, workerId = null, interactive = false, orchestrator = false, tempDir = null, connectorsOff = false } = {}) {
+function buildEnv(base, { substrate = 'claude-code', cwd = null, mcpToolTimeoutMs = null, workerId = null, interactive = false, orchestrator = false, tempDir = null, connectorsOff = false, connectorsOn = false } = {}) {
   const src = base || process.env;
   const extra = parseEnvAllow(src);
   const optIn = apiKeyAllowed(src);
@@ -153,6 +153,7 @@ function buildEnv(base, { substrate = 'claude-code', cwd = null, mcpToolTimeoutM
   // inherits the operator's own value; set here only when this spawn actually asked for one.
   if (typeof mcpToolTimeoutMs === 'number') out.MCP_TOOL_TIMEOUT = String(mcpToolTimeoutMs);
   if (connectorsOff) Object.assign(out, require('./pass-argv.cjs').CONNECTORS_OFF); // a pass-mode worker: no claude.ai account connector loads
+  if (connectorsOn) out.MCP_CONNECTION_NONBLOCKING = 'false'; // an allowlist of connectors: the init lists every one of them, so the start check can see a stray one
   return require('../core/long-paths.cjs').withLongPaths(out); // a worker's git reads a tree with paths past 260 characters as belay's does
 }
 

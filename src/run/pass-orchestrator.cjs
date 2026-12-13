@@ -16,22 +16,24 @@ const modeFor = (defaults) => (WS.forType(defaults, 'orchestrator') === 'pass' ?
 // keeps the agent-starting and messaging tools), and the live global file excluded when the run froze a copy of it.
 // The user's exclusions (`agents.orchestrator.exclude` added to `workers.exclude`) apply as a worker's do: tools in the
 // denied list; servers, plugins and instruction files in belay's settings file.
+// Account connectors are off unless `agents.orchestrator.connectors` names some (connectors.cjs).
 function options({ mode, dataDir, runId, defaults = null }) {
-  return PA.launchOptions({ mode, allowSubagents: true, dataDir, runId, exclude: require('./exclusions.cjs').forType(defaults, 'orchestrator') });
+  if (mode !== 'pass') return null;
+  return PA.launchOptions({ mode, allowSubagents: true, dataDir, runId, exclude: require('./exclusions.cjs').forType(defaults, 'orchestrator'), connectors: require('./connectors.cjs').forLaunch({ defaults, type: 'orchestrator' }) });
 }
 
 // The two fields the start check reads off its first argument to take pass-argv's narrow check; nothing for a locked launch.
 // A pass launch also names the orchestrator's own listing for this run's levers (notes and the permission prompt, the two that change
 // tool names), so a user server called `belay` that shadows the adapter is refused as a worker's is; the adapter reads the same levers.
 const gateFields = (mode, { notes = false, permissionPrompt = false } = {}, pass = null) => (mode === 'pass'
-  ? { surfaceMode: 'pass', deniedTools: pass ? pass.denied : [], deniedServers: pass ? pass.user.servers : [], expectBelay: require('../mcp/tools.cjs').toolsFor('orchestrator', { notes: !!notes, permissions: !!permissionPrompt }).map((t) => `mcp__belay__${t.name}`) }
+  ? { surfaceMode: 'pass', deniedTools: pass ? pass.denied : [], deniedServers: pass ? pass.user.servers : [], connectors: pass ? pass.connectors : null, expectBelay: require('../mcp/tools.cjs').toolsFor('orchestrator', { notes: !!notes, permissions: !!permissionPrompt }).map((t) => `mcp__belay__${t.name}`) }
   : {});
 
 // The surface record of the orchestrator's session (surface-record.cjs, the same record a worker's row carries), or null for a
 // locked launch. The first call's input size is written when its first turn ends (firstCall).
 function record(mode, ready, pass) {
   if (mode !== 'pass') return null;
-  return require('../core/surface-record.cjs').build(ready, { settingSources: ['default'], denied: pass ? pass.denied : [], exclusions: [...(pass && pass.excludes.length ? ['global instructions (frozen copy given)'] : []), ...(pass ? pass.user.labels : [])], userSettingsFile: require('./launch.cjs').userSettingsPath() });
+  return require('../core/surface-record.cjs').build(ready, { settingSources: ['default'], denied: pass ? pass.denied : [], exclusions: [...(pass && pass.excludes.length ? ['global instructions (frozen copy given)'] : []), ...(pass ? pass.user.labels : [])], userSettingsFile: require('./launch.cjs').userSettingsPath(), connectors: pass ? require('./connectors.cjs').withPresent(pass.connectors, ready && ready.mcp_servers) : null });
 }
 
 function firstCall(state, turn) {
