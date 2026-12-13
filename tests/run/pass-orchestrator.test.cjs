@@ -29,8 +29,15 @@ test('pass: the orchestrator drops the fixed surface, keeps belay\'s config last
   assert.equal(L.buildEnv({}, { connectorsOff: true, orchestrator: true }).ENABLE_CLAUDEAI_MCP_SERVERS, 'false', 'connectors are off in the orchestrator\'s environment');
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-pass-orch-'));
   try {
-    const r = L.writeOrchestratorFiles({ dir: `${fwd(d)}/orch`, runId: 'r', dataDir: `${fwd(d)}/.belay`, mcpPath: 'x.cjs', settingsPath: null, pass: { denied: [], excludes: [] } });
-    assert.ok(!('enabledPlugins' in JSON.parse(fs.readFileSync(r.settingsPath, 'utf8'))), 'no plugin-disable block');
+    const r = L.writeOrchestratorFiles({ dir: `${fwd(d)}/orch`, runId: 'r', dataDir: `${fwd(d)}/.belay`, mcpPath: 'x.cjs', settingsPath: null, cwd: `${fwd(d)}/wt`, pass: { denied: [], excludes: [] } });
+    const s = JSON.parse(fs.readFileSync(r.settingsPath, 'utf8'));
+    assert.ok(!('enabledPlugins' in s), 'no plugin-disable block');
+    assert.ok(!('autoMemoryEnabled' in s) && !('autoDreamEnabled' in s) && !('autoMemoryDirectory' in s), 'a pass orchestrator leaves auto memory to Claude Code and the user');
+    const locked = JSON.parse(fs.readFileSync(L.writeOrchestratorFiles({ dir: `${fwd(d)}/orch-locked`, runId: 'r', dataDir: `${fwd(d)}/.belay`, mcpPath: 'x.cjs', settingsPath: null, cwd: `${fwd(d)}/wt` }).settingsPath, 'utf8'));
+    assert.strictEqual(locked.autoMemoryEnabled, false); assert.strictEqual(locked.autoDreamEnabled, false);
+    const w = L.writeWorkerFiles({ dir: `${fwd(d)}/w`, workerId: 'w1', runId: 'r', dataDir: `${fwd(d)}/.belay`, mcpPath: 'x.cjs', settingsPath: null, cwd: `${fwd(d)}/wt`, pass: { denied: [], excludes: [] } });
+    const ws = JSON.parse(fs.readFileSync(w.settingsPath, 'utf8'));
+    assert.strictEqual(ws.autoMemoryEnabled, false, 'a pass-mode worker never has auto memory'); assert.strictEqual(ws.autoDreamEnabled, false);
   } finally { cleanup(d); }
 });
 
@@ -55,6 +62,16 @@ async function orchestrate(knob) {
     cleanup(d);
   }
 }
+
+test('pass: a session that reports a memory folder is accepted and recorded as a flag, never the path; a locked gate refuses it', async () => {
+  const { result } = await orchestrate('memory');
+  assert.doesNotMatch(String(result.ended_by), /memory/, `the pass init is accepted: ${result.ended_by}`);
+  const rec = result.orchestrator.surface_record;
+  assert.strictEqual(rec.memory_paths, true);
+  assert.ok(!JSON.stringify(rec).includes('fake/memory'), 'no path');
+  const ready = { tools: ['mcp__belay__x'], plugins: [], memory_paths: { auto: 'C:/fake/memory/' } };
+  assert.match(require('../../src/run/surface.cjs').checkSurface(ready, { tools: [] }).reason, /memory_paths/);
+});
 
 test('pass: the start check accepts the user\'s server and the agent tools, records the session, and refuses belay tools that are not the adapter\'s own', async () => {
   const { result, argv } = await orchestrate('pass-subagents');

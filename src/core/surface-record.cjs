@@ -42,8 +42,9 @@ function build(ready, launch) {
   const plugins = (Array.isArray(ready && ready.plugins) ? ready.plugins : []).map((p) => (p && typeof (p.source || p.name) === 'string' ? (p.source || p.name).slice(0, CAP.name) : null)).filter(Boolean); // names only: a plugin's path is under the user folder
   const mp = ready && ready.memory_paths;
   const mpAll = mp && typeof mp === 'object' ? Object.entries(mp).filter(([, v]) => typeof v === 'string') : null;
-  if (mpAll && (mpAll.length > CAP.memory || mpAll.some(([k, v]) => k.length > CAP.name || v.length > CAP.path))) cut.push('memory_paths');
-  const memoryPaths = mpAll ? Object.fromEntries(mpAll.slice(0, CAP.memory).map(([k, v]) => [k.slice(0, CAP.name), v.slice(0, CAP.path)])) : null; // as Claude Code reports them
+  // `memoryAsFlag` (a pass orchestrator, whose auto memory is on): the record says that a memory folder was reported, never where.
+  if (!launch.memoryAsFlag && mpAll && (mpAll.length > CAP.memory || mpAll.some(([k, v]) => k.length > CAP.name || v.length > CAP.path))) cut.push('memory_paths');
+  const memoryPaths = launch.memoryAsFlag ? (mpAll && mpAll.length ? true : null) : mpAll ? Object.fromEntries(mpAll.slice(0, CAP.memory).map(([k, v]) => [k.slice(0, CAP.name), v.slice(0, CAP.path)])) : null; // as Claude Code reports them
   const record = {
     tools: { n: tools.length, hash: crypto.createHash('sha256').update(JSON.stringify([...tools].sort())).digest('hex').slice(0, 12), builtin: builtin.slice(0, CAP.builtin), mcp: tools.length - builtin.length },
     servers: { n: servers.length, list: servers.slice(0, CAP.servers) },

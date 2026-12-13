@@ -134,7 +134,16 @@ function checkSessionFile(text, requested = {}) {
     ? pass('effort', efforts[0])
     : fail('effort', `got ${efforts.join(', ')}, requested ${requested.effort}`));
 
-  const leaks = att.filter((a) => (a.type === 'instructions' && (!a.files || a.files.length)) || /memor|claude_?md/i.test(a.type || ''));
+  const allLeaks = att.filter((a) => (a.type === 'instructions' && (!a.files || a.files.length)) || /memor|claude_?md/i.test(a.type || ''));
+  // A pass launch keeps Claude Code's auto memory on: MEMORY.md arrives as a file of type AutoMem inside the instructions attachment
+  // (the one shape in a receipt, Claude Code 2.1.293). It is recorded as a fact, not counted as an instruction file.
+  const isAuto = (f) => !!f && f.type === 'AutoMem';
+  let leaks = allLeaks;
+  if (requested.record) {
+    const stripped = allLeaks.map((a) => (Array.isArray(a.files) ? { ...a, files: a.files.filter((f) => !isAuto(f)) } : a));
+    if (stripped.some((a, i) => a !== allLeaks[i] && a.files.length < allLeaks[i].files.length)) facts.auto_memory = true;
+    leaks = stripped.filter((a) => a.type !== 'instructions' || !a.files || a.files.length);
+  }
   if (leaks.length && requested.record) { // a pass launch: the user's own instruction files are a fact (a count, never a path)
     facts.instruction_files = leaks.reduce((n, a) => n + (a.files ? a.files.length : 1), 0);
     checks.push(pass('no_instructions', `recorded: ${facts.instruction_files} instruction file(s)`));
