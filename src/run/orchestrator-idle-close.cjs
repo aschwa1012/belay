@@ -35,7 +35,7 @@ async function idleClose(c) {
       if (flushDigest && await flushDigest()) return false; // ADR 0074 amendment 2: steps no wake carried are written alone before the close; that write holds it until it is read
       if (state.finishing) return true;
       if (sil && !silence.check()) return false; // a line arrived while the digest was read: the turn is moving again
-      closeThenKillOnDeadline(sil ? silence.reason(sil) : 'orchestrator ended a turn with no worker mid-turn; stdin closed'); return true; }
+      closeThenKillOnDeadline(sil ? silence.reason(sil) : 'orchestrator ended a turn with no worker mid-turn; stdin closed', { own: true }); return true; }
   } else if (pendingIds.length) {
     const kept = rows.filter((w) => pendingIds.includes(w.id) && w.pid_dead_seen_at != null); // rows the dead-pid memory is holding dead (dead-pids.cjs)
     const by = kept.length ? `worker.list; pid dead (seen dead at ${kept.map((w) => `${w.id} ${w.pid_dead_seen_at}`).join(', ')} by ${[...new Set(kept.map((w) => w.pid_dead_by))].join(', ')}, and the number reads alive since: another process may hold it), awaiting the detector's row` : "worker.list; pid dead, awaiting the detector's row";
