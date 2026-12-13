@@ -168,9 +168,11 @@ async function runInteractiveOrchestrator({ core, runId, dataDir, spec, onAttach
   const pidAlive = deps.pidAlive || P.pidAlive;
 
   const bind = await require('./bind-launch.cjs').bindOrchestrator(core, runId, { interactive: true }); // ADR 0045 decision 2; no expiry, the trust dialog comes first
+  const PO = require('./pass-orchestrator.cjs'); const passMode = PO.modeFor(spec.agentDefaults || null); // worker_surface pass: the operator's own setup, recorded not killed (pass-orchestrator.cjs)
+  const pass = PO.options({ mode: passMode, dataDir, runId, defaults: spec.agentDefaults || null, interactive: true }); // interactive: no connector list (pass-orchestrator.cjs)
   const written = L.writeOrchestratorFiles({
     dir: orchestratorDir, runId, dataDir, mcpPath: L.mcpServerPath(), settingsPath: L.userSettingsPath(), cwd: worktree,
-    agentDefaults: spec.agentDefaults || null, bind, stopIdleOnDone: !!spec.stopIdleOnDone, permissionPrompt: !!spec.permissionPrompt, allowAttribution: !!spec.allowCommitAttribution, // ADR 0058
+    agentDefaults: spec.agentDefaults || null, bind, stopIdleOnDone: !!spec.stopIdleOnDone, permissionPrompt: !!spec.permissionPrompt, allowAttribution: !!spec.allowCommitAttribution, pass, // ADR 0058
   });
   fs.writeFileSync(path.join(written.dir, 'prompt.txt'), promptText);
   const instructions = require('./run-instructions.cjs').forOrchestrator({ dataDir, runId, worktree, dir: written.dir, surface: require('./worker-surface.cjs').forType(spec.agentDefaults || null, 'orchestrator') });
@@ -195,7 +197,7 @@ async function runInteractiveOrchestrator({ core, runId, dataDir, spec, onAttach
   });
   const argv = argvFn({
     mcpJsonPath: written.mcpJsonPath, settingsPath: written.settingsPath, model, allowedTools, permissionMode,
-    appendSystemPromptFile: systemPromptFile, effort, sessionId, debugFile, pluginDir: plugin.dir,
+    appendSystemPromptFile: systemPromptFile, effort, sessionId, debugFile, pluginDir: plugin.dir, pass: !!pass, disallowed: pass ? pass.denied : [],
   });
   const { command, prefixArgs } = L.resolveExe(L.claudeExe());
   const fullArgs = [...prefixArgs, ...argv];
@@ -217,7 +219,7 @@ async function runInteractiveOrchestrator({ core, runId, dataDir, spec, onAttach
   } catch { sessionFile = null; }
   const gateOpts = {
     debugFile, projectsDir, cwd: worktree, sessionId, sessionFile,
-    requested: { model, permissionMode, effort, versionFloor: MIN_CLAUDE_CODE_VERSION, plugin: { name: plugin.name, dir: plugin.dir } },
+    requested: { model, permissionMode, effort, versionFloor: MIN_CLAUDE_CODE_VERSION, plugin: { name: plugin.name, dir: plugin.dir }, ...(pass ? { record: true, recordLaunch: PO.interactiveRecordLaunch(passMode, spec, pass) } : {}) },
     spawnedAt: Date.now(), surfaceMs: interactiveSurfaceMs, // settleMs: the gate's own default
   };
 
@@ -440,7 +442,10 @@ async function runInteractiveOrchestrator({ core, runId, dataDir, spec, onAttach
 
   // Decision 6 and L2: clean only if the surface was proven. The one exception is a quit before the first message.
   const clean = !state.pluginUnreadable && !state.spawnError && !state.attachFailure && !state.gateFailure && !state.stopBy && state.exitCode === 0 && (gateOk || notReached);
+  let surfaceRecord = null; // pass only: what the session had, from the final files (the gate's own settle-time copy when they are gone)
+  try { surfaceRecord = pass && gate && typeof gate.surfaceRecord === 'function' ? gate.surfaceRecord() : null; } catch { surfaceRecord = null; }
   const block = {
+    ...(surfaceRecord ? { surface_record: surfaceRecord } : {}),
     pid: child.pid == null ? null : child.pid, session_id: sessionId, model, turns: null, externally_triggered_turns: null,
     // A model the user chose with /model is written to the run row beside the requested one (the receipt keeps `model` as requested
     // and `interactive.actual.model` as it ran); `belay status` and `belay agents` then show the switch as a fact (ADR 0037 amendment 9).

@@ -5,7 +5,7 @@
 // and differs in three ways: it keeps the tools that start agents and message sessions (no denied list), account connectors are off
 // as for a worker, and what its session had is recorded on the run's `orchestrator` block, since it has no worker row.
 // The mode is read from the run's agent defaults at every launch; the orchestrator's own `agents.orchestrator.worker_surface`, else
-// the top-level value. The interactive orchestrator never reads it here: it stays locked, and the CLI says so in one line.
+// the top-level value. The interactive orchestrator reads it too (orchestrator-interactive.cjs): its connectors stay on, as the user's own session's are.
 
 const WS = require('./worker-surface.cjs'); // pure
 const PA = require('./pass-argv.cjs');
@@ -16,10 +16,11 @@ const modeFor = (defaults) => (WS.forType(defaults, 'orchestrator') === 'pass' ?
 // keeps the agent-starting and messaging tools), and the live global file excluded when the run froze a copy of it.
 // The user's exclusions (`agents.orchestrator.exclude` added to `workers.exclude`) apply as a worker's do: tools in the
 // denied list; servers, plugins and instruction files in belay's settings file.
-// Account connectors are off unless `agents.orchestrator.connectors` names some (connectors.cjs).
-function options({ mode, dataDir, runId, defaults = null }) {
+// The HEADLESS orchestrator's account connectors are off unless `agents.orchestrator.connectors` names some (connectors.cjs). The interactive
+// one (`interactive: true`) is the user's own session: no connector list, no deny, no refusal, whatever that key says.
+function options({ mode, dataDir, runId, defaults = null, interactive = false }) {
   if (mode !== 'pass') return null;
-  return PA.launchOptions({ mode, allowSubagents: true, dataDir, runId, exclude: require('./exclusions.cjs').forType(defaults, 'orchestrator'), connectors: require('./connectors.cjs').forLaunch({ defaults, type: 'orchestrator' }) });
+  return PA.launchOptions({ mode, allowSubagents: true, dataDir, runId, exclude: require('./exclusions.cjs').forType(defaults, 'orchestrator'), connectors: interactive ? null : require('./connectors.cjs').forLaunch({ defaults, type: 'orchestrator' }) });
 }
 
 // The two fields the start check reads off its first argument to take pass-argv's narrow check; nothing for a locked launch.
@@ -41,9 +42,12 @@ function firstCall(state, turn) {
   if (r && r.first_call_tokens == null && turn && turn.first_call_tokens != null) state.record = { ...r, first_call_tokens: turn.first_call_tokens };
 }
 
-// One line for `belay run --interactive` when the config says pass for the orchestrator: the setting does not reach that session.
-function interactiveNote(defaults) {
-  return modeFor(defaults) === 'pass' ? "the orchestrator's worker_surface is pass: this interactive orchestrator still launches locked (your settings, plugins and servers are not loaded) and gets your global instructions" : null;
+// What the interactive orchestrator's recording gate is told about this launch (interactive-record.cjs): the setting sources, the denied
+// list and what was left out, as a worker's record states them, and belay's own tool listing for the run's levers, which is compared and
+// recorded, never enforced. A locked launch has none.
+function interactiveRecordLaunch(mode, spec, pass) {
+  if (mode !== 'pass') return null;
+  return { settingSources: ['default'], denied: pass.denied, exclusions: [...(pass.excludes.length ? ['global instructions (frozen copy given)'] : []), ...pass.user.labels], userSettingsFile: require('./launch.cjs').userSettingsPath(), expectBelay: gateFields(mode, spec, pass).expectBelay };
 }
 
-module.exports = { modeFor, options, gateFields, record, firstCall, interactiveNote };
+module.exports = { modeFor, options, gateFields, record, firstCall, interactiveRecordLaunch };
