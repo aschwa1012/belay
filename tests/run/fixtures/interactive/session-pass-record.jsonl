@@ -1,0 +1,5 @@
+{"type":"permission-mode","permissionMode":"auto","sessionId":"00000000-0000-0000-0000-000000000000"}
+{"type":"user","message":{"role":"user","content":"hello"},"permissionMode":"auto","version":"2.1.321","uuid":"u1"}
+{"type":"attachment","attachment":{"type":"deferred_tools_delta","addedNames":["CronCreate","SendMessage","mcp__belay__git_read","mcp__belay__integrate","mcp__user_srv__lookup"],"removedNames":[]},"version":"2.1.321"}
+{"type":"attachment","attachment":{"type":"instructions","files":[{"path":"C:\\sandbox\\project\\CLAUDE.md","type":"Project","content":"# Sandbox project"}]},"version":"2.1.321"}
+{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":2,"cache_creation_input_tokens":24074,"cache_read_input_tokens":31017,"output_tokens":860}},"effort":"medium","version":"2.1.321"}
