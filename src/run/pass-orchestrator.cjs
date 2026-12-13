@@ -14,8 +14,8 @@ const modeFor = (defaults) => (WS.forType(defaults, 'orchestrator') === 'pass' ?
 
 // What a pass launch carries beyond today's, null for a locked one: pass-argv's options with no agent or messaging tools denied, only what the user excluded (the orchestrator
 // keeps the agent-starting and messaging tools), and the live global file excluded when the run froze a copy of it.
-// The user's exclusions (`agents.orchestrator.exclude` added to `workers.exclude`) apply as a worker's do: tools and servers in the
-// denied list, plugins and instruction files in belay's settings file.
+// The user's exclusions (`agents.orchestrator.exclude` added to `workers.exclude`) apply as a worker's do: tools in the
+// denied list; servers, plugins and instruction files in belay's settings file.
 function options({ mode, dataDir, runId, defaults = null }) {
   return PA.launchOptions({ mode, allowSubagents: true, dataDir, runId, exclude: require('./exclusions.cjs').forType(defaults, 'orchestrator') });
 }
@@ -24,7 +24,7 @@ function options({ mode, dataDir, runId, defaults = null }) {
 // A pass launch also names the orchestrator's own listing for this run's levers (notes and the permission prompt, the two that change
 // tool names), so a user server called `belay` that shadows the adapter is refused as a worker's is; the adapter reads the same levers.
 const gateFields = (mode, { notes = false, permissionPrompt = false } = {}, pass = null) => (mode === 'pass'
-  ? { surfaceMode: 'pass', deniedTools: pass ? pass.denied : [], expectBelay: require('../mcp/tools.cjs').toolsFor('orchestrator', { notes: !!notes, permissions: !!permissionPrompt }).map((t) => `mcp__belay__${t.name}`) }
+  ? { surfaceMode: 'pass', deniedTools: pass ? pass.denied : [], deniedServers: pass ? pass.user.servers : [], expectBelay: require('../mcp/tools.cjs').toolsFor('orchestrator', { notes: !!notes, permissions: !!permissionPrompt }).map((t) => `mcp__belay__${t.name}`) }
   : {});
 
 // The surface record of the orchestrator's session (surface-record.cjs, the same record a worker's row carries), or null for a
