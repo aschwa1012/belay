@@ -24,7 +24,7 @@ const SPAWN = Date.parse('2026-12-10T00:00:00Z');
 const REQ = { model: 'claude-sonnet-5-5', permissionMode: 'auto', effort: 'medium' };
 const EXPECT = ['mcp__belay__git_read', 'mcp__belay__integrate', 'mcp__belay__worker_spawn'];
 
-test('pass: the interactive argv drops the fixed surface, keeps belay\'s config the last MCP flag, and the settings file has no plugin-disable block', () => {
+test('pass: the interactive argv drops the fixed surface, keeps belay\'s config the last MCP flag, and the settings file has no plugin-disable block', async () => {
   const base = { mcpJsonPath: '/o/mcp.json', settingsPath: '/o/settings.json', appendSystemPromptFile: '/o/p.md', sessionId: SID, debugFile: '/o/d.log', pluginDir: '/o/plugin' };
   const argv = L.orchestratorInteractiveArgv({ ...base, pass: true, disallowed: ['NotebookEdit'] });
   for (const gone of ['--tools', '--setting-sources=', '--strict-mcp-config']) assert.ok(!argv.includes(gone), `${gone} is dropped`);
@@ -41,6 +41,21 @@ test('pass: the interactive argv drops the fixed surface, keeps belay\'s config 
     const x = L.writeOrchestratorFiles({ dir: `${fwd(d)}/orch2`, runId: 'r', dataDir: `${fwd(d)}/.belay`, mcpPath: 'x.cjs', settingsPath: null, pass: opts });
     assert.deepStrictEqual(JSON.parse(fs.readFileSync(x.settingsPath, 'utf8')).deniedMcpServers, [{ serverName: 'my-db' }], 'an excluded server is denied in the interactive orchestrator\'s settings file too');
     assert.deepStrictEqual(opts.denied, ['NotebookEdit']);
+    // Through the real launcher (it stops after writing its files): agents.orchestrator.connectors does not deny a connector in the user's own
+    // interactive session, whatever the state file knows; the user's excluded server is the only entry.
+    fs.mkdirSync(`${fwd(d)}/cfg`); fs.writeFileSync(`${fwd(d)}/cfg/.claude.json`, JSON.stringify({ claudeAiMcpEverConnected: ['Gmail', 'Slack', 'Canva'] }));
+    const withConn = require('../../src/run/agent-defaults.cjs').fromConfig({ found: true, path: 'c.json', config: { agents: { orchestrator: { worker_surface: 'pass', connectors: ['Gmail'], exclude: { mcp_servers: ['my-db'] } } } } });
+    fs.mkdirSync(`${fwd(d)}/wt`); fs.mkdirSync(`${fwd(d)}/.belay`, { recursive: true });
+    const core = require('./fake-core.cjs').createFakeCore(); core.worker = { ...core.worker, list: async () => ({ workers: [] }) };
+    const stop = new Error('stopped after the files, before any spawn');
+    const savedCfg = process.env.CLAUDE_CONFIG_DIR; process.env.CLAUDE_CONFIG_DIR = `${fwd(d)}/cfg`;
+    try {
+      await assert.rejects(require('../../src/run/orchestrator-interactive.cjs').runInteractiveOrchestrator({
+        core, runId: 'run-pi', dataDir: `${fwd(d)}/.belay`, onAttached: async () => ({ ok: true }), deps: { argv: () => { throw stop; } },
+        spec: { worktree: `${fwd(d)}/wt`, promptText: 'hello', orchestratorDir: `${fwd(d)}/orch3`, model: 'claude-sonnet-5', allowedTools: null, startupTimeoutMs: 8000, timeoutMs: 0, mcpToolTimeoutMs: 60000, pollMs: 100, closeGraceMs: 3000, interactiveSurfaceMs: 1000, agentDefaults: withConn },
+      }), (e) => e === stop);
+      assert.deepStrictEqual(JSON.parse(fs.readFileSync(`${fwd(d)}/orch3/settings.json`, 'utf8')).deniedMcpServers, [{ serverName: 'my-db' }], 'only the excluded server: no connector is denied in the interactive session');
+    } finally { if (savedCfg === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = savedCfg; }
   } finally { cleanup(d); }
   assert.ok(!('ENABLE_CLAUDEAI_MCP_SERVERS' in L.buildEnv({}, { substrate: 'claude-code', interactive: true, orchestrator: true })), 'the launcher asks for no connectors-off variable');
 });

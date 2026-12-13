@@ -70,13 +70,15 @@ function passSurface(defaults, { agent_type = null, allowed_tools = null, defaul
 // is the type's locked list (tool-policy.cjs, with no narrowing: a pass worker that later launches locked has its type's list, never the
 // six by default) and `passTools` the pass narrowing (null when none or locked); see effectiveLocked for what a locked launch of a
 // narrowed pass worker gets. Throws E_ARGS before anything is written.
-async function spawnSurface(defaults, { substrate, agent_type = null, allowed_tools = null, tools = null, defaultAllowed = [], id = null, readsTree }) {
+async function spawnSurface(defaults, { substrate, agent_type = null, allowed_tools = null, tools = null, defaultAllowed = [], id = null, readsTree, connectors = null }) {
   const { mode, user } = await require('./pass-argv.cjs').surfaceFor({ defaults, agentType: agent_type, substrate, id, readsTree });
+  const CN = require('./connectors.cjs');
+  const passConnectors = CN.narrow(connectors, mode === 'pass' ? CN.forType(defaults, agent_type) : []); // a spawn's connectors only narrow; a launch that is not pass (locked, Codex, a stage job) allows none. Refused before anything is written
   const locked = (at) => TP.spawnSurface(defaults, { substrate, agent_type, allowed_tools: at, tools, defaultAllowed });
-  if (mode !== 'pass') return { mode, user, ...locked(allowed_tools), passTools: null };
+  if (mode !== 'pass') return { mode, user, ...locked(allowed_tools), passTools: null, passConnectors: null };
   const p = passSurface(defaults, { agent_type, allowed_tools, defaultAllowed });
   const l = locked(null);
-  return { mode, user, tools: l.tools, allowedTools: p.allowedTools, passTools: p.tools };
+  return { mode, user, tools: l.tools, allowedTools: p.allowedTools, passTools: p.tools, passConnectors };
 }
 
 // The row's `tools` column for a Claude Code worker. A worker with no pass narrowing and not in pass mode writes what it always did: its
@@ -86,7 +88,8 @@ async function spawnSurface(defaults, { substrate, agent_type = null, allowed_to
 function rowTools(w, six) {
   if (w.surfaceMode === undefined && w.rowToolsRaw != null) return w.rowToolsRaw;
   const locked = w.tools || six;
-  return w.surfaceMode === 'pass' || w.passTools ? { locked, pass: w.passTools || null } : locked;
+  if (!(w.surfaceMode === 'pass' || w.passTools || Array.isArray(w.passConnectors))) return locked;
+  return { locked, pass: w.passTools || null, ...(Array.isArray(w.passConnectors) ? { connectors: w.passConnectors } : {}) }; // `connectors`: the spawn's narrowing of the account connectors, absent when it gave none (an adapter that does not know it launches with connectors off, never wider)
 }
 
 // The locked part of a row's column (an array as it always was, or the object's `locked`).
@@ -96,6 +99,7 @@ const lockedPart = (raw) => (raw && typeof raw === 'object' && !Array.isArray(ra
 function restore(w) {
   const p = w.rowToolsRaw && !Array.isArray(w.rowToolsRaw) ? w.rowToolsRaw.pass : null;
   w.passTools = looseList(p) ? [...p] : null;
+  w.passConnectors = require('./connectors.cjs').restore(w.rowToolsRaw); // the connectors narrowing, from the row
 }
 
 // The built-in list a LOCKED launch of a worker uses (null: the six, as `w.tools` has it). A worker that carries a pass narrowing and

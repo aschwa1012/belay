@@ -35,6 +35,7 @@ if (process.env.FAKE_SPAWN_SCRIPT) {
 // FAKE_FAIL_RESUME=1: a launch with --resume ends at once with the error Claude Code gives for a session it cannot find.
 // FAKE_FAIL_RESUME_RESULT=1 also prints the error result the real binary prints first (subtype error_during_execution, num_turns 0).
 if (process.env.FAKE_FAIL_RESUME === '1' && process.argv.includes('--resume')) { if (process.env.FAKE_FAIL_RESUME_RESULT === '1') process.stdout.write(JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 0, session_id: 'none', total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0 } }) + String.fromCharCode(10)); process.stderr.write('No conversation found with session ID: ' + process.argv[process.argv.indexOf('--resume') + 1] + String.fromCharCode(10)); process.exit(1); }
+if (process.env.FAKE_ENV_FILE) require('node:fs').writeFileSync(process.env.FAKE_ENV_FILE, JSON.stringify({ off: process.env.ENABLE_CLAUDEAI_MCP_SERVERS, nonblocking: process.env.MCP_CONNECTION_NONBLOCKING })); // what a connector launch's environment carried
 const SESSION = process.env.FAKE_SESSION_ID || 'fake-session-0000-0000-0000-000000000001';
 const EXTRA_INIT = process.env.FAKE_EXTRA_INIT === '1'; // simulate an inbound cross-session turn
 // 5b-2: the unsolicited turn's own init lands right after the answer it rides in on; its own
@@ -117,6 +118,11 @@ function initEvent() {
     // The user's own setup beside belay's (pass mode): extra built-ins, a user plugin, a user MCP server and its tool.
     else if (FAKE_SURFACE === 'pass-extras') { ev.tools = [...ev.tools, 'PowerShell', 'WebSearch', 'mcp__user_srv__query']; ev.plugins = [...ev.plugins, { name: 'p', path: 'user', source: 'p@user' }]; ev.mcp_servers = [...ev.mcp_servers, { name: 'user_srv', status: 'connected' }]; }
     else if (FAKE_SURFACE === 'pass-subagents') { ev.tools = [...ev.tools, 'Agent', 'Task', 'SendMessage', 'mcp__user_srv__query']; ev.mcp_servers = [...ev.mcp_servers, { name: 'user_srv', status: 'connected' }]; } // a pass orchestrator: the user's server and the agent tools it keeps
+    else if (FAKE_SURFACE === 'connectors' || FAKE_SURFACE === 'connectors-stubborn') { // account connectors in the init (connectors.cjs); the first form leaves out a server belay's settings file denies by name, the second lists it anyway
+      let denied = [];
+      try { denied = (JSON.parse(require('node:fs').readFileSync(process.argv[process.argv.indexOf('--settings') + 1], 'utf8')).deniedMcpServers || []).map((e) => e.serverName); } catch { /* no settings file */ }
+      ev.mcp_servers = [...ev.mcp_servers, ...(process.env.FAKE_CONNECTORS ? process.env.FAKE_CONNECTORS.split(',').map((x) => ({ name: `claude.ai ${x.split(':')[0]}`, status: x.split(':')[1] })) : [{ name: 'claude.ai Gmail', status: 'connected' }, { name: 'claude.ai Slack', status: 'connected' }]).filter((s) => FAKE_SURFACE === 'connectors-stubborn' || !denied.includes(s.name))];
+    }
     else if (FAKE_SURFACE === 'denied-tool') ev.tools = [...ev.tools, 'SendMessage']; // a tool pass mode denied, listed anyway
     else if (FAKE_SURFACE === 'wrong-cwd') ev.cwd = 'C:/elsewhere/not-the-home'; // a session that started in another folder than it was launched in
     else if (FAKE_SURFACE === 'memory') ev.memory_paths = { auto: 'C:/fake/memory/' };

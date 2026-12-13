@@ -60,6 +60,10 @@ function build(ready, launch) {
     user_settings: launch.userSettingsFile ? userSettingsNames(launch.userSettingsFile, cut) : { hook_events: [], env_keys: [] },
     caps: `lists cut at ${CAP.builtin} built-in tools, ${CAP.servers} servers, ${CAP.plugins} plugins, ${CAP.skills} skills, ${CAP.agents} agents, ${CAP.events} hook events, ${CAP.keys} env keys, ${CAP.memory} memory paths of ${CAP.path} characters`,
   };
+  if (launch.connectors) { // a pass launch: the account connectors it allowed and the known names it denied, names only (state: whether Claude Code's state file could be read for the names)
+    const names = (l) => { const a = (l || []).filter((n) => typeof n === 'string').map((n) => n.slice(0, CAP.name)); if (a.length > CAP.servers) cut.push('connectors'); return a.slice(0, CAP.servers); };
+    record.connectors = { allowed: names(launch.connectors.allowed), denied: names(launch.connectors.denied), state: launch.connectors.state, present_not_connected: names(launch.connectors.present_not_connected), retried: launch.connectors.retried === true }; // retried: this session is the one retry of a launch that showed a connector outside the set
+  }
   if (cut.length) record.cut = cut;
   return record;
 }

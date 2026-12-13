@@ -25,7 +25,8 @@ const TOOLS_FIELD = 'tools';
 const SURFACE_FIELD = 'worker_surface'; // pass | locked, for any type (worker-surface.cjs); the top-level key is the default for all
 const DENY_FIELD = DT.FIELD; // deny_tools: the built-in tools a worker type leaves out in pass mode (deny-tools.cjs); the orchestrator keeps its own
 const EXCLUDE_FIELD = 'exclude'; // what the user leaves out in pass mode, added to the top-level workers.exclude (exclusions.cjs)
-const fieldsOf = (type) => (type === 'orchestrator' ? [...FIELDS, SURFACE_FIELD, EXCLUDE_FIELD] : [...FIELDS, CODEX_FIELD, CODEX_EFFORT_FIELD, TOOLS_FIELD, DENY_FIELD, SURFACE_FIELD, EXCLUDE_FIELD]);
+const CONNECTORS_FIELD = 'connectors'; // the account connectors a pass-mode agent may have (connectors.cjs); a worker type's list replaces workers.connectors
+const fieldsOf = (type) => (type === 'orchestrator' ? [...FIELDS, SURFACE_FIELD, EXCLUDE_FIELD, CONNECTORS_FIELD] : [...FIELDS, CODEX_FIELD, CODEX_EFFORT_FIELD, TOOLS_FIELD, DENY_FIELD, SURFACE_FIELD, EXCLUDE_FIELD, CONNECTORS_FIELD]);
 const NOT_CLAUDE = /^(gpt|codex|o[0-9])/i; // a Codex model named under `model` would be passed to Claude Code coders
 const ORCHESTRATOR_MODEL = 'claude-opus-5-5'; // ADR 0021 amendment 4; launch.cjs's DEFAULT_ORCHESTRATOR_MODEL. The orchestrator has no built-in effort.
 
@@ -68,6 +69,12 @@ function parseAgentsBlock(block) {
         (value[type] = value[type] || {})[f] = c.value;
         continue;
       }
+      if (f === CONNECTORS_FIELD) {
+        const c = require('./connectors.cjs').parse(v, `agents.${type}.connectors`);
+        if (c.error) return { error: c.error };
+        (value[type] = value[type] || {})[f] = c.value; // [] is kept: a type with no connectors replaces the top-level list
+        continue;
+      }
       if (f === SURFACE_FIELD) {
         if (!WS.check(v)) return { error: `agents.${type}.${f} must be one of ${WS.MODES.join(', ')} or null` };
         (value[type] = value[type] || {})[f] = v;
@@ -96,7 +103,9 @@ function fromConfig(found) {
   const ex = require('./exclusions.cjs').fromWorkers(workers);
   if (ex.error) return { error: `${found.path}: ${ex.error}` };
   const anyExclude = ex.value && Object.values(ex.value).some((l) => l.length);
-  return { types: parsed.value, path: found && found.found ? found.path : null, surface: top === undefined ? null : top, ...(allow.value ? { allowSubagents: true } : {}), ...(anyExclude ? { exclude: ex.value } : {}) };
+  const cn = require('./connectors.cjs').fromWorkers(workers);
+  if (cn.error) return { error: `${found.path}: ${cn.error}` };
+  return { types: parsed.value, path: found && found.found ? found.path : null, surface: top === undefined ? null : top, ...(allow.value ? { allowSubagents: true } : {}), ...(anyExclude ? { exclude: ex.value } : {}), ...(cn.value.length ? { connectors: cn.value } : {}) };
 }
 
 // The config's `workers` block: `allow_subagents` (true lifts the denied list of a pass-mode worker and the guard against a worker's shell
@@ -104,8 +113,8 @@ function fromConfig(found) {
 function workersAllowSubagents(block) {
   if (block === undefined || block === null) return { value: false };
   if (typeof block !== 'object' || Array.isArray(block)) return { error: 'workers must be an object' };
-  const bad = Object.keys(block).find((k) => k !== 'allow_subagents' && k !== 'exclude');
-  if (bad) return { error: `workers.${bad} is not a setting (known: allow_subagents, exclude)` };
+  const bad = Object.keys(block).find((k) => k !== 'allow_subagents' && k !== 'exclude' && k !== 'connectors');
+  if (bad) return { error: `workers.${bad} is not a setting (known: allow_subagents, exclude, connectors)` };
   if (block.allow_subagents !== undefined && typeof block.allow_subagents !== 'boolean') return { error: 'workers.allow_subagents must be true or false' };
   return { value: block.allow_subagents === true };
 }
@@ -150,10 +159,10 @@ function forOrchestrator(defaults, { model, effort, builtinModel }) {
 // Written beside the adapter's mcp.json only when the config sets a worker type's default or a top-level worker_surface, so a run
 // without any has the argv and files it always had. `surface` is in the file only when set. Returns the file's path, or null.
 function writeFile(dir, defaults) {
-  if (!defaults || !(Object.keys(defaults.types).some((t) => t !== 'orchestrator') || defaults.surface || defaults.allowSubagents || defaults.exclude)) return null;
+  if (!defaults || !(Object.keys(defaults.types).some((t) => t !== 'orchestrator') || defaults.surface || defaults.allowSubagents || defaults.exclude || defaults.connectors)) return null;
   const file = `${String(dir).split('\\').join('/')}/agent-defaults.json`;
-  require('node:fs').writeFileSync(file, `${JSON.stringify({ path: defaults.path, types: defaults.types, ...(defaults.surface ? { surface: defaults.surface } : {}), ...(defaults.allowSubagents ? { allow_subagents: true } : {}), ...(defaults.exclude ? { exclude: defaults.exclude } : {}) }, null, 2)}\n`);
+  require('node:fs').writeFileSync(file, `${JSON.stringify({ path: defaults.path, types: defaults.types, ...(defaults.surface ? { surface: defaults.surface } : {}), ...(defaults.allowSubagents ? { allow_subagents: true } : {}), ...(defaults.exclude ? { exclude: defaults.exclude } : {}), ...(defaults.connectors ? { connectors: defaults.connectors } : {}) }, null, 2)}\n`);
   return file;
 }
 
-module.exports = { DENY_FIELD, EXCLUDE_FIELD, SURFACE_FIELD, CODEX_FIELD, CODEX_EFFORT_FIELD, CODEX_EFFORTS, TOOLS_FIELD, fieldsOf, NOT_CLAUDE, ORCHESTRATOR_MODEL, BUILTIN, forOrchestrator, writeFile, EFFORT_LEVELS, WORKER_TYPES, AGENT_KEYS, FIELDS, parseAgentsBlock, fromConfig, pick, forWorker };
+module.exports = { DENY_FIELD, EXCLUDE_FIELD, CONNECTORS_FIELD, SURFACE_FIELD, CODEX_FIELD, CODEX_EFFORT_FIELD, CODEX_EFFORTS, TOOLS_FIELD, fieldsOf, NOT_CLAUDE, ORCHESTRATOR_MODEL, BUILTIN, forOrchestrator, writeFile, EFFORT_LEVELS, WORKER_TYPES, AGENT_KEYS, FIELDS, parseAgentsBlock, fromConfig, pick, forWorker };

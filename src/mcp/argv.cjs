@@ -28,7 +28,9 @@ function readAgentDefaults(file) {
   if (parsed.allow_subagents !== undefined && parsed.allow_subagents !== true) die(`--agent-defaults ${file}: allow_subagents must be true when present`);
   const ex = require('../run/exclusions.cjs').parse(parsed.exclude, 'exclude'); // the config's workers.exclude, as the run wrote it
   if (ex.error) die(`--agent-defaults ${file}: ${ex.error}`);
-  return { path: parsed.path || null, types: checked.value, ...(parsed.surface ? { surface: parsed.surface } : {}), ...(parsed.allow_subagents ? { allowSubagents: true } : {}), ...(parsed.exclude ? { exclude: ex.value } : {}) };
+  const cn = require('../run/connectors.cjs').parse(parsed.connectors, 'connectors'); // the config's workers.connectors, as the run wrote it
+  if (cn.error) die(`--agent-defaults ${file}: ${cn.error}`);
+  return { path: parsed.path || null, types: checked.value, ...(parsed.surface ? { surface: parsed.surface } : {}), ...(parsed.allow_subagents ? { allowSubagents: true } : {}), ...(parsed.exclude ? { exclude: ex.value } : {}), ...(parsed.connectors ? { connectors: cn.value } : {}) };
 }
 
 function parseArgv(argv) {

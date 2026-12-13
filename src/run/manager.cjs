@@ -83,7 +83,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
     return w;
   }
 
-  const { failNoReady, guarded } = createStartFail({ core, writeRow }); // contract §5; ADR 0045 decision 2: every failed start settles its launch
+  const { failNoReady, abortStart, guarded } = createStartFail({ core, writeRow }); // contract §5; ADR 0045 decision 2: every failed start settles its launch
 
   const awaitSettled = (w) => W.awaitSettled(w); // a Codex turn that exited 0 is `idle` only once its held exit lands (worker-waits.cjs)
   function startPoll() {
@@ -110,8 +110,8 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
     w.notesOn = !!(ctx.memoryLevers && ctx.memoryLevers.notes) && !NR.isJob(w.id); // a review job gets no notes contract
     const adapterLog = L.wireLogPath(w.dir); // every worker adapter logs here (build 12 A1)
     const allowSubagents = !!(agentDefaults && agentDefaults.allowSubagents === true); // workers.allow_subagents: lifts the denied list and the shell-session guard
-    const pass = PA.launchOptions({ mode: w.surfaceMode, user: w.surfaceUser, allowSubagents, typeDenied: require('./deny-tools.cjs').forType(agentDefaults, w.agentType), dataDir: root, runId, exclude: require('./exclusions.cjs').forType(agentDefaults, w.agentType) }); // null for a locked worker; the user's exclusions follow the worker's current type
-    w.deniedTools = pass ? pass.denied : []; w.typeDenied = pass ? pass.typeDenied : []; w.passExcludes = pass ? pass.excludes : []; w.passSources = pass ? pass.settingSources : null; w.passUser = pass ? pass.user.labels : []; w.deniedServers = pass ? pass.user.servers : []; // the argv, the start check and the surface record read these
+    const pass = PA.launchOptions({ mode: w.surfaceMode, user: w.surfaceUser, allowSubagents, typeDenied: require('./deny-tools.cjs').forType(agentDefaults, w.agentType), dataDir: root, runId, exclude: require('./exclusions.cjs').forType(agentDefaults, w.agentType), connectors: w.surfaceMode === 'pass' ? require('./connectors.cjs').forLaunch({ defaults: agentDefaults, type: w.agentType, narrowing: w.passConnectors }) : null }); // null for a locked worker; the user's exclusions and connectors follow the worker's current type
+    w.connectors = pass ? pass.connectors : null; w.deniedTools = pass ? pass.denied : []; w.typeDenied = pass ? pass.typeDenied : []; w.passExcludes = pass ? pass.excludes : []; w.passSources = pass ? pass.settingSources : null; w.passUser = pass ? pass.user.labels : []; w.deniedServers = pass ? pass.user.servers : []; // the argv, the start check and the surface record read these
     const { mcpJsonPath, settingsPath, plugins } = L.writeWorkerFiles({
       pass, allowSessions: allowSubagents,
       dir: w.dir, workerId: w.id, runId, dataDir: root, mcpPath, settingsPath: settingsSource, logPath: adapterLog,
@@ -153,7 +153,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
       // MCP_TOOL_TIMEOUT is set only with permission_prompt, always outside permit_wait_ms's own bound.
       exe: spec.exe, args: spec.args, cwd: w.worktree,
       env: L.buildEnv(process.env, {
-        substrate: w.substrate, cwd: w.worktree, workerId: w.id, tempDir: WT.make(runId, w.id, { dataDir: root }), connectorsOff: w.surfaceMode === 'pass',
+        substrate: w.substrate, cwd: w.worktree, workerId: w.id, tempDir: WT.make(runId, w.id, { dataDir: root }), connectorsOff: w.surfaceMode === 'pass' && !(w.connectors && w.connectors.allowed.length), connectorsOn: !!(w.connectors && w.connectors.allowed.length),
         mcpToolTimeoutMs: w.permissionPrompt ? w.permitWaitMs + 60000 : null,
       }),
       stdin: w.substrate === 'claude-code' ? 'pipe' : 'ignore', input: spec.stdinText, // a Codex prompt on stdin is written and closed by spawnWorker
@@ -180,6 +180,8 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
     else w.parser.noteStdinWrite();
   }
 
+  const RT = (w, v, o) => require('./connector-retry.cjs').retry(w, v, { abortStart, launch, writeRow, openWith, waitReady: (x, ms) => W.waitReady(x, ms), verifyReady, ...o }); // a start refused only for a connector outside the allowed set is made once more (connector-retry.cjs)
+
   // ---------------------------------------------------------------- methods
 
   const spawn = (opts) => { const h = {}; return LG.tracked(h, (a) => PZ.pause(a), (hold) => spawnBody(opts, hold)).catch(async (e) => { await SM.explain(h.w, e, ctx); throw e; }).finally(() => SM.release(h.w)); }; // the task's place in the lease-move queue is given back when the start ends, however it ends (spawn-move.cjs); // a stop or a run pause that overtakes the launch is answered there (launch-gate.cjs)
@@ -187,7 +189,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
     const {
       substrate, worktree, prompt, task_id = null, model: modelArg = null, allowed_tools = null,
       permission_mode = null, startup_timeout_ms = 60000, worker_id = null, sandbox = null,
-      permission_prompt: permissionArg, permit_wait_ms = 600000, effort: effortArg = null, tools = null, agent_type = null, max_budget_usd = null, memory_queries = null, assignCore = null, // assignCore: a policy step's stamped core view for the task assignment (policy-steps-run.cjs spawnFor), never a tool argument
+      permission_prompt: permissionArg, permit_wait_ms = 600000, effort: effortArg = null, tools = null, agent_type = null, max_budget_usd = null, memory_queries = null, connectors: connectorsArg = null, assignCore = null, // assignCore: a policy step's stamped core view for the task assignment (policy-steps-run.cjs spawnFor), never a tool argument
     } = opts || {};
     const permission_prompt = permissionArg !== undefined ? permissionArg : (ctx.permissionPrompt === true && substrate === 'claude-code'); // the run lever is the default; an explicit spawn argument wins
     require('./shutdown-gate.cjs').refuse(shutdownFlags, 'spawn', { worker_id }); // a refusal has no effect: nothing below has run
@@ -196,7 +198,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
     // ADR 0054 decision 4: the agent type's tool list, narrowed by allowed_tools, is the surface (`--tools`); an explicit harness
     // `tools` wins. Checked first: a refusal writes nothing. A Codex worker takes only the six (it has no list to narrow).
     if (agent_type !== null && !AD.WORKER_TYPES.includes(agent_type)) fail('E_ARGS', `spawn agent_type must be one of ${AD.WORKER_TYPES.join(', ')}`, { agent_type });
-    const { mode, user, tools: spawnTools, allowedTools, passTools } = await require('./deny-tools.cjs').spawnSurface(agentDefaults, { substrate, agent_type, allowed_tools, tools, defaultAllowed: L.DEFAULT_ALLOWED_TOOLS, id: worker_id, readsTree: () => require('./trusted-instructions.cjs').readsReviewedTree({ core, agentType: agent_type, taskId: task_id }) }); // the mode first: pass mode has a deny list and a narrowing, not the type's ceiling (deny-tools.cjs)
+    const { mode, user, tools: spawnTools, allowedTools, passTools, passConnectors } = await require('./deny-tools.cjs').spawnSurface(agentDefaults, { substrate, agent_type, allowed_tools, tools, defaultAllowed: L.DEFAULT_ALLOWED_TOOLS, id: worker_id, connectors: connectorsArg, readsTree: () => require('./trusted-instructions.cjs').readsReviewedTree({ core, agentType: agent_type, taskId: task_id }) }); // the mode first: pass mode has a deny list and a narrowing, not the type's ceiling (deny-tools.cjs)
     let model = modelArg; let effort = effortArg;
     let agent = null;
     if (agent_type !== null) {
@@ -224,7 +226,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
         allowedTools, permissionMode: permission_mode, sandbox,
         permissionPrompt: permission_prompt, permitWaitMs: permit_wait_ms, effort, tools: spawnTools, maxBudgetUsd: max_budget_usd, agentType: agent_type,
       });
-      w.assignCore = assignCore; w.passTools = passTools; w.indexQueries = indexQueries; w.toolsBy = allowed_tools != null ? 'spawn' : 'type'; // indexQueries: the orchestrator's situation lines for this worker's memory index (memory.embedQuery extra_texts); toolsBy: what narrowed w.tools, the spawn's allowed_tools or else the agent type's list (task-body.cjs toolsLine)
+      w.assignCore = assignCore; w.passTools = passTools; w.passConnectors = passConnectors; w.indexQueries = indexQueries; w.toolsBy = allowed_tools != null ? 'spawn' : 'type'; // indexQueries: the orchestrator's situation lines for this worker's memory index (memory.embedQuery extra_texts); toolsBy: what narrowed w.tools, the spawn's allowed_tools or else the agent type's list (task-body.cjs toolsLine)
       if (hp) HM.make(w, hp); // the folder, and what it is given, before any file of the worker is written
       workers.set(id, w); w.launching = true; hold.w = w; // launching: until the spawn returns or fails, a run pause is held for it (launch-gate.cjs)
     } catch (e) { if (made) { try { fs.rmSync(L.workerDir(root, id), { recursive: true, force: true }); } catch { /* the original error is the one to report */ } } throw e; // a refusal writes nothing (ADR 0030): not even the id's directory
@@ -279,10 +281,10 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
       if (!ready) {
         await failNoReady(w, 'the worker produced no ready event inside the startup window', { startup_timeout_ms });
       }
-      const v = await verifyReady(w, ready, t0 + startup_timeout_ms);
+      const v = await RT(w, await verifyReady(w, ready, t0 + startup_timeout_ms), { opts: {}, text: first, ms: startup_timeout_ms, begin: async () => { await writeRow(w, 'starting'); await LG.holdIfPaused(ctx.core, ctx.runId, w); } });
       if (!v.ok) await failNoReady(w, v.reason, { startup_timeout_ms, session_id: w.sessionId });
       w.readyEvidence = v.evidence;
-      const init = W.noteInit(w, ready); // ADR 0021 decisions 3 and 4
+      const init = W.noteInit(w, v.ready || ready); // ADR 0021 decisions 3 and 4
 
       const ready_ms = now() - t0;
       // `running` is a claim about a process, and a worker can die before this line. writeRow returns null
@@ -366,11 +368,11 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
       if (!ready) {
         await failNoReady(w, 'the relaunched worker produced no ready event inside the startup window', { branch: d.branch, exited_before_ready: !!w.settled, launch_stderr: w.stderrLaunch });
       }
-      const v = await verifyReady(w, ready, t0 + 60000);
+      const v = await RT(w, await verifyReady(w, ready, t0 + 60000), { opts: { resume: d.branch === 'resume' ? w.sessionId : null }, text: firstText, ms: 60000, begin: async () => { await writeRow(w, 'starting'); if (!skipDeadPidKill) await LG.holdIfPaused(ctx.core, ctx.runId, w, { restart: true }); } });
       if (!v.ok) await failNoReady(w, v.reason, { branch: d.branch });
       w.readyEvidence = v.evidence;
       require('./lost-tasks.cjs').stated(w, carried); // the process is ready and has the text: only now is each loss it carried stated (a start that fails keeps them for the next relaunch)
-      init = W.noteInit(w, ready); // ADR 0021 decisions 3 and 4
+      init = W.noteInit(w, v.ready || ready); // ADR 0021 decisions 3 and 4
       const reran = await writeRow(w, 'running') || (await awaitSettled(w), null);
       if (!reran && w.state !== 'idle') {
         await failNoReady(w, `the relaunched worker reached ready but its pid ${w.pid} was no longer alive when the running row would have been written`, { branch: d.branch });

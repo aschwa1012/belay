@@ -169,7 +169,7 @@ async function runInteractiveOrchestrator({ core, runId, dataDir, spec, onAttach
 
   const bind = await require('./bind-launch.cjs').bindOrchestrator(core, runId, { interactive: true }); // ADR 0045 decision 2; no expiry, the trust dialog comes first
   const PO = require('./pass-orchestrator.cjs'); const passMode = PO.modeFor(spec.agentDefaults || null); // worker_surface pass: the operator's own setup, recorded not killed (pass-orchestrator.cjs)
-  const pass = PO.options({ mode: passMode, dataDir, runId, defaults: spec.agentDefaults || null });
+  const pass = PO.options({ mode: passMode, dataDir, runId, defaults: spec.agentDefaults || null, interactive: true }); // interactive: no connector list (pass-orchestrator.cjs)
   const written = L.writeOrchestratorFiles({
     dir: orchestratorDir, runId, dataDir, mcpPath: L.mcpServerPath(), settingsPath: L.userSettingsPath(), cwd: worktree,
     agentDefaults: spec.agentDefaults || null, bind, stopIdleOnDone: !!spec.stopIdleOnDone, permissionPrompt: !!spec.permissionPrompt, allowAttribution: !!spec.allowCommitAttribution, pass, // ADR 0058
