@@ -30,10 +30,10 @@ const SHOWN = 6;
 function mergeChecksLine(levers) {
   const l = levers && Array.isArray(levers.merge_checks) ? levers.merge_checks : [];
   const locked = !!(levers && levers.merge_checks_locked);
-  if (!l.length) return locked ? ' The operator locked this run\'s merge checks as none: `merge_checks` on `task_create` is refused.' : '';
+  if (!l.length) return locked ? ' The user locked this run\'s merge checks as none: `merge_checks` on `task_create` is refused.' : '';
   const names = CD.labels(l).slice(0, SHOWN).map((s) => `\`${s}\``).join('; ') + (l.length > SHOWN ? `; and ${l.length - SHOWN} more` : '');
   const from = levers.merge_checks_source ? ` (from ${levers.merge_checks_source === 'spec' ? 'the spec' : require('node:path').basename(String(levers.merge_checks_source))})` : '';
-  return ` This run has merge checks${from}: belay runs ${names} on the merged head at every integrate, beside each task's own acceptance, so a task's acceptance need not repeat them. ${locked ? 'The operator locked them: `merge_checks` on `task_create` is refused' : 'You can replace them with \`merge_checks\` on \`task_create\`'}${locked ? '' : levers.merge_checks_source && levers.merge_checks_source !== 'spec' ? '; a list in the config file is stated again at every relaunch of the run, and replaces what you set' : ''}.`;
+  return ` This run has merge checks${from}: belay runs ${names} on the merged head at every integrate, beside each task's own acceptance, so a task's acceptance need not repeat them. ${locked ? 'The user locked them: `merge_checks` on `task_create` is refused' : 'You can replace them with \`merge_checks\` on \`task_create\`'}${locked ? '' : levers.merge_checks_source && levers.merge_checks_source !== 'spec' ? '; a list in the config file is stated again at every relaunch of the run, and replaces what you set' : ''}.`;
 }
 
 module.exports = { applyMergeChecks, mergeChecksLine };

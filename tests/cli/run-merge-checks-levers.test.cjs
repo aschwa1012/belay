@@ -48,7 +48,7 @@ test('the orchestrator is told, in the run line, which checks run at every integ
 test('merge_checks_locked: the spec may lock the list; it needs a list and a boolean; the run line tells the orchestrator', () => {
   const l = parseLevers({ merge_checks: [cmd('tests/a.test.cjs')], merge_checks_locked: true });
   assert.strictEqual(l.merge_checks_locked, true);
-  assert.match(substituteLevers('{{run_plan}}', l).text, /The operator locked them: `merge_checks` on `task_create` is refused\./);
+  assert.match(substituteLevers('{{run_plan}}', l).text, /The user locked them: `merge_checks` on `task_create` is refused\./);
   assert.doesNotMatch(substituteLevers('{{run_plan}}', l).text, /You can replace them/);
   assert.strictEqual(parseLevers({ merge_checks: [cmd('x')] }).merge_checks_locked, undefined, 'unlocked: nothing is stated');
   assert.match(parseLevers({ merge_checks_locked: true }).error, /needs merge_checks/);

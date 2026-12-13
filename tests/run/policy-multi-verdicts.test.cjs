@@ -275,12 +275,11 @@ test('the evaluated clause names whole ids, then +N, then a count: never a cut i
   assert.ok(/no verdict for (\d+ tasks|a{64}( \+\d)?)/.test(tight) || !tight.includes(' (no verdict'), tight);
 });
 
-test('both prompts say what belay does not do about a re-ask and about merged work refuted by a review over several tasks', () => {
+test('both prompts say what to do after an invalid verdicts form (the wake for merged work refuted by a review over several tasks says its own remedy, above)', () => {
   for (const f of ['orchestrator.md', 'orchestrator-interactive.md']) {
     const s = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'run', 'prompts', f), 'utf8');
     assert.ok(!/the reviewer hands back again/.test(s), f);
-    assert.match(s, /belay does not re-ask the reviewer: `mcp__belay__task_assign` the review to it again/, f);
-    assert.match(s, /already merged that a review over several tasks refutes, belay makes no fix and the plan carries none/, f);
+    assert.match(s, /After an invalid form, `mcp__belay__task_assign` the review to it again/, f);
   }
 });
 }

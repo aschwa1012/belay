@@ -89,14 +89,13 @@ const SPEC = {
   },
   task_list: {
     anchors: [
-      { start: /Read a worker's hand-back as the task's `handoff` in `mcp__belay__task_list`/, end: /whole row\)/ },
+      { start: /Read a worker's hand-back as the task's `handoff` in `mcp__belay__task_list`/, end: /`mcp__belay__worker_last_reply`\./ },
       { start: /The `review` of a task shows both counts/, end: /as `run_caps`\./ },
     ],
     notFields: new Set(['fix_hard_cap', 'task_ids']),
     fields: {
       handoff: { get: ({ detail }) => rows(detail).map((t) => t.handoff).find(has) },
-      run_caps: { prose: /come once as run_caps/, get: ({ list }) => list.run_caps },
-      plan: { prose: /gives it once as plan/, get: ({ open }) => open.plan }, // a listing of rows that all carry the run's default plan
+      run_caps: { prose: /once as `run_caps`/, get: ({ list }) => list.run_caps },
       review: { get: ({ list }) => rows(list).map((t) => t.review).find(has) },
       fix: { get: ({ list }) => rows(list).map((t) => t.review && t.review.fix).find(has) },
       conflict: { get: ({ list }) => rows(list).map((t) => t.review && t.review.conflict).find(has) },
