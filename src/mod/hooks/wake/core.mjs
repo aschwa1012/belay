@@ -65,7 +65,8 @@ export function parseDelivered(fileText) {
 }
 
 export const errorsPath = (c) => `${String(c.orchestrator_dir).split('\\').join('/')}/wake-errors.jsonl`
-export const deliveredLine = (id, at) => `${JSON.stringify({ id, at })}\n`
+// A wake a user's hook dropped carries the reason: it names the id (so a replay is not submitted again) but is not a delivery.
+export const deliveredLine = (id, at, dropped) => `${JSON.stringify(dropped ? { id, at, dropped } : { id, at })}\n`
 
 // Splits a stream of chunks into whole lines; the unfinished tail waits for the next chunk.
 export function lineSplitter() {
@@ -121,6 +122,8 @@ export const RETRY_MAX_MS = 30000
 export const nextRetryMs = (failed) => Math.min(RETRY_MIN_MS * (2 ** Math.max(0, Math.min(failed, 20))), RETRY_MAX_MS)
 // The status line while claimed wakes are being retried; `error` is the submit's, cut to 60 bytes. '' when none is.
 export const retryNotice = (n, error) => (n > 0 ? `belay: ${n} wake${n === 1 ? '' : 's'} not delivered: Claude Code refused the submit (${capText(String(error || 'unknown error'), 60)}); belay keeps trying, waiting longer each time (up to 30 s). Until this clears, check on the run yourself` : '')
+// The status line after Claude Code dropped wakes for good (a hook of the user's, or its own reason, named in the text); cleared when a wake enters again. '' when none was.
+export const droppedNotice = (n, reason) => (n > 0 ? `belay: ${n} wake${n === 1 ? '' : 's'} dropped by Claude Code (${capText(String(reason || 'no reason given'), 60)}); the orchestrator was not told. Check on the run yourself` : '')
 // How long the scheduler waits before it calls retryPending again, or null when nothing is waiting. `backoffMs` paces held and unwritten
 // wakes (at most HELD_RETRY_MS while one is held); `dueIn` is the time until the earliest retry of a failed submit, or null.
 export function nextPause({ backoffMs, held = 0, waiting = false, dueIn: due = null }) {
@@ -182,6 +185,11 @@ export function createDelivery({ file, initial = '', io, now = () => Date.now(),
   const unrecorded = new Set() // claimed wakes submitted whose record write failed: written again, never submitted again
   const retry = new Map() // id -> { text, retries, nextAt, since, error }: claimed wakes whose submit failed, retried beside the line
   const logged = new Set()
+  // A submit that resolves `{ drop: reason }` was dropped by a hook of the user's: the prompt did not enter. Any other value (no `drop`
+  // key, nothing at all: an older Claude Code) is a delivery, as before.
+  const hookDrops = { n: 0, reason: null } // wakes dropped for good since a wake last entered
+  const droppedRows = new Map() // id -> reason, written on the id's row
+  const isDrop = (r) => r !== null && typeof r === 'object'
   let released = { n: 0, longestMs: 0 } // held wakes delivered since the last takeReleased
   let retried = { n: 0, longestMs: 0 } // retried wakes delivered since the last takeRetried
   const logOnce = (id, stage, entry) => {
@@ -194,7 +202,15 @@ export function createDelivery({ file, initial = '', io, now = () => Date.now(),
     content = next
     return true
   }
-  const record = async (id) => { if (await write(id, content + deliveredLine(id, now()))) unrecorded.delete(id); else unrecorded.add(id) }
+  const record = async (id) => { if (await write(id, content + deliveredLine(id, now(), droppedRows.get(id)))) unrecorded.delete(id); else unrecorded.add(id) }
+  // A wake dropped for good (an unclaimed one at once, a claimed one on its second drop): it names the id so it is not submitted again,
+  // says why on its row, and is said on the status line. The caller writes the row.
+  const finalDrop = (id, reason) => {
+    pending.delete(id); held.delete(id); delivered.add(id)
+    droppedRows.set(id, reason)
+    hookDrops.n += 1; hookDrops.reason = reason
+    logOnce(id, 'dropped-final', { reason })
+  }
   const done = new Map() // id -> how the flush that took it ended
   const hold = (id, error) => {
     const at = now()
@@ -206,15 +222,20 @@ export function createDelivery({ file, initial = '', io, now = () => Date.now(),
     delivered.add(id)
     if (held.has(id)) { released.n += 1; released.longestMs = Math.max(released.longestMs, now() - held.get(id)); held.delete(id); logOnce(id, 'released', {}) }
     if (error !== null) logOnce(id, 'submit', { error })
+    else hookDrops.n = 0 // a wake entered: the notice about dropped ones goes
     done.set(id, error !== null ? 'submit-failed' : 'submitted')
   }
-  const submit = async (text) => { try { await io.submit(cap(text)); return null } catch (e) { return String((e && e.message) || e) } }
-  const startRetry = (id, text, error) => {
+  // null (it entered), the error text, or { dropped: reason } (a hook of the user's dropped it).
+  const submit = async (text) => {
+    try { const r = await io.submit(cap(text)); return r && typeof r.drop === 'string' ? { dropped: capText(r.drop, 60) } : null } catch (e) { return String((e && e.message) || e) }
+  }
+  // `dropped`: the wake was just dropped once by a hook; it is submitted once more when its first clock is due (RETRY_MIN_MS), and a second drop is final.
+  const startRetry = (id, text, error, dropped = false) => {
     const since = held.has(id) ? held.get(id) : now()
     pending.delete(id)
     held.delete(id)
-    retry.set(id, { text, retries: 0, nextAt: now() + nextRetryMs(0), since, error })
-    logOnce(id, 'submit', { error })
+    retry.set(id, { text, retries: 0, nextAt: now() + nextRetryMs(0), since, error, dropped })
+    logOnce(id, dropped ? 'dropped' : 'submit', dropped ? { reason: error, resent: true } : { error })
     done.set(id, 'retrying')
   }
   // Submits the oldest failed claimed wake that is due, and no more: one slow submit per call, so a line that arrived meanwhile is
@@ -225,9 +246,17 @@ export function createDelivery({ file, initial = '', io, now = () => Date.now(),
       if (held.size) return
       if (now() < r.nextAt) continue
       const error = await submit(r.text)
-      if (error === null) {
+      if (isDrop(error) && !r.dropped) { // dropped by a hook of the user's: once more on the first clock, then final
+        r.dropped = true; r.error = error.dropped; r.nextAt = now() + RETRY_MIN_MS
+        logOnce(id, 'dropped', { reason: error.dropped, resent: true })
+      } else if (isDrop(error)) {
+        retry.delete(id)
+        finalDrop(id, error.dropped)
+        await record(id)
+      } else if (error === null) {
         retry.delete(id)
         delivered.add(id)
+        hookDrops.n = 0
         retried.n += 1
         retried.longestMs = Math.max(retried.longestMs, now() - r.since)
         logOnce(id, 'retried', { retries: r.retries })
@@ -253,6 +282,7 @@ export function createDelivery({ file, initial = '', io, now = () => Date.now(),
       if (isClaimedWake(text)) {
         const error = await submit(text)
         if (error !== null && isUnboundSubmit(error)) return hold(id, error)
+        if (isDrop(error)) { startRetry(id, text, error.dropped, true); continue }
         if (error !== null) { startRetry(id, text, error); continue }
         settle(id, null)
         // Only a submit that succeeded is recorded. A failed one reached no session: it is not recorded, and walkRetry submits it
@@ -263,6 +293,12 @@ export function createDelivery({ file, initial = '', io, now = () => Date.now(),
       const before = content
       if (!(await write(id, content + deliveredLine(id, now())))) { done.set(id, 'write-failed'); return } // tried again, in order
       const error = await submit(text)
+      if (isDrop(error)) { // a hook of the user's dropped it: not delivered, not resent. Its row is rewritten to say so (a failed rewrite leaves the plain row)
+        finalDrop(id, error.dropped)
+        await write(id, before + deliveredLine(id, now(), error.dropped))
+        done.set(id, 'dropped')
+        continue
+      }
       if (error !== null && isUnboundSubmit(error)) {
         await write(id, before) // take the record back; a failed take-back leaves it, and a reload would skip this wake
         return hold(id, error)
@@ -277,7 +313,11 @@ export function createDelivery({ file, initial = '', io, now = () => Date.now(),
     unrecorded,
     retry,
     // The error of the oldest wake still being retried, for the status line; null when none is.
-    retryError() { for (const r of retry.values()) return r.error; return null },
+    // A wake waiting for its one resend after a hook dropped it is not a refused submit and is left out of both.
+    retryError() { for (const r of retry.values()) if (!r.dropped) return r.error; return null },
+    retryCount() { let n = 0; for (const r of retry.values()) if (!r.dropped) n += 1; return n },
+    // Wakes a user's hook dropped for good since a wake last entered, and the last reason. -> { n, reason }.
+    hookDropped() { return { n: hookDrops.n, reason: hookDrops.reason } },
     // Milliseconds until the earliest retry is due (0 when overdue), or null when none is waiting.
     retryDueIn() { let at = null; for (const r of retry.values()) if (at === null || r.nextAt < at) at = r.nextAt; return at === null ? null : Math.max(0, at - now()) },
     // Held wakes delivered since the last call. -> { n, longestMs }.

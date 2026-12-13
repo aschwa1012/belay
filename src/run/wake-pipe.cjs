@@ -112,11 +112,14 @@ function startWakePublisher({
   // claimed wake it never submitted. Dropped once the file names it; a client that already submitted it dedupes the replay by id, so the
   // worst case of an unreadable file is a repeat the mod ignores, never a loss.
   const unnamed = new Map();
+  // A row that carries `dropped` is a wake a hook of the user's dropped (the mod will not submit it again): it is not a delivery, so it
+  // does not name the claim (sweepOwed releases it at stop) and it is counted in stats.hook_dropped.
+  const hookDropped = new Set();
   function namedIds() {
     const named = new Set();
     try {
       for (const l of fs.readFileSync(deliveredFile, 'utf8').split('\n')) {
-        try { const o = JSON.parse(l); if (o && typeof o.id === 'string') named.add(o.id); } catch { /* torn or foreign line */ }
+        try { const o = JSON.parse(l); if (o && typeof o.id === 'string') { if (typeof o.dropped === 'string') hookDropped.add(o.id); else named.add(o.id); } } catch { /* torn or foreign line */ }
       }
     } catch { return null; } // unreadable or absent: nothing can be said to be named, so nothing is pruned
     return named;
@@ -273,7 +276,7 @@ function startWakePublisher({
     if (process.platform !== 'win32') { try { fs.unlinkSync(pipeName); } catch { /* none */ } }
   }
 
-  return { pipeName, listening, stop, receipt: () => receipt.slice(), stats: () => ({ ...stats, queued: queue.length, retained: retained.length, clients: clients.size, dropped: dropped.length }), droppedWakes: () => dropped.slice() };
+  return { pipeName, listening, stop, receipt: () => receipt.slice(), stats: () => { if (deliveredFile) namedIds(); return { ...stats, hook_dropped: hookDropped.size, queued: queue.length, retained: retained.length, clients: clients.size, dropped: dropped.length }; }, droppedWakes: () => dropped.slice() };
 }
 
 module.exports = { startWakePublisher, wakePipeName, wakeId, HEARTBEAT_MS };

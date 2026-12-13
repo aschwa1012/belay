@@ -1,5 +1,5 @@
 import type { Register } from 'claude-code'
-import { activeConfig, streamArgv, deliveredPath, errorsPath, parseLine, createDelivery, lineSplitter, decide, readDelivered, heldNotice, retryNotice, retriedNotice, nextPause, createTimerPlan, releasedNotice, downNotice, HELD_RETRY_MS, DOWN_AFTER_CONNECTS } from './core.mjs'
+import { activeConfig, streamArgv, deliveredPath, errorsPath, parseLine, createDelivery, lineSplitter, decide, readDelivered, heldNotice, retryNotice, retriedNotice, droppedNotice, nextPause, createTimerPlan, releasedNotice, downNotice, HELD_RETRY_MS, DOWN_AFTER_CONNECTS } from './core.mjs'
 
 // ADR 0037 amendment 5 decision 3. Thin: it decides nothing. It starts `belay wake-stream` (a child the
 // engine kills on reload and at exit), and for each wake line submits the text and records the id in a file outside this copy, in
@@ -55,8 +55,9 @@ export const registerWake = (on: Parameters<Register>[0]): void => {
         const back = delivery.takeRetried()
         if (back.n) { try { $.ui.toast(retriedNotice(back.n, back.longestMs)) } catch { /* no surface */ } }
         const n = delivery.held.size
-        const r = delivery.retry.size
-        const said = emptyConnects >= DOWN_AFTER_CONNECTS ? downNotice() : n ? heldNotice(n) : r ? retryNotice(r, delivery.retryError()) : ''
+        const r = delivery.retryCount()
+        const d = delivery.hookDropped()
+        const said = emptyConnects >= DOWN_AFTER_CONNECTS ? downNotice() : n ? heldNotice(n) : r ? retryNotice(r, delivery.retryError()) : droppedNotice(d.n, d.reason)
         if (said === shown) return
         shown = said
         try { $.ui.status(said || undefined) } catch { /* no surface to pin it on right now: the next change tries again */ shown = '?' }
