@@ -14,7 +14,8 @@ const RE_SERVER = /MCP server "([^"]+)":? (Successfully connected|Connection fai
 const RE_LEFT_OUT = /Left out MCP server "([^"]+)"/g;
 const RE_PLUGIN = /Checking plugin ([^\s:]+):/g;
 const RE_SKILLS = /Loaded (\d+) unique skills/g;
-const RE_PLUGINS = /Loaded plugins - Enabled: (\d+), Disabled: (\d+), Commands: (\d+), Agents: (\d+)/g;
+const RE_DIR_LOADED = /Loaded (\d+) directory-loaded plugins/g;
+const RE_PLUGINS =/Loaded plugins - Enabled: (\d+), Disabled: (\d+), Commands: (\d+), Agents: (\d+)/g;
 const RE_INSTR = /Loaded (\d+) CLAUDE\.md\/rules files/;
 const STATUS = { 'Successfully connected': 'connected', 'No URL configured': 'not configured' };
 
@@ -62,6 +63,7 @@ function build({ debugText, sessionText, launch }) {
     tools: { n: tools.length, hash: crypto.createHash('sha256').update(JSON.stringify([...tools].sort())).digest('hex').slice(0, 12), builtin: builtin.slice(0, SR.CAP.builtin), mcp: tools.length - builtin.length, source: 'deferred_tools_delta' },
     servers: { n: srv.length, list: srv.slice(0, SR.CAP.servers) },
     plugins: { n: plugins.length, names: plugins.slice(0, SR.CAP.plugins) },
+    other_directory_plugins: Math.max(0, (maxOf(t, RE_DIR_LOADED) || 0) - 1), // the user's own directory-loaded plugins: the log's count less belay's
     skills: { n: maxOf(t, RE_SKILLS), names: [] }, // a count: the debug log names no skill
     agents: { n: pl ? Number(pl[4]) : null, names: [] },
     slash_commands: pl ? Number(pl[3]) : null,

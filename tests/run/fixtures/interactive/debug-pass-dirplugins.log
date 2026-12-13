@@ -1,0 +1,13 @@
+2026-12-13T21:40:36.144Z [DEBUG] clearPluginCache: invalidating loadAllPlugins cache (preAction: --plugin-dir inline plugins)
+2026-12-13T21:40:36.164Z [DEBUG] --plugin-dir C:\sandbox\orch\plugin is one plugin: .claude-plugin at its top marks it
+2026-12-13T21:40:36.184Z [DEBUG] Read hooks.json for plugin belay (enabled=true): C:\sandbox\orch\plugin\hooks\hooks.json
+2026-12-13T21:40:36.186Z [DEBUG] Loaded 1 directory-loaded plugins
+2026-12-13T21:40:36.188Z [DEBUG] Loaded 13 unique skills (13 unconditional, 0 conditional, managed: 0, user: 0, project: 0, additional: 0, legacy commands: 0)
+2026-12-13T21:40:36.194Z [DEBUG] Read hooks.json for plugin userplug (enabled=true): C:\home\u\.claude\plugins\cache\userplug\hooks\hooks.json
+2026-12-13T21:40:36.201Z [DEBUG] Loaded 3 directory-loaded plugins
+2026-12-13T21:40:36.202Z [DEBUG] Found 17 plugins (16 enabled, 1 disabled)
+2026-12-13T21:40:37.802Z [DEBUG] "Loaded 1 CLAUDE.md/rules files:\n  [Project] C:\\sandbox\\project\\CLAUDE.md (11 chars)"
+2026-12-13T21:40:37.950Z [DEBUG] Loaded plugins - Enabled: 17, Disabled: 1, Commands: 8, Agents: 1, Errors: 0
+2026-12-13T21:40:38.036Z [DEBUG] MCP server "belay": Successfully connected (transport: stdio) in 291ms
+2026-12-13T21:40:57.290Z [DEBUG] attribution header x-anthropic-billing-header: cc_version=2.1.346.5a7; cc_entrypoint=cli; cch=00000;
+2026-12-13T21:40:57.379Z [DEBUG] attribution header x-anthropic-billing-header: cc_version=2.1.346.1d4; cc_entrypoint=cli; cch=00000; cc_turn_origin=human; cc_prompt_index=1;

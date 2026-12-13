@@ -80,6 +80,16 @@ test('pass: the recording gate settles ok over a pass session and states what it
   assert.strictEqual(locked.ok, false, 'the same log still fails the locked check');
 });
 
+test('pass: the user\'s own directory plugins load beside belay\'s: a recorded count in pass mode, still a failure when locked', () => {
+  const log = fs.readFileSync(path.join(FIX, 'debug-pass-dirplugins.log'), 'utf8'); // the count goes 1 then 3, as in a real session
+  const req = { ...REQ, plugin: { name: 'belay', dir: 'C:/sandbox/orch/plugin' } };
+  const rec = S.checkDebugLog(log, { ...req, record: true });
+  assert.strictEqual(rec.ok, true, JSON.stringify(rec.checks.filter((c) => c.ok !== true)));
+  assert.strictEqual(rec.facts.other_directory_plugins, 2);
+  assert.strictEqual(require('../../src/run/interactive-record.cjs').build({ debugText: log, sessionText: '', launch: { settingSources: ['default'], denied: [], exclusions: [] } }).other_directory_plugins, 2);
+  assert.match(S.checkDebugLog(log, req).checks.find((c) => c.name === 'belay_plugin').detail, /Loaded 3 directory-loaded plugins; expected 1/);
+});
+
 test('pass: a Claude Code below the version floor still fails in record mode', async () => {
   const below = (t) => t.replace(/cc_version=\d+\.\d+\.\d+/g, 'cc_version=2.1.279').replace(/"version":"2\.1\.321"/g, '"version":"2.1.279"');
   const r = await gate(below(DEBUG), below(SESSION));

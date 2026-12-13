@@ -103,8 +103,11 @@ function checkDebugLog(text, requested = {}) {
   if (want) {
     facts.plugin = { name: want.name, dir: requested.plugin.dir };
     const loaded = [...t.matchAll(RE_DIR_LOADED)].map((m) => Number(m[1]));
+    // A pass launch: the user's own directory-loaded plugins load beside belay's (the log's count then includes them), so the count is a fact.
+    // What proves belay's plugin is the --plugin-dir line for its own directory alone and the hooks.json read from under it (checked below).
+    if (rec) facts.other_directory_plugins = Math.max(0, Math.max(0, ...loaded) - 1);
     if (otherDirs.length) checks.push(fail('belay_plugin', `--plugin-dir other than belay's: ${otherDirs.join(', ')}`));
-    else if (Math.max(0, ...loaded) > 1) checks.push(fail('belay_plugin', `Loaded ${Math.max(...loaded)} directory-loaded plugins; expected 1`));
+    else if (Math.max(0, ...loaded) > 1 && !rec) checks.push(fail('belay_plugin', `Loaded ${Math.max(...loaded)} directory-loaded plugins; expected 1`));
     else if (admitted) checks.push(pass('belay_plugin', `${want.name} at ${requested.plugin.dir}`));
     else if (unadmittedHooks.includes(want.name)) checks.push(fail('belay_plugin', `hooks.json read for ${want.name} from outside ${requested.plugin.dir}`));
     else checks.push(absent('belay_plugin', `--plugin-dir ${requested.plugin.dir} and hooks.json read for plugin ${want.name} (enabled=true)`));
