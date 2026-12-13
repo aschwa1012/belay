@@ -95,6 +95,20 @@ test('pass: the recording gate settles ok over a pass session and states what it
   assert.strictEqual(locked.ok, false, 'the same log still fails the locked check');
 });
 
+test('pass: MEMORY.md (a file of type AutoMem) is recorded as memory on, not counted as an instruction file; locked still fails on it', async () => {
+  // The real session shape (a Claude Code 2.1.293 session, scrubbed): five files, the last of type AutoMem. Not measured on the current version.
+  const withMemory = fs.readFileSync(path.join(FIX, 'session-leak-instructions.jsonl'), 'utf8') + SESSION;
+  const r = await gate(DEBUG, withMemory);
+  assert.strictEqual(r.session.ok, true, JSON.stringify(r.session.checks.filter((c) => c.ok !== true)));
+  assert.strictEqual(r.record.memory_paths, true);
+  assert.strictEqual(r.record.instruction_files, 5, 'the four CLAUDE.md files and the one of the plain session, without MEMORY.md');
+  assert.ok(!JSON.stringify(r.record).includes('MEMORY.md'), 'no path');
+  assert.match(S.checkSessionFile(withMemory, { ...REQ, record: false }).checks.find((c) => c.name === 'no_instructions').detail, /AutoMem:/);
+  const dbg = S.checkDebugLog(fs.readFileSync(path.join(FIX, 'debug-leak.log'), 'utf8'), { ...REQ, record: true }); // the debug half: the [AutoMem] line is not an instruction file either
+  assert.strictEqual(dbg.facts.instruction_files, 4);
+  assert.strictEqual(dbg.facts.auto_memory, true);
+});
+
 test('pass: the user\'s own directory plugins load beside belay\'s: a recorded count in pass mode, still a failure when locked', () => {
   const log = fs.readFileSync(path.join(FIX, 'debug-pass-dirplugins.log'), 'utf8'); // the count goes 1 then 3, as in a real session
   const req = { ...REQ, plugin: { name: 'belay', dir: 'C:/sandbox/orch/plugin' } };

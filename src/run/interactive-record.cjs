@@ -54,7 +54,11 @@ function build({ debugText, sessionText, launch }) {
   if (plugins.length > SR.CAP.plugins) cut.push('plugins');
   if (builtin.length > SR.CAP.builtin) cut.push('tools.builtin');
   const pl = [...t.matchAll(RE_PLUGINS)].pop();
-  const files = entries.filter((e) => e.attachment && e.attachment.type === 'instructions').reduce((n, e) => n + (Array.isArray(e.attachment.files) ? e.attachment.files.length : 0), 0);
+  const isAuto = (f) => !!f && f.type === 'AutoMem'; // MEMORY.md, listed beside the instruction files when auto memory is on: a flag, not an instruction file
+  const lists = entries.filter((e) => e.attachment && e.attachment.type === 'instructions').map((e) => (Array.isArray(e.attachment.files) ? e.attachment.files : []));
+  const files = lists.reduce((n, l) => n + l.filter((f) => !isAuto(f)).length, 0);
+  const autoDebug = (t.match(/\[AutoMem\]/g) || []).length;
+  const memoryOn = lists.some((l) => l.some(isAuto)) || autoDebug > 0;
   const instr = RE_INSTR.exec(t);
   const first = entries.find((e) => e.type === 'assistant' && e.message && e.message.usage);
   const have = new Set(tools.filter((n) => n.startsWith('mcp__belay__')));
@@ -67,8 +71,8 @@ function build({ debugText, sessionText, launch }) {
     skills: { n: maxOf(t, RE_SKILLS), names: [] }, // a count: the debug log names no skill
     agents: { n: pl ? Number(pl[4]) : null, names: [] },
     slash_commands: pl ? Number(pl[3]) : null,
-    instruction_files: files || (instr ? Number(instr[1]) : 0), // a count, never a path
-    memory_paths: null,
+    instruction_files: files || (instr ? Math.max(0, Number(instr[1]) - autoDebug) : 0), // a count, never a path
+    memory_paths: memoryOn ? true : null, // auto memory was on (an AutoMem file in the session file or the debug log's [AutoMem] tag): a flag, never the folder
     messaging_socket: /\[uds-messaging\] Listening/.test(t),
     first_call_tokens: first ? contextTokensOf(first.message.usage) : null,
     setting_sources: launch.settingSources,

@@ -23,6 +23,15 @@ function options({ mode, dataDir, runId, defaults = null, interactive = false })
   return PA.launchOptions({ mode, allowSubagents: true, dataDir, runId, exclude: require('./exclusions.cjs').forType(defaults, 'orchestrator'), connectors: interactive ? null : require('./connectors.cjs').forLaunch({ defaults, type: 'orchestrator' }) });
 }
 
+// A pass orchestrator keeps Claude Code's auto memory and auto dream as the user has them: belay writes neither key, so Claude Code's own
+// default and the user's own setting decide, and names no memory folder. A locked orchestrator and every worker keep both keys false
+// (surface.cjs hygieneSettings); this only drops them from the settings of a pass launch (`pass` is null for a locked one).
+function keepMemory(settings, pass) {
+  if (!pass) return settings;
+  const { autoMemoryEnabled, autoDreamEnabled, ...rest } = settings; // eslint-disable-line no-unused-vars
+  return rest;
+}
+
 // The two fields the start check reads off its first argument to take pass-argv's narrow check; nothing for a locked launch.
 // A pass launch also names the orchestrator's own listing for this run's levers (notes and the permission prompt, the two that change
 // tool names), so a user server called `belay` that shadows the adapter is refused as a worker's is; the adapter reads the same levers.
@@ -34,7 +43,7 @@ const gateFields = (mode, { notes = false, permissionPrompt = false } = {}, pass
 // locked launch. The first call's input size is written when its first turn ends (firstCall).
 function record(mode, ready, pass) {
   if (mode !== 'pass') return null;
-  return require('../core/surface-record.cjs').build(ready, { settingSources: ['default'], denied: pass ? pass.denied : [], exclusions: [...(pass && pass.excludes.length ? ['global instructions (frozen copy given)'] : []), ...(pass ? pass.user.labels : [])], userSettingsFile: require('./launch.cjs').userSettingsPath(), connectors: pass ? require('./connectors.cjs').withPresent(pass.connectors, ready && ready.mcp_servers) : null });
+  return require('../core/surface-record.cjs').build(ready, { memoryAsFlag: true, settingSources: ['default'], denied: pass ? pass.denied : [], exclusions: [...(pass && pass.excludes.length ? ['global instructions (frozen copy given)'] : []), ...(pass ? pass.user.labels : [])], userSettingsFile: require('./launch.cjs').userSettingsPath(), connectors: pass ? require('./connectors.cjs').withPresent(pass.connectors, ready && ready.mcp_servers) : null });
 }
 
 function firstCall(state, turn) {
@@ -50,4 +59,4 @@ function interactiveRecordLaunch(mode, spec, pass) {
   return { settingSources: ['default'], denied: pass.denied, exclusions: [...(pass.excludes.length ? ['global instructions (frozen copy given)'] : []), ...pass.user.labels], userSettingsFile: require('./launch.cjs').userSettingsPath(), expectBelay: gateFields(mode, spec, pass).expectBelay };
 }
 
-module.exports = { modeFor, options, gateFields, record, firstCall, interactiveRecordLaunch };
+module.exports = { modeFor, options, keepMemory, gateFields, record, firstCall, interactiveRecordLaunch };

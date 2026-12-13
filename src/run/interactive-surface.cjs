@@ -57,7 +57,9 @@ function checkDebugLog(text, requested = {}) {
   const rec = !!requested.record; // a pass launch: what the user's setup loaded is a fact, not a leak
   const loaded = t.match(RE_LOADED_INSTR);
   if (loaded) {
-    facts.instruction_files = Number(loaded[1]);
+    const auto = rec ? (t.match(/\[AutoMem\]/g) || []).length : 0; // a pass launch keeps auto memory on: MEMORY.md is listed beside the instruction files but is not one
+    facts.instruction_files = Math.max(0, Number(loaded[1]) - auto);
+    if (auto) facts.auto_memory = true;
     checks.push(rec ? pass('instructions', `recorded: ${loaded[0]}`) : fail('instructions', `${loaded[0]}`));
   } else if (RE_NO_INSTR.test(t)) checks.push(pass('instructions', 'No CLAUDE.md/rules files found'));
   else checks.push(absent('instructions', '"No CLAUDE.md/rules files found"'));
