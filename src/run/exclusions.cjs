@@ -23,18 +23,21 @@ function parse(block, where) {
     if (list === null) continue;
     if (!Array.isArray(list)) return { error: `${where}.${k} must be a list of names` };
     const seen = new Set();
-    for (const e of list) {
-      if (typeof e !== 'string' || !e.trim()) return { error: `${where}.${k} must hold only non-empty text (got ${JSON.stringify(e)})` };
+    for (const raw of list) {
+      if (typeof raw !== 'string' || !raw.trim()) return { error: `${where}.${k} must hold only non-empty text (got ${JSON.stringify(raw)})` };
+      const e = k === 'instructions' ? raw : raw.trim(); // every check below runs on the value that is stored
       if (e.length > MAX_TEXT) return { error: `${where}.${k} entries are at most ${MAX_TEXT} characters` };
       if (/[\u0000-\u001f]/.test(e)) return { error: `${where}.${k} entries must be one line of plain text` };
-      if ((k === 'tools' || k === 'mcp_servers') && e.includes(',')) return { error: `${where}.${k}: ${JSON.stringify(e)} holds a comma, which separates the names passed to Claude Code` };
-      if (k === 'tools' || k === 'mcp_servers') {
+      if (k === 'tools') { // passed to Claude Code as a flag value
+        if (e.includes(',')) return { error: `${where}.${k}: ${JSON.stringify(e)} holds a comma, which separates the names passed to Claude Code` };
         if (/^-|\s/.test(e)) return { error: `${where}.${k}: ${JSON.stringify(e)} must be one name that does not start with "-" or hold spaces (it is passed to Claude Code as a flag value)` };
+      }
+      if (k === 'tools' || k === 'mcp_servers') { // a server is written to belay's settings file as it is named, so a name with spaces is fine
         if (e.includes('*')) return { error: `${where}.${k}: ${JSON.stringify(e)} holds "*"; patterns are not supported, name each one` };
         if (e === 'belay' || e === 'mcp__belay' || e.startsWith('mcp__belay__')) return { error: `${where}.${k}: ${JSON.stringify(e)} is belay's own adapter, which every agent needs to report to the run` };
       }
       if (k === 'mcp_servers' && e.startsWith('mcp__')) return { error: `${where}.mcp_servers: name the server, not its tool prefix (${JSON.stringify(e)})` };
-      const entry = k === 'instructions' ? e.replace(/\\/g, '/') : e.trim();
+      const entry = k === 'instructions' ? e.replace(/\\/g, '/') : e;
       if (!seen.has(entry)) { seen.add(entry); value[k].push(entry); }
     }
     if (value[k].length > MAX_ENTRIES) return { error: `${where}.${k} lists more than ${MAX_ENTRIES} entries` };
@@ -54,17 +57,15 @@ function forType(defaults, type) {
   return out;
 }
 
-// Claude Code names a server's tools `mcp__<server>__<tool>` with every character outside letters, digits, `_` and `-` replaced by `_`
-// (measured for `claude.ai Booking.com`), so `--disallowedTools mcp__<server>` takes the server name written that way.
-const serverRule = (name) => `mcp__${String(name).replace(/[^A-Za-z0-9_-]/g, '_')}`;
-
-// What a launch does with the lists: `denied` joins the `--disallowedTools` list, `plugins` become `enabledPlugins: false` entries,
-// `instructions` join `claudeMdExcludes`, and `labels` are what the surface record states (names only: a path may sit under the user's
-// folder, so an instruction exclusion is a count).
+// What a launch does with the lists: `denied` (the tools) joins the `--disallowedTools` list, `servers` become `deniedMcpServers` entries
+// in belay's settings file (the server is then never started; `--disallowedTools mcp__<server>` only hid its tools and left it
+// connected), `plugins` become `enabledPlugins: false` entries, `instructions` join `claudeMdExcludes`, and `labels` are what the
+// surface record states (names only: a path may sit under the user's folder, so an instruction exclusion is a count).
 function apply(ex) {
   const e = ex || EMPTY();
   return {
-    denied: [...new Set([...e.tools, ...e.mcp_servers.map(serverRule)])],
+    denied: [...e.tools],
+    servers: [...e.mcp_servers],
     plugins: [...e.plugins],
     instructions: [...e.instructions],
     labels: [
@@ -76,4 +77,4 @@ function apply(ex) {
   };
 }
 
-module.exports = { KINDS, MAX_ENTRIES, MAX_TEXT, parse, fromWorkers, forType, serverRule, apply };
+module.exports = { KINDS, MAX_ENTRIES, MAX_TEXT, parse, fromWorkers, forType, apply };
