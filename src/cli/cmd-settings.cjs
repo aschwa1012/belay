@@ -48,7 +48,7 @@ const USAGE = [
   '      agents.<type>.tools   a worker type\'s tools, comma-separated; a spawn may narrow them, never widen them;',
   '          null returns a key to the built-in roster default; it cannot select the substrate\'s own default',
   '      workers.exclude | agents.<type>.exclude   what a pass-mode agent leaves out, as a JSON object of the lists tools, mcp_servers, plugins, instructions;',
-  '          a type\'s lists add to workers.exclude; the headless orchestrator\'s apply to it; the interactive one stays locked;',
+  '          a type\'s lists add to workers.exclude; the orchestrator\'s apply to both orchestrators in pass mode;',
   '          an mcp_servers entry is the exact server name (claude.ai Gmail) and keeps that server from connecting',
   '      workers.connectors | agents.<type>.connectors   the claude.ai account connectors a pass-mode agent may have, comma-separated names (none by default);',
   '          a worker type\'s list replaces workers.connectors; the headless orchestrator reads only agents.orchestrator.connectors',
