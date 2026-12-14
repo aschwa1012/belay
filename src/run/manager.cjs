@@ -239,7 +239,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
     if (substrate === 'codex' && await require('./trusted-instructions.cjs').readsReviewedTree({ core, agentType: agent_type, taskId: task_id })) { w.noProjectDoc = true; try { fs.writeFileSync(path.join(w.dir, 'no-project-doc'), '1'); } catch { /* the launch below still carries the flag; a relaunch of a non-reviewer type would not */ } } // a Codex worker that reads a coder's tree takes no AGENTS.md from it; the marker file carries that across a relaunch
     if (substrate === 'claude-code') {
       w.instructions = await require('./trusted-instructions.cjs').snapshotFor({ core, worktree: hp ? hp.tree : w.worktree, dir: w.dir, agentType: agent_type, taskId: task_id, dataDir: root, runId }); // spawn only; the run's frozen project files when there are any, else the tree's copy, and for a reviewer the commit's, never its working copy
-      w.instructions = require('./run-instructions.cjs').withGlobal(w.instructions, { dataDir: root, runId, dir: w.dir, surface: require('./worker-surface.cjs').forType(agentDefaults, agent_type) }); // the user's frozen global file after them, for a pass agent only
+      w.instructions = require('./run-instructions.cjs').withGlobal(w.instructions, { dataDir: root, runId, dir: w.dir, surface: mode }); // the user's frozen global file after them, for a pass launch only (the mode of this spawn: a stage job has no agent type and is locked)
     }
 
     // The worker row comes first, with no pid yet: `task.assign` refuses a worker with no row, and the

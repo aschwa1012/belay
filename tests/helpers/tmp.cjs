@@ -25,6 +25,9 @@ require('./temp-root.cjs').enforceSafeTemp(process.env);
 
 // The no-real-session guard (executables, per-process stub log) is loaded by temp-root.cjs above, as it is for every accepted first require.
 
+require('./locked-default.cjs'); // the worker_surface a config leaves out reads `locked` in a test process (the file says why)
+if (!/locked-default\.cjs/.test(process.env.NODE_OPTIONS || '')) process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ? `${process.env.NODE_OPTIONS} ` : ''}--require ${JSON.stringify(path.join(__dirname, 'locked-default.cjs').replace(/\\/g, '/'))}`; // and in the node children a test starts
+
 let ownScratch = null;
 if (process.env.BELAY_TEST_TMP_ISOLATE !== '0' && !/^belay-(suite|test)-tmp-/.test(path.basename(os.tmpdir()))) {
   try {
