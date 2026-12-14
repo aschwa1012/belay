@@ -48,19 +48,46 @@ function refresh(w, { defaults, core }) {
     }); // the sources too: a task that becomes or stops being a review changes them
 }
 
+// The agent's own folder's CLAUDE.md and CLAUDE.local.md, one entry for each the run froze (rec.parts), when the frozen text is intact
+// (the same check copyFrozen makes; otherwise no copy was given and the live file must keep loading). `.claude/CLAUDE.md`, `.claude/rules`
+// and nested files are not frozen, so they are not excluded. Absolute entries, as the ancestors' and the global file's are.
+function projectExcludes(cwd, dataDir, runId) {
+  try {
+    const f = require('../core/frozen-instructions-view.cjs').readFrozen(dataDir, runId);
+    if (!f || !f.rec.parts.length || !f.rec.sha256) return [];
+    const fs = require('node:fs'); const crypto = require('node:crypto');
+    const all = fs.readFileSync(f.file);
+    if (crypto.createHash('sha256').update(all).digest('hex') !== f.rec.sha256) return [];
+    const bases = [require('node:path').resolve(cwd)];
+    try { const real = fs.realpathSync.native(bases[0]); if (real !== bases[0]) bases.push(real); } catch { /* the plain entries only */ }
+    let at = 0; const out = [];
+    for (const p of f.rec.parts) { // the frozen text is the parts in order, two bytes (a blank line) between them
+      const text = all.subarray(at, at + p.bytes).toString('utf8'); at += p.bytes + 2;
+      if (/(^|\s)@\S/.test(text)) continue; // a file that may import others with `@` is left to Claude Code (belay's copy is not expanded), so it loads as it did
+      for (const b of bases) out.push(`${b.replace(/\\/g, '/').replace(/[/]+$/, '')}/${p.name}`);
+    }
+    return out;
+  } catch { return []; }
+}
+
 // What a pass launch carries beyond today's: null for a locked one. `excludes` keeps the live global instruction file out of a
 // worker that was given the frozen copy (the default setting sources would load it twice).
 // `exclude` is what the user leaves out for this agent's type (exclusions.cjs forType): tools join the ONE denied list,
 // servers, plugins and instruction files go to belay's settings file, and `user` keeps the whole answer for the record.
 // `connectors` is connectors.cjs forLaunch's answer for this agent: the allowed names and the known ones to deny (empty: connectors off).
-function launchOptions({ mode, user = false, allowSubagents, typeDenied = [], dataDir, runId, exclude = null, connectors = null }) {
+// `cwd` is the agent's own working folder when it is a project or task folder (null for a home folder, which sits under the project
+// folder and already has the project's files excluded as an ancestor's): the live CLAUDE.md and CLAUDE.local.md there are excluded
+// when, and only when, the run's frozen copy holds that file and still matches its record (WS.projectExcludes), so the text is given once.
+function launchOptions({ mode, user = false, allowSubagents, typeDenied = [], dataDir, runId, exclude = null, connectors = null, cwd = null }) {
   if (mode !== 'pass') return null;
   let g = null;
   try { g = require('../core/frozen-instructions-view.cjs').readGlobal(dataDir, runId); } catch { /* none frozen */ }
   const settingSources = user ? 'user' : null; // a reviewer or a worker on a review task: the `user` source does not load the global file (measured), so nothing is excluded and the frozen copy is the only one
   const excludes = g && g.rec && g.rec.sha256 && g.rec.path ? WS.globalExcludes({ settingSources, file: g.rec.path }) : [];
   const mine = require('./exclusions.cjs').apply(exclude);
-  return { denied: denied(allowSubagents, [...typeDenied, ...mine.denied]), typeDenied, excludes, settingSources, user: mine, connectors: connectors || { allowed: [], denied: [], state: 'unused' } };
+  const proj = settingSources === null && cwd ? projectExcludes(cwd, dataDir, runId) : [];
+  const user2 = proj.length ? { ...mine, instructions: [...mine.instructions, ...proj], labels: ['project instructions (frozen copy given)', ...mine.labels] } : mine; // the files ride the user's instruction excludes and the label leads the user's own labels
+  return { denied: denied(allowSubagents, [...typeDenied, ...mine.denied]), typeDenied, excludes, settingSources, user: user2, connectors: connectors || { allowed: [], denied: [], state: 'unused' } };
 }
 
 // belay's settings file for a pass launch: no plugin-disable block unless the user excluded plugins, and the live global file and the

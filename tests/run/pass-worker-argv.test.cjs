@@ -110,6 +110,43 @@ test('pass: a reviewer and a worker on a review task launch on the user source o
   }
 });
 
+test('pass: a worker in a task folder excludes the live project CLAUDE.md the frozen copy replaces; a reviewer does not', async () => {
+  const sb = sandbox();
+  const proj = `${sb.data}/proj`; fs.mkdirSync(proj);
+  fs.writeFileSync(`${proj}/CLAUDE.md`, 'PROJECT-MARK\n');
+  require('../../src/run/run-instructions.cjs').fixRunInstructions({ dataDir: sb.data, runId: 'run-pass', projectDir: proj });
+  const m = mgr(sb, createFakeCore(), PASS);
+  const settingsOf = (id) => JSON.parse(fs.readFileSync(path.join(sb.data, 'workers', id, 'settings.json'), 'utf8'));
+  try {
+    await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-co2' });
+    assert.ok(settingsOf('w-co2').claudeMdExcludes.includes(`${sb.worktree}/CLAUDE.md`), 'the tree\'s own CLAUDE.md is excluded');
+    assert.ok(!settingsOf('w-co2').claudeMdExcludes.includes(`${sb.worktree}/CLAUDE.local.md`), 'a file the run did not freeze keeps loading');
+    assert.ok(m._worker('w-co2').surface.exclusions.includes('project instructions (frozen copy given)'));
+    assert.equal(fs.readFileSync(m._worker('w-co2').instructions.path, 'utf8').split('PROJECT-MARK').length - 1, 1, 'and the frozen copy is still given');
+    await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-rv2', agent_type: 'reviewer' });
+    assert.ok(!settingsOf('w-rv2').claudeMdExcludes.includes(`${sb.worktree}/CLAUDE.md`), 'the user source loads no tree file, so nothing is excluded');
+  } finally {
+    await m.shutdown();
+    cleanup(sb.data);
+  }
+});
+
+test('pass: a frozen CLAUDE.md with an @ import is not excluded; the other file still is', async () => {
+  const sb = sandbox(); const proj = `${sb.data}/proj`; fs.mkdirSync(proj);
+  fs.writeFileSync(`${proj}/CLAUDE.md`, 'PROJECT-MARK\n@docs/x.md\n'); fs.writeFileSync(`${proj}/CLAUDE.local.md`, 'LOCAL-MARK\n');
+  require('../../src/run/run-instructions.cjs').fixRunInstructions({ dataDir: sb.data, runId: 'run-pass', projectDir: proj });
+  const m = mgr(sb, createFakeCore(), PASS);
+  try {
+    await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-imp' });
+    const ex = JSON.parse(fs.readFileSync(path.join(sb.data, 'workers', 'w-imp', 'settings.json'), 'utf8')).claudeMdExcludes;
+    assert.ok(!ex.includes(`${sb.worktree}/CLAUDE.md`), 'the file with an import keeps loading');
+    assert.ok(ex.includes(`${sb.worktree}/CLAUDE.local.md`), 'the other file is still excluded');
+  } finally {
+    await m.shutdown();
+    cleanup(sb.data);
+  }
+});
+
 test('pass: the start check accepts the user\'s own plugin, server and built-ins, and refuses a denied tool', async () => {
   const sb = sandbox();
   const m = mgr(sb, createFakeCore(), PASS);

@@ -41,10 +41,11 @@ test('pass: the orchestrator drops the fixed surface, keeps belay\'s config last
   } finally { cleanup(d); }
 });
 
-async function orchestrate(knob) {
+async function orchestrate(knob, frozen = false) {
   const d = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-pass-orch-')));
   const dataDir = `${d}/.belay`;
   fs.mkdirSync(`${d}/wt`, { recursive: true }); fs.mkdirSync(dataDir, { recursive: true });
+  if (frozen) { fs.writeFileSync(`${d}/wt/CLAUDE.md`, 'PROJECT-MARK\n'); require('../../src/run/run-instructions.cjs').fixRunInstructions({ dataDir, runId: 'run-pass-orch', projectDir: `${d}/wt` }); }
   const core = createFakeCore();
   core.worker = { ...core.worker, list: async () => ({ workers: [] }) };
   const saved = process.env.BELAY_CLAUDE_EXE;
@@ -55,7 +56,7 @@ async function orchestrate(knob) {
       spec: { worktree: `${d}/wt`, promptText: 'hello', orchestratorDir: `${d}/orch`, model: 'claude-sonnet-5', allowedTools: null, startupTimeoutMs: 8000, timeoutMs: 0, mcpToolTimeoutMs: 60000, pollMs: 100, closeGraceMs: 3000, agentDefaults: ORCH_PASS },
       onAttached: async () => ({ ok: true }),
     });
-    return { result, argv: JSON.parse(fs.readFileSync(`${d}/orch/argv.json`, 'utf8')).spec.args };
+    return { result, argv: JSON.parse(fs.readFileSync(`${d}/orch/argv.json`, 'utf8')).spec.args, settings: JSON.parse(fs.readFileSync(`${d}/orch/settings.json`, 'utf8')), wt: `${d}/wt` };
   } finally {
     if (saved === undefined) delete process.env.BELAY_CLAUDE_EXE; else process.env.BELAY_CLAUDE_EXE = saved;
     delete process.env.FAKE_SURFACE;
@@ -71,6 +72,14 @@ test('pass: a session that reports a memory folder is accepted and recorded as a
   assert.ok(!JSON.stringify(rec).includes('fake/memory'), 'no path');
   const ready = { tools: ['mcp__belay__x'], plugins: [], memory_paths: { auto: 'C:/fake/memory/' } };
   assert.match(require('../../src/run/surface.cjs').checkSurface(ready, { tools: [] }).reason, /memory_paths/);
+});
+
+test('pass: the orchestrator excludes the live project CLAUDE.md the frozen copy replaces, and records it', async () => {
+  const { settings, wt, result } = await orchestrate('memory', true);
+  assert.ok(settings.claudeMdExcludes.includes(`${wt}/CLAUDE.md`), 'the working folder\'s own CLAUDE.md is excluded');
+  assert.ok(!settings.claudeMdExcludes.includes(`${wt}/CLAUDE.local.md`) && !settings.claudeMdExcludes.includes(`${wt}/.claude/CLAUDE.md`), 'only what was frozen');
+  assert.ok(result.orchestrator.surface_record.exclusions.includes('project instructions (frozen copy given)'));
+  assert.ok(!(await orchestrate('memory')).settings.claudeMdExcludes.some((e) => /\/wt\/CLAUDE\.md$/.test(e)), 'nothing frozen, nothing excluded');
 });
 
 test('pass: the start check accepts the user\'s server and the agent tools, records the session, and refuses belay tools that are not the adapter\'s own', async () => {

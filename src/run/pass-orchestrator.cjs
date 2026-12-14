@@ -18,9 +18,9 @@ const modeFor = (defaults) => (WS.forType(defaults, 'orchestrator') === 'pass' ?
 // denied list; servers, plugins and instruction files in belay's settings file.
 // The HEADLESS orchestrator's account connectors are off unless `agents.orchestrator.connectors` names some (connectors.cjs). The interactive
 // one (`interactive: true`) is the user's own session: no connector list, no deny, no refusal, whatever that key says.
-function options({ mode, dataDir, runId, defaults = null, interactive = false }) {
+function options({ mode, dataDir, runId, defaults = null, interactive = false, cwd = null }) {
   if (mode !== 'pass') return null;
-  return PA.launchOptions({ mode, allowSubagents: true, dataDir, runId, exclude: require('./exclusions.cjs').forType(defaults, 'orchestrator'), connectors: interactive ? null : require('./connectors.cjs').forLaunch({ defaults, type: 'orchestrator' }) });
+  return PA.launchOptions({ mode, allowSubagents: true, dataDir, runId, cwd, exclude: require('./exclusions.cjs').forType(defaults, 'orchestrator'), connectors: interactive ? null : require('./connectors.cjs').forLaunch({ defaults, type: 'orchestrator' }) });
 }
 
 // A pass orchestrator keeps Claude Code's auto memory and auto dream as the user has them: belay writes neither key, so Claude Code's own

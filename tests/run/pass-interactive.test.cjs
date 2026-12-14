@@ -46,6 +46,7 @@ test('pass: the interactive argv drops the fixed surface, keeps belay\'s config 
     fs.mkdirSync(`${fwd(d)}/cfg`); fs.writeFileSync(`${fwd(d)}/cfg/.claude.json`, JSON.stringify({ claudeAiMcpEverConnected: ['Gmail', 'Slack', 'Canva'] }));
     const withConn = require('../../src/run/agent-defaults.cjs').fromConfig({ found: true, path: 'c.json', config: { agents: { orchestrator: { worker_surface: 'pass', connectors: ['Gmail'], exclude: { mcp_servers: ['my-db'] } } } } });
     fs.mkdirSync(`${fwd(d)}/wt`); fs.mkdirSync(`${fwd(d)}/.belay`, { recursive: true });
+    fs.writeFileSync(`${fwd(d)}/wt/CLAUDE.md`, 'PROJECT-MARK\n'); require('../../src/run/run-instructions.cjs').fixRunInstructions({ dataDir: `${fwd(d)}/.belay`, runId: 'run-pi', projectDir: `${fwd(d)}/wt` });
     const core = require('./fake-core.cjs').createFakeCore(); core.worker = { ...core.worker, list: async () => ({ workers: [] }) };
     const stop = new Error('stopped after the files, before any spawn');
     const savedCfg = process.env.CLAUDE_CONFIG_DIR; process.env.CLAUDE_CONFIG_DIR = `${fwd(d)}/cfg`;
@@ -54,7 +55,9 @@ test('pass: the interactive argv drops the fixed surface, keeps belay\'s config 
         core, runId: 'run-pi', dataDir: `${fwd(d)}/.belay`, onAttached: async () => ({ ok: true }), deps: { argv: () => { throw stop; } },
         spec: { worktree: `${fwd(d)}/wt`, promptText: 'hello', orchestratorDir: `${fwd(d)}/orch3`, model: 'claude-sonnet-5', allowedTools: null, startupTimeoutMs: 8000, timeoutMs: 0, mcpToolTimeoutMs: 60000, pollMs: 100, closeGraceMs: 3000, interactiveSurfaceMs: 1000, agentDefaults: withConn },
       }), (e) => e === stop);
-      assert.deepStrictEqual(JSON.parse(fs.readFileSync(`${fwd(d)}/orch3/settings.json`, 'utf8')).deniedMcpServers, [{ serverName: 'my-db' }], 'only the excluded server: no connector is denied in the interactive session');
+      const s3 = JSON.parse(fs.readFileSync(`${fwd(d)}/orch3/settings.json`, 'utf8'));
+      assert.deepStrictEqual(s3.deniedMcpServers, [{ serverName: 'my-db' }], 'only the excluded server: no connector is denied in the interactive session');
+      assert.ok(s3.claudeMdExcludes.includes(`${fwd(d)}/wt/CLAUDE.md`), 'the live project file is excluded: belay\'s frozen copy is the one the session gets');
     } finally { if (savedCfg === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = savedCfg; }
   } finally { cleanup(d); }
   assert.ok(!('ENABLE_CLAUDEAI_MCP_SERVERS' in L.buildEnv({}, { substrate: 'claude-code', interactive: true, orchestrator: true })), 'the launcher asks for no connectors-off variable');
