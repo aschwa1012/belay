@@ -33,6 +33,7 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
   - If you started the run with an effort (`--effort` or `agents.orchestrator.effort`), an `/effort` change before the first reply makes the run end as failed.
   - Nothing after the first reply is checked.
 - **The trust prompt.** If Claude Code asks whether to trust the folder, answer yes. Declining ends the run.
+- **An instruction exclusion is matched by path.** `exclude.instructions` stops belay's copy of your global instruction file only when it names that file's full path. A glob that covers it, or a path written with `~`, does not (Claude Code does not honour `~` either).
 - **belay makes files and branches beside your project:**
   - a `<project>.worktrees\` folder next to the project folder, which can stay behind empty;
   - `belay/<task>` and `belay/integrate/<run-id>` branches;

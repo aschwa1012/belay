@@ -80,10 +80,11 @@ function fixGlobalInstructions({ dataDir, runId, file }) {
 // A spawn: the instructions result `inst` (the project's text, or its reason for none) with the frozen global file after it, when
 // `surface` is "pass" and the run froze one that still matches its record. Any other agent, and any run without one, gets `inst`
 // back untouched. The combined text is the one file the launch passes, so an adoption keeps it.
-function withGlobal(inst, { dataDir, runId, dir, surface }) {
+// `exclude` is the agent's own exclusion lists (exclusions.cjs forType): one that names the global file gets `inst` back untouched.
+function withGlobal(inst, { dataDir, runId, dir, surface, exclude = null }) {
   if (surface !== 'pass' || !dataDir || !runId) return inst;
   const g = RV.readGlobal(dataDir, runId);
-  if (!g || !g.rec.sha256) return inst;
+  if (!g || !g.rec.sha256 || require('./exclusions.cjs').namesFile(exclude, g.rec.path)) return inst;
   let bytes;
   try { bytes = fs.readFileSync(g.file); } catch { bytes = null; }
   if (!bytes || sha256(bytes) !== g.rec.sha256) return { ...inst, global: { path: null, reason: 'the frozen global instructions are missing or changed since run start, so none were added' } };
@@ -93,9 +94,9 @@ function withGlobal(inst, { dataDir, runId, dir, surface }) {
 }
 
 // An orchestrator launch: the same frozen text, else its own copy of the project folder's CLAUDE.md as before; `surface` is its mode.
-function forOrchestrator({ dataDir, runId, worktree, dir, surface = null }) {
+function forOrchestrator({ dataDir, runId, worktree, dir, surface = null, exclude = null }) {
   const frozen = dataDir && runId ? readFrozen(dataDir, runId) : null;
-  return withGlobal((frozen && copyFrozen(frozen, dir)) || I.snapshotInstructions(worktree, dir), { dataDir, runId, dir, surface });
+  return withGlobal((frozen && copyFrozen(frozen, dir)) || I.snapshotInstructions(worktree, dir), { dataDir, runId, dir, surface, exclude });
 }
 
 module.exports = { fixRunInstructions, fixGlobalInstructions, withGlobal, readFrozen, copyFrozen, forOrchestrator, summary, statusLine };

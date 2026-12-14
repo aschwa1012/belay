@@ -77,4 +77,10 @@ function apply(ex) {
   };
 }
 
-module.exports = { KINDS, MAX_ENTRIES, MAX_TEXT, parse, fromWorkers, forType, apply };
+// Does this agent's instruction list name `file` (the user's global instruction file) exactly? The entries are stored with forward
+// slashes (parse), so the file is compared the same way, with the drive letter upper-cased on both sides (Claude Code takes `c:/` and
+// `C:/` alike and the rest as case-sensitive); a glob that happens to cover it is not evaluated here.
+const norm = (p) => String(p).replace(/\\/g, '/').replace(/^[a-z]:/, (d) => d.toUpperCase());
+const namesFile = (ex, file) => !!file && !!ex && Array.isArray(ex.instructions) && ex.instructions.some((e) => norm(e) === norm(file));
+
+module.exports = { KINDS, MAX_ENTRIES, MAX_TEXT, parse, fromWorkers, forType, apply, namesFile };

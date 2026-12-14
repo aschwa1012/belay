@@ -58,8 +58,10 @@ function launchOptions({ mode, user = false, allowSubagents, typeDenied = [], da
   let g = null;
   try { g = require('../core/frozen-instructions-view.cjs').readGlobal(dataDir, runId); } catch { /* none frozen */ }
   const settingSources = user ? 'user' : null; // a reviewer or a worker on a review task: the `user` source does not load the global file (measured), so nothing is excluded and the frozen copy is the only one
-  const excludes = g && g.rec && g.rec.sha256 && g.rec.path ? WS.globalExcludes({ settingSources, file: g.rec.path }) : [];
-  const mine = require('./exclusions.cjs').apply(exclude);
+  const EX = require('./exclusions.cjs');
+  const given = g && g.rec && g.rec.sha256 && g.rec.path && !EX.namesFile(exclude, g.rec.path); // a user who excluded the global file gets no frozen copy (run-instructions.cjs withGlobal) and the file stays in their own exclusions
+  const excludes = given ? WS.globalExcludes({ settingSources, file: g.rec.path }) : [];
+  const mine = EX.apply(exclude);
   return { denied: denied(allowSubagents, [...typeDenied, ...mine.denied]), typeDenied, excludes, settingSources, user: mine, connectors: connectors || { allowed: [], denied: [], state: 'unused' } };
 }
 

@@ -110,6 +110,28 @@ test('pass: a reviewer and a worker on a review task launch on the user source o
   }
 });
 
+test('pass: an agent that excludes the global instruction file gets no frozen copy of it, and another agent still does', async () => {
+  const sb = sandbox();
+  const globalFile = `${sb.data}/global-CLAUDE.md`;
+  fs.writeFileSync(globalFile, 'GLOBAL-MARK\n');
+  require('../../src/run/run-instructions.cjs').fixGlobalInstructions({ dataDir: sb.data, runId: 'run-pass', file: globalFile });
+  const defaults = { types: { coder: { exclude: { tools: [], mcp_servers: [], plugins: [], instructions: [globalFile.replace(/^[A-Za-z]:/, (d) => d.toLowerCase())] } } }, path: null, surface: 'pass' }; // the lower-case drive spelling an editor's Copy Path gives
+  const m = mgr(sb, createFakeCore(), defaults);
+  try {
+    await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-co', agent_type: 'coder' });
+    await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-rv', agent_type: 'reviewer' });
+    const text = (id) => { const i = m._worker(id).instructions; return i && i.path ? fs.readFileSync(i.path, 'utf8') : ''; };
+    assert.ok(!text('w-co').includes('GLOBAL-MARK'), 'the excluded agent is not given the frozen copy');
+    assert.ok(text('w-rv').includes('GLOBAL-MARK'), 'an agent without the exclusion still is');
+    const s = JSON.parse(fs.readFileSync(path.join(sb.data, 'workers', 'w-co', 'settings.json'), 'utf8'));
+    assert.ok(s.claudeMdExcludes.some((e) => e.toLowerCase() === globalFile.toLowerCase()), 'and the exclusion itself still reaches Claude Code');
+    assert.ok(!m._worker('w-co').surface.exclusions.some((e) => /frozen copy/.test(e)), 'the record does not claim a copy was given');
+  } finally {
+    await m.shutdown();
+    cleanup(sb.data);
+  }
+});
+
 test('pass: the start check accepts the user\'s own plugin, server and built-ins, and refuses a denied tool', async () => {
   const sb = sandbox();
   const m = mgr(sb, createFakeCore(), PASS);
