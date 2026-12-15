@@ -123,6 +123,33 @@ belay run --interactive
 - **Per-agent models.** The orchestrator runs Opus 5.5, coders and testers Sonnet 5.5, reviewers and researchers Opus 5.5 at effort high. Change them with `belay settings agents.<type>.model <id>` and `agents.<type>.effort <level>`.
 - **Clean-up of worktrees.** At the end of a run belay removes the finished worktrees and keeps every branch. The next run removes the finished worktrees a crashed run left. `belay worktree prune` lists the trees of runs that are gone, and `--yes` removes them. Name a branch you land on, such as `origin/main`, with `landed_on` (or `--landed-on`), and work that landed there by a squash pull request is recognised too.
 
+## Your own Claude Code setup in a run
+
+Each agent of a run launches on the run's worker surface, `locked` or `pass`. Set it with `worker_surface` in `belay.config.json`, at the top level or per agent type as `agents.<type>.worker_surface`; the orchestrator's is `agents.orchestrator.worker_surface`.
+
+- `locked`: the agent sees only the tools, instructions and settings belay gives it. None of your settings, plugins, skills, other MCP servers, account connectors, global `CLAUDE.md` or auto memory. Your project's own `CLAUDE.md` and `CLAUDE.local.md` are passed in as they were when the run started.
+- `pass`: the agent runs on your own Claude Code setup (settings, plugins, skills, hooks, MCP servers, built-in tools), with a copy of your global `CLAUDE.md` frozen at the run's start. Reviewers, and any worker on a review task, read only your user-level settings, so nothing from the tree they judge loads. Codex workers and belay's stage jobs always launch locked.
+
+What you can change for pass-mode agents:
+
+- `workers.allow_subagents`: `true` lets workers use the tools that start agents or message other sessions. Without it they are left out. An orchestrator in pass mode keeps them. It also lets a Claude Code worker's shell start its own `claude` or `codex` session, which belay otherwise blocks.
+- `agents.<type>.deny_tools`: built-in tools a worker type leaves out. A researcher leaves out `Bash`, `PowerShell` and `Monitor` unless you change it.
+- `workers.exclude`, and `agents.<type>.exclude`, which adds to it: lists of `tools`, `mcp_servers`, `plugins` and `instructions` to leave out. An excluded MCP server is not started.
+- `workers.connectors`: the claude.ai account connectors a worker may have, by name; none unless you name them. `agents.<type>.connectors` replaces that list for one type, and a spawn can only narrow it. The headless orchestrator reads only `agents.orchestrator.connectors`. An interactive orchestrator in pass mode keeps your connectors: it is your own session.
+
+```json
+{
+  "worker_surface": "pass",
+  "workers": {
+    "exclude": { "mcp_servers": ["my-local-db"], "plugins": ["noisy-plugin"] },
+    "connectors": ["Gmail"]
+  },
+  "agents": { "reviewer": { "worker_surface": "locked" } }
+}
+```
+
+`belay settings` lists every setting with its value, where it was set and the values it allows (`belay settings --json` adds what each one means); `belay settings <key> <value>` changes one. What each session really had is in `belay receipts` (workers) and in the run's `orchestrator.surface_record` (orchestrator). The limits are in [docs/known-limits.md](docs/known-limits.md).
+
 ## How it works
 
 - belay is the parent process of the orchestrator and of every worker it runs, so it sees each one exit.

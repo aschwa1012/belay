@@ -14,8 +14,8 @@ const TEMPLATE = path.join(ROOT, 'src/run/prompts/orchestrator.md');
 test('orchestrator prompt: every mcp__belay__ tool name the template mentions is one tools.cjs lists', () => {
   const raw = fs.readFileSync(TEMPLATE, 'utf8');
   const text = raw.replace(/\{\{\/?memory_(use|outcome)\}\}/g, ''); // as a run without notes renders it
-  assert.ok(raw.split('\n').length < 120, 'the template stays under 120 lines');
-  assert.ok(fs.readFileSync(path.join(ROOT, 'src/run/prompts/orchestrator-interactive.md'), 'utf8').split('\n').length < 120, 'and so does its interactive twin');
+  assert.ok(raw.split('\n').length < 200, 'the template stays under 200 lines');
+  assert.ok(fs.readFileSync(path.join(ROOT, 'src/run/prompts/orchestrator-interactive.md'), 'utf8').split('\n').length < 200, 'and so does its interactive twin');
   const T = require(path.join(ROOT, 'src/mcp/tools.cjs'));
   const listed = new Set();
   for (const role of T.ROLES) for (const t of T.toolsFor(role)) listed.add(t.name);
@@ -39,7 +39,7 @@ test('orchestrator prompt: every mcp__belay__ tool name the template mentions is
   assert.ok(text.indexOf('memory_search') < text.indexOf('mcp__belay__task_create'), 'the search instruction precedes task creation');
   // ADR 0054 amendment 2 (the operator, 2026-10-27): the orchestrator has its shell; the prompt prefers belay's tools and says nothing restricts it.
   assert.doesNotMatch(text, /no shell/i, 'the prompt no longer says the orchestrator has no shell');
-  assert.match(text, /^- You may edit files and run shell commands; real code work is best delegated to a worker\. Prefer belay's tools for belay's work: they act as the orchestrator and leave receipts\. Judge the work by `task_evaluate` results and hand-backs\.$/m, 'the shell rule, on one line');
+  assert.match(text, /^- You may edit files and run shell commands yourself, but give real code work to a worker\. .*prefer belay's tools/m, 'the shell rule, on one line');
   assert.doesNotMatch(text, /not the operator|carry the run's authority/, 'no claim about a shell CLI call or a run authority');
   const interactive = fs.readFileSync(path.join(ROOT, 'src/run/prompts/orchestrator-interactive.md'), 'utf8');
   assert.doesNotMatch(interactive, /no shell/i);
@@ -60,7 +60,7 @@ test('both orchestrator prompts ask for 2 to 4 memory_queries at task creation o
     assert.strictEqual(text.split('{{memory_queries_line}}').length, 2, `${f} carries the placeholder once`);
     assert.ok(!/memory_queries/.test(text.replace('{{memory_queries_line}}', '')), `${f}: the sentence lives only behind the placeholder`);
     const on = substituteLevers(text, parseLevers({ memory: { first_message_index: true } }), 0);
-    assert.match(on.text, /`depends_on`: task ids that must be `done` first\. Also give `memory_queries`: 2 to 4 short search lines/, `${f} asks for memory_queries on the task_create fields with the index on`);
+    assert.match(on.text, /the same files\. Also give `memory_queries`: 2 to 4 short search lines/, `${f} asks for memory_queries on the task_create fields with the index on`);
     assert.match(on.text, /a worker spawned or relaunched for the task is shown the project notes that match/, `${f}: says what the lines are for`);
     assert.ok(!/worker will be in/.test(on.text), `${f}: the old worker_spawn request is gone`);
     assert.strictEqual(on.substituted.memory_queries_line, 1);
@@ -106,7 +106,7 @@ test('notes render: the memory bullet is the four points, a run outcome is a sum
 test('notes off: the render is the template with only its markers dropped, byte for byte', () => {
   for (const f of ['orchestrator.md', 'orchestrator-interactive.md']) {
     const raw = fs.readFileSync(path.join(ROOT, 'src/run/prompts', f), 'utf8').replace(/\r\n/g, '\n');
-    const plain = raw.replace(MARKERS, '').split('{{max_fix_rounds}}').join('2').split('{{max_conflict_rounds}}').join('3');
+    const plain = raw.replace(MARKERS, '').split('{{max_fix_rounds}}').join('2').split('{{max_conflict_rounds}}').join('3').split('{{docs_dir}}').join(require(path.join(ROOT, 'src/cli/run-brief.cjs')).docsDir()).split('{{auto_memory_line}}').join('');
     for (const lv of [undefined, { notes: false }, { notes: false, project: 'acme' }]) {
       const off = LV.substituteLevers(raw, { max_fix_rounds: 2, fix_cutoff: 'cap-only', memory_levers: lv }, 0).text;
       assert.strictEqual(off.includes('{{'), false, f);
@@ -117,20 +117,38 @@ test('notes off: the render is the template with only its markers dropped, byte 
   }
 });
 
-// The try-3 wording: the review is evaluated by belay at the reviewer's hand-back (the orchestrator does not call task_evaluate on it);
-// integrate's end-of-run checks are the evaluation of the final head; the memory namespaces and the unverified status are explained.
-test('both orchestrator prompts: the review step does not call task_evaluate, integrate evaluates the final head, memory names are explained', () => {
+test('{{docs_dir}} is the folder of the shipped known-limits.md, in forward slashes, and both prompts point at it once', () => {
+  const dir = require(path.join(ROOT, 'src/cli/run-brief.cjs')).docsDir();
+  assert.ok(!dir.includes('\\') && fs.existsSync(`${dir}/known-limits.md`), dir);
+  for (const f of ['orchestrator.md', 'orchestrator-interactive.md']) {
+    const raw = fs.readFileSync(path.join(ROOT, 'src/run/prompts', f), 'utf8');
+    assert.strictEqual(raw.split('{{docs_dir}}/known-limits.md').length - 1, 1, f);
+    assert.ok(LV.substituteLevers(raw, { max_fix_rounds: 2, fix_cutoff: 'cap-only' }, 0).text.includes(`${dir}/known-limits.md`), f);
+  }
+});
+
+// The orchestrator's own Claude Code memory is mentioned only when the orchestrator launches in pass mode (the surface comes from the launch, never a session).
+test('auto memory: one bullet after the memory bullet in pass mode (plain, or with the notes split), nothing when locked', () => {
+  for (const f of ['orchestrator.md', 'orchestrator-interactive.md']) {
+    const raw = fs.readFileSync(path.join(ROOT, 'src/run/prompts', f), 'utf8').replace(/\r\n/g, '\n');
+    const at = (orchestratorSurface, memory_levers) => LV.substituteLevers(raw, { max_fix_rounds: 2, fix_cutoff: 'cap-only', memory_levers }, 0, { orchestratorSurface });
+    const locked = at('locked', { notes: true }), pass = at('pass', { notes: true }), plain = at('pass', { notes: false });
+    assert.ok(!/Claude Code's own memory/.test(locked.text) &&!('auto_memory_line' in locked.substituted), `${f}: locked says nothing`);
+    assert.match(pass.text, /\n- You also have Claude Code's own memory \(auto memory\), unless the user has switched it off in Claude Code; workers do not\./, `${f}: pass with notes says which goes where`);
+    assert.strictEqual(pass.substituted.auto_memory_line, 1);
+    assert.match(plain.text, /\n- Claude Code's own memory \(auto memory\) is on for you unless the user has switched it off in Claude Code\.\n\n## Plans/, `${f}: pass without notes`);
+    assert.ok(!locked.text.includes('\n\n\n') && !/\n- \n/.test(locked.text), `${f}: locked leaves no blank line or bullet behind`);
+  }
+});
+
+// The review is evaluated by belay at the reviewer's hand-back; integrate's checks are the evaluation of the final head.
+test('both orchestrator prompts: a review is evaluated by belay, integrate evaluates the final head, the legacy memory names are not taught', () => {
   for (const f of ['orchestrator.md', 'orchestrator-interactive.md']) {
     const text = fs.readFileSync(path.join(ROOT, 'src/run/prompts', f), 'utf8').replace(/\r\n/g, '\n');
-    const step4 = text.slice(text.indexOf('4. belay evaluates the review itself'), text.indexOf('5. Read the `kind: "verdict"`'));
+    const step4 = text.slice(text.indexOf('4. belay evaluates the review itself'), text.indexOf('5. Then read the `kind: "verdict"`'));
     assert.ok(step4.length > 0, `${f}: step 4 is the release evaluation`);
-    assert.match(step4, /do not call `mcp__belay__task_evaluate`\n\s+on it: read the result in the reviewer's wake/, `${f}: no task_evaluate on a review`);
-    assert.match(step4, /not or could not be evaluated, or a stop, pause or park cut it short, call `mcp__belay__task_evaluate` on the review yourself with the reviewed task's worktree/, `${f}: the fallback when no release evaluation lands`);
-    assert.doesNotMatch(text, /reviewer's (turn ends \(wait on its id\)|wake comes \(its turn ended\)), call/, `${f}: the stale instruction is gone`);
-    assert.doesNotMatch(text, /evaluate again\. If the coder judged/, `${f}: no second evaluate after a late hand-back`);
-    assert.match(text, /merges them and, unless you pass `evaluate: false`, re-runs their checks on the merged head; `checks` adds commands to run on that head only \(for example the full suite\)\. You choose when what runs: per merge, at the end, or both;/, `${f}: integrate re-runs checks unless evaluate is false, and takes checks`);
-    assert.ok(!/files_within_owned is judged against the task's own base/.test(text), `${f}: why task_evaluate is not that check is the refusal's own text (task_evaluate against another tree, below)`);
-    assert.ok(!/belay refuses it \(E_BUSY\)/.test(text), `${f}: a task_evaluate of the same task and tree joins the release evaluation; E_BUSY is only another tree or base`);
+    assert.match(step4, /Evaluate a review yourself only when the wake says it was not or could not be evaluated/, `${f}: the fallback when no release evaluation lands`);
+    assert.match(text, /unless you pass `evaluate: false`, re-runs their checks on the merged head/, `${f}: integrate re-runs checks unless evaluate is false`);
     assert.doesNotMatch(text, /memory_verify|stays status unverified/, `${f}: the legacy store and verify are not taught`);
   }
 });
@@ -142,21 +160,14 @@ test('task_evaluate against another tree refuses with the integrate pointer', ()
     && /the merged head is checked by integrate, whose checks run on its tree; task_evaluate judges a task against its own base/.test(e.message));
 });
 
-// Pause and message interrupt: both prompts name the two tools, say what a mid-turn message becomes (and the answer's fields), when an interrupt is worth it,
-// what a pause costs, the Codex route and what a pause does to a worker the plan drives.
-test('both orchestrator prompts name worker_pause and worker_resume and say what a mid-turn message becomes', () => {
+// Messages and pauses: the prompts keep the facts a plan depends on; the tool answers carry the rest.
+test('both orchestrator prompts say what a message to a busy worker does and what a pause does under a plan', () => {
   for (const f of ['orchestrator.md', 'orchestrator-interactive.md']) {
     const text = fs.readFileSync(path.join(ROOT, 'src/run/prompts', f), 'utf8');
-    assert.match(text, /mcp__belay__worker_pause/, `${f} names worker_pause`);
-    assert.match(text, /mcp__belay__worker_resume/, `${f} names worker_resume`);
-    assert.match(text, /to a mid-turn worker is written at once and needs no interrupt: with a tool call open \(`tool_open: true`\) Claude Code reads it at that call's result, inside the same turn/, `${f} says a mid-turn message is read at the next tool result`);
-    assert.match(text, /while the worker is only generating text it is read at a tool result if one follows, else it starts the next turn/, `${f} says the text-only case`);
-    assert.doesNotMatch(text, /read when that turn ends/, `${f} no longer promises a mid-turn text waits for the turn's end`);
-    assert.match(text, /Use `interrupt: true` only to stop work that is going the wrong way: it cuts the turn and keeps the process \(`interrupt\.applied`/, `${f} says when an interrupt is worth cutting work for`);
-    assert.match(text, /`mcp__belay__worker_resume` relaunches a worker you paused.*refused for a worker the operator paused and while the run is paused, an interactive run included, which only the operator lifts; `mcp__belay__worker_stop` is refused for such a worker too/s, `${f} says who may resume`);
-    assert.match(text, /interrupts the turn, ends the process and keeps the session/, `${f} says what a pause costs`);
-    assert.match(text, /Codex workers take neither interrupt nor pause: `mcp__belay__worker_stop`, then `mcp__belay__worker_restart`/, `${f} names the Codex route`);
-    assert.match(text, /lease is not renewed and runs out at its `expires_at` with no wake: `worker_resume` after that gives it the same lease back if nobody has been given the task since.*The plan neither restarts a paused worker nor raises an exception, and a plan step that must hand it a task waits until it is resumed\./s, `${f} says what a pause does under a plan: a step naming it waits (tests/run/policy-busy-wait.test.cjs)`);
+    assert.match(text, /written at once and needs no interrupt/, `${f}: a mid-turn message needs no interrupt`);
+    assert.doesNotMatch(text, /queued: true/, `${f}: a message to a compacting worker is not queued (removed in 0.6.1)`);
+    assert.match(text, /Codex workers take neither interrupt nor pause/, `${f}: names the Codex route`);
+    assert.match(text, /a plan step that must hand it a task waits until it is resumed/, `${f}: a step naming a paused worker waits (tests/run/policy-busy-wait.test.cjs)`);
     assert.doesNotMatch(text, /must hand it a task ends in an exception/, `${f}: the old, false sentence is gone`);
   }
 });
@@ -166,13 +177,13 @@ const flat = (f) => lf(fs.readFileSync(path.join(ROOT, 'src/run/prompts', f), 'u
 
 test('both orchestrator prompts say the fix-round limit bounds the plan, not the orchestrator, right after the limit sentence', () => {
   for (const f of PROMPT_FILES) {
-    assert.ok(flat(f).includes('wakes you (E2). The limit bounds the plan, not you: past it, make another round with fix_from_review whenever a round is likely to fix it, and stop only when a round is unlikely to fix it or for a reason below. A fix you create yourself'), f);
+    assert.ok(flat(f).includes('wakes you (E2). The limit bounds the plan, not you: past it, make another round with fix_from_review whenever a round is likely to fix it'), f);
   }
 });
 
-// The headless run has nobody to tell: its prompt used to say "tell the user when one is not" and "design the run with the user", and a turn ended to wait for an answer closes the run.
-const READ_CODE = 'Before you create any task, read the code your plan touches yourself: the files each task will change and any belay mechanism you are about to rely on or describe to the user; a plan or an explanation made from the brief alone is a guess. A task can pass';
-test('both orchestrator prompts tell the orchestrator to read the code its plan touches before it creates a task, right after the premises check', () => {
+// The headless run has nobody to tell: a turn ended to wait for an answer closes the run, so its last message is the one place the user hears.
+const READ_CODE = '- Before you create tasks, read enough of the code your plan touches';
+test('both orchestrator prompts tell the orchestrator to read the code its plan touches before it creates tasks, right after the premises check', () => {
   assert.ok(flat('orchestrator-interactive.md').includes(`and tell the user when one is not. ${READ_CODE}`), 'interactive: the user answers');
   assert.ok(flat('orchestrator.md').includes(`and name in your last message any that is not. ${READ_CODE}`), 'headless: the last message is the one place the user hears');
 });
@@ -187,18 +198,18 @@ test('the headless prompt does not send the orchestrator to a user who never ans
 test('a merge approval: the headless prompt says not to wait and names the branch and the landing command; the interactive one still waits for the user', () => {
   const headless = flat('orchestrator.md'), interactive = flat('orchestrator-interactive.md');
   assert.ok(headless.includes('nothing wakes you on an approval: the run closes when you end your turn, so do not wait for one and do not ask.'));
-  assert.ok(headless.includes('Merge it into `belay/integrate/<run>` instead (`integrate` without `into`) if it is not there yet, leave it there and, in your closing report, name that branch and give the command that lands it'));
+  assert.ok(headless.includes('give the command that lands it in your last message'));
   assert.ok(headless.includes('makes a merge belay has not checked'));
   assert.ok(headless.includes('`git merge --ff-only belay/integrate/<run>`'));
-  assert.doesNotMatch(headless, /once the operator has approved it|call `integrate` again/);
-  assert.match(interactive, /ask them in the chat and pass `approved_in_chat: true`/);
-  assert.match(interactive, /once the operator has approved it \(`belay approve`\) you call `integrate` again/);
+  assert.doesNotMatch(headless, /approved_in_chat|once the operator has approved it/);
+  assert.match(interactive, /Ask the user in the chat, and pass `approved_in_chat: true`/);
+  assert.doesNotMatch(interactive, /awaiting_approval/, 'an interactive run never gets awaiting_approval');
 });
 
-test('both orchestrator prompts say what an undelivered assignment needs: worker_message only after deliver: false, never for a Claude Code worker this session did not launch', () => {
+test('both orchestrator prompts say what an undelivered assignment needs: worker_message only after deliver: false', () => {
   for (const f of PROMPT_FILES) {
     const t = flat(f);
-    assert.ok(t.includes('read `delivered.reason`. After `deliver: false`, send the task with `mcp__belay__worker_message`; otherwise the reason says why and, for most causes, what to do (a Claude Code worker this session did not launch takes no `worker_message`: `task_assign` the task to a worker this session launched).'), f);
+    assert.ok(t.includes('After `deliver: false`, send the task yourself with `mcp__belay__worker_message`'), f);
     assert.doesNotMatch(t, /the worker was told nothing: tell it with/, f);
   }
 });

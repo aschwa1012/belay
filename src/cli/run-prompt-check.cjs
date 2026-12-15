@@ -45,7 +45,7 @@ function checkPrompt({ promptText, promptFile, mode, levers, timeoutMs }, opts =
   }
   if (levers && levers.memory_levers && levers.memory_levers.notes) {
     const sub = (t) => substituteLevers(t, levers, mode === 'interactive' ? 0 : timeoutMs || 0, { mode }).substituted;
-    const need = Object.keys(sub(shipped)), got = sub(promptText);
+    const need = Object.keys(sub(shipped)).filter((k) => k !== 'docs_dir' && k !== 'auto_memory_line'), got = sub(promptText); // those two are not memory placeholders: an old copy is already reported as older
     const missing = need.filter((k) => !got[k]);
     if (missing.length) out.push({ code: 'prompt_missing_placeholders', missing, message: `prompt_file ${promptFile} lacks ${missing.map((k) => `{{${k}}}`).join(', ')}, which this run's memory notes need, so the orchestrator gets the old wording; ${fix}` });
   }

@@ -15,7 +15,7 @@ test('the headless prompt waits by the wake: no blocking wait, at most a short c
   const h = read('orchestrator.md');
   assert.ok(h.includes('To wait for a worker that is working, end your turn: belay wakes you'));
   assert.ok(h.includes('Every result, exception, death and digest you act on reaches you by a wake.'));
-  assert.ok(h.includes('only while some worker is mid-turn or, under a plan, belay holds the run for a step'));
+  assert.ok(h.includes('These keep it open: a worker mid-turn'));
   assert.ok(h.includes('check with `mcp__belay__status` and `mcp__belay__task_list`; `status` also shows a worker that is idle without a task. If the worker is still working, end your turn; do not poll in a loop.'));
   assert.ok(!h.includes('already: true'), 'the prompt does not carry the wait tool\'s answer field');
   assert.ok(!h.includes('worker_wait'),'the prompt does not name the wait tool');
