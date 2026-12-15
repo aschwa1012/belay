@@ -26,19 +26,22 @@ const denied = (allowSubagents, typeDenied = []) => [...new Set([...(allowSubage
 // The surface a spawn launches with: { mode, user }. Pass for a Claude Code worker that is not a stage job. `user` is true for a reviewer
 // or any worker (a researcher included) on a review task (`readsTree` answers the second,
 // asked only when the config says pass): it launches with `--setting-sources user`, so nothing in the tree it judges loads.
-async function surfaceFor({ defaults, agentType, substrate, id, readsTree }) {
+// `row` is the worker's record when it has one: a worker whose row says it launched locked stays locked while the config sets nothing, so
+// a run carried on after an upgrade does not move it to the default (WS.recorded); a setting in the config always decides.
+async function surfaceFor({ defaults, agentType, substrate, id, readsTree, row = null }) {
   if (substrate !== 'claude-code' || require('./job-prefixes.cjs').isJobId(id)) return { mode: 'locked', user: false };
   if (WS.forType(defaults, agentType) !== 'pass') return { mode: 'locked', user: false };
+  if (WS.explicit(defaults, agentType) === null && WS.recorded(row) === 'locked') return { mode: 'locked', user: false };
   return { mode: 'pass', user: agentType === 'reviewer' || !!(await readsTree()) };
 }
 const modeFor = async (a) => (await surfaceFor(a)).mode;
 
 // A relaunch (restart, resume, park-resume, a message to a stopped worker): the mode again, from the worker's CURRENT type and task, so
 // a pass coder given a review task relaunches on the user source only. Only a run with a pass setting can differ from a locked launch,
-// so any other run answers false without an await. True when the mode or the sources changed (the caller then rewrites the launch files).
+// so a run whose every agent is locked answers false without an await. True when the mode or the sources changed (the caller then rewrites the launch files).
 function refresh(w, { defaults, core }) {
   if (w.substrate !== 'claude-code' || !(w.surfaceMode === 'pass' || WS.anyPass(defaults))) return false;
-  return surfaceFor({ defaults, agentType: w.agentType, substrate: w.substrate, id: w.id, readsTree: () => require('./trusted-instructions.cjs').readsReviewedTree({ core, agentType: w.agentType, taskId: w.taskId }) })
+  return surfaceFor({ defaults, agentType: w.agentType, substrate: w.substrate, id: w.id, row: w, readsTree: () => require('./trusted-instructions.cjs').readsReviewedTree({ core, agentType: w.agentType, taskId: w.taskId }) })
     .then((s) => {
       const C = require('./connectors.cjs'); // the type's CURRENT list and the names known now, against what the files were written with (a config edit, a name an earlier init learned)
       const cn = s.mode === 'pass' ? C.forLaunch({ defaults, type: w.agentType, narrowing: w.passConnectors }) : null;
