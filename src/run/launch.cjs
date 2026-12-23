@@ -16,7 +16,7 @@ const { isPathId, pathIdMessage } = require('../core/path-id.cjs'); // pure
 
 const MCP_SERVER_NAME = 'belay';
 // A test default only: production workers are Sonnet or Opus by role (ADR 0021 amendment 1).
-const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-5-5';
+const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-5-6';
 const DEFAULT_ALLOWED_TOOLS = ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash', 'mcp__belay'];
 // ADR 0021 decision 2: Claude Code's classifier stands in front of every call the rules do not
 // settle. On a model without auto mode (Haiku) the session silently starts in `default` instead;
@@ -253,7 +253,7 @@ function claudeLaunchArgv(opts) {
 // workers/<id>/ and tmp/, and says in as many words that an orchestrator adapter never logs inside
 // it. So the caller supplies a directory outside the data dir and this refuses one inside, rather
 // than inventing an `orchestrator/` entry the contract does not have.
-// ADR 0021 amendment 4: the orchestrator is Opus 5.5. Sonnet 5 is retired.
+// The orchestrator's built-in model is agent-defaults.cjs's ORCHESTRATOR_MODEL (Opus 5.6).
 const DEFAULT_ORCHESTRATOR_MODEL = ORCHESTRATOR_MODEL;
 
 function orchestratorAdapterArgs({ runId, dataDir, mcpPath, logPath = null, worktree = null, agentDefaultsPath = null, stopIdleOnDone = false, permissionPrompt = false }) {

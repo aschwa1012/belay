@@ -28,15 +28,15 @@ const EXCLUDE_FIELD = 'exclude'; // what the user leaves out in pass mode, added
 const CONNECTORS_FIELD = 'connectors'; // the account connectors a pass-mode agent may have (connectors.cjs); a worker type's list replaces workers.connectors
 const fieldsOf = (type) => (type === 'orchestrator' ? [...FIELDS, SURFACE_FIELD, EXCLUDE_FIELD, CONNECTORS_FIELD] : [...FIELDS, CODEX_FIELD, CODEX_EFFORT_FIELD, TOOLS_FIELD, DENY_FIELD, SURFACE_FIELD, EXCLUDE_FIELD, CONNECTORS_FIELD]);
 const NOT_CLAUDE = /^(gpt|codex|o[0-9])/i; // a Codex model named under `model` would be passed to Claude Code coders
-const ORCHESTRATOR_MODEL = 'claude-opus-5-5'; // ADR 0021 amendment 4; launch.cjs's DEFAULT_ORCHESTRATOR_MODEL. The orchestrator has no built-in effort.
+const ORCHESTRATOR_MODEL = 'claude-opus-5-6'; // ADR 0021 amendment 4; launch.cjs's DEFAULT_ORCHESTRATOR_MODEL. The orchestrator has no built-in effort.
 
 // The production roster (ADR 0021): what a worker of each type gets when neither the spawn nor the config says. Coders and
 // testers have no built-in effort. The orchestrator has no entry here: its built-in model is launch.cjs's.
 const BUILTIN = Object.freeze({
-  coder: Object.freeze({ model: 'claude-sonnet-5-5' }),
-  tester: Object.freeze({ model: 'claude-sonnet-5-5' }),
-  reviewer: Object.freeze({ model: 'claude-opus-5-5', effort: 'high' }),
-  researcher: Object.freeze({ model: 'claude-opus-5-5', effort: 'high' }),
+  coder: Object.freeze({ model: 'claude-sonnet-5-6' }),
+  tester: Object.freeze({ model: 'claude-sonnet-5-6' }),
+  reviewer: Object.freeze({ model: 'claude-opus-5-6', effort: 'high' }),
+  researcher: Object.freeze({ model: 'claude-opus-5-6', effort: 'high' }),
 });
 
 // Returns { value: { <type>: { model?, effort? } } } holding only the set fields, or { error }. A null field is

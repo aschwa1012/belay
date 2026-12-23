@@ -44,7 +44,7 @@ test('forWorker: a Codex spawn takes the type\'s codex_model with its source; an
   assert.strictEqual(AD.forWorker(DEFAULTS, { agent_type: 'coder', model: '', substrate: 'codex' }).model.value, 'cfg-codex', 'an empty model is not given');
   assert.deepStrictEqual(AD.forWorker(DEFAULTS, { agent_type: 'reviewer', substrate: 'codex' }).model, { value: null, source: 'default' }, 'no built-in Codex model');
   assert.strictEqual(AD.forWorker(DEFAULTS, { agent_type: 'coder', substrate: 'claude-code' }).model.value, 'cfg-coder');
-  assert.strictEqual(AD.forWorker({ path: CFG, types: { coder: { codex_model: 'cfg-codex' } } }, { agent_type: 'coder', substrate: 'claude-code' }).model.value, 'claude-sonnet-5-5', 'the built-in Claude roster, not the Codex model');
+  assert.strictEqual(AD.forWorker({ path: CFG, types: { coder: { codex_model: 'cfg-codex' } } }, { agent_type: 'coder', substrate: 'claude-code' }).model.value, 'claude-sonnet-5-6', 'the built-in Claude roster, not the Codex model');
 });
 
 test('a Codex worker is launched with the configured codex_model as -m, and the Claude Code one with its own model', async () => {

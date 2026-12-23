@@ -44,7 +44,7 @@ test('Claude Code launch argv is the ADR 0001 §1 table, always strict', () => {
   });
   assert.deepEqual(argv, [
     '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-    '--name', 'belay-w1', '--model', 'claude-sonnet-5-5',
+    '--name', 'belay-w1', '--model', 'claude-sonnet-5-6',
     '--settings', 'C:/d/workers/w1/settings.json',
     // ADR 0024 decisions 1 and 3: the positive tool list and the restricted setting sources, on
     // every launch, right after --settings.
@@ -301,10 +301,10 @@ test('launch: the orchestrator argv carries --effort when asked', () => {
   assert.deepEqual(resumed.slice(-2), ['--resume', 'sess-2']);
 });
 
-test('launch: the default orchestrator model is claude-opus-5-5', () => {
-  assert.strictEqual(L.DEFAULT_ORCHESTRATOR_MODEL, 'claude-opus-5-5');
+test('launch: the default orchestrator model is claude-opus-5-6', () => {
+  assert.strictEqual(L.DEFAULT_ORCHESTRATOR_MODEL, 'claude-opus-5-6');
   const argv = L.orchestratorLaunchArgv({ mcpJsonPath: '/a/mcp.json', settingsPath: '/a/settings.json' });
-  assert.strictEqual(argv[argv.indexOf('--model') + 1], 'claude-opus-5-5');
+  assert.strictEqual(argv[argv.indexOf('--model') + 1], 'claude-opus-5-6');
 });
 
 test('a Claude Code launch turns off IDE auto-connect, even when the parent set it, and a Codex one is left alone (probe ide-leak P1)', () => {
