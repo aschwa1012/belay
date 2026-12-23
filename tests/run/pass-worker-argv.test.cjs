@@ -133,7 +133,8 @@ test('pass: a worker in a task folder excludes the live project CLAUDE.md the fr
 
 test('pass: a frozen CLAUDE.md with an @ import is not excluded; the other file still is', async () => {
   const sb = sandbox(); const proj = `${sb.data}/proj`; fs.mkdirSync(proj);
-  fs.writeFileSync(`${proj}/CLAUDE.md`, 'PROJECT-MARK\n@docs/x.md\n'); fs.writeFileSync(`${proj}/CLAUDE.local.md`, 'LOCAL-MARK\n');
+  fs.writeFileSync(path.join(proj, 'CLAUDE.md'), 'PROJECT-MARK\nsee @notes.md\n');
+  fs.writeFileSync(path.join(proj, 'CLAUDE.local.md'), 'LOCAL-MARK\n');
   require('../../src/run/run-instructions.cjs').fixRunInstructions({ dataDir: sb.data, runId: 'run-pass', projectDir: proj });
   const m = mgr(sb, createFakeCore(), PASS);
   try {
