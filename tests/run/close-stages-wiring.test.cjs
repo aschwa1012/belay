@@ -36,7 +36,7 @@ test('job ids: the scrubber and the reviewer are reserved, get no belay tool, an
   }
 });
 
-test('levers: the stage levers parse, are typed, and refuse bad values and non-5.5 models', () => {
+test('levers: the stage levers parse, are typed, and refuse bad values and models outside the roster', () => {
   assert.strictEqual(parseMemoryBlock({}).value.review_cost_cap_usd, 2);
   for (const [k, v] of [['scrub_wall_s', 0], ['scrub_cost_cap_usd', 0], ['scrub_cost_cap_usd', 99], ['review_min_held', 0], ['review_max_age_runs', 1.5], ['review_wall_s', 'x'], ['review_cost_cap_usd', -1], ['scrub_model', 'claude-haiku-4-5'], ['archive_review_model', 'gpt-5'], ['scrub_model', 7]]) {
     assert.match(parseMemoryBlock({ [k]: v }).error, new RegExp(`memory.${k}`), `${k}=${v}`);

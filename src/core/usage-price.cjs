@@ -6,11 +6,15 @@
 // Dollars per million tokens, keyed by the exact message.model. Source: Anthropic first-party rates in the Claude API
 // reference's model table (cached 2026-11-03). A model with `tiers` is priced per message by
 // its prompt size (input + cache_creation + cache_read): the first tier whose `up_to` is not exceeded.
+// claude-opus-5-6 and claude-sonnet-5-6: input, output and cache read are from the same table as cached 2026-12-10 (the same as the
+// 5.5 rows); that table lists no cache write rates for them, so those use the same 1.25x and 2x input ratio the 5.5 rows follow.
 // Cache writes are not listed in that table for claude-fable-5-2 and claude-mythos-5-2: their 5-minute and 1-hour write rates
 // ($10 and $16) are derived from the 1.25x and 2x input ratio every other row follows, not quoted.
 const R = (input, output, cache_read, cache_write_5m, cache_write_1h) => ({ input, output, cache_read, cache_write_5m, cache_write_1h });
 const BUILTIN = Object.freeze({
+  'claude-opus-5-6': R(4, 20, 0.20, 5, 8),
   'claude-opus-5-5': R(4, 20, 0.20, 5, 8),
+  'claude-sonnet-5-6': R(2, 10, 0.10, 2.50, 4),
   'claude-sonnet-5-5': R(2, 10, 0.10, 2.50, 4),
   'claude-fable-5-1': R(10, 50, 0.25, 12.50, 20),
   'claude-fable-5-2': R(8, 40, 0.20, 10, 16),
