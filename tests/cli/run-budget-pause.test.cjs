@@ -42,7 +42,7 @@ test('a budgeted run pauses at 90 percent, wakes the orchestrator once, and resu
     dataDir = `${dir}/.belay`;
     const made = makeSpec(dir, { poll_ms: 300, budget_usd: 10 });
     runId = made.runId;
-    cliProc = runCli(made.specPath, dataDir, { BELAY_CLAUDE_EXE: FAKE_CLAUDE, FAKE_ANSWER_DELAY_MS: '60000' });
+    cliProc = runCli(made.specPath, dataDir, { BELAY_CLAUDE_EXE: FAKE_CLAUDE, FAKE_ANSWER_DELAY_MS: '60000' }, undefined, []); // the text form: its window must say that the run is paused
     core = await connectOrchestratorCore(dataDir, runId);
     const row0 = currentRunRow(dataDir, runId);
     assert.strictEqual(row0.budget_usd, 10);
@@ -58,6 +58,10 @@ test('a budgeted run pauses at 90 percent, wakes the orchestrator once, and resu
     const ev = budget.events.find((e) => e.type === 'pause');
     assert.strictEqual(ev.basis, 'reported');
     assert.ok(Math.abs(ev.spent_after_parks - 9.5) < 0.05, `about 9.5 (the headless orchestrator's own cost is counted): ${ev.spent_after_parks}`);
+
+    const told = () => cliProc.stdout.split('\n').filter((l) => l.includes(`belay resume ${runId} --budget`));
+    assert.ok(await waitUntil(() => told().length === 1, 30000), `the run's own window says it once: ${cliProc.stdout}`);
+    assert.match(told()[0], /is paused: it reached its budget \(\$9\.50 of \$10\.00/);
 
     const refused = await cli(['resume', runId], dataDir);
     assert.notStrictEqual(refused.status, 0);
@@ -76,6 +80,7 @@ test('a budgeted run pauses at 90 percent, wakes the orchestrator once, and resu
     await record(core, 9.0); // 18.5 of 20: past 90 percent again
     assert.ok(await pausedRow(dataDir, runId), 'a second breach pauses again');
     assert.ok(await pauseEvents(dataDir, runId, 2), 'the second pause event was never written');
+    assert.ok(await waitUntil(() => told().length === 2, 30000), 'the second pause is said too');
     const over = await cli(['resume', runId, '--over-budget'], dataDir);
     assert.strictEqual(over.status, 0, `${over.stdout} / ${over.stderr}`);
     assert.ok(JSON.parse(currentRunRow(dataDir, runId).budget).events.some((e) => e.type === 'override' && e.override === true));

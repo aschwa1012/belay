@@ -158,6 +158,7 @@ async function run(ctx) {
   });
   runPauseControl = createRunPauseControl({
     runId: parsed.runId, core, hook: hookBox, stopInFlight: () => stopControl.stopping(), interactive: !!ce, afterResume: () => budget.recheck(),
+    onPaused: ce || ctx.json ? undefined : (by) => RI.printer(ctx)(`${require('./run-paused-line.cjs').pausedLine({ runId: parsed.runId, by, dataDir: ctx.dataDirGiven ? dataDir : null })}\n`), // a pause waits for the user, so the window says so; an interactive run's console is Claude Code's own screen
     // ADR 0034 decision 2: resuming an embedder-failure pause re-attempts the load; a load that still fails keeps the run paused.
     // ADR 0034 amendment 1: the operator may choose at the resume (params.embedder): keyword or off. The choice sets the run's mode here
     // and the resume goes ahead without re-loading the model; with no choice the model is re-loaded, and a load that still fails keeps

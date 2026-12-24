@@ -238,8 +238,8 @@ A headless run has no chat. The orchestrator works from a brief in a file.
      - The run exits 1, and `ended_by` says the orchestrator's turn went silent, where its stream is (`stream.jsonl` in the run's `orchestrator_dir`) and that `silent_after_ms` can be raised.
      - The same number decides when a worker is called silent.
    - **`budget_usd`** is a spend limit in dollars at API rates.
-     - At 90% of the limit, belay pauses the run: its workers are parked and the plan starts no new step. The run is not stopped.
-     - Resume it with `belay resume <run-id> --budget <usd>` or `--over-budget`.
+     - Once the cost of finished turns reaches 90% of the limit, belay pauses the run: its workers are parked and the plan starts no new step. A turn's cost counts only when the turn ends, so one long turn can take the run to the limit or past it before the pause. The run is not stopped.
+     - A paused run waits until you resume it. Without `--json`, its console prints one line that says why it paused and how to resume it: `belay resume <run-id> --budget <usd>` or `--over-budget`.
      - A headless orchestrator's spend counts toward the limit; an interactive one's does not.
      - Codex turns report no dollars and count as unknown.
    - **`merge_into`** set to `"allowed"` lets the orchestrator merge into any branch of yours without asking you, in an interactive run with this spec too. Name the branch in the brief, but belay does not check that the orchestrator keeps to it. Without the setting such a merge needs your approval, which a headless run does not wait for, so the work normally stays on `belay/integrate/<run-id>`.
@@ -251,7 +251,7 @@ A headless run has no chat. The orchestrator works from a brief in a file.
    belay run belay-spec.json
    ```
 
-The console stays quiet while the run works. With a budget set, the first line is a note about Codex and budgets, whether or not the run uses Codex. No run id is printed at the start. During the run, `belay status` shows it on its `run:` line, and `belay stop <run-id>` stops the run early.
+The console stays quiet while the run works, and prints a line if the run pauses. With a budget set, the first line is a note about Codex and budgets, whether or not the run uses Codex. No run id is printed at the start. During the run, `belay status` shows it on its `run:` line, and `belay stop <run-id>` stops the run early.
 
 At the end belay prints its receipt, starting with `run_id: <run-id>`. The orchestrator's closing report, with the command that lands the work, is in its transcript:
 
