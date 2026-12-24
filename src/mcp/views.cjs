@@ -259,11 +259,13 @@ function fixCreated(row) {
   return out;
 }
 
-// task_worktree: the task as task_create answers it, its tree (path, branch, base, any junction skipped) and a removal's receipt.
+// task_worktree: the task as task_create answers it, its tree (path, branch, base, any junction skipped, any ignored Claude Code
+// file left out of a tree that stands) and a removal's receipt.
 function taskWorktree(row) {
   if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
   const w = row.worktree && typeof row.worktree === 'object' ? row.worktree : null;
-  const tree = w ? { ...worktreeOf(w), base_sha: w.base_sha, ...(Array.isArray(w.junctions_skipped) && w.junctions_skipped.length ? { junctions_skipped: w.junctions_skipped } : {}), ...(w.long_paths ? { long_paths: w.long_paths } : {}) } : w;
+  const left = w && w.claude_files && !w.removed_at ? require('../core/claude-files.cjs').leftOut(w.claude_files) : null;
+  const tree = w ? { ...worktreeOf(w), base_sha: w.base_sha, ...(Array.isArray(w.junctions_skipped) && w.junctions_skipped.length ? { junctions_skipped: w.junctions_skipped } : {}), ...(left ? { claude_files_left_out: left } : {}),...(w.long_paths ? { long_paths: w.long_paths } : {}) } : w;
   return { ...created(row), worktree: tree, ...(row.removal !== undefined ? { removal: row.removal } : {}) };
 }
 

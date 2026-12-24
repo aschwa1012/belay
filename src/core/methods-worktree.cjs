@@ -258,6 +258,7 @@ async function worktreeCreate(E, caller, args) {
     const lp = await require('./long-paths.cjs').noteFor(top, baseSha, wtPath); if (lp) rec.long_paths = lp;
     try {
       await makeJunctions(top, wtPath, junctions, rec.junctions, rec.junctions_skipped);
+      const cf = await require('./claude-files.cjs').copyInto(top, wtPath); if (cf) rec.claude_files = cf;
       const row = E.store.tx(() => {
         E.assertRunOpen(caller, 'task.worktreeCreate');
         const fresh = rows.current(E.store, 'task', task.id);

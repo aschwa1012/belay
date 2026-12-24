@@ -103,6 +103,7 @@ async function makeTree(E, caller, top, it, checked, made, undone) {
   const lp = await require('./long-paths.cjs').noteFor(top, baseSha, wtPath); if (lp) rec.long_paths = lp;
   made.push({ task_id: it.id, top, rec });
   await W.makeJunctions(top, wtPath, W.junctionList(undefined), rec.junctions, rec.junctions_skipped);
+  const cf = await require('./claude-files.cjs').copyInto(top, wtPath); if (cf) rec.claude_files = cf;
   return rec;
 }
 
