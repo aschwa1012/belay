@@ -259,6 +259,12 @@ At the end belay prints its receipt, starting with `run_id: <run-id>`. The orche
 belay transcript <run-id>
 ```
 
+A run that ended with work left (stopped, out of time, a usage limit, a crash) can go on, with its tasks, reviews and branches. When it ends with unfinished work, belay prints the command; it is the one you started it with, plus the run id:
+
+```powershell
+belay run belay-spec.json --continue <run-id>
+```
+
 ## Updating
 
 1. Stop any live run: `belay status`, then `belay stop <run-id>`.

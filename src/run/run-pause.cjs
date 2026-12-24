@@ -21,7 +21,7 @@ function resumeWakeText(by, resumed, left, held, late = []) {
   return build(0).slice(0, 220);
 }
 
-function createRunPauseControl({ runId, core, hook, pauseWorker, resumeWorker, stopInFlight, beforeResume, afterResume, onPaused, onLeft, interactive = false }) {
+function createRunPauseControl({ runId, core, hook, pauseWorker, resumeWorker, stopInFlight, beforeResume, afterResume, onPaused, onLeft, onStillPaused, interactive = false }) {
   let inFlight = null; // { op: 'pause'|'resume', promise }
   let untold = null; // `by` of a pause that took hold and was not yet handed to onPaused
   // ADR 0037 wave 2 fix: an interactive run has no run-hold, so this process's own memory is the ground truth for
@@ -129,6 +129,16 @@ function createRunPauseControl({ runId, core, hook, pauseWorker, resumeWorker, s
     if (interactive) interactivePaused = true; else hook.adopt(row.paused_by);
     untold = row.paused_by;
     tell();
+  }
+
+  // A run that ended while it was paused and is carried on: its end cleared the pause from the run row, so there is nothing to resume, but the
+  // workers that pause parked are still parked and would hold this life open without a word. They are relaunched once the new orchestrator's adapter
+  // is up. `parks` is the ended pause's own record (null: the run was not paused when it ended). A worker somebody paused by itself is not
+  // touched; it is told to `onStillPaused(worker_id, paused_by)`.
+  async function bringBack(parks, caller) {
+    const { resume: ids, left_parked } = classifyResumeSet(await pausedRows(), parks);
+    late.add(ids, caller);
+    if (typeof onStillPaused === 'function') for (const w of left_parked) onStillPaused(w.worker_id, w.paused_by);
   }
 
   // ADR 0023 amendment 3 decision 4: mark + write the row, stop the clock, interrupt, then park.
@@ -314,7 +324,7 @@ function createRunPauseControl({ runId, core, hook, pauseWorker, resumeWorker, s
     return inFlight ? inFlight.promise.then(() => null, () => null) : Promise.resolve(null);
   }
 
-  return { pause, resume, adopt, settled, isPaused: () => interactivePaused, takeResume: () => { const r = lastResume; lastResume = null; return r; } };
+  return { pause, resume, adopt, bringBack, settled, isPaused: () => interactivePaused, takeResume: () => { const r = lastResume; lastResume = null; return r; } };
 }
 
 module.exports = { createRunPauseControl };

@@ -44,7 +44,7 @@ const openCore = resolveOpenCore();
 function usageError(message) {
   return {
     code: 2,
-    text: `belay run: ${message}\n\nusage: belay run [<spec.json>] [--interactive] [--continue] [--effort <level>] [--allow-api-key] [--data <dir>] [--json]\n\n  ${require('./run-api-key.cjs').USAGE}\n`,
+    text: `belay run: ${message}\n\nusage: belay run [<spec.json>] [--interactive] [--continue <run-id>] [--effort <level>] [--allow-api-key] [--data <dir>] [--json]\n\n  ${require('./run-api-key.cjs').USAGE}\n`,
     json: { error: message },
   };
 }
@@ -61,7 +61,8 @@ const START = require('./run-start-checks.cjs'); // the warm-up decision and the
 const { emptyOrchestratorBlock } = RI; // moved whole to run-interactive.cjs for this file's line budget
 
 async function run(ctx) {
-  const ak = require('./run-api-key.cjs').take(ctx.argv), eff = parseEffort(ak.rest); // the user's own --allow-api-key is removed from the arguments first
+  const CO = require('./run-carry-on.cjs'), cont = CO.takeContinue(ctx.argv, ctx.cwd); // --continue [<run-id>]: a run that ended goes on
+  const ak = require('./run-api-key.cjs').take(cont.rest), eff = parseEffort(ak.rest); // the user's own --allow-api-key is removed from the arguments first
   if (eff.error) return usageError(eff.error);
   const fl = RI.takeFlag(eff.rest);
   const found = C.discover(ctx.cwd);
@@ -70,7 +71,7 @@ async function run(ctx) {
   const chosen = require('./run-default-spec.cjs').resolveSpec(fl.rest, fl.interactive, ctx.cwd, found);
   if (chosen.error) return usageError(chosen.error);
   const specPath = chosen.specPath;
-  const parsed = parseSpec(specPath, ctx.cwd, { found, effort: eff.effort, defaultSpec: chosen.defaultSpec, interactive: !!fl.interactive });
+  const parsed = parseSpec(specPath, ctx.cwd, { found, effort: eff.effort, defaultSpec: chosen.defaultSpec, interactive: !!fl.interactive, continueId: cont.id });
   if (parsed.error) return usageError(parsed.error);
   if (chosen.root && !ctx.json) process.stderr.write(specPath ? `belay: spec ${specPath}\n` : `belay: no spec: belay's defaults for ${chosen.root}\n`); // which one a bare --interactive used
   eff.effort = parsed.effort; // --effort, else the config's agents.orchestrator.effort; parsed.agentSettings names which
@@ -114,6 +115,8 @@ async function run(ctx) {
     return usageError(`orchestrator_dir ${orchestratorDir} must not be inside the data dir ${dataDir} (api.md §1)`);
   }
 
+  const noRun = CO.refuseEarly({ flag: cont, runIdGiven: parsed.runIdGiven, dataDir });
+  if (noRun) return usageError(noRun);
   // Mode W: the data dir is created here, once every usage error above has already returned.
   fs.mkdirSync(dataDir, { recursive: true });
 
@@ -160,7 +163,7 @@ async function run(ctx) {
   const say = ce || ctx.json ? undefined : (line) => RI.printer(ctx)(`${line}\n`);
   runPauseControl = createRunPauseControl({
     runId: parsed.runId, core, hook: hookBox, stopInFlight: () => stopControl.stopping(), interactive: !!ce, afterResume: () => budget.recheck(),
-    onLeft: say && ((id, why) => say(PL.leftLine(id, why))),
+    onLeft: say && ((id, why) => say(PL.leftLine(id, why))), onStillPaused: say && ((id, by) => say(PL.stillPausedLine(id, by, givenDir))),
     onPaused: say && ((by) => core.status.get({}).then((s) => s.run.budget || null).catch(() => undefined).then((budget) => say(PL.pausedLine({ runId: parsed.runId, by, dataDir: givenDir, budget })))), // a pause waits for the user, so the window says so; an interactive run's console is Claude Code's own screen
     // ADR 0034 decision 2: resuming an embedder-failure pause re-attempts the load; a load that still fails keeps the run paused.
     // ADR 0034 amendment 1: the operator may choose at the resume (params.embedder): keyword or off. The choice sets the run's mode here
@@ -246,7 +249,8 @@ async function run(ctx) {
     Object.assign(receipt.store, { shutdown: sd });
     return { code: 1, text: renderText(receipt), json: receipt };
   }
-  const reuse = await refuseReused({ core, runId: parsed.runId, cont: fl.continue, refusal, renderText }); // an ended run, or one with tasks, is carried on only with --continue
+  const reuse = await refuseReused({ core, runId: parsed.runId, cont: cont.given, refusal, renderText }) // an ended run, or one with tasks, is carried on only with --continue
+    || await CO.refuse({ core, flag: cont, runId: parsed.runId, projectDir: found.found ? found.dir : C.writeDirOf(ctx.cwd), limit: parsed.levers.budget_usd || null, refusal, renderText });
   if (reuse) return reuse;
   // the embedder is warmed (or, with memory off, not) before anything is spawned; run-start-checks.cjs
   const { warm, refused } = await START.warmAtStart({ core, guard, memOff, refusal, renderText });
@@ -274,7 +278,8 @@ async function run(ctx) {
   const hooksOff = ctx.json ? null : await require('../run/hooks-off.cjs').startLine({ defaults: parsed.agentDefaults, dir: parsed.worktree || projectDirNow, interactive: mode === 'interactive' });
   for (const l of [uncommitted, hooksOff]) if (l) RI.printer(ctx)(`${l}\n`);
   await require('../run/trusted-instructions.cjs').fixAnchor({ dataDir, runId: parsed.runId, projectDir: projectDirNow });
-  const harness = await require('./run-harness-facts.cjs').collect({ promptText: parsed.promptText, marker: parsed.promptMarker }); // ADR 0082: once, here, so the attach waits on no git call
+  const carried = await CO.prepare({ core, runId: parsed.runId, promptText: parsed.promptText, orchestratorDir }); // what an earlier life of this run left, told to the new orchestrator; the prompt as it is for a new run
+  const harness = await require('./run-harness-facts.cjs').collect({ promptText: carried.promptText, marker: parsed.promptMarker }); // ADR 0082: once, here, so the attach waits on no git call
   async function onAttached({ pid }) {
     try {
       clearRunStart(orchestratorDir); // before this launch's attach: no marker of an earlier life of this run id survives
@@ -286,6 +291,7 @@ async function run(ctx) {
         routingPin = await require('./run-routing.cjs').pinAtStart(core, { levers: parsed.levers, write: ctx.json ? null : (m) => process.stderr.write(m) }); // as the memory notice: under --json stderr carries failure receipts, so the progress goes into the receipt's retrieval block instead
       } catch (e) { return { ok: false, stage: 'pin', error: (e && e.message) || String(e) }; } // the attach landed; the pin is what failed
       runPauseControl.adopt(attachRow.run); // the last step, with nothing awaited after it: a pause an earlier process of this run died under is held from here
+      if (carried.ended) runPauseControl.bringBack(carried.parks, opCaller).catch((e) => process.stderr.write(`belay run: warning: the workers parked when the run ended could not be read: ${(e && e.message) || e}\n`));
       return { ok: true, attach: attachRow };
     } catch (e) {
       return { ok: false, error: (e && e.message) || String(e) };
@@ -316,7 +322,7 @@ async function run(ctx) {
       partial = await (ce ? runInteractiveOrchestrator : runOrchestrator)({
         core, runId: parsed.runId, dataDir,
         spec: {
-          worktree: parsed.worktree, promptText: parsed.promptText, orchestratorDir,
+          worktree: parsed.worktree, promptText: carried.promptText, orchestratorDir,
           model: parsed.model, allowedTools: parsed.allowedTools, effort: eff.effort, agentDefaults: parsed.agentDefaults,
           startupTimeoutMs: parsed.startup_timeout_ms, timeoutMs: parsed.timeout_ms,
           mcpToolTimeoutMs: parsed.mcp_tool_timeout_ms, pollMs: parsed.poll_ms, silentAfterMs: parsed.levers.silent_after_ms, // silentAfterMs: undefined unless the spec set it (orchestrator-silence.cjs: five minutes)
@@ -461,7 +467,7 @@ async function run(ctx) {
     }), 'the cost read', { skipped: 'the console closed first' }, () => {}).catch(() => ({ skipped: 'the read failed' }));
   const RA = require('./run-attention.cjs'); // what needs a look: the wakes' escalations and exceptions, the workers whose last turn failed, a red head at the end (not read once the console is closing)
   const attention = await RA.attentionFor({ core, runId: parsed.runId, wakes, ce, within: RI.within, landedOn: parsed.landedOn, failedTurn: partial ? partial.failed_turn : null, endedEarly: partial ? partial.ended_early : null });
-  const goOn = partial && partial.ended_early ? require('./run-continue.cjs').blockOf({ runId: parsed.runId, argv: ctx.argv, positional: fl.rest[0], specPath, runIdGiven: parsed.runIdGiven, dataDir: ctx.dataDirGiven ? dataDir : null, left: attention.left, attention }) : null; // its orchestrator failed the run: how to go on
+  const goOn = attachRow && (attention.left || (partial && partial.ended_early)) ? require('./run-continue.cjs').blockOf({ runId: parsed.runId, argv: cont.rest, positional: fl.rest[0], specPath, dataDir: givenDir, left: attention.left, attention, expired: ((endedRow && endedRow.merges_expired) || []).length }) : null; // it left work, or its orchestrator failed it: how to carry it on
   const receiptPath = `${orchestratorDir}/run.json`;
   const receipt = {
     cost, attention,

@@ -126,8 +126,10 @@ function parseSpec(specPath, cwd, opts = {}) {
   if (modeKeys.error) return { error: modeKeys.error };
 
   const orch = AD.forOrchestrator(agents, { model: spec.model, effort: opts.effort || null, builtinModel: L.DEFAULT_ORCHESTRATOR_MODEL, interactive: !!opts.interactive || modeKeys.fields.mode === 'interactive' });
-  const runId = spec.run_id ? String(spec.run_id) : crypto.randomUUID();
-  if (!isPathId(runId)) return { error: pathIdMessage('run_id', runId) };
+  const contId = opts.continueId == null ? null : opts.continueId; // --continue <run-id>: the run to carry on, whatever the spec leaves out
+  if (contId !== null && spec.run_id && String(spec.run_id) !== contId) return { error: `--continue names run ${JSON.stringify(contId)} and the spec's run_id is ${JSON.stringify(String(spec.run_id))}: use the spec that run was started with` };
+  const runId = contId !== null ? contId : spec.run_id ? String(spec.run_id) : crypto.randomUUID();
+  if (!isPathId(runId)) return { error: pathIdMessage(contId !== null ? '--continue' : 'run_id', runId) };
   if (runId.length > RUN_ID_MAX) return { error: `run_id ${JSON.stringify(runId.slice(0, 50))} is ${runId.length} characters and the limit is ${RUN_ID_MAX}: belay's own job worker ids carry it (archreview-<run_id>-<time>) and must stay within 64` }; // it names the orchestrator's temp directory and prefixes job worker ids
   return {
     specPath: opts.defaultSpec ? null : specPath, shippedOnly: given.length === 0, worktree, promptFile, promptText, briefFile, briefText, runId, runIdGiven: !!spec.run_id, levers, landedOn: landedOn.value,

@@ -37,4 +37,10 @@ function lineOf(runId, text, data, underNow) {
 // A parked worker of a run started again with --continue that could not be brought back (src/run/carried-pause.cjs).
 const leftLine = (workerId, why) => `belay: worker ${workerId} is still parked, and holds the run open: it could not be relaunched after the pause (${why}). Try again: belay resume ${workerId}`;
 
-module.exports = { pausedLine, leftLine };
+// A worker that was paused by itself, not by the run's own pause, when the run ended: it stays paused until the user says otherwise, and holds the run open.
+function stillPausedLine(workerId, by, dataDir = null) {
+  const folder = dataDir ? pathArgOf(dataDir) : null;
+  return `belay: worker ${workerId} is still paused from before the run ended (by ${by || 'unknown'}), and holds the run open. Bring it back: belay resume ${workerId}${folder ? ` --data ${folder}` : dataDir ? ' (add --data and the data folder the run was started with)' : ''}`;
+}
+
+module.exports = { pausedLine, leftLine, stillPausedLine };
