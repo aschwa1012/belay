@@ -22,8 +22,9 @@ const isVerdict = (task) => !!(task && task.acceptance && task.acceptance.verdic
 // One fact line per task a verdict task depends on: belay's own acceptance result from that task's latest results, at the head
 // they were judged on. A result marked stale (judged under an acceptance since amended) is not stated. A fact only.
 // `getTask(id)` reads a task row; a task that cannot be read, or has no results, adds nothing.
-const SHOWN = 3, NAME_MAX = 60;
-const nameOf = (c) => (c.kind === 'command' && Array.isArray(c.argv) ? c.argv.map((a) => (/\s/.test(a) ? JSON.stringify(a) : a)).join(' ') : String(c.kind || '')).slice(0, NAME_MAX);
+// A command is named as its builder was shown it (check-dedup.cjs label: up to LINE_MAX characters, a longer one cut in the middle with a mark).
+const SHOWN = 3;
+const nameOf = (c) => (c.kind === 'command' && Array.isArray(c.argv) ? CD.label(c.argv, LINE_MAX) : String(c.kind || ''));
 // A builder in its own tree is also told the run's merge checks: belay runs them on the merged integration head at every integrate, and adds them to the
 // hand-back's evaluation when the tree holds that head (a conflict, checks or merge-fix round merges it in). They can be run in the tree before the hand-back either way. `getRun` reads the run row; a failed read, or a run without merge checks, adds nothing.
 async function runChecksLine(getRun, task) {

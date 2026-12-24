@@ -21,6 +21,13 @@ test('a verdict task gets one fact line per reviewed task, with the head and the
   assert.ok(!/re-?run|do not run|need not/i.test(f), 'a fact only');
 });
 
+test('a check command is named as its builder saw it: whole up to 160 characters, a cut one marked, its end kept', async () => {
+  const cmd = (file) => ({ kind: 'command', argv: ['node', '--test', '--require', './tests/helpers/tmp.cjs', file], passed: true });
+  const f = await HB.facts(getter({ w1: { results: results({ checks: [cmd('tests/orders/refund.test.cjs'), cmd(`tests/${'d'.repeat(200)}/totals.test.cjs`)] }) } }), assigned);
+  assert.ok(f.includes('tests/orders/refund.test.cjs; '), f);
+  assert.match(f, /\u2026d+\/totals\.test\.cjs\)/, f);
+});
+
 test('several reviewed tasks each get a line; a failing one says it did not pass', async () => {
   const two = { task: { ...review, depends_on: ['w1', 'w2'] }, new_lease: { id: 'l' } };
   const f = await HB.facts(getter({ w1: { results: results() }, w2: { results: results({ passed: false, head_sha: '1234567890abcdef' }) } }), two);
