@@ -230,7 +230,7 @@ test('no signal: the newest notes, source newest', async () => {
 
 // ---- notes_sink ----
 
-test('the ranking and the bytes are identical for notes_sink off, record and penalty, whatever was recorded',async () => {
+test('the ranking and the bytes are identical for notes_sink off, record and penalty, whatever was recorded', async () => {
   const space = fresh();
   const older = note(space, 'equal claim a gadget', [1, 0, 0], { created_at: 10 });
   const newer = note(space, 'equal claim a gadget too', [1, 0, 0], { created_at: 20 });
