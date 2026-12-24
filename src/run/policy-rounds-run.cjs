@@ -211,8 +211,12 @@ async function rerun(c, env) {
   if (!cur || cur.state !== 'released' || !cur.handoff) return { outcome: 'skipped', error: `${c.task_id} is no longer a released hand-back` };
   const ws = ((await env.core.worker.list({})) || {}).workers || [];
   const w = ws.find((x) => x.id === cur.handoff.by);
-  const tree = require('./task-tree.cjs').ownTree(cur) || (w && !require('./worker-dir.cjs').isHome(w) && w.worktree) || null; // the task's tree first: a worker's folder may be a neutral home, which is no tree
+  const tree = await require('./task-tree.cjs').treeFor(env.core, c.task_id, w ? w.worktree : null, w || null); // the task's tree first: a worker's folder may be a neutral home, which is no tree; a review's is the tree it judged
   if (!tree) return { outcome: 'skipped', error: `${c.task_id} has no worktree to evaluate in` };
+  if (w && w.substrate === 'codex' && !cur.handoff.commit) { // a Codex worker cannot commit: belay does, as before the evaluation that never came (release-eval.cjs), so uncommitted work is not judged
+    const k = await require('./handback-commit.cjs').handBack({ ...w }, { core: env.core }, c.task_id);
+    if (k && k.made === false && k.error) return { outcome: 'skipped', error: `the hand-back could not be committed, so it was not evaluated: ${S.errText(k.error).slice(0, 300)}` };
+  }
   let row;
   try { row = await env.core.task.evaluate({ task_id: c.task_id, worktree: tree, trigger: 'release' }); } catch (e) {
     // A queue refusal says nothing about the work: the claim is reopened (E_NOT_NOW) and the re-run is taken again, not a round that tells the builder to commit.

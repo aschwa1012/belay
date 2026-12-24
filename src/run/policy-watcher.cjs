@@ -25,7 +25,7 @@ function createPolicyWatcher({ core, runId, enabled = false, dataDir = null }) {
     const bad = (e) => { readFailed = true; if (!RR.isRefusal(e)) unreadable = true; }; // a failed integration or step read is [] for the wakes, as before, and unknown facts for the idle close
     const ints = core.integration && core.integration.list ? await core.integration.list({}).then((r) => (r && r.integrations) || [], (e) => { bad(e); return []; }) : [];
     const steps = stepLog ? await stepLog.read().then((r) => r || [], (e) => { bad(e); return []; }) : [];
-    const failures = await RF.readFailures(core, runId);
+    const failures = await RF.readFailures(core, runId, tasks);
     let runFailed = false;
     const run = core.run && core.run.get ? await core.run.get({}).then((r) => (r && r.run) || null, (e) => { runFailed = true; if (!RR.isRefusal(e)) unreadable = true; return null; }) : null; // the fix caps the rounds are counted against; a failed read is unknown caps, not the default
     const { revisions, failed: revisionsFailed } = await readRevisionsStatus(core.policy, runId, tasks);
