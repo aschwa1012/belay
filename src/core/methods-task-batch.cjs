@@ -80,8 +80,6 @@ function writeAll(E, caller, list, trees, runTop, own = {}) {
   return list.map((it, i) => N.one(E, caller, { ...it.args, id: it.id }, { ...(own.follows_up ? { follows_up: own.follows_up } : {}), ...(trees[i] ? { worktree: trees[i] } : {}) }, runTop)); // own.follows_up: a follow-up with its own tree (ADR 0064)
 }
 
-// The steps of task.worktreeCreate up to and including the junctions, for a new task's tree. `made` gets the record as soon as
-// the add succeeds, so a failure after it still has the tree to remove.
 // The git-only checks for one item, with nothing made: its base commit, branch and path.
 async function checkTree(top, it) {
   const baseSha = await G.commitOf(top, it.tree);
@@ -92,7 +90,9 @@ async function checkTree(top, it) {
   return { baseSha, branch, wtPath };
 }
 
-async function makeTree(E, caller, top, it, checked, made, undone) {
+// The steps of task.worktreeCreate up to and including node_modules, for a new task's tree. `made` gets the record as soon as the add
+// succeeds, so a failure after it still has the tree to remove. `copyMs`: the time the copy of node_modules may take.
+async function makeTree(E, caller, top, it, checked, made, undone, copyMs) {
   const { baseSha, branch, wtPath } = checked;
   await H.mustAdd(top, ['worktree', 'add', '-b', branch, '--', wtPath, baseSha], `the worktree for task ${it.id} could not be added`, async () => {
     const r = await W.undoAdd(top, { path: wtPath, branch }, baseSha);
@@ -102,7 +102,7 @@ async function makeTree(E, caller, top, it, checked, made, undone) {
   const rec = { repo: top, path: wtPath, branch, base_ref: it.tree, base_sha: baseSha, junctions: [], junctions_skipped: [], created_at: Date.now(), created_by: E.writtenBy(caller), removed_at: null };
   const lp = await require('./long-paths.cjs').noteFor(top, baseSha, wtPath); if (lp) rec.long_paths = lp;
   made.push({ task_id: it.id, top, rec });
-  await W.makeJunctions(top, wtPath, W.junctionList(undefined), rec.junctions, rec.junctions_skipped);
+  await W.fillTree(top, wtPath, W.junctionList(undefined), rec, { copyMs });
   const cf = await require('./claude-files.cjs').copyInto(top, wtPath); if (cf) rec.claude_files = cf;
   return rec;
 }
@@ -198,7 +198,8 @@ async function createWithTreesOnce(E, caller, args, own, holder, opts) {
       const trees = list.map(() => null), checked = list.map(() => null);
       for (let i = 0; i < list.length; i++) if (treeFor[i]) checked[i] = await checkTree(top, list[i]); // 3a. every git-only check, before any tree
       const limit = budget();
-      let slowest = 0;
+      let slowest = 0, slowestCopy = 0; // a whole tree, and the copy of node_modules in it, which a tree can go without (it then gets a link)
+      let must = treeFor.filter((it, i) => it && !later[i]).length; // trees only this call can make: a copy leaves them their time
       // The trees no later step can make come first (those that name a ref, then the rest) and the call stops if there is no time for one. Then the items whose
       // plan's build step makes the tree: one that finds no time is written without a tree (deferred).
       const rank = (i) => (later[i] ? 2 : list[i].tree === 'HEAD' ? 1 : 0);
@@ -207,14 +208,17 @@ async function createWithTreesOnce(E, caller, args, own, holder, opts) {
       const deferred = [];
       for (const i of order) {
         if (!treeFor[i]) continue;
-        const at = clock(), elapsed = at - started, margin = Math.max(MARGIN_MS, slowest);
+        const at = clock(), elapsed = at - started, margin = Math.max(MARGIN_MS, later[i] ? slowest : slowest - slowestCopy);
         if (made.length && elapsed + margin > limit && later[i]) { deferred.push(i); continue; }
         if (made.length && elapsed + margin > limit) {
           throw err('E_TIMEOUT', `task.create stopped before the tree for ${list[i].id}: ${elapsed} ms spent, a further tree needs about ${margin} ms and the call has ${limit} ms; ${made.length} tree${made.length === 1 ? '' : 's'} made so far ${made.length === 1 ? 'is' : 'are'} removed and nothing was written. Create fewer tasks with trees in one call`,
             { elapsed_ms: elapsed, margin_ms: margin, budget_ms: limit, trees_made: made.length, trees_wanted: asked });
         }
-        trees[i] = await makeTree(E, caller, top, list[i], checked[i], made, undone);
-        slowest = Math.max(slowest, clock() - at);
+        if (!later[i]) must--;
+        const room = limit - elapsed - margin - must * Math.max(MARGIN_MS, slowest - slowestCopy);
+        trees[i] = await makeTree(E, caller, top, list[i], checked[i], made, undone, room < slowestCopy ? 0 : room); // a copy that cannot be done is not begun
+        const took = clock() - at, copy = (trees[i].copied || trees[i].junctions).reduce((s, c) => s + (c.ms || 0), 0); // done, or tried in vain
+        if (took > slowest) { slowest = took; slowestCopy = Math.min(copy, took); }
         if (seamOn() && seam.afterTree) await seam.afterTree(i, trees[i]);
       }
       for (const it of list) { // the trees took time: a tree_of source the sweep removed meanwhile is not handed out

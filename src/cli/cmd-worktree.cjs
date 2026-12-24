@@ -141,7 +141,8 @@ async function write(ctx, core) {
         task_id: rest[0], repo: C.fwd(path.resolve(ctx.cwd, opts.repo || '.')),
         ...(opts.base ? { base: opts.base } : {}), ...(opts.branch ? { branch: opts.branch } : {}), ...(opts['no-junction'] ? { junction: [] } : {}),
       });
-      return { code: 0, text: `${wtLine(row)}\n`, json: row };
+      const shared = row.worktree.junctions.find((j) => j.reason);
+      return { code: 0, text: `${wtLine(row)}\n${shared ? `its node_modules is a link to yours, not a copy (${shared.reason}): run no clean install there\n` : ''}`, json: row };
     }
     if (sub === 'remove') {
       if (opts.integration) {
@@ -152,7 +153,7 @@ async function write(ctx, core) {
       if (rest.length !== 1) return usageError('worktree', 'remove needs exactly one task id');
       const row = await core.task.worktreeRemove({ task_id: rest[0], ...(opts.force ? { force: true } : {}), ...(opts['delete-branch'] ? { delete_branch: true } : {}) });
       const b = row.removal.branch_deleted ? 'deleted' : `kept${row.removal.branch_kept ? ` (${row.removal.branch_kept})` : ''}`;
-      return { code: 0, text: `task ${row.id}: worktree removed (${row.removal.junctions_unlinked.length} junction(s) unlinked first); ${row.removal.kept_by ? `head pinned as ${row.removal.kept_by.ref}; ` : ''}branch ${row.worktree.branch} ${b}\n`, json: row };
+      return { code: 0, text: `task ${row.id}: worktree removed${row.removal.junctions_unlinked.length ? ` (${row.removal.junctions_unlinked.length} junction(s) unlinked first)` : ''}; ${row.removal.kept_by ? `head pinned as ${row.removal.kept_by.ref}; ` : ''}branch ${row.worktree.branch} ${b}\n`, json: row };
     }
     if (sub === 'merge') {
       if (!rest.length) return usageError('worktree', 'merge needs at least one task id');

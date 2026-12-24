@@ -1,6 +1,6 @@
 'use strict';
 // worktrees.test.cjs — ADR 0053 decisions 1 to 4: a worktree and branch per task, made from a recorded base and removed by
-// belay, with node_modules junctioned only when git ignores it and unlinked before the tree is removed; task.evaluate judges
+// belay, with a copy of node_modules only when git ignores it; task.evaluate judges
 // from the recorded base. Every repository is a throwaway one under the OS temp dir (helpers.cjs), never this checkout.
 
 const { test, before, after } = require('node:test');
@@ -33,7 +33,7 @@ after(async () => {
 let n = 0;
 const newTask = (extra = {}) => orch.task.create({ spec: `work ${++n}`, files_owned: [`t${n}`], acceptance: { files_within_owned: true }, ...extra });
 
-test('create records repo, path, branch and base, checks the branch out from the base, and junctions an ignored node_modules', async () => {
+test('create records repo, path, branch and base, checks the branch out from the base, and copies an ignored node_modules', async () => {
   const t = await newTask();
   const row = await orch.task.worktreeCreate({ task_id: t.id });
   const w = row.worktree;
@@ -44,11 +44,9 @@ test('create records repo, path, branch and base, checks the branch out from the
   assert.strictEqual(w.path, `${path.dirname(repo).split('\\').join('/')}/${path.basename(repo)}.worktrees/${t.id}`);
   assert.strictEqual(git(w.path, 'rev-parse', '--abbrev-ref', 'HEAD'), w.branch);
   assert.strictEqual(git(w.path, 'rev-parse', 'HEAD'), w.base_sha);
-  assert.strictEqual(w.junctions.length, 1);
-  const link = path.join(w.path, 'node_modules');
-  assert.ok(fs.lstatSync(link).isSymbolicLink(), 'node_modules is a link');
-  assert.ok(fs.existsSync(path.join(link, 'dep', 'index.js')), 'the link reaches the repository\'s node_modules');
-  assert.strictEqual(git(w.path, 'status', '--porcelain', '--untracked-files=all'), '', 'the junction is ignored, so the tree is clean');
+  assert.deepStrictEqual([w.junctions, w.copied.map((c) => [c.path, c.files])], [[], [[`${w.path}/node_modules`, 1]]]);
+  assert.ok(fs.lstatSync(path.join(w.path, 'node_modules')).isDirectory() && fs.existsSync(path.join(w.path, 'node_modules', 'dep', 'index.js')), 'a folder of its own');
+  assert.strictEqual(git(w.path, 'status', '--porcelain', '--untracked-files=all'), '', 'the copy is ignored, so the tree is clean');
   assert.strictEqual((await orch.task.get({ task_id: t.id })).worktree.path, w.path, 'the row carries it');
 });
 
@@ -117,7 +115,7 @@ test('evaluate defaults to the recorded worktree and base: a branch merged into 
   await rejectsCode(orch.task.evaluate({ task_id: bare.id }), 'E_ARGS');
 });
 
-test('remove refuses a dirty tree, then unlinks the junction before git removes the tree; the branch is kept', async () => {
+test('remove refuses a dirty tree, then removes it with its own node_modules; the branch is kept', async () => {
   const t = await newTask();
   const w = (await orch.task.worktreeCreate({ task_id: t.id })).worktree;
   write(w.path, 'loose.txt', 'uncommitted\n');
@@ -126,7 +124,6 @@ test('remove refuses a dirty tree, then unlinks the junction before git removes 
   const row = await orch.task.worktreeRemove({ task_id: t.id, force: true });
   assert.ok(!fs.existsSync(w.path), 'the tree is gone');
   assert.ok(fs.existsSync(path.join(repo, 'node_modules', 'dep', 'index.js')), 'the repository\'s node_modules survived');
-  assert.strictEqual(row.removal.junctions_unlinked.length, 1);
   assert.strictEqual(row.removal.forced, true);
   assert.ok(row.worktree.removed_at > 0);
   assert.strictEqual(git(repo, 'rev-parse', '--verify', `refs/heads/${w.branch}`).length, 40, 'the branch holds the work and stays');
@@ -165,7 +162,7 @@ test('a worker launched in the tree while git judges it keeps the tree, links an
     return run(cwd, args, opts);
   };
   await rejectsCode(orch.task.worktreeRemove({ task_id: t.id }), 'E_WORKER_LIVE');
-  assert.ok(fs.lstatSync(path.join(w.path, 'node_modules')).isSymbolicLink(), 'nothing was unlinked');
+  assert.ok(fs.existsSync(path.join(w.path, 'node_modules', 'dep', 'index.js')), 'nothing was removed');
   await orch.worker.write({ id: `wk-${t.id}`, state: 'stopped', exited_at: Date.now() });
 });
 
@@ -173,8 +170,6 @@ test('while links are unlinked and git deletes, no program can swap a folder of 
   const t = await newTask();
   const w = (await orch.task.worktreeCreate({ task_id: t.id })).worktree;
   const nm = path.join(w.path, 'node_modules'), main = path.join(repo, 'node_modules');
-  fs.unlinkSync(nm);
-  write(nm, 'dep/index.js', 'the tree\'s own copy of a package the main checkout has too\n');
   const G = core('git.cjs'), run = G.run, tried = [];
   t0.after(() => { G.run = run; });
   G.run = async (cwd, args, opts) => { // the pin falls between the search and the unlinks, the remove is git's delete
@@ -197,15 +192,13 @@ test('a tree with a submodule, which git does not move, is still removed with fo
   assert.ok(!fs.existsSync(w.path) && !git(repo, 'worktree', 'list').includes('.rm-'));
 });
 
-test('a tree whose node_modules an install made a real folder is removed without force; what its links lead to stays', async () => {
+test('a tree whose own node_modules holds links is removed without force; what its links lead to stays', async () => {
   const t = await newTask();
   const w = (await orch.task.worktreeCreate({ task_id: t.id })).worktree;
   const outside = path.join(dir, `outside-${t.id}`), nm = path.join(w.path, 'node_modules');
   write(outside, 'lib/deep/mine.txt', 'mine\n');
-  // npm's result: a real folder in the link's place, holding packages, a link to a folder outside, one into the main checkout's
-  // node_modules, one inside a scope folder, and a hard link to an outside file.
-  fs.unlinkSync(nm);
-  write(nm, 'dep/index.js', 'the tree\'s own copy\n');
+  // Beside the copied package: a link to a folder outside, one into the main checkout's node_modules, one inside a scope folder, and
+  // a hard link to an outside file.
   fs.mkdirSync(path.join(nm, '@scope'));
   const links = { lib: path.join(outside, 'lib'), main: path.join(repo, 'node_modules', 'dep'), '@scope/lib': path.join(outside, 'lib') };
   for (const [name, target] of Object.entries(links)) fs.symlinkSync(target, path.join(nm, name), process.platform === 'win32' ? 'junction' : 'dir');
@@ -218,7 +211,7 @@ test('a tree whose node_modules an install made a real folder is removed without
   assert.deepStrictEqual(removal.links_unlinked.map((p) => p.split('/node_modules/')[1]).sort(), Object.keys(links).sort());
 });
 
-test('a failure after git made the tree rolls it back: junctions unlinked, tree removed, branch deleted, nothing recorded', async () => {
+test('a failure after git made the tree rolls it back: tree removed, what its links lead to kept, branch deleted, nothing recorded', async () => {
   // At the base `sub` is a file; at HEAD it is a directory holding x. A junction for sub/x then has a target but no parent to sit in.
   const r3 = makeRepo(dir);
   write(r3, 'sub', 'a file\n');
@@ -227,12 +220,14 @@ test('a failure after git made the tree rolls it back: junctions unlinked, tree 
   git(r3, 'rm', '-q', 'sub');
   write(r3, 'sub/x/y.txt', 'y\n');
   commit(r3, 'sub as a directory');
+  const outside = path.join(dir, 'linked-in'); // npm link's shape: the copy holds a link out of the tree when the call fails
+  write(outside, 'mine.txt', 'mine\n');
+  fs.symlinkSync(outside, path.join(r3, 'node_modules', 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
   const t = await newTask();
   const e = await rejectsCode(op.task.worktreeCreate({ task_id: t.id, repo: r3, base: fileBase, junction: ['node_modules', 'sub/x'] }), null);
   assert.strictEqual(e.detail.rollback.worktree_removed, true);
   assert.strictEqual(e.detail.rollback.branch_deleted, true);
-  assert.strictEqual(e.detail.rollback.junctions.length, 1, 'the node_modules junction made before the failure was unlinked');
-  assert.ok(fs.existsSync(path.join(r3, 'node_modules', 'dep', 'index.js')), 'and its target survived');
+  assert.ok(e.detail.rollback.path_gone && fs.existsSync(path.join(outside, 'mine.txt')) && fs.existsSync(path.join(r3, 'node_modules', 'dep', 'index.js')));
   assert.strictEqual(git(r3, 'branch', '--list', `belay/${t.id}`), '');
   assert.strictEqual((await orch.task.get({ task_id: t.id })).worktree, null);
 });

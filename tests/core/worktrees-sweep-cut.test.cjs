@@ -8,7 +8,8 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { core, sandbox, cleanup, callerFor } = require('./helpers.cjs');
-const { makeRepo, git, write } = require('./worktree-helpers.cjs');
+const { makeRepo, linkModules, git, write } = require('./worktree-helpers.cjs');
+linkModules();
 
 const { Engine } = core('engine.cjs');
 const { Store } = core('store.cjs');

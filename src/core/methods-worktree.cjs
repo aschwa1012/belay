@@ -1,7 +1,7 @@
 'use strict';
 // methods-worktree.cjs — a worktree and branch per task, made and removed by belay (ADR 0053 decisions 1 to 4). The task row
 // records { repo, path, branch, base_ref, base_sha, junctions, ... } in its `worktree` column; task.evaluate judges from that
-// base. git runs with fixed argv (git.cjs). A junction is unlinked, after lstat shows it is a link, before git removes the
+// base. The tree gets its own copy of node_modules (tree-modules.cjs), or a junction. git runs with fixed argv (git.cjs). A junction is unlinked, after lstat shows it is a link, before git removes the
 // tree, because a recursive delete follows a junction into the main checkout (the repository's own CLAUDE.md rule).
 
 const fs = require('node:fs');
@@ -14,6 +14,7 @@ const H = require('./git-hooks.cjs');
 const T = require('./tree-guards.cjs');
 const A = require('./tree-aside.cjs');
 const { strayLinks } = T;
+const { fillTree, stillLinks, unlinkJunctions } = require('./tree-modules.cjs');
 const { isPathId, pathIdMessage } = require('./path-id.cjs');
 
 const DEFAULT_JUNCTIONS = ['node_modules'];
@@ -126,48 +127,6 @@ function junctionList(junction) {
   return list;
 }
 
-// Makes each junction (a directory symlink off Windows) whose source exists (one whose source is absent is left out, unrecorded), keeps it only if git ignores it in the new tree.
-// `made` is filled as each link is made, so a failure part way leaves the caller's rollback a full list to unlink.
-async function makeJunctions(top, wtPath, list, made = [], skipped = []) {
-  for (const rel of list) {
-    const target = path.join(top, rel), link = path.join(wtPath, rel);
-    if (!fs.existsSync(target)) continue; // nothing to link: not a skip worth recording, so the reply stays silent about it
-    if (fs.existsSync(link)) { skipped.push({ path: rel, reason: 'the worktree already has this path from git' }); continue; }
-    fs.mkdirSync(path.dirname(link), { recursive: true });
-    fs.symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir');
-    const ignored = await G.run(wtPath, ['check-ignore', '-q', '--', rel]);
-    if (!ignored.ok) {
-      fs.unlinkSync(link);
-      skipped.push({ path: rel, reason: 'git does not ignore it here, so git status would list its contents' });
-      continue;
-    }
-    made.push({ path: G.fwd(link), target: G.fwd(target) });
-  }
-  return { made, skipped };
-}
-
-// The recorded junctions that are still a link, or gone. One that is a real folder now (npm install puts its own node_modules in the
-// link's place) is ordinary content of the tree: the removal's link walk goes into it.
-function stillLinks(junctions) {
-  return (junctions || []).filter((j) => {
-    try { return fs.lstatSync(j.path).isSymbolicLink(); } catch (e) { if (e.code === 'ENOENT') return true; throw e; }
-  });
-}
-
-// `inTree` (a removal's, tree-guards.cjs treeCheck) throws when a path is reached through a link, so it is not in the tree.
-function unlinkJunctions(junctions, inTree = () => {}) {
-  const unlinked = [];
-  for (const j of junctions || []) {
-    let st;
-    try { st = fs.lstatSync(j.path); inTree(j.path); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
-    if (!st.isSymbolicLink()) throw err('E_PRECONDITION', `${j.path} is not a link; belay removes nothing under it`, { path: j.path });
-    fs.unlinkSync(j.path);
-    if (fs.existsSync(j.path)) throw err('E_INTERNAL', `${j.path} is still there after its unlink`, { path: j.path });
-    unlinked.push(j.path);
-  }
-  return unlinked;
-}
-
 // Who is in a directory (tree-holder.cjs, the one definition): the worker whose folder is it or under it, or the holder of its work lease.
 const under = (p, dir) => { const a = G.fwd(p).replace(/\/+$/, ''), b = G.fwd(dir).replace(/\/+$/, ''); return G.samePath(a, b) || G.samePath(a.slice(0, b.length + 1), `${b}/`); };
 const liveWorkerIn = (E, dir) => require('./tree-holder.cjs').inTree(E, dir);
@@ -178,7 +137,11 @@ async function rollback(top, rec, { keepBranch = false } = {}) {
   const out = { junctions: [], worktree_removed: false, branch_deleted: false };
   // path_gone is the directory's own fact: git can exit non-zero after deleting part of a tree, or zero and leave one behind.
   const done = () => { out.path_gone = !fs.existsSync(rec.path); return out; };
-  try { out.junctions = unlinkJunctions(rec.junctions); } catch (e) { out.junction_error = e.message; return done(); }
+  try {
+    out.junctions = unlinkJunctions(rec.junctions);
+    const stray = await strayLinks(rec.path, []); // a copied node_modules holds links of its own, some of them out of the tree
+    if (stray.length) unlinkJunctions(stray, T.treeCheck(rec.path));
+  } catch (e) { out.junction_error = e.message; return done(); }
   const r = await G.run(top, ['worktree', 'remove', '--force', '--', rec.path]);
   out.worktree_removed = r.ok;
   if (!r.ok) out.worktree_error = r.stderr;
@@ -258,7 +221,7 @@ async function worktreeCreate(E, caller, args) {
     const rec = { repo: top, path: wtPath, branch, base_ref: baseRef, base_sha: baseSha, junctions: [], junctions_skipped: [], created_at: Date.now(), created_by: E.writtenBy(caller), removed_at: null };
     const lp = await require('./long-paths.cjs').noteFor(top, baseSha, wtPath); if (lp) rec.long_paths = lp;
     try {
-      await makeJunctions(top, wtPath, junctions, rec.junctions, rec.junctions_skipped);
+      await fillTree(top, wtPath, junctions, rec);
       const cf = await require('./claude-files.cjs').copyInto(top, wtPath); if (cf) rec.claude_files = cf;
       const row = E.store.tx(() => {
         E.assertRunOpen(caller, 'task.worktreeCreate');
@@ -487,4 +450,4 @@ function evaluateTarget(task, args) {
   return rec ? { worktree, base: rec.base_sha, baseSource: 'recorded' } : { worktree, base: undefined, baseSource: undefined };
 }
 
-module.exports = { exclusiveAll, undoAdd, ownBoot, ownBootProbe, worktreeCreate, worktreeRemove, removeTree, removeForSweep, symbolicHead, rollback, stillLinks, makeJunctions, junctionList, repoOf, evaluateTarget, baseArg, assertTaskTree, sharing, openSharer, exclusive, active, inheritable, assertTreeListed, present, pathName, liveWorkerIn, strayLinks, under };
+module.exports = { exclusiveAll, undoAdd, ownBoot, ownBootProbe, worktreeCreate, worktreeRemove, removeTree, removeForSweep, symbolicHead, rollback, stillLinks, fillTree, junctionList, repoOf, evaluateTarget, baseArg, assertTaskTree, sharing, openSharer, exclusive, active, inheritable, assertTreeListed, present, pathName, liveWorkerIn, strayLinks, under };

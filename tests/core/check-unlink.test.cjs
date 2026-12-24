@@ -7,7 +7,8 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { core, sandbox, cleanup, callerFor } = require('./helpers.cjs');
-const { makeRepo, write, commit, guarded } = require('./worktree-helpers.cjs');
+const { makeRepo, linkModules, write, commit, guarded } = require('./worktree-helpers.cjs');
+linkModules();
 const test = guarded(require('node:test').test);
 
 const { unlinkFor } = core('check-unlink.cjs');

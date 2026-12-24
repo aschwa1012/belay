@@ -9,7 +9,8 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { core, sandbox, cleanup, callerFor, deadPid } = require('./helpers.cjs');
-const { makeRepo, git, write, commit, rejectsCode, stageRuns } = require('./worktree-helpers.cjs');
+const { makeRepo, linkModules, git, write, commit, rejectsCode, stageRuns } = require('./worktree-helpers.cjs');
+linkModules();
 
 const { openCore } = core('index.cjs');
 const G = core('git.cjs');

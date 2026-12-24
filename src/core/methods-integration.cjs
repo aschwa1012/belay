@@ -146,12 +146,12 @@ async function integrationTree(E, repo, into, args, tasks, abandoned = []) {
     }
     await H.mustAdd(repo, ['worktree', 'add', '-b', into, '--', wtPath, base], `the integration worktree for ${into} could not be added`, () => W.rollback(repo, { path: wtPath, branch: into, junctions: [] }));
   }
-  const made = [];
-  try { await W.makeJunctions(repo, wtPath, W.junctionList(undefined), made); } catch (e) {
-    e.detail = { ...(e.detail || {}), rollback: await W.rollback(repo, { path: wtPath, branch: into, junctions: made }, { keepBranch: existed }) };
+  const rec = { path: wtPath, branch: into, junctions: [] };
+  try { await W.fillTree(repo, wtPath, W.junctionList(undefined), rec); } catch (e) {
+    e.detail = { ...(e.detail || {}), rollback: await W.rollback(repo, rec, { keepBranch: existed }) };
     throw e;
   }
-  return { path: wtPath, created: true, junctions: made };
+  return { path: wtPath, created: true, junctions: rec.junctions };
 }
 
 // One merge, of the commit that is the newest judgement on the task's branch (targetsOf). Returns { ok, ... } and on failure leaves

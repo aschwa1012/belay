@@ -2,7 +2,7 @@
 // tree-line.cjs — the sentence that names the tree a task is worked in. A Claude Code worker may start in a folder that is not the
 // task's tree, so a task that has a tree (its own, or another task's through tree_of; not removed) says which one, gives its
 // absolute path, and says to work there by absolute path. A Codex worker starts in the tree, so it is not told where to work. Both are
-// told when the tree's node_modules is a link to the user's own (methods-worktree.cjs makes it). A task with no tree reads nothing new.
+// told when the tree's node_modules is a link to the user's own (tree-modules.cjs makes one when it cannot copy the folder). A task with no tree reads nothing new.
 const fs = require('node:fs');
 const path = require('node:path');
 const fwd = (p) => String(p).replace(/\\/g, '/');

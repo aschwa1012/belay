@@ -8,7 +8,8 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { core, sandbox, cleanup, callerFor, deadPid } = require('./helpers.cjs');
-const { makeRepo, git, write, rejectsCode, guarded } = require('./worktree-helpers.cjs');
+const { makeRepo, linkModules, git, write, rejectsCode, guarded } = require('./worktree-helpers.cjs');
+linkModules();
 const test = guarded(nodeTest); // a longer hang guard than the runner's 60 s; see guarded
 
 const { Engine } = core('engine.cjs');

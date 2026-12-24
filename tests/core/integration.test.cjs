@@ -58,7 +58,7 @@ test('two done tasks merge into a new integration branch, and their shared check
   assert.deepStrictEqual(row.checks.find((c) => c.argv[2].includes('base/keep')).task_ids, [a.task.id, b.task.id]);
   assert.strictEqual(git(repo, 'rev-parse', 'main'), a.w.base_sha, 'main did not move');
   assert.strictEqual(git(row.worktree, 'rev-parse', 'HEAD'), row.head_sha);
-  assert.ok(fs.lstatSync(path.join(row.worktree, 'node_modules')).isSymbolicLink(), 'the integration tree has node_modules for its checks');
+  assert.ok(fs.lstatSync(path.join(row.worktree, 'node_modules')).isDirectory(), 'the integration tree has its own node_modules for its checks');
   const states = (await orch.integration.list({})).integrations.filter((r) => r.id === row.id);
   assert.strictEqual(states.length, 1);
   assert.strictEqual((await orch.integration.get({ id: row.id })).state, 'evaluated');
@@ -162,14 +162,13 @@ test('a command cwd inside the task\'s own worktree is moved to the same place i
   assert.strictEqual(row.passed, true);
 });
 
-test('integration.remove takes away a tree belay made, junction first; the branch stays', async () => {
+test('integration.remove takes away a tree belay made; the branch stays', async () => {
   const repo = makeRepo(dir);
   const a = await doneTask(repo, { 'a.txt': 'a\n' }, [exists('a.txt')]);
   const row = await orch.integration.merge({ task_ids: [a.task.id], into: 'belay/integrate/remove' });
   await rejectsCode(orch.integration.remove({ id: row.id }), 'E_ROLE');
   const out = await op.integration.remove({ id: row.id });
   assert.ok(out.removed_at > 0);
-  assert.strictEqual(out.removal.junctions_unlinked.length, 1);
   assert.ok(!fs.existsSync(row.worktree));
   assert.ok(fs.existsSync(path.join(repo, 'node_modules', 'dep', 'index.js')));
   assert.strictEqual(git(repo, 'rev-parse', 'belay/integrate/remove'), row.head_sha);

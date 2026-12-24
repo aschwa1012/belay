@@ -102,7 +102,7 @@ test('create, list, merge and remove a task\'s worktree from the CLI', async () 
 
   const removed = await belay(['worktree', 'remove', t.id, '--data', data], repo);
   assert.strictEqual(removed.code, 0, removed.err);
-  assert.match(removed.out, /1 junction\(s\) unlinked first/);
+  assert.match(removed.out, /worktree removed;/);
   assert.ok(!fs.existsSync(w.path));
   const again = await belay(['worktree', 'remove', t.id, '--data', data, '--json'], repo);
   assert.strictEqual(again.code, 1);

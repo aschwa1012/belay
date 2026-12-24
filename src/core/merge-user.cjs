@@ -16,17 +16,17 @@ const H = require('./git-hooks.cjs');
 const INC = require('./integration-incremental.cjs');
 const EC = require('./evaluate-cancel.cjs');
 
-// The temporary tree: detached, at `at`, with the repository's usual junctions so the checks can run.
+// The temporary tree: detached, at `at`, with a node_modules as every tree gets one, so the checks can run.
 async function addTree(repo, id, at) {
   const wtPath = G.fwd(path.join(path.dirname(repo), `${path.basename(repo)}.worktrees`, W.pathName(`merge-${id.slice(0, 8)}`, 'into')));
   if (fs.existsSync(wtPath) && fs.readdirSync(wtPath).length) throw err('E_EXISTS', `${wtPath} exists and is not empty`, { path: wtPath });
   await H.mustAdd(repo, ['worktree', 'add', '--detach', '--', wtPath, at], 'a temporary worktree for the merge could not be added', () => W.rollback(repo, { path: wtPath, branch: null, junctions: [] }, { keepBranch: true }));
-  const made = [];
-  try { await W.makeJunctions(repo, wtPath, W.junctionList(undefined), made); } catch (e) {
-    e.detail = { ...(e.detail || {}), rollback: await W.rollback(repo, { path: wtPath, branch: null, junctions: made }, { keepBranch: true }) };
+  const rec = { path: wtPath, branch: null, junctions: [] };
+  try { await W.fillTree(repo, wtPath, W.junctionList(undefined), rec); } catch (e) {
+    e.detail = { ...(e.detail || {}), rollback: await W.rollback(repo, rec, { keepBranch: true }) };
     throw e;
   }
-  return { path: wtPath, junctions: made };
+  return { path: wtPath, junctions: rec.junctions };
 }
 
 // An earlier prepared merge into the same branch is dropped only once the new head contains it (the user took it, or this merge

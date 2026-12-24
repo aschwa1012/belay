@@ -271,7 +271,8 @@ function taskWorktree(row) {
   if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
   const w = row.worktree && typeof row.worktree === 'object' ? row.worktree : null;
   const left = w && w.claude_files && !w.removed_at ? require('../core/claude-files.cjs').leftOut(w.claude_files) : null;
-  const tree = w ? { ...worktreeOf(w), base_sha: w.base_sha, ...(Array.isArray(w.junctions_skipped) && w.junctions_skipped.length ? { junctions_skipped: w.junctions_skipped } : {}), ...(left ? { claude_files_left_out: left } : {}),...(w.long_paths ? { long_paths: w.long_paths } : {}) } : w;
+  const shared = w && !w.removed_at ? (w.junctions || []).find((j) => j.reason) : null; // no copy could be made: installs in the tree can reach the user's folder
+  const tree = w ? { ...worktreeOf(w), base_sha: w.base_sha, ...(shared ? { node_modules_shared: `a link to the user's own, not a copy: ${shared.reason}` } : {}),...(Array.isArray(w.junctions_skipped) && w.junctions_skipped.length ? { junctions_skipped: w.junctions_skipped } : {}), ...(left ? { claude_files_left_out: left } : {}),...(w.long_paths ? { long_paths: w.long_paths } : {}) } : w;
   return { ...created(row), worktree: tree, ...(row.removal !== undefined ? { removal: removalOf(row.removal) } : {}) };
 }
 
