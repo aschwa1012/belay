@@ -266,10 +266,10 @@ async function run(ctx) {
   // calls there would delay the attach past an early startup timeout, which then ends a run that has no attached row.
   const projectDirNow = found.found ? found.dir : C.writeDirOf(ctx.cwd);
   const WSF = require('../run/worker-surface.cjs');
-  require('../run/run-instructions.cjs').fixRunInstructions({ dataDir, runId: parsed.runId, projectDir: projectDirNow, orchestratorPass: WSF.forType(parsed.agentDefaults, 'orchestrator') === 'pass' }); // the project's CLAUDE.md and CLAUDE.local.md as on disk now, frozen for every Claude Code agent of the run but a pass-mode orchestrator
-  if (WSF.anyPass(parsed.agentDefaults)) require('../run/run-instructions.cjs').fixGlobalInstructions({ dataDir, runId: parsed.runId, file: WSF.globalFile({ home: require('node:os').homedir(), env: process.env }) }); // the user's global file, frozen beside the project's, only when some worker is pass: a default run reads and copies nothing
+  require('../run/run-instructions.cjs').fixRunInstructions({ dataDir, runId: parsed.runId, projectDir: projectDirNow, orchestratorPass: WSF.forType(parsed.agentDefaults, 'orchestrator') === 'pass', workersPass: WSF.anyPass(parsed.agentDefaults) }); // the project's CLAUDE.md and CLAUDE.local.md as on disk now, frozen for the run's locked Claude Code agents and its reviewers; for the other pass-mode agents Claude Code loads the files itself
   const uncommitted = !ctx.json && ['coder', 'tester', null].some((t) => WSF.forType(parsed.agentDefaults, t) === 'pass') ? await require('../core/claude-files.cjs').uncommittedLine(projectDirNow) : null; // a locked agent loads none of these files from its tree, so it is not told
-  if (uncommitted) RI.printer(ctx)(`${uncommitted}\n`);
+  const hooksOff = ctx.json ? null : await require('../run/hooks-off.cjs').startLine({ defaults: parsed.agentDefaults, dir: parsed.worktree || projectDirNow, interactive: mode === 'interactive' });
+  for (const l of [uncommitted, hooksOff]) if (l) RI.printer(ctx)(`${l}\n`);
   await require('../run/trusted-instructions.cjs').fixAnchor({ dataDir, runId: parsed.runId, projectDir: projectDirNow });
   const harness = await require('./run-harness-facts.cjs').collect({ promptText: parsed.promptText, marker: parsed.promptMarker }); // ADR 0082: once, here, so the attach waits on no git call
   async function onAttached({ pid }) {

@@ -121,6 +121,21 @@ test('a worker in its own home folder is in the tree of the task it last handed 
   assert.strictEqual(TH.inTree(E, T), null, 'a stopped one holds nothing');
 }));
 
+test('a home worker whose process was started in a tree keeps that folder from being removed while it runs, though its task is in another; the tree may still be given out', () => {
+  const d = sandbox(); const s = new Store(path.join(d, 'memory.db'));
+  try {
+    const E = { store: s }; const fs = require('node:fs'); const dir = path.join(d, 'workers', 'bh');
+    fs.mkdirSync(path.join(dir, 'home'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'home.json'), JSON.stringify({ cwd: T }));
+    worker(s, 'bh', { worktree: `${dir}/home`, task_id: 'next' });
+    task(s, 'next', { worktree: { path: OTHER, branch: 'y' } });
+    assert.deepStrictEqual([TH.inTree(E, T).id, TH.inTree(E, T).via], ['bh', 'process_folder']);
+    assert.strictEqual(TH.folderWorkers(E, T).length, 0, 'task.assign is not refused for it');
+    worker(s, 'bh', { worktree: `${dir}/home`, task_id: 'next', pid: null, state: 'paused' });
+    assert.strictEqual(TH.inTree(E, T), null, 'no process, no hold');
+  } finally { s.close(); cleanup(d); }
+});
+
 // ---- a worker in its home folder (launch review, finding 2): the standing a tree-launched worker had while its process runs or is parked ----
 const { deadPid } = require('./helpers.cjs');
 const HOMEW = 'C:/data/workers/bh/home';

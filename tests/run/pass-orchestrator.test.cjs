@@ -48,8 +48,7 @@ async function orchestrate(knob) {
   fs.mkdirSync(`${d}/wt`, { recursive: true }); fs.mkdirSync(dataDir, { recursive: true });
   fs.writeFileSync(`${d}/wt/CLAUDE.md`, 'project rules'); fs.writeFileSync(`${d}/global.md`, 'global rules');
   const RI = require('../../src/run/run-instructions.cjs'); // frozen, as `belay run` does for its workers
-  RI.fixRunInstructions({ dataDir, runId: 'run-pass-orch', projectDir: `${d}/wt` }); RI.fixGlobalInstructions({ dataDir, runId: 'run-pass-orch', file: `${d}/global.md` });
-  const core = createFakeCore();
+  RI.fixRunInstructions({ dataDir, runId: 'run-pass-orch', projectDir: `${d}/wt` });  const core = createFakeCore();
   core.worker = { ...core.worker, list: async () => ({ workers: [] }) };
   const saved = process.env.BELAY_CLAUDE_EXE;
   process.env.BELAY_CLAUDE_EXE = FAKE; process.env.FAKE_SURFACE = knob;

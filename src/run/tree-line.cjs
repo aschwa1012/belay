@@ -11,9 +11,11 @@ function treePath(task) {
 }
 
 // '' or "\n\nThis task is worked in ...". `substrate` is the worker's ('codex' reads today's text); null (unknown) is told as Claude Code.
-function treeLine(task, substrate) {
+// `ownFiles`: the worker was started in a task's tree (coder-tree.cjs), this one or an earlier one: the words hold for both.
+function treeLine(task, substrate, ownFiles = false) {
   const p = treePath(task);
   if (!p || substrate === 'codex' || (task.acceptance && task.acceptance.verdict === true)) return ''; // a reviewer reads the reviewed tree from its own line (review-scratch.cjs)
+  if (ownFiles) return `\n\nThis task is worked in its tree at ${p} (absolute path). Read, edit, run commands and commit there and nowhere else. If that is not your current folder, use absolute paths (for example \`git -C ${p} status\`).`;
   return `\n\nThis task is worked in its tree at ${p} (absolute path). Read, edit, run commands and commit there by absolute path (for example \`git -C ${p} status\`), not in your current folder.`;
 }
 

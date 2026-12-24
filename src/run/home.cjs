@@ -4,6 +4,7 @@
 // that holds the run's trees is added to the session with `--add-dir`, so the worker reads and writes in whichever tree its task names,
 // by absolute path (the task text says which: tree-line.cjs). The worker row's `worktree` is that folder. A resume, restart, relaunch
 // or adoption starts in it again, with the add-dirs recorded in <worker dir>/home.json (a fact belay wrote, never read from the worker).
+// A pass-mode worker that loads its own instruction files keeps this folder on its row, but its process starts in its task's tree (coder-tree.cjs).
 // A review task's worker goes the same way: its tree is the reviewed work's (the spawn names it as its folder), so the reviewer occupies no tree
 // by its folder and its review line tells it where the work is. A spawn with no task, a task with no tree of its own, a review whose spawn names
 // no reviewed tree, and every Codex worker keep starting in the folder they were given.
@@ -52,7 +53,7 @@ async function plan({ core, dataDir, workerId, substrate, taskId, worktree }) {
 
 const filePath = (w) => path.join(w.dir, FILE);
 function readFile(w) {
-  try { const j = JSON.parse(fs.readFileSync(filePath(w), 'utf8')); return { add_dirs: Array.isArray(j.add_dirs) ? j.add_dirs.filter((d) => typeof d === 'string' && d) : [], trees: Array.isArray(j.trees) ? j.trees.filter((d) => typeof d === 'string' && d) : [] }; } catch { return { add_dirs: [], trees: [] }; }
+  try { const j = JSON.parse(fs.readFileSync(filePath(w), 'utf8')); return { cwd: typeof j.cwd === 'string' ? j.cwd : null, add_dirs: Array.isArray(j.add_dirs) ? j.add_dirs.filter((d) => typeof d === 'string' && d) : [], trees: Array.isArray(j.trees) ? j.trees.filter((d) => typeof d === 'string' && d) : [] }; } catch { return { add_dirs: [], trees: [] }; }
 }
 
 // Makes the folder and records what the plan said; `w.workTree` is the tree the worker was made for.
@@ -64,10 +65,10 @@ function make(w, p) {
 
 // Adds to home.json what a launch needs: the trees' parents, and the trees themselves (their instruction files are excluded). Returns the file's content.
 function record(w, more) {
-  const have = readFile(w);
+  const have = readFile(w); const cwd = w.startDir ? fwd(w.startDir) : have.cwd; // cwd: where this launch starts when it is not simply the home (coder-tree.cjs), else what an earlier launch wrote (a manager that has only adopted the worker, whose process may still run there); the core reads it before it removes a tree (core/home-folder.cjs startedIn)
   const add = [...new Set([...have.add_dirs, ...more.add_dirs])]; const trees = [...new Set([...have.trees, ...more.trees])];
-  if (add.length !== have.add_dirs.length || trees.length !== have.trees.length) {
-    try { fs.writeFileSync(filePath(w), JSON.stringify({ home: fwd(w.worktree), add_dirs: add, trees }, null, 2) + '\n'); } catch { /* a launch that cannot add its folder fails at the surface gate */ }
+  if (add.length !== have.add_dirs.length || trees.length !== have.trees.length || (cwd && cwd !== have.cwd)) {
+    try { fs.writeFileSync(filePath(w), JSON.stringify({ home: fwd(w.worktree), ...(cwd ? { cwd } : {}), add_dirs: add, trees }, null, 2) + '\n'); } catch { /* a launch that cannot add its folder fails at the surface gate */ }
   }
   return { add_dirs: add, trees };
 }

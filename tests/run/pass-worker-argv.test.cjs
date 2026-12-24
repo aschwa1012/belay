@@ -46,6 +46,7 @@ test('pass: a fresh launch and a resume drop the fixed surface, deny the agent t
     check(argvOf(sb, 'w-pass'), false);
     const settings = JSON.parse(fs.readFileSync(path.join(sb.data, 'workers', 'w-pass', 'settings.json'), 'utf8'));
     assert.ok(!('enabledPlugins' in settings), 'no plugin-disable block');
+    assert.ok(settings.hooks && !('disableAllHooks' in settings), 'belay does not switch back on what the user switched off');
     assert.ok(settings.attribution, 'the attribution-off block stays without the lever');
     assert.deepStrictEqual(settings.env, { CLAUDE_CODE_EFFORT_LEVEL: '' }, 'the user\'s variable is cancelled, so --effort decides');
     const m2 = mgr(sb, createFakeCore(), PASS, true); // the lever: main decides the attribution block, pass only drops the plugin block
@@ -66,11 +67,8 @@ test('pass: a fresh launch and a resume drop the fixed surface, deny the agent t
   }
 });
 
-test('pass: a reviewer and a worker on a review task launch on the user source only, and the global file reaches them once', async () => {
+test('pass: a reviewer and a worker on a review task launch on the user source only, and a coder is given no pasted file', async () => {
   const sb = sandbox(); const core = createFakeCore();
-  const globalFile = `${sb.data}/global-CLAUDE.md`;
-  fs.writeFileSync(globalFile, 'GLOBAL-MARK\n');
-  require('../../src/run/run-instructions.cjs').fixGlobalInstructions({ dataDir: sb.data, runId: 'run-pass', file: globalFile });
   const a = mgr(sb, core, PASS); let b = null;
   const sourcesOf = (args) => { const i = args.indexOf('--setting-sources'); return i < 0 ? null : args[i + 1]; };
   const settingsOf = (id) => JSON.parse(fs.readFileSync(path.join(sb.data, 'workers', id, 'settings.json'), 'utf8'));
@@ -81,24 +79,19 @@ test('pass: a reviewer and a worker on a review task launch on the user source o
     assert.ok(!args.includes('--tools') && !args.includes('--strict-mcp-config') && !args.includes('--setting-sources='), 'the rest of the fixed surface is dropped');
     assert.ok(args.includes('--disallowedTools'));
     assert.equal(args.length, args.indexOf('--mcp-config') + 2, 'belay\'s --mcp-config is the last flag');
-    assert.ok(!settingsOf('w-rev').claudeMdExcludes.includes(globalFile), 'the live global file is not excluded: the user source never loads it');
     assert.deepStrictEqual(a._worker('w-rev').surface.setting_sources, ['user']);
-    const text = fs.readFileSync(a._worker('w-rev').instructions.path, 'utf8');
-    assert.equal(text.split('GLOBAL-MARK').length - 1, 1, 'the frozen copy is appended exactly once');
     assert.equal(row.state, 'running');
     // a pass coder given a review task relaunches on the user source, and back again when the task is no longer one, on the same manager
     await a.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-co', agent_type: 'coder' });
     assert.equal(sourcesOf(argvOf(sb, 'w-co')), null, 'a coder starts on the default sources');
-    assert.ok(settingsOf('w-co').claudeMdExcludes.includes(globalFile), 'and the live global file is excluded');
+    assert.ok(!('claudeMdExcludes' in settingsOf('w-co')) && !argvOf(sb, 'w-co').includes('--append-system-prompt-file'), 'and Claude Code loads its instruction files');
     core.task.get = async ({ task_id }) => ({ id: task_id, acceptance: { verdict: true } });
     a._worker('w-co').taskId = 't-review';
     await a.restart({ worker_id: 'w-co', first_turn_timeout_ms: 30000 });
     assert.equal(sourcesOf(argvOf(sb, 'w-co')), 'user');
-    assert.ok(!settingsOf('w-co').claudeMdExcludes.includes(globalFile));
     core.task.get = async ({ task_id }) => ({ id: task_id });
     await a.restart({ worker_id: 'w-co', first_turn_timeout_ms: 30000 });
     assert.equal(sourcesOf(argvOf(sb, 'w-co')), null);
-    assert.ok(settingsOf('w-co').claudeMdExcludes.includes(globalFile));
     // an adopting adapter computes the launch from the row
     await a.stop({ worker_id: 'w-rev', mode: 'kill', timeout_ms: 8000 });
     b = mgr(sb, core, PASS);

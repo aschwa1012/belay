@@ -22,7 +22,7 @@ const modeFor = (defaults) => (WS.forType(defaults, 'orchestrator') === 'pass' ?
 // `effort`: the headless one runs at the level asked for, as a worker does; the interactive launcher passes none here, so the user's own variable still applies.
 function options({ mode, defaults = null, interactive = false, effort = null }) {
   if (mode !== 'pass') return null;
-  return { ...PA.launchOptions({ mode, effort, allowSubagents: true, exclude: require('./exclusions.cjs').forType(defaults, 'orchestrator'), connectors: interactive ? null : require('./connectors.cjs').forLaunch({ defaults, type: 'orchestrator' }) }), excludes: [] };
+  return PA.launchOptions({ mode, effort, allowSubagents: true, exclude: require('./exclusions.cjs').forType(defaults, 'orchestrator'), connectors: interactive ? null : require('./connectors.cjs').forLaunch({ defaults, type: 'orchestrator' }) });
 }
 
 // The two fields the start check reads off its first argument to take pass-argv's narrow check; nothing for a locked launch.
