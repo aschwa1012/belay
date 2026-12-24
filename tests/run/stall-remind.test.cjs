@@ -53,9 +53,20 @@ test('a worker the operator paused: the first wake, no reminder while that pause
   const { c, w, out } = run([held, next], 'operator:77');
   assert.deepStrictEqual(at10(out), [130000], 'the task behind the paused one waits on the pause too');
   const r = c.t;
-  assert.deepStrictEqual(at10(drive(c, w, base([held, next]), { total: 5 * MIN, from: r })), [4 * MIN - 10000], 'resumed and idle: counted from the last poll that saw the pause');
+  assert.deepStrictEqual(at10(drive(c, w, base([held, next]), { total: 5 * MIN, from: r })), [2 * MIN], 'resumed and idle: the threshold to start a turn, then the reminder the quiet has reached');
   assert.strictEqual(run([held, T('P')], 'operator:77').out.length, 3, 'an open task beside it is a cause of its own');
+  assert.strictEqual(run([held, T('C', { state: 'cancelled' }), T('M', { depends_on: ['N', 'C'] })], 'operator:77').out.length, 3, 'a task that also depends on a cancelled one never starts by itself');
   for (const by of ['orchestrator:77', 'operator:77 [budget (run)]']) assert.strictEqual(run([held], by).out.length, 3, `${by} is not the operator's own pause`);
+});
+
+test('an operator\'s pause that begins after reminders went out and ends with a stop: no reminder during it, and no long silence after it', () => {
+  const snap = base([T('N', { state: 'assigned', lease: { id: 'l', holder: 'bx', holder_role: 'worker', expired: false } })]);
+  const c = clock(); c.tick(10000);
+  const w = mk(c), part = (total, over) => at10(drive(c, w, snap, { total: total * MIN, from: W, workers: [worker('bx', over)] })).map((ms) => ms / MIN);
+  assert.deepStrictEqual(part(130).slice(1), [4, 8, 16, 32, 64, 124]);
+  assert.deepStrictEqual(part(120, { state: 'paused', pid_alive: false, paused_at: c.t, paused_by: 'operator:77' }), []);
+  const stopped = Math.round((c.t - W) / 10000) / 6;
+  assert.deepStrictEqual(part(60, { state: 'stopped', pid_alive: false }).map((m) => Math.round(m)), [Math.round(stopped + 2), 304], 'the threshold after the stop, then the schedule goes on');
 });
 
 test('an unchanged stall wakes at each reminder time, once, each with a new id, and never between', () => {

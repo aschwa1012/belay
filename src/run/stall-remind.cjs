@@ -54,7 +54,8 @@ function quietSince(snap, workers, awake = null) {
 
 // Whether all a stall waits on is a pause the operator's own command made (`belay pause <worker>`): the first wake says so, and a reminder has nothing to add until the
 // operator resumes. `st`, `halts`: the watcher's readings (stall-wake.cjs). An open task counts as waiting on the pause when a task it depends on, through any
-// chain, is held by that pause; whatever else such a task waits for is its own entry in `st`. A budget's or the orchestrator's pause is not the operator's.
+// chain, is held by that pause and all its other dependencies are held so too or done: one that depends on a cancelled task as well can never start, and only the
+// orchestrator can mend that. A budget's or the orchestrator's pause is not the operator's.
 function operatorPauseOnly(st, halts, snap, workers) {
   if (halts.length || st.handed.length || st.unmerged.length || st.waiting.length || st.due.length || st.unknown.length) return false;
   if (!st.onPause.length && !st.paused.length) return false;
@@ -63,7 +64,8 @@ function operatorPauseOnly(st, halts, snap, workers) {
   if (!st.onPause.every((x) => byOperatorCommand(pauser(x.id)))) return false;
   if (!st.paused.every((s) => byOperatorCommand((/\((\S+) paused its worker\)$/.exec(s) || [])[1]))) return false; // stall-quiet.cjs stallOf writes these words
   const held = new Set(st.onPause.map((x) => x.id));
-  for (let grew = true; grew;) { grew = false; for (const t of byId.values()) if (!held.has(t.id) && (t.depends_on || []).some((d) => held.has(d))) { held.add(t.id); grew = true; } }
+  const behind = (t) => { const deps = t.depends_on || []; return deps.some((d) => held.has(d)) && deps.every((d) => held.has(d) || (byId.get(d) || {}).state === 'done'); };
+  for (let grew = true; grew;) { grew = false; for (const t of byId.values()) if (!held.has(t.id) && behind(t)) { held.add(t.id); grew = true; } }
   return st.open.every((id) => held.has(id));
 }
 

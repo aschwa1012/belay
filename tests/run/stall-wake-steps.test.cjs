@@ -239,7 +239,7 @@ test('a stall first seen with the slot already high gives one wake at the thresh
   assert.ok(out[1].at - out[0].at >= 59 * MIN, `the next reminder a full interval later, got ${out[1].at - out[0].at}`);
 });
 
-test('a watcher over rows a day old (a host that slept) sends one wake in the first minutes, never two', () => {
+test('a watcher over rows a day old (a host that slept) sends one wake, not a time wake and a reminder', () => {
   const c = clock(W + 47.5 * 60 * MIN), w = mk(c); // half an hour from the hourly reminders' next time (47 h 4 min, 48 h 4 min)
   const out = drive(c, w, stalled(), 10 * MIN);
   assert.strictEqual(out.length, 1, out.map((o) => `${o.at}: ${o.wake.text}`).join('\n'));
