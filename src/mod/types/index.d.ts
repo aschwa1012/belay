@@ -191,7 +191,7 @@ export type BelayPanelUi = {
   /** A docked Pane is actually seated; the inline panel is drawn while it is not. */
   placed: boolean
   seen: string[]
-  /** The archive review button was pressed once: the project it would review and when. A second press inside CONFIRM_MS dispatches. */
+  /** The archive review was asked for: the project it would review and when. The start button is drawn for CONFIRM_MS. */
   confirm: { project: string; at: number } | null
   /** The Memory menu's open tab (null: the main page). */
   memTab: 'profiles' | 'routing' | 'models' | null
