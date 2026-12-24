@@ -24,12 +24,19 @@ function readGlobal(dataDir, runId) {
   } catch { return null; }
 }
 
-// For `belay status`: what every Claude Code agent of the run gets, or null for a run with no frozen record.
+// For `belay status`: what the run's Claude Code agents get, or null for a run with no frozen record. `orchestrator_pass` is the
+// orchestrator's mode at run start: a pass one gets no copy, Claude Code loads its files.
 function summary(dataDir, runId) {
   const f = runId ? readFrozen(dataDir, runId) : null;
   const g = f ? readGlobal(dataDir, runId) : null;
-  return f ? { parts: f.rec.parts.map((p) => p.name), reason: f.rec.reason || null, absent: !!f.rec.absent, global: g && g.rec.sha256 ? g.rec.path : null } : null;
+  return f ? { parts: f.rec.parts.map((p) => p.name), reason: f.rec.reason || null, absent: !!f.rec.absent, orchestrator_pass: !!f.rec.orchestrator_pass, global: g && g.rec.sha256 ? g.rec.path : null } : null;
 }
-const statusLine = (s) => (s ? `instructions: ${s.absent ? 'none in the project folder, so each Claude Code agent uses the CLAUDE.md of its own tree or commit, as before' : s.parts.length ? `${s.parts.join(' and ')} from the project folder, frozen at run start, for every Claude Code agent` : `none (${s.reason})`}${s.global ? `; the global file ${s.global} is also frozen, for an agent whose worker_surface is pass` : ''}` : null);
+function statusLine(s) {
+  if (!s) return null;
+  const who = s.orchestrator_pass ? 'worker' : 'agent';
+  const project = s.absent ? `none in the project folder, so each Claude Code ${who} uses the CLAUDE.md of its own tree or commit, as before`
+    : s.parts.length ? `${s.parts.join(' and ')} from the project folder, frozen at run start, for every Claude Code ${who}` : `none (${s.reason})`;
+  return `instructions: ${project}${s.global ? `; the global file ${s.global} is also frozen, for a worker whose worker_surface is pass` : ''}${s.orchestrator_pass ? '; the orchestrator loads its own files' : ''}`;
+}
 
 module.exports = { base, readFrozen, readGlobal, summary, statusLine };

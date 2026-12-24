@@ -312,7 +312,7 @@ function writeOrchestratorFiles({ dir, runId, dataDir, mcpPath, settingsPath, lo
   // context experiment that is not hygiene but the measurement itself — a plugin's hooks would
   // inject bytes into the very token series being compared.
   const plugins = readPluginConfig(settingsPath);
-  fs.writeFileSync(orchSettingsPath, JSON.stringify(require('./pass-orchestrator.cjs').keepMemory(require('./pass-argv.cjs').settingsFor({ ...workerSettings(plugins.names, { cwd, allowAttribution, userAttribution: plugins.attribution }), ...(killGuard ? { hooks: guardHooks() } : {}) }, pass), pass), null, 2) + '\n'); // headless only: the interactive orchestrator is the operator's own session; pass: no plugin-disable block, the live global file excluded
+  fs.writeFileSync(orchSettingsPath, JSON.stringify(require('./pass-argv.cjs').settingsFor({ ...workerSettings(plugins.names, { cwd: pass ? null : cwd, allowAttribution, userAttribution: plugins.attribution }), ...(killGuard ? { hooks: guardHooks() } : {}) }, pass), null, 2) + '\n'); // the guard hook headless only: the interactive orchestrator is the operator's own session; pass: no plugin-disable block and no hygiene block (`cwd` null), so instruction files and auto memory are as in the user's own session
   return { mcpJsonPath, settingsPath: orchSettingsPath, plugins, dir: outDir };
 }
 

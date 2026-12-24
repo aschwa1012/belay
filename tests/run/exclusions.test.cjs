@@ -75,7 +75,7 @@ test('exclusions: from the config file through the agent-defaults file, a pass l
     assert.ok(rl.length === new Set(rl).size && rl.includes('PowerShell') && rl.includes('NotebookEdit') && rl.includes('Agent'), 'agent tools, the type\'s deny list and the exclusions in one value');
     await assert.rejects(() => m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-narrow', allowed_tools: ['Read', 'notebookedit'] }), (e) => e.code === 'E_ARGS' && /notebookedit/.test(e.message), 'a spawn cannot allow a tool the user excluded, in any letter case');
     const PO = require('../../src/run/pass-orchestrator.cjs'); // the headless orchestrator takes the same lists (the top level plus agents.orchestrator.exclude)
-    const po = PO.options({ mode: 'pass', dataDir: sb.data, runId: 'run-ex', defaults });
+    const po = PO.options({ mode: 'pass', defaults });
     const oa = require('../../src/run/launch.cjs').orchestratorLaunchArgv({ mcpJsonPath: 'm.json', settingsPath: 's.json', pass: true, disallowed: po.denied });
     assert.deepStrictEqual(po.denied, ['NotebookEdit']);
     assert.deepStrictEqual(PA.settingsFor({ hooks: {} }, po).deniedMcpServers, [{ serverName: 'my-db' }, { serverName: 'claude.ai Gmail' }], 'the headless orchestrator\'s settings file denies the servers too');

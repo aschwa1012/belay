@@ -49,6 +49,9 @@ test('global instructions: frozen at run start, appended after the project text 
     const own = await spawnText(d, { types: { coder: { worker_surface: 'locked' } }, path: null, surface: 'pass' }, 'w-own', 'coder');
     assert.equal(own.text, 'project rules\n', 'a type override beats the top-level value');
 
+    RI.fixRunInstructions({ dataDir: data, runId: 'run-p', projectDir: fwd(main), orchestratorPass: true });
+    assert.match(RI.statusLine(RI.summary(data, 'run-p')), /the orchestrator loads its own files/);
+    assert.doesNotMatch(RI.statusLine(RI.summary(data, 'run-g')), /orchestrator/, 'a locked run is told nothing of the other case');
     assert.match(RI.statusLine(RI.summary(data, 'run-g')), new RegExp(`the global file ${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
   } finally { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* temp dir */ } }
 });
