@@ -7,12 +7,12 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { createBudgetGuard } = require('../../src/run/budget-guard.cjs');
 
-function mk(runLimit) {
+function mk(runLimit, live = {}) { // live: the run row as the store reads it
   const s = { budgetUsd: [] };
   const core = {
     usage: { spend: async () => ({ usd: 2.8, turns: 1, unknown_turns: 0 }) },
     task: { list: async () => ({ tasks: [] }) },
-    run: { get: async () => ({ run: {} }), setBudget: async (a) => { if (a.budget_usd) s.budgetUsd.push(a.budget_usd); } },
+    run: { get: async () => ({ run: live }), setBudget: async (a) => { if (a.budget_usd) s.budgetUsd.push(a.budget_usd); } },
   };
   return { s, g: createBudgetGuard({ core, runId: 'r1', runLimit, pauseRun: async () => ({}) }) };
 }
@@ -22,6 +22,23 @@ const row = { paused_by: 'operator:1 [budget (task t1, $2.80 of $3.00 reported)]
 test('a flagless resume of a carried task pause names the task', async () => {
   const { g } = mk(100); await g.loadAttach(attach(100));
   await assert.rejects(() => g.authorizeResume(row, {}), (e) => e.code === 'E_ARGS' && /task t1/.test(e.message) && e.detail.scope === 'task');
+});
+
+const at = (limit) => ({ budget_usd: limit, budget: { events: [{ type: 'pause', scope: 'run', limit: 3, spent: 2.8 }] } });
+const runRow = { paused_at: 1, paused_by: 'operator:1 [budget (run, $2.80 of $3.00 reported)]' };
+
+test('a carried pause resumes plainly once its limit is no longer reached', async () => {
+  const { g } = mk(20); await g.loadAttach(at(20));
+  assert.strictEqual(await g.authorizeResume(runRow, {}), null);
+});
+
+test('a carried pause whose first raise was too low and whose second was accepted sends no wake that says the run is paused', async () => {
+  const { g } = mk(3, runRow); await g.loadAttach({ ...at(3), ...runRow });
+  await assert.rejects(() => g.authorizeResume(runRow, { budget: 3.05 }), { code: 'E_ARGS' });
+  g.recheck(); await g.settled(); // what run-pause.cjs does once a resume has settled, a refused one included
+  assert.strictEqual((await g.authorizeResume(runRow, { budget: 20 })).new, 20);
+  g.recheck(); await g.settled();
+  assert.deepStrictEqual(g.takeWakes(), []);
 });
 
 test('--task-budget raises the carried task limit', async () => {

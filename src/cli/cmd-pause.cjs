@@ -117,6 +117,7 @@ function renderRunResumeText(receipt) {
   }
   if (receipt.budget_choice) lines.push(`budget: ${receipt.budget_choice.over_budget ? 'the breached limit is no longer enforced for this run' : receipt.budget_choice.task_budget ? `task ${receipt.budget_choice.task_budget.task_id} limit raised to $${receipt.budget_choice.task_budget.usd}` : `run limit raised to $${receipt.budget_choice.budget} est.`}; recorded on the run row`);
   for (const w of receipt.workers_resumed || []) lines.push(`worker ${w.worker_id}: resumed`);
+  for (const id of receipt.relaunch_pending || []) lines.push(`worker ${id}: parked until the orchestrator makes its first belay call, then relaunched`); // the run was started again with --continue (carried-pause.cjs)
   for (const w of receipt.left_parked || []) {
     // item 1 (ADR 0023 amendment 4 decision 3): two more reasons in their own words, alongside the two
     // 6i already rendered (kept verbatim: tests/cli/run-pause-3.test.cjs's (h3)/(h4) assert their text).

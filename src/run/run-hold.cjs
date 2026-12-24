@@ -33,7 +33,7 @@ function createRunHold({ child, getIdle, onDeadline, writeStdinLine, wakeText, p
   let pausedAt = null;
   let pausedBy = null;
   const wakesHeld = [];
-  const pauses = []; // { at_ms, by, resumed_at_ms, interrupt }
+  const pauses = []; // { at_ms, by, resumed_at_ms, interrupt, remaining_ms, carried? }
   let controlWaiter = null; // { request_id, resolve }
   let turnEndWaiter = null; // { resolve }
 
@@ -47,6 +47,21 @@ function createRunHold({ child, getIdle, onDeadline, writeStdinLine, wakeText, p
   }
   function clearTimeoutClock() { if (timeoutTimer) { clearTimeout(timeoutTimer); timeoutTimer = null; } }
   function getTimeoutRemaining() { return timeoutDeadline == null ? null : Math.max(0, timeoutDeadline - Date.now()); }
+
+  // The orchestrator's start (its ready and run clocks and its prompt) goes through `begin`: at once, or at the resume when the run is
+  // paused before it has started. An orchestrator held here has been given no turn, so it has spent nothing.
+  let heldStart = null;
+  function begin(start) { if (paused) heldStart = start; else start(); }
+
+  // A pause that an earlier run process recorded and died under (`belay run --continue`): this process holds the run from its first moment.
+  // Nothing is interrupted, since the new orchestrator has no turn yet; call it before `begin`.
+  function adopt(by) {
+    paused = true;
+    pausedAt = nowMs();
+    pausedBy = by;
+    const interrupt = { sent: false, turn_was_running: false, turn_ended: false }; // no turn of this orchestrator was cut (orchestrator-turn-error.cjs reads it)
+    pauses.push({ at_ms: pausedAt, by, resumed_at_ms: null, interrupt, remaining_ms: null, carried: true });
+  }
 
   const isPaused = () => paused;
   const pausedFacts = () => ({ paused_at: pausedAt, paused_by: pausedBy });
@@ -137,7 +152,7 @@ function createRunHold({ child, getIdle, onDeadline, writeStdinLine, wakeText, p
   // still held, in order, each stamped `held_ms`, via the injected `writeStdinLine`/`wakeText`.
   function resume(by, line) {
     const rec = pauses[pauses.length - 1];
-    const remaining_ms = rec ? rec.remaining_ms : null;
+    let remaining_ms = rec ? rec.remaining_ms : null;
     // design item 5: both sides of this subtraction are the same run-relative basis (nowMs()), so the
     // duration comes out right whether pausedAt itself is wall clock or run-relative.
     const span_ms = pausedAt == null ? null : nowMs() - pausedAt;
@@ -145,7 +160,8 @@ function createRunHold({ child, getIdle, onDeadline, writeStdinLine, wakeText, p
     paused = false;
     pausedAt = null;
     pausedBy = null;
-    if (remaining_ms != null) armTimeout(remaining_ms);
+    if (heldStart) { const start = heldStart; heldStart = null; start(); remaining_ms = getTimeoutRemaining(); } // the prompt first, then the resume line; the start arms the clock itself
+    else if (remaining_ms != null) armTimeout(remaining_ms);
     const lineText = line || 'the operator has resumed this run.';
     // Fix round (finding 5): tracked exactly as a worker's own wake is (pushed to `state.wakes` and
     // handed to `writeStdinLine` as its own record), so the run result's `wakes` says whether the
@@ -175,7 +191,7 @@ function createRunHold({ child, getIdle, onDeadline, writeStdinLine, wakeText, p
   }
 
   return {
-    isPaused, pausedFacts, holdWake, onControlResponse, onTurnEnd, pause, resume,
+    isPaused, pausedFacts, holdWake, onControlResponse, onTurnEnd, pause, resume, begin, adopt,
     wakesHeld, pauses, armTimeout, clearTimeoutClock, getTimeoutRemaining,
   };
 }
