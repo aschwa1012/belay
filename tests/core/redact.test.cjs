@@ -406,6 +406,7 @@ test('every key family variant: ASIA, xoxp, gho, and a chain of two kinds', () =
   assert.equal(redact('k ' + 'AS' + 'IA' + 'ABCDEFGHIJKLMNOP').text, 'k [REDACTED:aws_access_key]');
   assert.equal(redact('k ' + 'xo' + 'xp-' + '1234567890-abcdefghij').text, 'k [REDACTED:slack_token]');
   assert.equal(redact('k ' + 'gh' + 'o_' + 'y'.repeat(36)).text, 'k [REDACTED:github_token]');
+  assert.equal(redact('k ' + 'github' + '_pat_' + 'y'.repeat(36)).text, 'k [REDACTED:github_token]');
   const chain = redact('AK' + 'IA' + 'ABCDEFGHIJKLMNOP' + 'gh' + 'p_' + 'z'.repeat(36));
   assert.deepEqual(chain, { text: '[REDACTED:aws_access_key][REDACTED:github_token]', redactions: { aws_access_key: 1, github_token: 1 } });
 });

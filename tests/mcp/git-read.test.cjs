@@ -340,6 +340,27 @@ test('over the wire: the orchestrator adapter runs git_read in its --worktree; a
   assert.strictEqual(denied.structuredContent.error, 'E_ROLE');
 });
 
+test('status and diff say nothing of an unchanged file checked out with CRLF, where the system config sets autocrlf (skipped elsewhere)', async (t) => {
+  let sys = null;
+  try { sys = execFileSync('git', ['config', '--system', '--get', 'core.autocrlf'], { encoding: 'utf8', windowsHide: true }).trim(); } catch { /* none */ }
+  if (sys !== 'true') return t.skip('the system config does not set core.autocrlf=true');
+  const { dir } = repo('crlf');
+  const saved = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
+  process.env.HOME = process.env.XDG_CONFIG_HOME = dir; // the developer's own ~/.gitconfig may set autocrlf, which wins over the system's
+  try {
+    const git = (...a) => execFileSync('git', a, { cwd: dir, encoding: 'utf8', windowsHide: true });
+    try { git('config', '--unset', 'core.autocrlf'); } catch { /* not set */ }
+    git('reset', '-q', '--hard');
+    fs.rmSync(path.join(dir, 'a.txt'));
+    git('checkout', '--', 'a.txt');
+    assert.match(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), /\r\n/);
+    const later = new Date(Date.now() + 5000);
+    fs.utimesSync(path.join(dir, 'a.txt'), later, later); // git now compares the content, not the file's time
+    assert.ok(!/a\.txt/.test((await G.gitRead({ op: 'status', worktree: dir })).out));
+    assert.strictEqual((await G.gitRead({ op: 'diff', worktree: dir })).out, '');
+  } finally { for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; rm(dir); }
+});
+
 test('git_read gets the system core.fscache back, as every hardened read does, and never the content keys', async (t) => {
   const sys = (() => { try { return execFileSync('git', ['config', '--system', '--get', 'core.fscache'], { encoding: 'utf8', windowsHide: true }).trim(); } catch { return null; } })();
   const { dir } = repo('fscache');

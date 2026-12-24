@@ -26,7 +26,7 @@ test('a file that switches all hooks off is named at the start of the run, with 
     s.project({ disableAllHooks: true });
     assert.match(await s.line(), /^belay run: \.claude\/settings\.json switches .*guards are off too for pass-mode workers \(not the reviewers\) and the orchestrator: .*killing processes by name/);
     assert.match(await s.line(PASS, true), /no belay panel/, 'an interactive orchestrator loses belay\'s mod with the hooks');
-    assert.doesNotMatch(await s.line({ types: { coder: { worker_surface: 'pass' } }, surface: null }, true), /orchestrator|panel/, 'a locked orchestrator is not reached');
+    assert.doesNotMatch(await s.line({ types: { orchestrator: { worker_surface: 'locked' } }, surface: null }, true), /orchestrator|panel/, 'a locked orchestrator is not reached');
     s.project({}); s.user({ disableAllHooks: true });
     const line = await s.line();
     assert.ok(line.includes(s.at.userFile) && !line.includes('not the reviewers'), line);
@@ -64,7 +64,7 @@ test('nothing is said when hooks run, when a higher file keeps them on, when no 
   try {
     assert.strictEqual(await s.line(), null, 'no settings at all');
     s.user({ disableAllHooks: true });
-    assert.strictEqual(await s.line({ types: {}, surface: null }), null, 'a locked run');
+    assert.strictEqual(await s.line({ types: {}, surface: 'locked' }), null, 'a locked run');
     s.project({ disableAllHooks: false });
     assert.match(await s.line(), /for pass-mode reviewers:/, 'a reviewer reads the user\'s file only');
     s.user('{ not json');

@@ -6,8 +6,8 @@
 // The one exception, at the operator's request (2026-10-15): the memory line's button runs `belay memory review --project <p> --start`,
 // which launches the Opus archive reviewer DETACHED and returns once the review's claim shows in the store. The review writes the store and
 // spends money. It is narrowly scoped: exactly that one command; reachable ONLY from the button's onPress (view.tsx Held -> act.review ->
-// reviewPress -> dispatchReview), never from a command, a hook, a notice, a tool call, a model or a message; and it needs two presses (the
-// first only asks). The launcher is short, so a hot reload of this panel (which ends what the panel spawned) cannot end the review: the
+// reviewPress -> dispatchReview), never from a command, a hook, a notice, a tool call, a model or a message; and it needs two presses, of two
+// buttons (the first only asks, and only then is the second drawn). The launcher is short, so a hot reload of this panel (which ends what the panel spawned) cannot end the review: the
 // detached belay CLI is the parent of the Opus child (invariant 1), holds the review's claim in the store, and is read back through belay's
 // notices (review_running, review_ended), so a reloaded panel still shows it and offers no second dispatch.
 //
@@ -24,7 +24,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, Timer } from 'claude-code'
 import type { BelayMenu as BelayMenuT, BelayPanelMenu, BelayPanelSettled, BelayPanelSnap, BelayPanelWatch } from '../../types/index'
 import { argvFor, buildSnapshot, sameWatch, fatalSnapshot, fwd, launcherLine, isWindowsPath, needsRun, parseRan, parseRunFile, projectRootOf, rebindDue, rebindTarget, watchOfRunFile, refreshEvery, repoCliGuess, roundParts, type Ran, type RunFileRead } from './fetch'
-import { CONFIRM_MS, reasonProblem, reviewProject, SETTLE_ACTIONS, SETTLE_UNKNOWN, PENDING_STALE_MS, pruneSettled, settleArgs, settleKind, settleLine, settledActive, shortId, type SettleAction } from './held'
+import { CONFIRM_MS, reviewProject, SETTLE_ACTIONS, SETTLE_REASONS, SETTLE_UNKNOWN, PENDING_STALE_MS, pruneSettled, settleCommand, settleArgs, settleKind, settleLine, settledActive, shortId, type SettleAction } from './held'
 import { COMMAND_TIMEOUT_MS, MEM_TIMEOUT_MS, MENU_EVERY_MS, MENU_OPEN_EVERY_MS, ROUND_TIMEOUT_MS, SETTINGS_EVERY_MS, START_TIMEOUT_MS, TRANSCRIPT_TAIL } from './limits'
 import { calm, DEFAULT_SETTINGS, DEFAULT_UI, noticesSeen } from './model'
 import { actionId, PROFILE_KEYS, cmdToast, confirmText, cycleDraft, draftOf, gb, modelById, normBadge, normMenu, resultLine, routeFit, routingWrites, sameDraft, writeArgv, type MemAction } from './memory'
@@ -305,20 +305,24 @@ async function dispatchReview($: Host, project: string): Promise<void> {
 
 const firstLine = (s: string): string => (s.split('\n').map(l => l.trim()).find(l => l !== '') ?? '').slice(0, 200)
 
-// The review button. First press: ask (the memory line turns into a confirm). Second press inside CONFIRM_MS, for the same project:
-// dispatch. The confirm is cleared either way. Any other press clears it too (calm below), and a timeout ends it (the line checks the age).
-async function reviewPress($: Host): Promise<void> {
-  const ui = await read($, uiA)
-  const snap = await read($, snapA)
-  const project = reviewProject(snap?.held ?? null)
-  if (!project) return
+// The review takes two buttons, so that a repeat of one press does not start it. askReview: the button that is always drawn asks, and pressed again takes the question
+// back. reviewPress: the start button, drawn after it only while the question stands (CONFIRM_MS, for the same project), dispatches. Any other press clears
+// the question too (calm below).
+async function reviewAsked($: Host): Promise<{ project: string | null; asked: boolean; now: number }> {
+  const c = (await read($, uiA)).confirm
+  const project = reviewProject((await read($, snapA))?.held ?? null)
   const now = await $.clock.now()
-  if (ui.confirm && ui.confirm.project === project && now - ui.confirm.at <= CONFIRM_MS) {
-    await update($, uiA, u => ({ ...u, confirm: null }))
-    await dispatchReview($, project)
-    return
-  }
-  await update($, uiA, u => ({ ...u, confirm: { project, at: now } }))
+  return { project, asked: !!c && c.project === project && now - c.at <= CONFIRM_MS, now }
+}
+async function askReview($: Host): Promise<void> {
+  const { project, asked, now } = await reviewAsked($)
+  if (project) await update($, uiA, u => ({ ...u, confirm: asked ? null : { project, at: now } }))
+}
+async function reviewPress($: Host): Promise<void> {
+  const { project, asked } = await reviewAsked($)
+  if (!project || !asked) return
+  await update($, uiA, u => ({ ...u, confirm: null }))
+  await dispatchReview($, project)
 }
 
 // ---- the Memory menu: tabs and routing picks change what is drawn; a write needs two presses and goes through belay's own commands -------------------
@@ -406,13 +410,13 @@ async function memAct($: Host, a: MemAction): Promise<void> {
 
 // The settle of a held note that waits on the operator, inside the pane (the interactive orchestrator has no AskUserQuestion, so nothing here asks
 // a dialog). Four steps, each a press of a drawn element:
-//   1. a settle button of the open note (view.tsx SettleRow -> act.settle -> settleStart) starts the reason stage: an Input and a cancel button;
-//   2. Enter in the Input (act.reason -> reasonSubmit) checks the reason and moves to the confirm stage, which shows the exact reason;
+//   1. a settle button of the open note (view.tsx SettleRow -> act.settle -> settleStart) starts the reason stage: a button per fixed reason, a cancel button and
+//      the command that takes a reason in the person's own words;
+//   2. a reason button (act.reason -> reasonSubmit) moves to the confirm stage, which shows the exact reason. The reason buttons stay, and pick again;
 //   3. the confirm button (act.confirm -> settlePress) is the ONLY way to the write: `belay memory held settle <id> --<action> --reason <text>`;
 //   4. cancel, closing or opening a note, the note leaving the list or a change of run clears the pending state (the settleA atom).
 // The reason is one argv element. Steps 1 and 2 and cancel run no process.
 const settling = new Set<string>() // note ids whose settle is running
-let inlineFocused = false // the inline band has no focus prop: true only after a $.ui.focus on its Input was answered without a denial
 
 async function settleStart($: Host, action: SettleAction, id: string): Promise<void> {
   if (!SETTLE_ACTIONS.includes(action)) { $.ui.toast(`belay: unknown action ${action}.`); return }
@@ -424,36 +428,29 @@ async function settleStart($: Host, action: SettleAction, id: string): Promise<v
   if (settling.has(id) || settledActive((await read($, settledA))[id], snap, id)) { $.ui.toast(`belay: note ${shortId(id)} was just settled; wait for the next read before acting on it again.`); return }
   await update($, uiA, calm)
   await update($, settleA, () => ({ id, action, stage: 'reason', reason: '', title: listed.title, run: { runId: watch.runId, dataDir: watch.dataDir, cli: watch.cli, node: watch.node } }))
-  void focusReason($, snap, id) // not awaited: the Input is drawn only after this press returns, and the ring can move to it only then
 }
 
-// The Input is `autoFocus`, which takes the ring when the site takes the keyboard. A pane Button's click or hotkey can take it too, but the panel does not rely
-// on that: a docked pane is asked for the keys (`ui.open` with `focus`, a request and not a grant), which puts the ring on the autoFocus Input. That is the
-// one focus call; a second `$.ui.focus` on the docked pane is denied as redundant ("the focus moved meanwhile"), so only the inline band, which has no pane
-// to open, gets `$.ui.focus`. A refusal toasts nothing: the dim hint line in the reason stage, drawn while the pane is not focused, is the signal.
-async function focusReason($: Host, snap: BelayPanelSnap | null, id: string): Promise<void> {
-  const ui = await read($, uiA)
-  inlineFocused = false
-  if (!ui.open) return
-  const inline = (snap?.settings ?? DEFAULT_SETTINGS).pane === 'above-prompt' || !ui.placed
-  try {
-    if (inline) { const r = await $.ui.focus({ requestId: 'above-prompt', key: `reason:${id}` }); inlineFocused = !r.deny; $.ui.invalidate('ui.render') }
-    else await $.ui.open({ id: PANE, title: 'belay', focus: true })
-  } catch { /* the hint line shows while the pane is not focused */ }
-}
-
-// Enter in the reason Input. A reason that cannot be sent is toasted and the Input stays; a good one moves to the confirm stage. Nothing is run.
-async function reasonSubmit($: Host, value: string): Promise<void> {
+// A reason button. Only a word listed for the pending action moves to the confirm stage, or changes the reason there. Nothing is run.
+async function reasonSubmit($: Host, reason: string): Promise<void> {
+  await update($, uiA, calm)
   const p = await read($, settleA)
-  if (!p || p.stage !== 'reason') { $.ui.toast('belay: no reason is being asked for.'); return }
-  const reason = value.trim()
-  if (reason === '') { $.ui.toast('belay: type a reason first, or press cancel.'); return }
-  const problem = reasonProblem(reason)
-  if (problem) { $.ui.toast(problem); return }
-  await update($, settleA, s => (s && s.id === p.id && s.stage === 'reason' ? { ...s, stage: 'confirm', reason } : s))
+  if (!p || !SETTLE_REASONS[p.action].includes(reason)) { $.ui.toast('belay: no reason is being asked for.'); return }
+  await update($, settleA, s => (s && s.id === p.id && s.action === p.action ? { ...s, stage: 'confirm', reason } : s))
+}
+
+// The command for a reason in the person's own words, on one line: drawn, it wraps. A Claude Code without the call throws, which reads as not copied.
+async function copyCommand($: Host): Promise<void> {
+  await update($, uiA, calm)
+  const p = await read($, settleA)
+  const cmd = p && p.stage === 'reason' ? settleCommand(p.action, p.id, p.run.dataDir) : null
+  if (!cmd || !cmd.whole) return
+  let copied = false
+  try { copied = (await $.ui.copy({ text: `${cmd.text} ` })).isCopied } catch { /* not copied */ }
+  $.ui.toast(copied ? 'belay: command copied. Paste it in a terminal and add your reason in quotes.' : 'belay: the command was NOT copied. It is in the panel, under the button.')
 }
 
 async function settlePress($: Host, pressed: string): Promise<void> {
+  await update($, uiA, calm) // the row closes after this press, and the mark can come to stand where the review's start button is while a question stands
   const p = await read($, settleA)
   if (!p || p.stage !== 'confirm' || p.id !== pressed) { $.ui.toast('belay: no settle is waiting for a confirm.'); return }
   const { action, id, reason } = p
@@ -489,6 +486,7 @@ async function settlePress($: Host, pressed: string): Promise<void> {
 // The operator looked (belay memory held) after an unknown outcome. The row is not opened at once: it is marked re-checking, stamped now, so only a read started after
 // this decides whether the note is still there; and not while a settle of it is still running.
 async function recheckNote($: Host, id: string): Promise<void> {
+  await update($, uiA, calm)
   if (settling.has(id)) { $.ui.toast(`belay: note ${shortId(id)} is being settled; wait for it to finish.`); return }
   const at = await $.clock.now()
   await update($, settledA, m => (m[id] && (m[id]!.pending !== true || at - m[id]!.at > PENDING_STALE_MS) ? { ...m, [id]: { label: 're-checking', at } } : m))
@@ -527,11 +525,13 @@ function acts($: Host): Act {
     seen: key => { void update($, uiA, u => (u.seen.includes(key) && !u.confirm ? u : { ...calm(u), seen: u.seen.includes(key) ? u.seen : [...u.seen, key].slice(-200) })) },
     close: () => { void update($, settleA, () => null); void update($, uiA, calm).then(() => setOpen($, false)) },
     toggle: () => { void update($, settleA, () => null); void update($, uiA, calm).then(() => read($, uiA)).then(u => setOpen($, !u.open)) },
+    ask: () => { void askReview($) },
     review: () => { void reviewPress($) },
     mem: a => { void memAct($, a) },
     settle: (action, id) => { void settleStart($, action, id) },
     reason: value => { void reasonSubmit($, value) },
-    cancel: () => { void update($, settleA, () => null) },
+    copy: () => { void copyCommand($) },
+    cancel: () => { void update($, uiA, calm); void update($, settleA, () => null) },
     recheck: id => { void recheckNote($, id) },
     commit: id => { void settlePress($, id) },
     note: id => { void update($, settleA, () => null); void update($, uiA, u => ({ ...calm(u), openNote: u.openNote === id ? null : id })) }, // opening, switching or closing a note drops a pending settle
@@ -539,8 +539,8 @@ function acts($: Host): Act {
 }
 
 // What a drawing reads: the atoms, the clock and the handlers, for the width it draws at.
-async function drawCtx($: Host, E: Els, snap: BelayPanelSnap, cols: number, focused: boolean): Promise<Ctx> {
-  return { E, snap, ui: await read($, uiA), now: await $.clock.now(), cols, act: acts($), pend: await read($, settleA), focused, settled: await read($, settledA), menu: await read($, menuA) }
+async function drawCtx($: Host, E: Els, snap: BelayPanelSnap, cols: number): Promise<Ctx> {
+  return { E, snap, ui: await read($, uiA), now: await $.clock.now(), cols, act: acts($), pend: await read($, settleA), settled: await read($, settledA), menu: await read($, menuA) }
 }
 
 export function registerPanel(on: On): void {
@@ -602,7 +602,7 @@ export function registerPanel(on: On): void {
     const snap = await read($, snapA)
     if (!watch) return <Box><Text dimColor>No belay run is watched. /belay watch [run-id]</Text></Box>
     if (!snap) return <BandWaiting E={E} runId={watch.runId} errors={[]} cols={e.props.bodyColumns} />
-    const c = await drawCtx($, E, snap, e.props.bodyColumns, e.props.isFocused)
+    const c = await drawCtx($, E, snap, e.props.bodyColumns)
     return e.surface === 'terminal' ? <Pane {...c} /> : <Fallback {...c} />
   })
 
@@ -613,7 +613,7 @@ export function registerPanel(on: On): void {
     const { Box } = E
     const snap = await read($, snapA)
     if (!snap) return <BandWaiting E={E} runId={watch.runId} errors={[]} cols={e.props.bodyColumns} />
-    const c = await drawCtx($, E, snap, e.props.bodyColumns, inlineFocused) // the band has no focus prop: the hint is for the docked pane
+    const c = await drawCtx($, E, snap, e.props.bodyColumns)
     const ui = c.ui
     // Inline when the person chose above-prompt, or when the docked pane is not seated (a narrow terminal).
     const inline = ui.open && (snap.settings.pane === 'above-prompt' || !ui.placed)
