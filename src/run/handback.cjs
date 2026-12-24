@@ -70,6 +70,7 @@ function requiredLine(task) {
 // is shown whole up to LINE_MAX characters (cut in the middle beyond that), at most SHOWN of them, the rest counted. The same text rides a fix task
 // (it carries its work's acceptance), so a fixer is told what its fix is judged by.
 const LINE_MAX = 160, CHECKS_SHOWN = 6;
+const OWNED_SHOWN = 12, OWNED_ROOM = 1200; // the owned paths are named too, whole, the rest counted: a worker cannot keep inside paths it was never told
 function checksLine(task, inTree) {
   const acc = (task && task.acceptance) || {};
   const cmds = (Array.isArray(acc.commands) ? acc.commands : []).filter((c) => c && Array.isArray(c.argv) && c.argv.length && c.argv.every((a) => typeof a === 'string'));
@@ -79,7 +80,8 @@ function checksLine(task, inTree) {
   const list = names.slice(0, CHECKS_SHOWN).map((s, i) => `${i + 1}) ${s}`).join('; ') + (names.length > CHECKS_SHOWN ? `; and ${names.length - CHECKS_SHOWN} more` : '');
   const parts = [];
   if (cmds.length) parts.push(`${cmds.length === 1 ? 'this command, which must' : 'these commands, each of which must'} exit 0: ${list}`);
-  if (owned) parts.push('every file you change must be within the task\'s owned paths');
+  const paths = owned && Array.isArray(task.files_owned) ? task.files_owned : [];
+  if (owned) parts.push(`every file you change must be within the task's owned paths${paths.length ? `: ${require('./failure-words.cjs').pathList(paths, OWNED_SHOWN, OWNED_ROOM)}` : ''}`);
   const back = (Array.isArray(acc.covered_by_run_checks) ? acc.covered_by_run_checks : []).filter((c) => c && Array.isArray(c.argv));
   if (back.length) parts.push(`these commands are covered by the run's merge checks, and run for you again if those stop covering them: ${CD.labels(back, LINE_MAX).slice(0, CHECKS_SHOWN).join('; ')}${back.length > CHECKS_SHOWN ? `; and ${back.length - CHECKS_SHOWN} more` : ''}`);
   return `\n\nbelay judges your hand-back${inTree ? ' in your worktree' : ''} by ${parts.join('; and ')}.`;
