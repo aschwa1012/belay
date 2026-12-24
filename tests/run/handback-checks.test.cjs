@@ -69,16 +69,21 @@ test('checks belay cut at its own time limit are not told as failed tests; a rea
   const unrun = run('lint', { reason: 'not run', budget_ms: 540000 }, { executable: false, exit_code: null });
   const text = told([cut, unrun]);
   assert.match(text, /its own 9 minute limit/);
-  assert.match(text, /no test is known to have failed/);
+  assert.match(text, /belay has no result for these checks/);
   assert.doesNotMatch(text, /exit 1/, 'the exit code of a process belay ended says nothing');
-  assert.match(text, /No fault is known.*, commit, and release the task again\. .*"escalate": \{ "kind": "blocked"/, 'not told to fix; a release with nothing changed goes to the orchestrator');
+  assert.match(text, /, commit, and release the task again\. .*"escalate": \{ "kind": "blocked"/, 'a release with nothing changed goes to the orchestrator');
   assert.doesNotMatch(text, /Fix it|failed belay/);
   const strayed = { kind: 'files_within_owned', executable: true, passed: false, detail: { outside: ['a.js'] } };
   assert.match(told([cut, strayed]), /Fix it in your worktree/, 'a file outside the owned paths is still to be fixed');
   const mixed = told([run('unit', { stderr_tail: 'expected 3 to equal 4' }), cut]);
   assert.match(mixed, /its own 9 minute limit.*npm run unit exit 1.*"expected 3 to equal 4"/);
-  assert.doesNotMatch(mixed, /no test is known/);
-  assert.doesNotMatch(told([run('slow', { ...cut.detail, stdout_tail: 'not ok 2 - b' })]), /no test is known/, 'it printed a failure before it was cut');
+  const attempts = [{ exit_code: 1, timed_out: false, stderr_tail: 'expected 3 to equal 4' }, { exit_code: 1, timed_out: true, stderr_tail: 'starting' }];
+  const retried = told([run('slow', { ...cut.detail, attempts })]);
+  assert.match(retried, /npm run slow exit 1, then stopped on a retry: "expected 3 to equal 4"\)\. Fix it/, 'the attempt that failed is told, not the one belay stopped');
+});
+
+test('a command that could not start says why', () => {
+  assert.match(told([run('x', { spawn_error: 'cwd does not exist: C:/w/gone' }, { executable: false, exit_code: null })]), /could not start: "cwd does not exist: C:\/w\/gone"/);
 });
 
 test('a builder in its own tree is also told the run\'s merge checks, with the branch it merges, in the same size limits; nobody else', async () => {

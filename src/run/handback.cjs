@@ -22,9 +22,18 @@ const isVerdict = (task) => !!(task && task.acceptance && task.acceptance.verdic
 // One fact line per task a verdict task depends on: belay's own acceptance result from that task's latest results, at the head
 // they were judged on. A result marked stale (judged under an acceptance since amended) is not stated. A fact only.
 // `getTask(id)` reads a task row; a task that cannot be read, or has no results, adds nothing.
-// A command is named as its builder was shown it (check-dedup.cjs label: up to LINE_MAX characters, a longer one cut in the middle with a mark).
+// A command is named in the builder's form (checksLine): up to LINE_MAX characters, a longer one cut in the middle with a mark, and the folder it ran in when
+// that is one below the task's tree (a check records the full path, which is left out when it is not under the tree).
 const SHOWN = 3;
-const nameOf = (c) => (c.kind === 'command' && Array.isArray(c.argv) ? CD.label(c.argv, LINE_MAX) : String(c.kind || ''));
+function namesOf(checks, tree) {
+  const isCommand = (c) => c.kind === 'command' && Array.isArray(c.argv);
+  const labels = CD.labels(checks.filter(isCommand), LINE_MAX);
+  return checks.map((c) => {
+    if (!isCommand(c)) return String(c.kind || '');
+    const cwd = tree && c.detail && c.detail.cwd ? path.relative(tree, c.detail.cwd).replace(/\\/g, '/') : '';
+    return `${labels.shift()}${cwd && !cwd.startsWith('..') && !path.isAbsolute(cwd) ? ` (cwd ${cwd})` : ''}`;
+  });
+}
 // A builder in its own tree is also told the run's merge checks: belay runs them on the merged integration head at every integrate, and adds them to the
 // hand-back's evaluation when the tree holds that head (a conflict, checks or merge-fix round merges it in). They can be run in the tree before the hand-back either way. `getRun` reads the run row; a failed read, or a run without merge checks, adds nothing.
 async function runChecksLine(getRun, task) {
@@ -51,7 +60,7 @@ async function facts(getTask, assigned, getRun) {
     try { t = await getTask(id); } catch { t = null; }
     const r = t && t.results;
     if (!r || typeof r !== 'object' || r.stale || !Array.isArray(r.checks) || !r.checks.length || !r.head_sha) continue; // no head, no fact: it cannot be said what the result was judged at
-    const names = r.checks.slice(0, SHOWN).map(nameOf).join('; ') + (r.checks.length > SHOWN ? `; and ${r.checks.length - SHOWN} more` : '');
+    const names = namesOf(r.checks.slice(0, SHOWN), t.worktree && t.worktree.path).join('; ') + (r.checks.length > SHOWN ? `; and ${r.checks.length - SHOWN} more` : '');
     const judged = String(r.head_sha), now = current ? String(current) : '';
     const moved = now && !now.startsWith(judged) && !judged.startsWith(now) ? `; the tree is now at ${now.slice(0, 12)}` : ''; // the reviewer judges the tree as it is now
     lines.push(`belay's acceptance checks for ${id} ${r.passed === true ? 'passed' : 'did not pass'} at ${judged.slice(0, 12)}${moved} (${names}).`);
