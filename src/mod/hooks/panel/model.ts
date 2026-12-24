@@ -110,7 +110,7 @@ function normAgent(raw: unknown): BelayAgent | null {
     ctxTokens: num(a.context_tokens), ctxWindow: num(a.context_window), ctxPct: num(a.context_pct),
     costUsd: num(a.cost_usd), costSource: str(a.cost_source), costBasis: str(a.cost_basis),
     cache: normCache(a.cache), task,
-    launchMode: str(a.permission_mode) ?? str(a.launch_mode), version: str(a.claude_code_version) ?? str(a.version),
+    launchMode: str(a.permission_mode), version: str(a.claude_code_version),
     pid: num(a.pid), startedAtMs: num(a.started_at_ms), exitedAtMs: num(a.exited_at_ms), ...normAgentExtras(a),
   }
 }
@@ -128,15 +128,14 @@ export function normAgents(json: unknown): AgentsRead {
     agents: num(f.agents) ?? agents.length, totalCostUsd: num(f.total_cost_usd), notRecorded: num(f.cost_not_recorded) ?? 0,
     asOfMs: num(f.as_of_ms), highestCtxPct: num(f.highest_context_pct),
   } : null
-  const run = obj(j.run) ?? {}
-  const tc = obj(j.tasks) ?? obj(run.tasks)
+  const tc = obj(j.tasks)
   const held = new Set(agents.filter(a => a.task).map(a => a.task!.id)).size
   const tasks = tc ? { done: num(tc.done), total: num(tc.total), held } : held ? { done: null, total: null, held } : null
   return {
-    runId: str(j.run_id), mode: modeOf(str(j.mode) ?? str(run.mode)),
+    runId: str(j.run_id), mode: modeOf(str(j.mode)),
     startedAtMs: num(j.started_at_ms), pausedAtMs: num(j.paused_at_ms), pausedBy: str(j.paused_by), belay: normBelay(j.belay), endedAtMs: num(j.ended_at_ms),
     tasks, maxFixRounds: num(j.max_fix_rounds), fixHardCap: num(j.fix_hard_cap), fixHardCapSource: str(j.fix_hard_cap_source),
-    embedder: str(j.embedder) ?? str(run.embedder), retrievalModels: normRetrievalModels(j.retrieval_models), agents, footer,
+    embedder: str(j.embedder), retrievalModels: normRetrievalModels(j.retrieval_models), agents, footer,
   }
 }
 
