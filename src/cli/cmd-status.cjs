@@ -42,6 +42,7 @@ function renderText(receipt) {
     else if (r.ended_at != null) life = `ended at ${r.ended_at}: ${r.exit_reason}`;
     else life = `not running: adapter pid ${r.adapter_pid} is not alive, and the run was never ended`;
     lines.push(`run: ${r.id} epoch ${r.epoch} ${life}`);
+    if (r.background_hold) lines.push(`run: ${require('../core/run-background-hold.cjs').line(r.background_hold)}`);
     // ADR 0034: a run paused by an embedder failure says so, with the worker, the call and the cause.
     if (r.embed_bounds) lines.push(`embedder: ${r.embed_bounds} index-query embed${r.embed_bounds === 1 ? '' : 's'} hit the ${require('../core/spawn-bounds.cjs').SPAWN_EMBED_MS} ms spawn bound (E_EMBED_BOUND); those workers' index was built from the texts that had embedded (when none had, nothing is listed and the worker is told the notes could not be ranked)`);
     if (r.index_bounds) lines.push(`index: ${r.index_bounds} first-message index${r.index_bounds === 1 ? '' : 'es'} hit the index bound (E_INDEX_BOUND): refused under on_embedder_failure required, or built without its vector lists otherwise; fix the embedder (belay doctor checks it)`);

@@ -116,7 +116,7 @@ test('BELAY_ENV_ALLOW passes the named variables and refuses billing, credential
 });
 
 test('verifyClaudeReady refuses an init with no apiKeySource (fail closed)', () => {
-  const r = verifyClaudeReady({ id: 'w' }, { claude_code_version: '2.1.290', mcp_servers: [{ name: 'belay', status: 'connected' }] });
+  const r = verifyClaudeReady({ id: 'w' }, { claude_code_version: '2.1.354', mcp_servers: [{ name: 'belay', status: 'connected' }] });
   assert.equal(r.ok, false);
   assert.match(r.reason, /no apiKeySource/);
 });
@@ -132,12 +132,12 @@ test('the Claude Code ready event carries the init apiKeySource', () => {
 
 test('verifyClaudeReady refuses any apiKeySource but "none", naming it, before the MCP and surface checks', () => {
   for (const source of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'apiKeyHelper', 'oauth']) {
-    const r = verifyClaudeReady({ id: 'w' }, { api_key_source: source, claude_code_version: '2.1.290', mcp_servers: [{ name: 'belay', status: 'connected' }] });
+    const r = verifyClaudeReady({ id: 'w' }, { api_key_source: source, claude_code_version: '2.1.354', mcp_servers: [{ name: 'belay', status: 'connected' }] });
     assert.equal(r.ok, false);
     assert.ok(r.reason.includes(`"${source}"`), r.reason);
     assert.match(r.reason, /subscription/);
   }
-  const ok = verifyClaudeReady({ id: 'w' }, { api_key_source: 'none', claude_code_version: '2.1.290', mcp_servers: [] });
+  const ok = verifyClaudeReady({ id: 'w' }, { api_key_source: 'none', claude_code_version: '2.1.354', mcp_servers: [] });
   assert.ok(!/apiKeySource/.test(ok.reason || ''), 'the subscription value passes this gate and fails only on what follows it');
 });
 

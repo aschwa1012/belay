@@ -59,7 +59,7 @@ function forType(defaults, type) {
 
 // What a launch does with the lists: `denied` (the tools) joins the `--disallowedTools` list, `servers` become `deniedMcpServers` entries
 // in belay's settings file (the server is then never started; `--disallowedTools mcp__<server>` only hid its tools and left it
-// connected), `plugins` become `enabledPlugins: false` entries, `instructions` join `claudeMdExcludes`, and `labels` are what the
+// connected), `plugins` become `enabledPlugins: false` entries, `instructions` join `claudeMdExcludes` with a leading `~` made the home folder, and `labels` are what the
 // surface record states (names only: a path may sit under the user's folder, so an instruction exclusion is a count).
 function apply(ex) {
   const e = ex || EMPTY();
@@ -67,7 +67,7 @@ function apply(ex) {
     denied: [...e.tools],
     servers: [...e.mcp_servers],
     plugins: [...e.plugins],
-    instructions: [...e.instructions],
+    instructions: e.instructions.map((p) => p.replace(/^~(?=\/|$)/, () => require('node:os').homedir().replace(/\\/g, '/'))), // Claude Code does not expand `~` in claudeMdExcludes (measured on 2.1.357)
     labels: [
       ...e.tools.map((t) => `tool ${t}`),
       ...e.mcp_servers.map((s) => `mcp server ${s}`),

@@ -76,10 +76,10 @@ for (const [label, fakeMode, effective, degraded] of [
       assert.equal(row.permission_mode_requested, 'auto');
       assert.equal(row.permission_mode_effective, effective);
       assert.equal(row.permission_mode_degraded, degraded);
-      assert.equal(row.claude_code_version, '2.1.280-fake');
+      assert.equal(row.claude_code_version, '2.1.354-fake');
       const stored = await core.worker.get({ worker_id: 'w1' });
       assert.equal(stored.permission_mode_effective, effective, 'the store holds the effective mode, not just the receipt');
-      assert.equal(stored.claude_code_version, '2.1.280-fake');
+      assert.equal(stored.claude_code_version, '2.1.354-fake');
       const argv = JSON.parse(fs.readFileSync(path.join(sb.data, 'workers', 'w1', 'argv.json'), 'utf8'));
       const flat = JSON.stringify(argv);
       assert.ok(flat.includes('"--permission-mode","auto"'), `the launch asked for auto: ${flat.slice(0, 300)}`);
@@ -202,14 +202,14 @@ test('the real core stores the three columns, which reach every store through th
   }
 });
 
-// ADR 0021 amendment 3: the floor is the operator's, because Opus 5.5 is served from 2.1.280 on.
-test('compareVersions reads the leading dotted numbers, and the floor is 2.1.280', () => {
+// The Claude 5.6 models, belay's defaults, arrived in 2.1.354.
+test('compareVersions reads the leading dotted numbers, and the floor is 2.1.354', () => {
   const { compareVersions, MIN_CLAUDE_CODE_VERSION } = require('../../src/run/ready.cjs');
-  assert.equal(MIN_CLAUDE_CODE_VERSION, '2.1.280');
-  assert.equal(compareVersions('2.1.268', '2.1.280'), -1);
-  assert.equal(compareVersions('2.1.281', '2.1.280'), 1);
-  assert.equal(compareVersions('2.1.280-fake', '2.1.280'), 0);
-  assert.equal(compareVersions('2.2.0', '2.1.280'), 1);
+  assert.equal(MIN_CLAUDE_CODE_VERSION, '2.1.354');
+  assert.equal(compareVersions('2.1.353', '2.1.354'), -1);
+  assert.equal(compareVersions('2.1.355', '2.1.354'), 1);
+  assert.equal(compareVersions('2.1.354-fake', '2.1.354'), 0);
+  assert.equal(compareVersions('2.2.0', '2.1.354'), 1);
   assert.equal(compareVersions('10.0.0', '9.9.9'), 1);
 });
 
@@ -218,11 +218,11 @@ test('spawn refuses a Claude Code older than the floor with E_NO_READY naming bo
   const core = createFakeCore();
   const m = mgr(sb, core);
   const saved = process.env.FAKE_CLAUDE_CODE_VERSION;
-  process.env.FAKE_CLAUDE_CODE_VERSION = '2.1.268';
+  process.env.FAKE_CLAUDE_CODE_VERSION = '2.1.353';
   try {
     await assert.rejects(
       m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hello', worker_id: 'w-old' }),
-      (e) => e.code === 'E_NO_READY' && /2\.1\.268/.test(JSON.stringify(e.details || e.message)) && /2\.1\.280/.test(JSON.stringify(e.details || e.message)),
+      (e) => e.code === 'E_NO_READY' && /2\.1\.353/.test(JSON.stringify(e.details || e.message)) && /2\.1\.354/.test(JSON.stringify(e.details || e.message)),
     );
     const stored = await core.worker.get({ worker_id: 'w-old' });
     assert.equal(stored.state, 'dead', 'a refused launch leaves a dead row, never a running one');

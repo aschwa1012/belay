@@ -62,6 +62,7 @@ test('end to end: after belay settings memory.on_embedder_failure keyword, docto
     const d = cli(dir, ['doctor']);
     assert.doesNotMatch(d.stdout, /^not ready to run/);
     assert.match(d.stdout, /^ready to run: /);
+    assert.ok(d.stdout.includes(`belay needs Claude Code ${require('../../src/run/ready.cjs').MIN_CLAUDE_CODE_VERSION}`), 'doctor names the version the launch check holds');
     const i = cli(dir, ['init', '--no-fetch']);
     assert.doesNotMatch(i.stdout, /a run does not start without it/);
     assert.match(i.stdout, /\nnext: belay run --interactive\n/);

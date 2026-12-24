@@ -41,6 +41,7 @@ async function idleClose(c) {
     const by = kept.length ? `worker.list; pid dead (seen dead at ${kept.map((w) => `${w.id} ${w.pid_dead_seen_at}`).join(', ')} by ${[...new Set(kept.map((w) => w.pid_dead_by))].join(', ')}, and the number reads alive since: another process may hold it), awaiting the detector's row` : "worker.list; pid dead, awaiting the detector's row";
     recordHold(turnAtCall, busy, awaiting, by, pendingIds, parked, live);
   } else {
+    state.heldByBackground = !!bg && busy.length === 0 && state.pendingWrites.length === 0 && parked.length === 0 && live.length === bg.holds().length; // nothing else holds it: `belay status` says so (background-hold-note.cjs)
     recordHold(turnAtCall, busy, awaiting, 'worker.list', pendingIds, parked, live);
   }
   return false;

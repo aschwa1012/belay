@@ -9,7 +9,7 @@ const path = require('node:path');
 const os = require('node:os');
 
 // Where the Claude Code and Codex CLI executables are found: exe-discovery.cjs (env, then config, then PATH).
-// belay needs Claude Code 2.1.280 or later (ready.cjs MIN_CLAUDE_CODE_VERSION). The executable itself, not
+// belay needs Claude Code 2.1.354 or later (ready.cjs MIN_CLAUDE_CODE_VERSION). The executable itself, not
 // the npm `claude.cmd` shim, since Node spawns no .cmd without a shell.
 const ED = require('./exe-discovery.cjs');
 const { isPathId, pathIdMessage } = require('../core/path-id.cjs'); // pure
@@ -312,7 +312,7 @@ function writeOrchestratorFiles({ dir, runId, dataDir, mcpPath, settingsPath, lo
   // context experiment that is not hygiene but the measurement itself — a plugin's hooks would
   // inject bytes into the very token series being compared.
   const plugins = readPluginConfig(settingsPath);
-  fs.writeFileSync(orchSettingsPath, JSON.stringify(require('./pass-orchestrator.cjs').keepMemory(require('./pass-argv.cjs').settingsFor({ ...workerSettings(plugins.names, { cwd, allowAttribution, userAttribution: plugins.attribution }), ...(killGuard ? { hooks: guardHooks() } : {}) }, pass), pass), null, 2) + '\n'); // headless only: the interactive orchestrator is the operator's own session; pass: no plugin-disable block, the live global file excluded
+  fs.writeFileSync(orchSettingsPath, JSON.stringify(require('./pass-argv.cjs').settingsFor({ ...workerSettings(plugins.names, { cwd: pass ? null : cwd, allowAttribution, userAttribution: plugins.attribution }), ...(killGuard ? { hooks: guardHooks() } : {}) }, pass), null, 2) + '\n'); // the guard hook headless only: the interactive orchestrator is the operator's own session; pass: no plugin-disable block and no hygiene block (`cwd` null), so instruction files and auto memory are as in the user's own session
   return { mcpJsonPath, settingsPath: orchSettingsPath, plugins, dir: outDir };
 }
 

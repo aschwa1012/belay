@@ -50,7 +50,7 @@ function checkDebugLog(text, requested = {}) {
   else {
     facts.version = v[1];
     checks.push(compareVersions(v[1], floor) < 0
-      ? fail('version', `Claude Code ${v[1]} is below the floor ${floor}`)
+      ? fail('version', `Claude Code ${v[1]} is below the floor ${floor}; update Claude Code`)
       : pass('version', v[1]));
   }
 
