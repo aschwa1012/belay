@@ -24,6 +24,7 @@ function systemAutocrlf() {
 test('an unchanged CRLF file with a new mtime is clean through G.dirtyPaths when the system config sets autocrlf', async (t) => {
   if (systemAutocrlf() !== 'true') return t.skip('the host\'s system git config does not set core.autocrlf=true');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-crlf-')).split(path.sep).join('/');
+  process.env.HOME = process.env.XDG_CONFIG_HOME = dir; // the developer's own ~/.gitconfig may set autocrlf, which wins over the system's
   try {
     const sh = (...a) => {
       const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd: dir, encoding: 'utf8', windowsHide: true });

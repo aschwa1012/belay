@@ -50,6 +50,16 @@ test('the overrides come from one config read; the system line-ending keys come 
   assert.ok(pairs(le).includes('core.symlinks=false'));
 });
 
+test('a system line-ending key is passed back only when no other scope sets it', async () => {
+  for (const key of ['core.autocrlf', 'core.eol', 'core.safecrlf', 'core.symlinks']) {
+    for (const [scope, value, back] of [[null, '', true], ['global', 'false', false], ['local', 'input', false], ['worktree', 'true', false], ['global', undefined, false]]) {
+      const entries = [['system', key, 'x'], ...(scope ? [[scope, key, value]] : [])];
+      const got = pairs(await GS.filterOverrides(fakeRun(entries).run, 'git', '.', {}, 1000, { lineEndings: true }));
+      assert.deepStrictEqual(got, back ? [`${key}=x`] : [], `${key}, ${scope} ${value}`);
+    }
+  }
+});
+
 test('git is found on PATH or the path cannot exist; there is no bare fallback', () => {
   const saved = { PATH: process.env.PATH, Path: process.env.Path };
   try {
