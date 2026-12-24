@@ -16,6 +16,7 @@ import { agentNote, belayView, IDLE_TEXT, pausedText, unknownText } from './acti
 import { Activity, Fatal, Footer, Header, hhmm, Legend, Notices, taskSegs, widthOf } from './sections'
 import { BRAND, ERR, headSeg, OK, WARN } from './theme'
 import { modelRows } from './warm'
+import { unreadLine, unreadWord } from './unread'
 
 export type { Act, Ctx, Els }
 
@@ -315,6 +316,8 @@ export function Fallback(c: Ctx) {
     if (snap.held.count > 0) lines.push([{ t: `◇ ${heldLine(snap.held, now)}`, c: WARN }])
   }
   for (const n of snap.notices) lines.push([{ t: `${TONE[n.tone].glyph} ${n.text}`, c: TONE[n.tone].color, dim: ui.seen.includes(n.key) }])
+  const u = snap.noticesUnread
+  if (u) for (const t of wrapHard(`${u.gap === 'notes' ? '' : 'notices '}${unreadWord(u)}: ${unreadLine(u)}`, cols)) lines.push([{ t, dim: true }])
   if (snap.mode === 'headless') for (const e of (snap.transcript ?? []).slice(-5)) lines.push([{ t: e.text, dim: e.kind !== 'text' }])
   const stale = staleLine(snap)
   if (stale) lines.push([{ t: stale, dim: true }])
