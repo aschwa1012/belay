@@ -340,6 +340,7 @@ class Parser {
             is_error: !!j.is_error,
             subtype: j.subtype || null,
             text: typeof j.result === 'string' ? j.result : '',
+            ...(j.is_error && Array.isArray(j.errors) ? { error_text: j.errors.filter((e) => typeof e === 'string').join('; ') } : {}), // some error results carry their message here and not in `result`
             duration_ms: typeof j.duration_ms === 'number' ? j.duration_ms : null,
             externally_triggered: externally,
             answers_write: answersWrite,

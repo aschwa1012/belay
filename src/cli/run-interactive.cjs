@@ -83,12 +83,12 @@ function applyConsole(partial, ce) {
   partial.ended_by = partial.primary_cause ? `${partial.primary_cause}; then ${FAST_CLOSE_ENDED_BY}` : FAST_CLOSE_ENDED_BY;
 }
 
-// Headless: the stdin-close rule ended the run. Interactive: claude exited 0 with a proven (or not-reached)
+// Headless: the stdin-close rule ended the run, and its orchestrator did not fail (a failed turn's quoted text could hold any words). Interactive: claude exited 0 with a proven (or not-reached)
 // surface, no fast close and a completed close (decision 6, L2).
 function endedCleanly(mode, partial, closed = true) {
   if (!partial) return false;
   if (mode === 'interactive') return partial.interactive_clean === true && partial.fast_close !== true && !!closed;
-  return /stdin closed/.test(partial.ended_by);
+  return !partial.ended_early && /stdin closed/.test(partial.ended_by);
 }
 
 // Awaits `p`. Headless (no console): plain. Interactive with a SIGHUP recorded: cut at the fast close's budget less
