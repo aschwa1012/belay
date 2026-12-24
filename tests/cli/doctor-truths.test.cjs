@@ -31,16 +31,14 @@ function project(t, { config = KEYWORD, spec = null, git = true } = {}) {
   return { dir, home };
 }
 
-const IDENTITY = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' };
-
-function doctor({ dir, home }, args = [], env = IDENTITY) {
-  const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(GIT_|EMAIL$|XDG_CONFIG_HOME$|PROGRAMDATA$|HOME)/i.test(k)));
+function doctor({ dir, home }, args = []) {
+  const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(GIT_|HOME)/i.test(k)));
   const r = spawnSync(process.execPath, [CLI, 'doctor', ...args], { cwd: dir, encoding: 'utf8', windowsHide: true, timeout: 60000,
-    env: { ...base, HOME: home, USERPROFILE: home, GIT_CONFIG_SYSTEM: path.join(home, 'none'), BELAY_CLAUDE_EXE: FAKE, BELAY_MODEL_CACHE: path.join(home, 'cache'), ...env } });
+    env: { ...base, HOME: home, USERPROFILE: home, GIT_CONFIG_NOSYSTEM: '1', BELAY_CLAUDE_EXE: FAKE, BELAY_MODEL_CACHE: path.join(home, 'cache') } });
   assert.strictEqual(r.status, 0, r.stderr);
   return r.stdout;
 }
-const rowOf = (p, check, env) => JSON.parse(doctor(p, ['--json'], env)).checks.find((c) => c.check === check);
+const rowOf = (p, check) => JSON.parse(doctor(p, ['--json'])).checks.find((c) => c.check === check);
 
 test('a folder with no git is not ready to run, unless the project turned the plan off', (t) => {
   const none = project(t, { git: false });
@@ -53,18 +51,19 @@ test('a config that a run refuses is not ready to run, and doctor gives the reas
   const bad = project(t, { config: { ...KEYWORD, agents: { coder: { effort: 'huge' } } } });
   assert.match(doctor(bad), /^not ready to run: run-config needs action/);
   assert.match(rowOf(bad, 'run-config').evidence, /agents\.coder\.effort must be one of/);
+  assert.match(rowOf(project(t, { spec: { worktree: '.', mode: 'interactive', timeout_ms: 60000 } }), 'run-config').evidence, /takes no timeout_ms/);
   assert.match(doctor(project(t)), /^ready to run/);
 });
 
 test('no git name and email is said at the top; one set anywhere git reads, or behind an include, is not', (t) => {
   const p = project(t);
-  const out = doctor(p, [], {});
+  const out = doctor(p);
   assert.match(out, /^ready to run.*\ncheck first: git-identity/);
   assert.match(out, /git config --global user\.email/);
   fs.writeFileSync(path.join(p.home, '.gitconfig'), '[includeIf "gitdir:C:/work/"]\n\tpath = work.inc\n');
-  assert.deepStrictEqual([rowOf(p, 'git-identity', {}).verdict, rowOf(p, 'git-identity', {}).state], ['ok', 'unknown']);
+  assert.deepStrictEqual([rowOf(p, 'git-identity').verdict, rowOf(p, 'git-identity').state], ['ok', 'unknown']);
   fs.writeFileSync(path.join(p.home, '.gitconfig'), '[user]\n\tname = "A B" ; me\n');
-  assert.strictEqual(rowOf(p, 'git-identity', {}).verdict, 'missing', 'a name with no email is not enough');
+  assert.strictEqual(rowOf(p, 'git-identity').verdict, 'missing', 'a name with no email is not enough');
   fs.writeFileSync(path.join(p.dir, '.git', 'config'), '[core]\n\tbare = false\n[User] email = a@example.com\n');
-  assert.strictEqual(rowOf(p, 'git-identity', {}).verdict, 'ok');
+  assert.strictEqual(rowOf(p, 'git-identity').verdict, 'ok');
 });

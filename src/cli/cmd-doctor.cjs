@@ -236,15 +236,25 @@ function pricesChecks(found) {
   return [r.error ? row('prices', ERROR, `${r.error}; belay run refuses to start until it is fixed (belay settings shows the table in force)`, { path: found.path, fix: 'edit the prices block of belay.config.json' }) : row('prices', OK, `${r.models.length} model${r.models.length === 1 ? '' : 's'} priced in belay.config.json, merged over the built-in table`, { path: found.path })];
 }
 
-// The config, and belay-spec.json when there is one, parsed as `belay run --interactive` parses them here: what is refused there is refused
-// here, with the same reason. { rows, parsed }: `parsed` is null when there is nothing to parse, or it was refused.
+// Why a run in `mode` refuses a spec that parsed, as cmd-run.cjs decides it, or null. With no prompt_file, belay's own template stands in.
+function modeRefusal(mode, parsed) {
+  if (parsed.shippedOnly && mode !== 'interactive') return 'a headless run has no brief: the spec names neither "brief_file" nor "prompt_file"';
+  const promptText = parsed.promptText === null ? require('./run-brief.cjs').shippedTemplate(mode).text : parsed.promptText;
+  return require('./run-interactive.cjs').refusal(mode, { ...parsed, promptText });
+}
+
+// The config, and belay-spec.json when there is one, checked as `belay run` checks them. A spec can be run in its own mode or with
+// --interactive: refused in both is an error, refused only in its own mode is said. { rows, parsed }: `parsed` is null when there is
+// nothing to parse, or the parse was refused.
 function runConfigCheck(found, cwd) {
   if (!found.found || found.parse_error) return { rows: [], parsed: null };
   const chosen = require('./run-default-spec.cjs').resolveSpec([], true, cwd, found);
   const parsed = require('./run-spec.cjs').parseSpec(chosen.specPath, cwd, { found, defaultSpec: chosen.defaultSpec, interactive: true });
   const read = chosen.specPath ? `${found.path} and ${chosen.specPath}` : found.path;
-  if (parsed.error) return { rows: [row('run-config', ERROR, `${parsed.error}; belay run refuses to start until it is fixed`, { path: found.path })], parsed: null };
-  return { rows: [row('run-config', OK, `belay run accepts the settings in ${read}`, { path: found.path })], parsed };
+  const own = parsed.error || modeRefusal(parsed.mode, parsed);
+  const refused = parsed.error || (own && modeRefusal('interactive', parsed) ? own : null);
+  if (refused) return { rows: [row('run-config', ERROR, `${refused}; belay run refuses to start until it is fixed`, { path: chosen.specPath || found.path })], parsed: parsed.error ? null : parsed };
+  return { rows: [row('run-config', OK, own ? `belay run --interactive accepts the settings in ${read}; without --interactive the spec is refused: ${own}` : `belay run accepts the settings in ${read}`, { path: found.path })], parsed };
 }
 
 // belay cuts each worker's tree from a commit: with no repository, or one with no commit, the plan's first build fails. A project whose plan
@@ -253,10 +263,12 @@ function repositoryCheck(found, cwd, parsed) {
   const R = require('./repo-state.cjs');
   const dir = parsed ? parsed.worktree : found.found ? found.dir : C.writeDirOf(cwd);
   const r = R.repoState(dir);
-  if (r.state === 'no_commit') return row('repository', ERROR, `${R.NO_COMMIT_MESSAGE}`, { path: dir, fix: R.FIRST_COMMIT.join(' && '), state: r.state });
-  if (r.state === 'no_git' && !(parsed && !parsed.levers.policy_default)) {
-    const steps = ['git init', 'belay init --gitignore', ...R.FIRST_COMMIT]; // the second keeps the run store out of the commit
-    return row('repository', ERROR, `${dir} is not in a git repository: belay builds each task in its own worktree, cut from a commit. Run ${steps.map((c) => `\`${c}\``).join(', then ')}`, { path: dir, fix: steps.join(' && '), state: r.state });
+  const planOff = !!parsed && !parsed.levers.policy_default;
+  if (!planOff && !statOf(require('../core/git-safe.cjs').gitPath())) return row('repository', ERROR, 'git was not found on PATH, and belay builds each task in its own git worktree: install Git for Windows, then open a new terminal', { path: dir, state: 'git_not_found' });
+  if (r.state === 'no_commit') return row('repository', ERROR, `${R.NO_COMMIT_MESSAGE} (in ${dir})`, { path: dir, fix: R.FIRST_COMMIT.join(' && '), state: r.state });
+  if (r.state === 'no_git' && !planOff) {
+    const steps = ['git init', ...(!found.found || dir === found.dir ? ['belay init --gitignore'] : []), ...R.FIRST_COMMIT]; // belay init keeps the run store, which is beside the config, out of the commit
+    return row('repository', ERROR, `${dir} is not in a git repository: belay builds each task in its own worktree, cut from a commit. In ${dir}, run ${steps.map((c) => `\`${c}\``).join(', then ')}`, { path: dir, fix: steps.join(' && '), state: r.state });
   }
   const what = { no_git: 'not a git repository: this project has the plan off, so a run works, with no worker trees', detached: `HEAD is detached at ${(r.sha || '').slice(0, 12)}: trees are cut from that commit`, branch: `on ${r.ref}, which has a commit`, unknown: 'the repository layout is not one doctor reads; belay will find out when it cuts a tree' }[r.state];
   return row('repository', OK, what, { path: dir, state: r.state });
