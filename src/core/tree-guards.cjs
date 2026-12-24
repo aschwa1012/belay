@@ -109,7 +109,7 @@ async function pinHead(rec, owner) {
   const ok = await G.run(rec.repo, ['check-ref-format', ref]);
   if (!ok.ok) throw fail(`${ref} is not a valid ref name`);
   // hooks off, as every belay git read has them (a reference-transaction hook is the repository's code): a rejecting hook cannot make a pin fail
-  const w = await G.run(rec.repo, ['-c', `core.hooksPath=${NO_HOOKS}`, 'update-ref', ref, sha, '']);
+  const w = await G.run(rec.repo, [...NO_HOOKS, 'update-ref', ref, sha, '']);
   const back = await G.run(rec.repo, ['rev-parse', '--verify', '--quiet', ref]);
   if (!back.ok || back.stdout.trim() !== sha) throw fail(w.ok ? `${ref} reads back as another value` : `git update-ref: ${(w.stderr || '').split('\n')[0]}`);
   return { ref, sha };

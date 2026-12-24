@@ -81,7 +81,7 @@ async function prune(E, caller, args) {
   if (pinState.note && !out.landed_note) out.landed_note = pinState.note;
   if (yes && args.drop_pins === true) {
     for (const p of out.pins.filter((x) => x.droppable)) {
-      const d = await G.run(p.repo, ['-c', `core.hooksPath=${NO_HOOKS}`, 'update-ref', '-d', p.ref, p.sha]);
+      const d = await G.run(p.repo, [...NO_HOOKS, 'update-ref', '-d', p.ref, p.sha]);
       if (d.ok) out.pins_dropped.push(p.ref); else out.failed.push({ run_id: null, task_ids: [], path: p.repo, branch: null, code: 'E_GIT', error: `${p.ref} could not be dropped: ${d.stderr.split('\n')[0]}` });
     }
     out.pins = out.pins.filter((p) => !out.pins_dropped.includes(p.ref));
