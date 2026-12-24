@@ -108,7 +108,7 @@ function mergeText(r, who = new Map()) {
   const missed = (r.not_merged || []).map((m) => `  not merged ${m.task_id} (${m.reason})`);
   // A stopped integration still checks what landed before it, so the checks print whatever the state.
   const checks = r.checks ? [...r.checks.map((c) => `  ${c.passed ? 'pass' : c.not_finished ? 'UNFINISHED' : 'FAIL'} ${c.argv.join(' ')} (${c.task_ids.join(',')})`), `  passed: ${r.passed}`]
-    : p ? ['  no checks ran on it'] : r.merged.length && r.state !== 'merging' ? ['  merged work unchecked'] : [];
+    : p ? ['  no checks ran on it'] : r.merged.length && r.state !== 'merging' ? [`  ${['merged', 'evaluated'].includes(r.state) ? 'merged, not checked' : 'merged work unchecked'}`] : [];
   return [head, ...ready, ...merged, ...skippedLines(r, who), ...stop, ...missed, ...checks, ...unmoved, ...treeLeft, ...land, ''].join('\n');
 }
 
@@ -201,7 +201,9 @@ async function write(ctx, core) {
         task_ids: rest, ...(opts.into ? { into: opts.into } : {}), ...(opts.base ? { base: opts.base } : {}), ...(opts['no-evaluate'] ? { evaluate: false } : {}), ...(opts['take-over'] ? { take_over: true } : {}),
       });
       const prepared = isPrepared(row); // nothing landed, whatever its checks said: exit 1
-      const good = !prepared && (row.state === 'merged' || (row.state === 'evaluated' && row.passed === true));
+      // Exit 0: the branch holds the work and nothing the user asked for failed. With --no-evaluate no check was asked for; one that ran anyway still counts.
+      const unasked = !!opts['no-evaluate'] && row.passed === null && !(row.checks || []).length && row.merged.length > 0;
+      const good = !prepared && (row.state === 'merged' || (row.state === 'evaluated' && (row.passed === true || unasked)));
       if (prepared) {
         const tasks = [];
         for (const id of row.prepared.task_ids) {

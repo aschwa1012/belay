@@ -168,6 +168,15 @@ test('a merge into the checked-out branch exits 1, says the branch did not move,
   assert.ok(fs.existsSync(`${repo}/landed.txt`));
 });
 
+test('--no-evaluate into a branch of the user that is not checked out lands, says it was not checked, and exits 0', async () => {
+  const t = await doneTask({ 'quick.txt': 'q\n' }, [keep]);
+  git(repo, 'branch', 'feature/quick');
+  const r = await belay(['worktree', 'merge', t.id, '--into', 'feature/quick', '--no-evaluate', '--data', data], repo);
+  assert.strictEqual(r.code, 0, r.err);
+  assert.match(r.out, /merged, not checked/);
+  assert.strictEqual(git(repo, 'show', 'feature/quick:quick.txt'), 'q');
+});
+
 test('a removal that leaves files on disk names them and exits 1', async () => {
   const t = await doneTask({ 'left.txt': 'l\n' }, [keep]);
   const w = (await orch.task.get({ task_id: t.id })).worktree;
