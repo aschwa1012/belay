@@ -74,10 +74,12 @@ test('the receipt counts the ignored files that go with a tree', async () => {
   fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), '*.log\n');
   const { id, w } = await treeTask();
   write(w.path, 'build/out.log', 'x\n');
+  fs.unlinkSync(path.join(w.path, 'node_modules')); // an install put a real folder in the link's place, so it goes with the tree too
+  write(w.path, 'node_modules/dep/index.js', 'x\n');
   await end(id);
   const r = entryFor((await sweep()).removed, id);
-  assert.strictEqual(r.ignored_removed.paths, 1);
-  assert.deepStrictEqual(r.ignored_removed.first, ['build/out.log']);
+  assert.strictEqual(r.ignored_removed.paths, 2);
+  assert.deepStrictEqual(r.ignored_removed.first, ['build/out.log', 'node_modules/']);
 });
 
 test('a path git no longer lists is kept (not_listed), a path already gone is reported and neither is removed; no row is written', async () => {
@@ -112,6 +114,45 @@ test('a tree git dropped but the disk kept is failed as LEFTOVER, its row stays 
   assert.strictEqual(rows.current(store, 'task', id).worktree.removed_at, null, 'the row says the tree is still there');
   const row = await call('task.worktreeRemove', { task_id: id }, op());
   assert.ok(row.worktree.removed_at, 'the operator\'s later remove is not E_NOT_FOUND');
+});
+
+test('a removal cut after the rename, or while git deleted, is found by the next sweep and finished; work found in it goes back and is kept', async () => {
+  const A = core('tree-aside.cjs');
+  const [renamed, halfGone, worked] = [await treeTask(), await treeTask(), await treeTask()];
+  const at = {};
+  for (const x of [renamed, halfGone, worked]) { await end(x.id); at[x.id] = await A.park(x.w, 'a tree', false); }
+  for (const f of ['.git', '.gitignore']) fs.unlinkSync(path.join(at[halfGone.id], f)); // the first files git takes
+  write(at[worked.id], 'late.txt', 'work\n');
+  fs.renameSync(path.join(at[worked.id], 'base', 'keep.txt'), path.join(at[worked.id], 'base', 'moved.txt')); // a tracked file gone is not git's delete
+  const dry = await sweep({ dry_run: true });
+  assert.ok(entryFor(dry.would_remove, halfGone.id) && fs.existsSync(at[halfGone.id]), 'a dry run names it and moves nothing');
+  assert.strictEqual(entryFor(dry.kept, worked.id).reason, 'dirty', 'and sees the work');
+  const out = await sweep();
+  for (const x of [renamed, halfGone]) {
+    assert.ok(entryFor(out.removed, x.id), JSON.stringify(out));
+    assert.ok(!fs.existsSync(at[x.id]) && !fs.existsSync(x.w.path) && rows.current(store, 'task', x.id).worktree.removed_at);
+  }
+  assert.deepStrictEqual(entryFor(out.kept, worked.id).paths.sort(), ['base/keep.txt', 'base/moved.txt', 'late.txt']);
+  assert.ok(fs.existsSync(path.join(worked.w.path, 'late.txt')) && !fs.existsSync(at[worked.id]), 'under its own name again');
+  assert.deepStrictEqual(out.orphans, []);
+});
+
+test('what a program changes while it holds up the rename is found after it: refused without force, now and on a repeat, ignored files too', async () => {
+  const { id, w } = await treeTask();
+  await end(id);
+  const real = G.run;
+  let held = false;
+  G.run = async (cwd, args, opts) => {
+    if (held || args[1] !== 'move') return real(cwd, args, opts);
+    held = true; // the first try fails; until the next the program deletes a tracked file and saves an ignored one
+    fs.unlinkSync(path.join(w.path, 'base', 'keep.txt'));
+    write(w.path, 'local.log', 'data\n');
+    return { ok: false, argv: ['git', ...args], cwd, exit_code: 128, stdout: '', stderr: "fatal: failed to move 'a' to 'b': Permission denied" };
+  };
+  try {
+    for (let n = 0; n < 2; n++) await assert.rejects(call('task.worktreeRemove', { task_id: id }, op()), (e) => e.code === 'E_PRECONDITION' && e.detail.dirty.includes('base/keep.txt'));
+  } finally { G.run = real; }
+  assert.ok(held && fs.existsSync(path.join(w.path, 'local.log')) && fs.lstatSync(path.join(w.path, 'node_modules')).isSymbolicLink(), 'under its own name, with nothing unlinked or deleted');
 });
 
 test('a cancel with no sweep running sets nothing, so a stale flag cannot stop the next sweep', async () => {

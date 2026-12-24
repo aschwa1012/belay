@@ -68,26 +68,24 @@ test('finding 2: a link a worker made in the tree is unlinked, never followed, a
   assert.ok(fs.existsSync(path.join(repo, 'node_modules', 'dep', 'index.js')));
 });
 
-test('finding 2: a tree git cannot finish deleting is recorded removed with leftover, and a second call says it is gone', { skip: process.platform !== 'win32' && 'a process\'s working directory blocks its delete only on Windows' }, async () => {
+test('finding 2: a tree a program works in is refused with everything in place, and removed once the program is gone', { skip: process.platform !== 'win32' && 'a process\'s working directory blocks a rename only on Windows' }, async () => {
   const t = await newTask();
   const w = (await orch.task.worktreeCreate({ task_id: t.id })).worktree;
   write(w.path, 'held/.gitignore', 'open.log\n');
   commit(w.path, 'held');
-  // Windows will not delete a directory that a live process has as its working directory. The holder says it is ready, and
+  // Windows will not rename a directory above one that a live process has as its working directory. The holder says it is ready, and
   // ends when its stdin closes: the test waits on those two events, never on a clock.
   const { spawn } = require('node:child_process');
   const holder = spawn(process.execPath, ['-e', "process.stdout.write('ready\\n');process.stdin.resume();process.stdin.on('end',()=>process.exit(0))"], { cwd: path.join(w.path, 'held'), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
   const exited = new Promise((r) => holder.once('exit', r));
   await new Promise((r) => holder.stdout.once('data', r));
-  let row;
-  try { row = await orch.task.worktreeRemove({ task_id: t.id }); } finally { holder.stdin.end(); await exited; }
-  // git deleted what it could, dropped its entry and exited 255; no retry of git could finish, so the removal is recorded.
-  assert.strictEqual(row.removal.leftover, true);
-  assert.match(row.removal.leftover_note, /left .* on disk/);
-  assert.ok(row.worktree.removed_at > 0);
-  assert.strictEqual(row.worktree.leftover, true);
-  assert.ok(fs.existsSync(w.path), 'the directory is still there, and belay deleted nothing more');
-  await rejectsCode(orch.task.worktreeRemove({ task_id: t.id }), 'E_NOT_FOUND');
+  try {
+    const e = await rejectsCode(orch.task.worktreeRemove({ task_id: t.id, force: true }), 'E_PRECONDITION');
+    assert.strictEqual(e.detail.in_use, true);
+    assert.ok(fs.lstatSync(path.join(w.path, 'node_modules')).isSymbolicLink() && fs.existsSync(path.join(w.path, 'held', '.gitignore')), 'nothing was unlinked or deleted');
+  } finally { holder.stdin.end(); await exited; }
+  await orch.task.worktreeRemove({ task_id: t.id });
+  assert.ok(!fs.existsSync(w.path));
 });
 
 test('finding 3: no merge into a tree where a live or parked worker works, at its root or below it', async () => {
