@@ -150,7 +150,7 @@ async function snapshot(worktree, opts = {}) {
   const out = { worktree, head: null, count: 0, hash: null, entries: null, at: Date.now(), error: null };
   if (!worktree || !fs.existsSync(String(worktree))) return { ...out, error: `worktree ${worktree} does not exist` };
   const dl = opts.deadline || null; // the whole snapshot's deadline (a review's); none for any other caller
-  const prepared = await prepare(String(worktree), Math.max(1, leftOf(dl)), process.env, opts.blobs ? { lineEndings: true } : {}); // the filter overrides, read once for every read
+  const prepared = await prepare(String(worktree), Math.max(1, leftOf(dl)), process.env, { lineEndings: true }); // the filter overrides, read once for every read
   const h = await git(dl, ['rev-parse', 'HEAD'], worktree, { prepared });
   const sha = String(h.stdout || '').trim();
   if (h.executable && h.exit_code === 0 && /^[0-9a-f]{40,64}$/.test(sha)) out.head = sha;
