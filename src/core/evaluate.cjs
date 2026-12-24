@@ -336,7 +336,7 @@ async function runAcceptance(acceptance, worktree, filesOwned, { base, baseSourc
     }
     const once = async (room) => {
       let mine = null;
-      const r = await runCommand(c.argv, cwd, Math.min(own, room), { keep: 'ends', register: 'check', activity: true, ...(cancel ? { onChild: (ch) => { mine = ch; cancel.live.add(ch); if (cancel.cancelled) killTree(ch); } } : {}) });
+      const r = await require('./check-bash.cjs').runCheck(c.argv, cwd, Math.min(own, room), { keep: 'ends', register: 'check', activity: true, ...(cancel ? { onChild: (ch) => { mine = ch; cancel.live.add(ch); if (cancel.cancelled) killTree(ch); } } : {}) });
       if (mine) cancel.live.delete(mine);
       return r;
     };
