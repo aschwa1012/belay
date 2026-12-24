@@ -43,8 +43,10 @@ belay starts every session in Claude Code's `auto` permission mode. A worker tha
 Nothing is on the npm registry yet. Install from GitHub:
 
 ```powershell
-npm install -g github:aschwa1012/belay#v0.6.1
+npm install -g --allow-git=root github:aschwa1012/belay#v0.6.1
 ```
+
+npm 12 refuses to install from git without `--allow-git=root` (`EALLOWGIT`); npm 11 accepts the same line. The flag applies to this command only. It lets npm fetch the package you name from git, and still refuses any dependency that comes from git. npm also warns about install scripts of `onnxruntime-node` and `protobufjs`: belay works without them, so there is nothing to allow.
 
 This installs the package `@aschwa1012/belay` and puts `belay` on your PATH. It has one optional dependency, `@huggingface/transformers` 4.3.0, which runs the embedding model. Do not install with `--omit=optional`, or a run will refuse to start.
 
@@ -265,7 +267,7 @@ belay transcript <run-id>
 2. Install again:
 
    ```powershell
-   npm install -g github:aschwa1012/belay#v0.6.1
+   npm install -g --allow-git=root github:aschwa1012/belay#v0.6.1
    ```
 
 3. Check the store and your instructions:
