@@ -21,7 +21,7 @@ const DEBUG = fs.readFileSync(path.join(FIX, 'debug-pass-record.log'), 'utf8');
 const SESSION = fs.readFileSync(path.join(FIX, 'session-pass-record.jsonl'), 'utf8');
 const SID = '00000000-0000-0000-0000-000000000000';
 const SPAWN = Date.parse('2026-12-10T00:00:00Z');
-const REQ = { model: 'claude-sonnet-5-5', permissionMode: 'auto', effort: 'medium' };
+const REQ = { model: 'claude-sonnet-5-5', permissionMode: 'auto', effort: 'medium', versionFloor: '2.1.280' }; // the fixtures were recorded below today's floor
 const EXPECT = ['mcp__belay__git_read', 'mcp__belay__integrate', 'mcp__belay__worker_spawn'];
 
 test('pass: the interactive argv drops the fixed surface, keeps belay\'s config the last MCP flag, and the settings file has no plugin-disable block', async () => {

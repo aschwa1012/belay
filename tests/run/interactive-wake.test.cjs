@@ -221,7 +221,7 @@ function debugText({ dirLine = DIR, hooksPath = `${DIR.split('/').join('\\')}\\h
     `${iso()} [DEBUG] Checking plugin ${hooksName}: skillsPath=none, skillsPaths=0 paths`,
     `${iso()} [DEBUG] No CLAUDE.md/rules files found`,
     `${iso()} [DEBUG] Loaded plugins - Enabled: 4, Disabled: 2, Commands: 0, Agents: 0, Errors: 0`,
-    `${iso()} [DEBUG] cc_version=2.1.293.d9e;`,
+    `${iso()} [DEBUG] cc_version=2.1.354.d9e;`,
     `${iso()} [DEBUG] MCP server "belay": Successfully connected (transport: stdio) in 9ms`,
     ...extra, '',
   ].join('\n');
