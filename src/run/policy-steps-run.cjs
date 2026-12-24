@@ -47,7 +47,8 @@ const unavailable = async (env, id, role) => (await availability(env, id, role))
 // the executor writes it again only when the worker's task changes. The text says what it waits for and since when the wait began. The wait ends in an exception only
 // when the worker is gone: a missing one, one stopped by someone other than belay, or one that cannot be brought back (namedReady: a dead or belay-stopped worker is restarted first). A silent worker is still waited for (the silent restart and its wake are the only voice), and a
 // paused one too, until it is resumed. No other worker takes its place on this
-// path: a worker's directory is fixed at spawn, so the busy one is working in the work's tree and a second would share it.
+// path: the step is this worker's (the plan names it, or it built or refuted the work). A Claude Code worker can work in more trees than one, so its
+// other task may be in another tree: the wait is for the worker, not for a folder.
 const WAIT_RE = /^E_NOT_NOW: waiting for /;
 // A wait row read back: { role, worker, busy, paused_by, since } or null. The one definition (the executor, the digest, the readers).
 const WAIT_ROW = /^E_NOT_NOW: waiting for (\S+) (\S+), busy with task (\S+?)(?: \(paused by (\S+?)\))?, waiting since (\d+)/;
@@ -67,8 +68,8 @@ async function unavailableOutcome(c, env, id, role) {
   return a.busy ? busyOutcome(c, id, role, a.busy) : exception(a.text);
 }
 
-// The refusals the assignment was always going to give a revived worker, found before it is restarted: a task with a belay tree of its own goes only to a worker running in that tree
-// (E_PRECONDITION), and a worker never judges work it built (E_SELF_REVIEW: the work, its fixes and its reviews are the rows it held). Nothing is written; null when none applies.
+// The refusals the assignment was always going to give a revived worker, found before it is restarted: the task's tree refuses the worker (E_PRECONDITION,
+// core/tree-lease.cjs: a Codex worker, or one whose row names another task's tree, takes only a task of that tree; a worker with a home folder takes one in any tree no other worker holds or occupies), and a worker never judges work it built (E_SELF_REVIEW: the work, its fixes and its reviews are the rows it held). Nothing is written; null when none applies.
 async function refusedAnyway(c, env, id, treeTask, role) {
   const w = (((await env.core.worker.list({})) || {}).workers || []).find((x) => x.id === id);
   if (role === 'builder') {

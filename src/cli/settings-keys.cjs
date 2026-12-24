@@ -191,7 +191,7 @@ function effective(found, key) {
     key, value: dflt, source: 'default', default: dflt, allowed: sh.allowed, type: sh.text,
     describe: kindOf(key) === 'memory' ? 'notes lever: the default every run inherits; the run spec\'s memory block overrides it key by key'
       : fieldOf(key) === AD.DENY_FIELD ? 'the built-in tools this agent type leaves out when worker_surface is pass, beside the agent and messaging tools; a spawn\'s allowed_tools cannot name them'
-      : fieldOf(key) === AD.EXCLUDE_FIELD ? 'what a pass-mode agent leaves out: tools and MCP tool names, MCP server names, plugin names, instruction-file paths; belay adds none of its own, and a list set on a type adds to workers.exclude'
+      : fieldOf(key) === AD.EXCLUDE_FIELD ? 'what a pass-mode agent leaves out: tools and MCP tool names, MCP server names, plugin names, instruction-file paths; a list set on a type adds to workers.exclude'
       : fieldOf(key) === AD.CONNECTORS_FIELD ? 'the claude.ai account connectors (mail, chat, calendar, files) a pass-mode agent may have, by name; none by default. A worker type\'s list replaces workers.connectors; a spawn can only narrow it'
       : fieldOf(key) === AD.TOOLS_FIELD ? 'the agent type\'s tools: a spawn of that type gets them, and its allowed_tools may narrow them, never widen them'
         : 'default for the agent type; an explicit model or effort always wins',

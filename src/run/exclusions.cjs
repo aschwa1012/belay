@@ -4,7 +4,7 @@
 // `enabledPlugins` keys) and `instructions` (instruction-file paths or globs). Pure: no fs, no process; agent-defaults.cjs and
 // settings-keys.cjs require it, so `belay settings` lists the block without loading a run module.
 //
-// belay adds no exclusion of its own. Nothing here knows an agent type or a mode: pass-argv.cjs applies the result to whatever
+// The user's exclusions only: the instruction files belay itself leaves out of a launch are not here. Nothing here knows an agent type or a mode: pass-argv.cjs applies the result to whatever
 // launches in pass mode.
 
 const KINDS = ['tools', 'mcp_servers', 'plugins', 'instructions'];
