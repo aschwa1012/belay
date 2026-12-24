@@ -2,7 +2,7 @@
 require('../helpers/tmp.cjs');
 // task-names-tree.test.cjs — what a worker is handed names the tree its task is worked in. Through the real adapter (tests/mcp/rpc.cjs) with the
 // fake executables: the first message at a spawn and the message at task_assign carry the tree's absolute path and say to work there by absolute
-// path; a task with no tree reads nothing new, and a Codex worker reads today's text.
+// path; a task with no tree reads nothing new, and a Codex worker is not told where to work. Both are told when node_modules is shared.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -21,6 +21,7 @@ const FAKE_CLAUDE = path.join(FAKES, 'fake-claude.cjs').split(path.sep).join('/'
 const FAKE_CODEX = path.join(FAKES, 'fake-codex.cjs').split(path.sep).join('/');
 const ACC = { files_within_owned: true };
 const MARK = 'This task is worked in its tree at ';
+const SHARED = 'never run `npm ci`'; // the tree's node_modules is a link to the repository's (makeRepo has one)
 const fwd = (s) => String(s).split('\\').join('/');
 
 async function rig(t) {
@@ -55,6 +56,7 @@ test('the first message at a spawn names the task\'s tree, gives its absolute pa
   assert.ok(first.includes(`${MARK}${tree} (absolute path)`), first);
   assert.ok(first.includes('by absolute path') && first.includes(`git -C ${tree}`) && first.includes('not in your current folder'), first);
   assert.ok(first.includes('commit your work in your worktree, then call lease_release'), 'today\'s hand-back text is still there');
+  assert.ok(first.includes(SHARED), 'and that its node_modules is shared');
 });
 
 test('the message at task_assign names the tree; a task with no tree reads nothing new', async (t) => {
@@ -79,7 +81,7 @@ test('the message at task_assign names the tree; a task with no tree reads nothi
   assert.ok(!all[0].includes(MARK) && !all[1].includes(MARK), 'a spawn without a task reads nothing new');
 });
 
-test('a Codex worker reads today\'s text, and a removed tree names nothing', async (t) => {
+test('a Codex worker reads only the shared node_modules line, and a removed tree names nothing', async (t) => {
   const { a, codexPrompts } = await rig(t);
   const task = await create(a, 'write the delta file', true);
   const tree = fwd(task.worktree.path);
@@ -88,7 +90,9 @@ test('a Codex worker reads today\'s text, and a removed tree names nothing', asy
   assert.ok(!prompt.includes(MARK) && !prompt.includes('by absolute path'), prompt);
   assert.ok(prompt.includes('belay commits your changes in your worktree'), 'the Codex hand-back text is as it was');
   const row = (worktree, acceptance = ACC) => ({ id: 'x', acceptance, ...(worktree ? { worktree } : {}) });
-  assert.strictEqual(TL.treeLine(row({ path: tree }), 'codex'), '', 'a Codex worker is told nothing new');
+  assert.ok(prompt.includes(SHARED), 'a Codex worker is told that node_modules is shared');
+  fs.unlinkSync(path.join(tree, 'node_modules')); fs.mkdirSync(path.join(tree, 'node_modules')); // what npm install leaves in the link's place
+  assert.strictEqual(TL.treeLine(row({ path: tree }), 'codex'), '', 'a tree with its own node_modules shares nothing');
   assert.strictEqual(TL.treeLine(row({ path: tree, removed_at: 1 }), 'claude-code'), '', 'a removed tree is not named');
   assert.strictEqual(TL.treeLine(row(null), 'claude-code'), '', 'no tree, nothing');
   assert.strictEqual(TL.treeLine(row({ path: tree }, { verdict: true }), 'claude-code'), '', 'a verdict task is not worked in a tree');

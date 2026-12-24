@@ -57,6 +57,23 @@ test('a pass coder starts in its task\'s tree, with no pasted file and only the 
   } finally { await s.end(); }
 });
 
+test('a coder started in its tree is told that the tree\'s node_modules is shared, at the spawn and again at a relaunch', async () => {
+  const s = sandbox(); const recv = `${s.root}/recv.jsonl`;
+  fs.mkdirSync(`${s.repo}/node_modules`); fs.symlinkSync(`${s.repo}/node_modules`, `${s.t1}/node_modules`, 'junction');
+  const assign = s.core.task.assign;
+  s.core.task.assign = async (a) => { const r = await assign(a); return a.check_only ? r : { ...r, task: { ...r.task, ...s.tasks[a.task_id] } }; }; // the real assign returns the task row, tree included
+  const told = () => fs.readFileSync(recv, 'utf8').trim().split('\n').filter((l) => JSON.parse(l).text.includes('never run `npm ci`')).length;
+  process.env.FAKE_RECV_FILE = recv;
+  try {
+    await s.spawn('w1', 'T1');
+    assert.ok(same(s.spec('w1').cwd, s.t1), s.spec('w1').cwd);
+    assert.strictEqual(told(), 1);
+    await s.m.restart({ worker_id: 'w1' });
+    assert.ok(s.spec('w1').args.includes('--resume'));
+    assert.strictEqual(told(), 2);
+  } finally { delete process.env.FAKE_RECV_FILE; await s.end(); }
+});
+
 test('a coder stays where it started when it is given a task in another tree, is told when the instructions there differ, and a restart starts in that tree', async () => {
   const s = sandbox({ exclude: (repo) => ({ tools: [], mcp_servers: [], plugins: [], instructions: [`${repo}/AGENTS.md`, '**/b.md'] }) });
   let b = null;
