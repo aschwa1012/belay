@@ -153,6 +153,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
     // every entry in `wakes[]` already does — never the wall clock.
     nowMs: () => Date.now() - t0,
   });
+  const turnError = require('./orchestrator-turn-error.cjs').createTurnError({ hold, nowMs: () => Date.now() - t0, closing: () => state.finishing && state.endedEarly !== 'exited' }); // whether the latest turn failed on its own
 
   function clearTimers() {
     if (pollHandle) { clearTimeout(pollHandle); pollHandle = null; }
@@ -276,7 +277,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
 
     if (pollAgain) { pollHandle = setTimeout(pollOnce, pollMs); return; } // a turn ended after the read: decide on the re-poll's rows
     state.heldByBackground = false; // set by the idle close when nothing but the orchestrator's background work holds it
-    if ((state.idle || silence.check()) && await require('./orchestrator-idle-close.cjs').idleClose({ silence, state, rows, runId, pending_deaths, turnAtCall, hold, awaitingWakeIds, callWatcher, bg, recordHold, preClose, writeWake, closeThenKillOnDeadline, policyWatcher, stall: require('./stall-wake.cjs').of(state, { core, runId, planned: () => planned.value() }), flushDigest: require('./digest-wake.cjs').closer({ core, dataDir, runId, state, writeWake, armed: () => !!policyWatcher.snapshot() || planned.value() }) })) return;
+    if ((state.idle || silence.check()) && await require('./orchestrator-idle-close.cjs').idleClose({ silence, turnError, state, rows, runId, pending_deaths, turnAtCall, hold, awaitingWakeIds, callWatcher, bg, recordHold, preClose, writeWake, closeThenKillOnDeadline, policyWatcher, stall: require('./stall-wake.cjs').of(state, { core, runId, planned: () => planned.value() }), flushDigest: require('./digest-wake.cjs').closer({ core, dataDir, runId, state, writeWake, armed: () => !!policyWatcher.snapshot() || planned.value() }) })) return;
     await bgNote.sync(state.heldByBackground ? bg.holding() : null, hold.getTimeoutRemaining()); if (state.finishing) return;
     pollHandle = setTimeout(pollOnce, pollMs);
   }
@@ -330,6 +331,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
     if (ev.kind === 'control_response') { hold.onControlResponse(ev); return; } // 6f amendment 3 decision 4.3
     if (ev.kind === 'turn_end') {
       state.turns += 1; PO.firstCall(state, ev); usage.onTurnEnd(ev); if (spec.budgetWake) spec.budgetWake.noteOrchestratorCost(usage.snapshot().orch_cost_usd); // a budgeted run counts the orchestrator's cost
+      turnError.onTurnEnd(ev, state.turns);
       hold.onTurnEnd(ev); // 6f: lets an in-flight run-pause interrupt see the turn it ended
 
       // 5b-2: the parser now names exactly which write this turn answers, by the order of
@@ -385,7 +387,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
       const out = {
         orchestrator: orchestratorBlock(), ended_by: state.endedBy, holds: state.holds, polls: state.polls,
         wakes: state.wakes, wakes_suppressed: state.wakesSuppressed, wakes_expired: state.wakesExpired,
-        wakes_held: hold.wakesHeld, pauses: hold.pauses, silence: silence.record(), stall: state.stallWatch ? state.stallWatch.record() : null, // 6f design item 2; ADR 0074 amendment 3
+        wakes_held: hold.wakesHeld, pauses: hold.pauses, silence: silence.record(), stall: state.stallWatch ? state.stallWatch.record() : null, failed_turn: turnError.record(), ended_early: state.endedEarly || null, // ended_early: the orchestrator failed the run (failed_turn, exited or silent); 6f design item 2; ADR 0074 amendment 3
       };
       // ADR 0054 amendment 2: the caller ends what the shell left running once the run's own close is done (not part of the receipt).
       Object.defineProperty(out, 'endLeftovers', { value: () => leftovers.end() });
@@ -415,12 +417,14 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
       state.finishing = true;
       state.exitCode = code;
       state.exitSignal = signal;
-      if (!state.endedBy) {
-        state.endedBy = state.readyVerified
-          ? 'the orchestrator exited on its own before any close condition was reached'
-          : 'the orchestrator exited before a ready event verified the belay MCP server';
-      }
-      settle();
+      if (state.endedBy) { settle(); return; }
+      state.endedEarly = 'exited';
+      state.endedBy = state.readyVerified
+        ? 'the orchestrator exited on its own before any close condition was reached'
+        : 'the orchestrator exited before a ready event verified the belay MCP server';
+      // Its last lines can still be in the pipe when `exit` fires, and they hold the failed turn that says why it left: read them first, for at most a second.
+      const drained = child.stdout.readableEnded ? Promise.resolve() : new Promise((r) => { child.stdout.once('end', r); setTimeout(r, 1000).unref(); });
+      drained.then(() => { state.endedBy = turnError.reason('the orchestrator then exited on its own') || state.endedBy; settle(); });
     });
     child.once('exit', noteExit); // after the listener above: state is already settled by the time this runs
 
