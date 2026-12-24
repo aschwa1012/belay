@@ -109,13 +109,15 @@ test('status text: an open row with a dead adapter pid reads not running, an end
   for (const [runId, expectedRunLine] of cases) {
     const r = withListingCheck(dataDir, `status ${runId}`, () => statusTextOf(runId, dataDir));
     assert.strictEqual(r.status, 0, `status ${runId}: ${r.stdout} / ${r.stderr}`);
-    const lines = r.stdout.split(/\r?\n/).filter((l) => l.length > 0 && !l.startsWith('warning: ')); // a config warning (no memory.project) is a line of its own; see memory-notice.test.cjs
+    const others = r.stdout.match(/^other runs: 1 worker not shown/gm) || [];
+    const lines = r.stdout.split(/\r?\n/).filter((l) => l.length > 0 && !l.startsWith('warning: ') && !l.startsWith('other runs: ')); // a config warning (no memory.project) is a line of its own; see memory-notice.test.cjs
     assert.deepStrictEqual(lines.slice(0, 6).map((l) => l.split(/\s{2,}/)[0]), RUNGS, `${runId}: rung lines out of order:\n${r.stdout}`);
     assert.ok(lines[6].startsWith('verdict: '), `${runId}: line 7 must be verdict::\n${r.stdout}`);
     assert.ok(lines[7].startsWith('established_by: '), `${runId}: line 8 must be established_by::\n${r.stdout}`);
     assert.strictEqual(lines[8], expectedRunLine, `${runId}: the run: line must match exactly`);
     assert.match(lines[9], /^store: schema 3, last written by belay@\S+\+(?:[0-9a-f]{12}|unknown)$/, `${runId}: the store: line must name the stamp:\n${r.stdout}`);
     assert.strictEqual(lines.length, 10,`${runId}: unexpected extra lines:\n${r.stdout}`);
+    assert.strictEqual(others.length, runId === 'run-live' ? 0 : 1, `${runId}: only a run that is not w1's own counts it as another run's:\n${r.stdout}`);
     assert.ok(!r.stdout.includes('null'), `${runId}: text output must name every fact, never print the literal "null":\n${r.stdout}`);
   }
 });

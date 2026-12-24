@@ -57,6 +57,7 @@ function renderText(receipt, dataDir = null) { // dataDir: only when --data was 
   if (receipt.instructions) lines.push(require('../core/frozen-instructions-view.cjs').statusLine(receipt.instructions));
   lines.push(...require('../core/status-plans.cjs').lines(receipt)); // ADR 0071 decision 5
   lines.push(...require('./belay-facts.cjs').statusWorkerLines(receipt.workers));
+  if (receipt.other_workers) lines.push(`other runs: ${receipt.other_workers.count} worker${receipt.other_workers.count === 1 ? '' : 's'} not shown, ${receipt.other_workers.alive} with a live process (belay agents <run-id> lists a run's)`);
   if (require('./belay-facts.cjs').textOf(receipt.belay)) lines.push(require('./belay-facts.cjs').textOf(receipt.belay));
   lines.push(...require('../core/policy-log.cjs').statusLines(receipt)); // 0.4.0: the newest policy steps, facts only
   for (const w of receipt.workers || []) { // a turn that has not ended: an estimate from the worker's stream, apart from the reported cost

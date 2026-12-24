@@ -17,7 +17,7 @@ const { metaGet } = require('./schema-stamp.cjs');
 const { count: unembeddedCount } = require('./notes-unembedded.cjs');
 const { count: heldCount } = require('./notes-held.cjs');
 
-const RESPONSIVE_WINDOW_MS = 30000;
+const RESPONSIVE_WINDOW_MS = 300000; // the run's silent_after_ms overrides it; the same default as the silent-worker check (src/run/silent-worker.cjs, not required here: a read loads no run module)
 const OWNER_PING_TIMEOUT_MS = 300;
 const OWNER_REPING_MS = 1500; // a ping that timed out on a loaded host may be answered by a second, longer request
 const WATCHED = new Set(['starting', 'running']);
@@ -112,15 +112,21 @@ async function get(E, caller, args = {}) {
 
   // 5. worker-alive
   let s5 = Date.now();
-  const allWorkers = rows.currentAll(E.store, 'worker');
+  // The store keeps the workers of every run: only those of the run shown are judged and listed (a row with no run id stays), the
+  // rest are counted. With no row for the run asked about there is nothing to narrow by, so all are.
+  const everyWorker = rows.currentAll(E.store, 'worker');
+  const ofThisRun = (w) => !runRow || w.run_id == null || w.run_id === runRow.id;
+  const allWorkers = everyWorker.filter(ofThisRun);
+  const others = everyWorker.filter(w => !ofThisRun(w) && w.state !== 'forgotten');
   const watched = allWorkers.filter(w => WATCHED.has(w.state));
   const workerFacts = watched.map(w => ({ id: w.id, state: w.state, pid: w.pid, pid_alive: pidAlive(w.pid) }));
   const workersAlive = workerFacts.every(w => w.pid_alive);
-  rung('worker-alive', workersAlive, 'per-worker pid check on every current row in starting or running',
+  rung('worker-alive', workersAlive, `per-worker pid check on every current row ${runRow ? 'of this run ' : ''}in starting or running`,
     { checked: workerFacts.length, workers: workerFacts }, s5);
 
   // 6. worker-responsive
   let s6 = Date.now();
+  const windowMs = runRow && runRow.silent_after_ms > 0 ? runRow.silent_after_ms : RESPONSIVE_WINDOW_MS;
   const liveTask = (id) => { if (!storePresent) return null; const l = rows.leasesHeldBy(E.store, id); return l.length ? l[0].task_id : null; }; // an unreleased, unexpired lease only: a worker that handed back owes nothing
   const respFacts = watched.map(w => {
     const p = path.join(dataDir, 'workers', w.id, 'stream.jsonl');
@@ -130,17 +136,17 @@ async function get(E, caller, args = {}) {
     // own stream says a turn is open (a turn Claude Code started itself is written to the row too, at once, by the run manager; the stream
     // is a second source for a row that has not caught up). The stream is read only for a worker whose stream has been quiet longer than the window, which is the only case the answer changes.
     let owes = !!w.mid_turn || w.state === 'starting', owes_by = owes ? (w.mid_turn ? 'row mid_turn' : 'state starting') : null;
-    if (!owes && present && age > RESPONSIVE_WINDOW_MS) {
+    if (!owes && present && age > windowMs) {
       try { if (require('./stream-doing.cjs').read(p).turn === 'in_turn') { owes = true; owes_by = 'its stream: a turn is open'; } } catch { /* unreadable: not owing */ }
     }
     const holds_task = owes ? null : liveTask(w.id);
-    return { id: w.id, stream_present: present, last_event_age_ms: age === null ? null : Math.round(age), owes_work: owes, ...(owes_by ? { owes_work_by: owes_by } : {}), ...(!owes ? { holds_task } : {}), responsive: !owes || (present && age <= RESPONSIVE_WINDOW_MS) };
+    return { id: w.id, stream_present: present, last_event_age_ms: age === null ? null : Math.round(age), owes_work: owes, ...(owes_by ? { owes_work_by: owes_by } : {}), ...(!owes ? { holds_task } : {}), responsive: !owes || (present && age <= windowMs) };
   });
   const responsive = respFacts.every(w => w.responsive);
   const quiet = respFacts.filter(w => !w.owes_work);
   const owing = quiet.filter(w => w.holds_task).length;
-  rung('worker-responsive', responsive, `workers/<id>/stream.jsonl mtime age within ${RESPONSIVE_WINDOW_MS} ms, for each worker that owes work (row mid_turn or starting, or its stream shows an open turn)${quiet.length ? `; ${quiet.length} worker${quiet.length === 1 ? ' is' : 's are'} between turns, not working now${owing ? ` (${owing} hold${owing === 1 ? 's' : ''} a task and owe${owing === 1 ? 's' : ''} its hand-back)` : ''}` : ''}` + (args.deep ? ' (deep substrate probe is out of scope this session)' : ''),
-    { checked: respFacts.length, window_ms: RESPONSIVE_WINDOW_MS, idle_between_turns: quiet.length, workers: respFacts }, s6);
+  rung('worker-responsive', responsive, `workers/<id>/stream.jsonl mtime age within ${windowMs} ms, for each worker that owes work (row mid_turn or starting, or its stream shows an open turn)${quiet.length ? `; ${quiet.length} worker${quiet.length === 1 ? ' is' : 's are'} between turns, not working now${owing ? ` (${owing} hold${owing === 1 ? 's' : ''} a task and owe${owing === 1 ? 's' : ''} its hand-back)` : ''}` : ''}` + (args.deep ? ' (deep substrate probe is out of scope this session)' : ''),
+    { checked: respFacts.length, window_ms: windowMs, idle_between_turns: quiet.length, workers: respFacts }, s6);
 
   const firstFour = configured && storeRung && ownerAlive && runAdapterAlive;
   // An owner whose pid is alive and whose pipe took the request without answering (E_TIMEOUT: slow under load, or wedged; a ping can time out on a loaded host while the owner is
@@ -203,6 +209,7 @@ async function get(E, caller, args = {}) {
       ...(w.api_key_source && w.api_key_source !== 'none' ? { api_key_source: w.api_key_source } : {}), // billed to a key the user opted in to: said on the row, never silent
       ...(serves.has(w.id) ? { serves: serves.get(w.id) } : {}),
     })),
+    ...(others.length ? { other_workers: { count: others.length, alive: others.filter(rowPidAlive).length } } : {}), // rows of other runs, not judged above
   };
 }
 
