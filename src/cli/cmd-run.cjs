@@ -455,7 +455,7 @@ async function run(ctx) {
       thisSessionOnly: !!(attachRow && attachRow.reattached),
     }), 'the cost read', { skipped: 'the console closed first' }, () => {}).catch(() => ({ skipped: 'the read failed' }));
   const RA = require('./run-attention.cjs'); // what needs a look: the wakes' escalations and exceptions, the workers whose last turn failed, a red head at the end (not read once the console is closing)
-  const attention = await RA.attentionFor({ core, runId: parsed.runId, wakes, ce, within: RI.within });
+  const attention = await RA.attentionFor({ core, runId: parsed.runId, wakes, ce, within: RI.within, landedOn: parsed.landedOn });
   const receiptPath = `${orchestratorDir}/run.json`;
   const receipt = {
     cost, attention,

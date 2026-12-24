@@ -1,11 +1,11 @@
 'use strict';
 // run-attention.cjs — what needs a look, for the "needs a look" line at the end of `belay run` and the receipt's `attention` block: the escalations
-// and exceptions among the wakes the receipt holds, the workers whose latest turn ended in an error, and a red integration head at the end of the run. The line points at the receipt's wakes and `attention` for the detail.
+// and exceptions among the wakes the receipt holds, the workers whose latest turn ended in an error, the finished tasks whose work is not on the run's branch (run-unmerged.cjs), and a red integration head at the end of the run. The line points at the receipt's wakes and `attention` for the detail.
 
 const QUIET = new Set(['paused', 'pre_close']); // a worker's park (event `paused`, whoever asked for it) and the pre-close check: not counted
 
 // -> the receipt's `attention` block.
-function attentionBlock({ wakes, turnErrors, redHead }) {
+function attentionBlock({ wakes, turnErrors, redHead, unmerged }) {
   let escalations = 0; let exceptions = 0;
   const escalated = []; const raised = [];
   for (const w of wakes || []) {
@@ -15,7 +15,7 @@ function attentionBlock({ wakes, turnErrors, redHead }) {
     else if (w.exception && !QUIET.has(w.event)) { exceptions += 1; raised.push(who ? `${w.exception} ${who}` : w.exception); }
   }
   const failed = (turnErrors || []).filter(Boolean);
-  return { escalations, exceptions, ...(escalated.length ? { escalated } : {}), ...(raised.length ? { raised } : {}), ...(failed.length ? { turn_errors: failed.length, turn_errored: failed } : {}), ...(redHead ? { red_head: redHead } : {}) };
+  return { escalations, exceptions, ...(escalated.length ? { escalated } : {}), ...(raised.length ? { raised } : {}), ...(failed.length ? { turn_errors: failed.length, turn_errored: failed } : {}), ...(unmerged && unmerged.named.length ? { not_on_run_branch: unmerged.named } : {}), ...(unmerged && (unmerged.unchecked === true || unmerged.unchecked.length) ? { run_branch_unchecked: unmerged.unchecked } : {}), ...(redHead ? { red_head: redHead } : {}) };
 }
 
 // -> { integration, task } when the newest merge that moved the run's branch ran its checks and they failed, and nothing green landed after it
@@ -44,12 +44,15 @@ async function turnErrorWorkers(core, runId) {
   } catch { return []; }
 }
 
-// -> the receipt's `attention` block, reading the failed turns and the head unless the console is closing.
-async function attentionFor({ core, runId, wakes, ce, within }) {
+// -> the receipt's `attention` block, reading the failed turns, the head and the work left off the run's branch unless the console is closing
+// (the work is then `run_branch_unchecked: true`, since silence would read as nothing missing). `landedOn`: the user's landed_on ref, or null.
+async function attentionFor({ core, runId, wakes, ce, within, landedOn = null }) {
   const closing = !!(ce && ce.hupSeen());
   const turnErrors = closing ? [] : await within(ce, turnErrorWorkers(core, runId), 'the turn-error read', [], () => {}).catch(() => []);
   const redHead = closing ? null : await within(ce, redHeadOf(core, runId), 'the red-head read', null, () => {}).catch(() => null);
-  return attentionBlock({ wakes, turnErrors, redHead });
+  const cut = { named: [], unchecked: true };
+  const unmerged = closing ? cut : await within(ce, require('./run-unmerged.cjs').unmergedOf(core, runId, { landedOn }), 'the unmerged-work read', cut, () => {}).catch(() => cut);
+  return attentionBlock({ wakes, turnErrors, redHead, unmerged });
 }
 
 // "a, b, c and 2 more": at most three names, so the line stays short.
@@ -64,6 +67,10 @@ function attentionLine(a) {
   if (a.escalations) parts.push(`${a.escalations} escalation${a.escalations === 1 ? '' : 's'}${named(a.escalated)}`);
   if (a.exceptions) parts.push(`${a.exceptions} exception${a.exceptions === 1 ? '' : 's'}${named(a.raised)}`);
   if (a.turn_errors) parts.push(`${a.turn_errors} worker${a.turn_errors === 1 ? '' : 's'} whose last turn failed${named(a.turn_errored)}`);
+  const left = a.not_on_run_branch || [];
+  if (left.length) parts.push(`${left.length} finished task${left.length === 1 ? '' : 's'} not on the run's branch${named(left.map((x) => x.task))}`);
+  const un = a.run_branch_unchecked;
+  if (un) parts.push(un === true ? "not checked: whether all finished work is on the run's branch" : `not checked: whether ${un.length} finished task${un.length === 1 ? ' is' : 's are'} on the run's branch${named(un)}`);
   if (a.red_head) parts.push(`the run ended on a red head${a.red_head.task ? ` (task ${String(a.red_head.task).slice(0, 40)})` : ''}`);
   if (!parts.length) return null;
   return `needs a look: ${parts.join(', ')}; the detail is in the receipt's wakes and attention`;
