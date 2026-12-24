@@ -115,7 +115,10 @@ test('the start of a run leaves the scratch of a run with no recorded end, of a 
     const kept = [plantFor(data, 'live', 'r1'), plantFor(data, 'over', 'parked'), plantFor(data, 'me', 'r3')];
     const gone = plantFor(data, 'over', 'r4');
     const core = { run: { list: async () => ({ runs: [{ id: 'live', ended_at: null }, { id: 'over', ended_at: 1 }, { id: 'me', ended_at: 1 }] }) }, worker: { list: async () => ({ workers: [{ id: 'parked', state: 'paused' }, { id: 'r4', state: 'dead' }] }) } };
-    const got = await require('../../src/cli/run-start-checks.cjs').oldScratch({ core, ctx: { json: true }, dataDir: data, runId: 'me', levers: {} });
+    const start = (levers) => require('../../src/cli/run-start-checks.cjs').oldScratch({ core, ctx: { json: true }, dataDir: data, runId: 'me', levers });
+    assert.strictEqual(await start({ keep_review_scratch: true }), null);
+    assert.ok(fs.existsSync(`${gone}/probe.cjs`), 'a run that keeps scratch removes no older folder, marked or not');
+    const got = await start({});
     assert.deepStrictEqual([got.removed, got.left], [1, []]);
     assert.ok(!fs.existsSync(gone));
     for (const k of kept) assert.ok(fs.existsSync(`${k}/probe.cjs`), k);

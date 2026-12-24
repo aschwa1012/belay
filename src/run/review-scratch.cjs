@@ -158,6 +158,7 @@ function startRun(dataDir, runId, levers, { ended = [], busy = [] } = {}) {
   try { names = SD.rootDir(dataDir) ? fs.readdirSync(SD.rootDir(dataDir)) : []; } catch { return out; }
   const note = (r, p) => { if (r.removed) { out.removed += 1; out.bytes += r.bytes; } else out.left.push({ path: p, error: r.error }); };
   for (const s of sweep(dataDir)) note(s, SD.scratchRoot(dataDir).split(path.sep).join('/') + '/' + s.entry);
+  if (levers && levers.keep_review_scratch === true) return out; // the user keeps scratch: an older belay left no mark on what it kept, so no ended run's folder is judged
   for (const name of names.filter((n) => over.has(n))) {
     const rd = SD.runDir(dataDir, name);
     let ids = [];
