@@ -176,10 +176,13 @@ function normalise(p) {
   return process.platform === 'win32' ? s.toLowerCase() : s;
 }
 
-// A path is inside an owned path when it is that path or sits under it as a directory.
+// A path is inside an owned path when it is that path or sits under it as a directory. "." owns every path of the tree, so not an
+// absolute one or one that climbs out of it; an empty string or "/" owns nothing.
+const isTree = (o) => { const s = String(o).replace(/\\/g, '/').trim(); return !!s && /^\.\/?$/.test(path.posix.normalize(s)); };
+const OUTSIDE = /^(\/|[a-z]:|\.\.(\/|$))/i;
 function within(p, owned) {
   const a = normalise(p);
-  return owned.some(o => { const b = normalise(o); return a === b || a.startsWith(b + '/'); });
+  return owned.some(o => { const b = normalise(o); return a === b || (b && a.startsWith(b + '/')) || (isTree(o) && !OUTSIDE.test(a)); });
 }
 
 // `git status --porcelain -z`: NUL-separated entries, so no quoting and no ambiguity about odd paths.
@@ -321,10 +324,11 @@ function retriesError(acceptance) {
 async function runAcceptance(acceptance, worktree, filesOwned, { base, baseSource, integration = null, cancel = null, budgetMs = ACCEPTANCE_BUDGET_MS, beside = null, links = [] } = {}) {
   const checks = [];
   const until = Date.now() + budgetMs; // one clock for the task's commands and the run's merge checks (run_level): the whole evaluation stays inside the client's wait
-  const commands = (acceptance && Array.isArray(acceptance.commands)) ? acceptance.commands : [];
-  for (const c of commands) {
-    if (!c || !Array.isArray(c.argv) || c.argv.length === 0 || c.argv.some(x => typeof x !== 'string')) {
-      checks.push({ kind: 'command', argv: c && c.argv, executable: false, exit_code: null, ms: 0, passed: false, detail: { reason: 'acceptance command argv must be a non-empty array of strings' } });
+  const SH = require('./task-shape.cjs');
+  for (const c of SH.commandsOf(acceptance)) {
+    const unusable = SH.commandError(c); // task.create refuses it; a task stored before it did still has it
+    if (unusable) {
+      checks.push({ kind: 'command', argv: c && c.argv, executable: false, exit_code: null, ms: 0, passed: false, detail: { reason: `not run: an acceptance command's ${unusable}; amend the task's acceptance with ${SH.FORM}` } });
       continue;
     }
     if (cancel && cancel.cancelled) break; // the caller discards the run

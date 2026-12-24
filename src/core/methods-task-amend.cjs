@@ -6,11 +6,12 @@
 const { err } = require('./errors.cjs');
 const rows = require('./rows.cjs');
 
-// task.acceptance as task.create admits it; throws E_ARGS, nothing written.
-function checkAcceptance(acceptance) {
+// task.acceptance as task.create admits it; throws E_ARGS, nothing written. `carried`: the tasks a new one is made from (task-shape.cjs).
+function checkAcceptance(acceptance, carried) {
   if (acceptance != null && (typeof acceptance !== 'object' || Array.isArray(acceptance))) {
     throw err('E_ARGS', 'task.acceptance must be an object with optional commands and files_within_owned');
   }
+  const commands = require('./task-shape.cjs').commandsError(acceptance, carried); if (commands) throw err('E_ARGS', commands);
   const handoffShape = acceptance ? require('./handoff-check.cjs').shapeError(acceptance.handoff) : null; // ADR 0058 decision 6
   if (handoffShape) throw err('E_ARGS', handoffShape);
   const retries = require('./evaluate.cjs').retriesError(acceptance); if (retries) throw err('E_ARGS', retries); // ADR 0060 decision 2
