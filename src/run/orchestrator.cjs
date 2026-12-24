@@ -132,6 +132,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
   const callWatcher = require('./call-wake.cjs').createCallWatcher({ core, runId });
   const { writeStdinLine, writeWake } = require('./orchestrator-writes.cjs').createWrites({ child, state, parser, silence, t0, getHold: () => hold, planned: { value: () => planned.value() }, dataDir, runId, wakeText });
   const bg = require('./orchestrator-bg.cjs').createOrchestratorBg(); // its own background work holds the idle close (orchestrator-bg.cjs)
+  const bgNote = require('./background-hold-note.cjs').createBackgroundHoldNote({ core, log: (m) => streamFiles.stderr(`belay: ${m}\n`) });
   const outage = require('./headless-outage.cjs').create({ runId, writeWake }); // a store that cannot be read, told to the orchestrator (headless-outage.cjs)
   const policyWatcher = require('./policy-wakes.cjs').createPolicyWatcher({ core, runId, enabled: !!spec.policy, dataDir }); // ADR 0073: the exceptions of a run under a plan
   const planned = require('./planned.cjs').createPlanned({ core, runId }); // whether the run has a plan, read from the store (the same rule on every delivery path)
@@ -178,6 +179,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
   // exactly once (`state.boundStarted`). `killed_after_close` (5a-2) names whether the bound had to act: a run whose
   // orchestrator ignored its closed stdin returns a non-zero exit code even though `ended_by` is the stdin rule's sentence.
   async function closeThenKillOnDeadline(reason, { own = false } = {}) {
+    bgNote.end(); // the close has begun: the run row stops saying that it waits
     if (!state.finishing) {
       state.finishing = true;
       state.endedBy = reason;
@@ -273,7 +275,9 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
     outage.read(policyWatcher.snapshot()); if (state.finishing) return; // a wake's own write may have found the child already gone
 
     if (pollAgain) { pollHandle = setTimeout(pollOnce, pollMs); return; } // a turn ended after the read: decide on the re-poll's rows
+    state.heldByBackground = false; // set by the idle close when nothing but the orchestrator's background work holds it
     if ((state.idle || silence.check()) && await require('./orchestrator-idle-close.cjs').idleClose({ silence, state, rows, runId, pending_deaths, turnAtCall, hold, awaitingWakeIds, callWatcher, bg, recordHold, preClose, writeWake, closeThenKillOnDeadline, policyWatcher, stall: require('./stall-wake.cjs').of(state, { core, runId, planned: () => planned.value() }), flushDigest: require('./digest-wake.cjs').closer({ core, dataDir, runId, state, writeWake, armed: () => !!policyWatcher.snapshot() || planned.value() }) })) return;
+    await bgNote.sync(state.heldByBackground ? bg.holding() : null, hold.getTimeoutRemaining()); if (state.finishing) return;
     pollHandle = setTimeout(pollOnce, pollMs);
   }
 
@@ -385,7 +389,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
       };
       // ADR 0054 amendment 2: the caller ends what the shell left running once the run's own close is done (not part of the receipt).
       Object.defineProperty(out, 'endLeftovers', { value: () => leftovers.end() });
-      resolve(out);
+      bgNote.end().then(() => resolve(out)); // every end passes here, an orchestrator that exits by itself included: the row is clear before the caller's own close begins
     }
 
     // 5a-2: a spawn failure (the exe missing, a stale BELAY_CLAUDE_EXE) used to crash the whole

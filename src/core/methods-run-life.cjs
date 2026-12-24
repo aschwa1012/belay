@@ -93,7 +93,7 @@ async function end(E, caller, args) {
   // 6f-2 design item 4 (should-fix, methods-run.cjs:77, first review 1b): a pause ends with its run — the
   // ended row never claims one, so a re-run under the same run id starts its next epoch unpaused too
   // (run.attach's own `carryPause` above), and `belay pause` never answers `already: true` over nothing.
-  const row = M().appendRun(E, { ...prev, ended_at: t, exit_reason: String(args.exit_reason), ...usage, ...clearedPause() }, E.writtenBy(caller), t); // item e
+  const row = M().appendRun(E, { ...prev, ended_at: t, exit_reason: String(args.exit_reason), ...usage, ...clearedPause(), background_hold: null }, E.writtenBy(caller), t); // item e
   E.noteWrite();
   // Only the run process (operator) names a tree kill it made; an orchestrator's adapter cannot attribute a death to belay (invariant 3 and ADR 0045: the caller's role comes from its bound identity, never from what it says).
   const treeKill = caller.role === 'operator' ? treeKillOf(args.tree_kill) : null;
