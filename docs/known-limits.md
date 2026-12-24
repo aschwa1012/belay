@@ -30,7 +30,7 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
 - **Permission mode.** belay starts the orchestrator and every worker in Claude Code's `auto` permission mode. If Claude Code gives the orchestrator another mode, belay ends the session and says which mode it got.
 - **`/model` and `/effort` are checked at the first reply only.**
   - A `/model` typed before the orchestrator's first reply is recorded, and the run still ends normally.
-  - If you started the run with an effort (`--effort` or `agents.orchestrator.effort`), an `/effort` change before the first reply makes the run end as failed.
+  - If you started the run with an effort (`--effort` or `agents.orchestrator.effort`), an `/effort` change before the first reply makes the run end as failed. With `worker_surface` set to `pass` it does not: an `/effort` typed in the session, or `CLAUDE_CODE_EFFORT_LEVEL` in your settings or shell, is kept, and the receipt names it. A level you saved earlier with `/effort` gives way to the one you gave belay.
   - Nothing after the first reply is checked.
 - **The trust prompt.** If Claude Code asks whether to trust the folder, answer yes. Declining ends the run.
 - **A session's raw stream keeps what its record leaves out.** The surface record keeps names only, but each worker's `stream.jsonl` and the orchestrator's hold the session's whole start message: plugin paths, the auto memory folder, the working directory and the messaging socket path. The streams stay after the run closes or is killed.

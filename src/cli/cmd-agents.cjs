@@ -102,6 +102,7 @@ function fillFromTranscript(orch, orchDir, run, opts = {}) {
     : `no assistant line of the session transcript ${file} has a non-zero message.usage.cache_creation split; the lifetime is not assumed`;
   orch.context_tokens = u.context_tokens;
   if (u.model_seen) { orch.model_seen = u.model_seen; if (orch.model == null) orch.model = u.model_seen; }
+  if (u.effort_seen && u.effort_seen !== orch.effort) { orch.effort = u.effort_seen; orch.effort_is = 'session transcript'; } // the level it runs at, when that is not the one asked for
   require('./agents-cost.cjs').applyTranscriptCost(orch, u);
 }
 

@@ -27,7 +27,7 @@ const RESUMED_ID = '921b3c79-0482-432f-8d7b-67afc55e0947';
 const sessionId = process.env.FAKE_RESUMED === '1' ? RESUMED_ID : arg('--session-id');
 const model = arg('--model');
 const permissionMode = arg('--permission-mode');
-const effort = arg('--effort');
+const effort = process.env.CLAUDE_CODE_EFFORT_LEVEL || arg('--effort'); // as Claude Code ranks them: the variable outranks the flag
 const pluginDir = arg('--plugin-dir');
 const version = process.env.FAKE_VERSION || '2.1.293';
 const iso = () => new Date().toISOString();

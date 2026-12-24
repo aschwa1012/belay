@@ -182,6 +182,16 @@ test('agents row: tokens from the transcript, "no rate" note for an unknown mode
   assert.deepStrictEqual(streamed, { context_tokens: 99, cost_usd: 1.5 });
 });
 
+test('agents row: the level the session runs at replaces the requested one when they differ', (t) => {
+  const d = tmp(t);
+  const f = path.join(d, 's.jsonl');
+  fs.writeFileSync(f, asst('m1', 'test-model-a', [1, 1, 1, 1], { effort: 'low' }));
+  fs.writeFileSync(`${d}/run-start.json`, JSON.stringify({ run_id: 'r1', mode: 'interactive', epoch: 1, session_file: f }));
+  const row = { context_tokens: null, cost_usd: null, effort: 'high', effort_is: 'requested' };
+  fillFromTranscript(row, d, { id: 'r1', epoch: 1 }, { projectsRoot: d });
+  assert.deepStrictEqual([row.effort, row.effort_is], ['low', 'session transcript']);
+});
+
 test('agents row: a marker outside the projects directory gives n/a and says why', (t) => {
   const d = tmp(t);
   fs.writeFileSync(`${d}/run-start.json`, JSON.stringify({ run_id: 'r1', mode: 'interactive', epoch: 1, session_file: FIX }));
