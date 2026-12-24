@@ -8,12 +8,13 @@ const BG = require('./background.cjs');
 
 function createOrchestratorBg() {
   const tasks = { bgTasks: new Map(), bgTaskWaiters: new Map() }; // the shape background.cjs reads
+  // The tasks still running and young enough to hold.
+  const holding = (now = Date.now()) => BG.runningTasks(tasks).filter((t) => !Number.isFinite(t.started_at) || now - t.started_at < BG.BG_MAX_MS);
   return {
     note(ev) { BG.noteBgTask(tasks, ev); },
-    // The ids of the tasks still running, named for the hold the idle close records.
-    holds(now = Date.now()) {
-      return BG.runningTasks(tasks).filter((t) => !Number.isFinite(t.started_at) || now - t.started_at < BG.BG_MAX_MS).map((t) => `background:${t.task_id}`);
-    },
+    holding,
+    // Their ids, named for the hold the idle close records.
+    holds: (now) => holding(now).map((t) => `background:${t.task_id}`),
   };
 }
 
