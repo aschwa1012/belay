@@ -437,7 +437,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
         try {
           stopControl.attach({
             pid: child.pid, exited: getExitFacts, stop: stopForControl, spawnStartedAt: t0, // t0 is read before the spawn call
-            pause: (by) => hold.pause(by), resume: (by, line) => hold.resume(by, line), isPaused: () => hold.isPaused(),
+            pause: (by) => hold.pause(by), resume: (by, line) => hold.resume(by, line), isPaused: () => hold.isPaused(), adopt: (by) => hold.adopt(by),
             // 6f-2: lets a run pause/resume refuse a run that is finishing for any reason (run-pause.cjs:50)
             finishing: () => state.finishing, endedBy: () => state.endedBy,
           });
@@ -460,16 +460,18 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
       }
       if (state.finishing) return; // the child already exited while attach was in flight
 
-      readyTimer = setTimeout(() => {
-        if (!state.readyVerified) {
-          abortForReadyFailure(`no ready event arrived within startup_timeout_ms (${startupTimeoutMs} ms)`);
-        }
-      }, startupTimeoutMs);
-      if (timeoutMs > 0) hold.armTimeout(timeoutMs);
       sigintHandler = () => { closeThenKillOnDeadline('interrupted'); };
       process.on('SIGINT', sigintHandler);
 
-      writeStdinLine(promptText, null); // the child died before it could take the prompt; the exit handler settles this
+      hold.begin(() => { // now, or at the resume of a run that is paused already (run-hold.cjs)
+        readyTimer = setTimeout(() => {
+          if (!state.readyVerified) {
+            abortForReadyFailure(`no ready event arrived within startup_timeout_ms (${startupTimeoutMs} ms)`);
+          }
+        }, startupTimeoutMs);
+        if (timeoutMs > 0) hold.armTimeout(timeoutMs);
+        writeStdinLine(promptText, null); // the child died before it could take the prompt; the exit handler settles this
+      });
     })();
   });
 }

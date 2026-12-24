@@ -30,6 +30,9 @@ async function openCore(opts) {
     const r = await becomeOwner();
     if (!core.owner) return r;
     core.owner.getEmbedder = async () => {
+      // FAKE_EMBEDDER_START_GATE=<file>: the load says that it began (<file>.began) and waits for the file, so a test acts while the run is starting.
+      const gate = process.env.FAKE_EMBEDDER_START_GATE;
+      if (gate) { const fs = require('node:fs'); fs.writeFileSync(`${gate}.began`, ''); while (!fs.existsSync(gate)) await new Promise((r) => setTimeout(r, 20)); }
       if (mode === 'warm-fails') throw err('E_MODEL_ABSENT', 'FAKE: the model files are absent', { embedder: true, cause: 'absent' });
       core.owner.embedInfo = { model: 'fake-model', load_ms: 7, pid: 1 };
       return {
