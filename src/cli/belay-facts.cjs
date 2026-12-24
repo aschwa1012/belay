@@ -50,6 +50,7 @@ const pausedLine = (rc) => (rc.paused_at_ms != null && rc.ended_at_ms == null ? 
 // `belay status`: a worker that was stopped says by whom, a worker that is silent says since when.
 const statusWorkerLines = (workers, now = Date.now()) => (workers || []).flatMap((w) => [
   ...(w.stopped_by ? [`worker ${w.id}: stopped by ${w.stopped_by}`] : []),
+  ...(w.hooks_off ? [`worker ${w.id}: hooks are off (${w.hooks_off}), so belay's guards are off too`] : []),
   ...(w.silent_since != null ? [`worker ${w.id}: silent since ${SD.dur(Math.max(0, now - Number(w.silent_since)))} ago (last event ${w.silent_kind || 'unknown'}): a model reply is owed and no event has come`] : []),
 ]);
 

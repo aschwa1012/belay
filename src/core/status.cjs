@@ -199,6 +199,7 @@ async function get(E, caller, args = {}) {
       mid_turn: w.mid_turn, death_established_by: w.death_established_by, stopped_by: w.stopped_by == null ? null : w.stopped_by, ...(w.silent_since != null && w.state === 'running' ? { silent_since: w.silent_since, silent_kind: w.silent_kind || null } : {}),
       ...(w.model_fallback ? { model_fallback: w.model_fallback } : {}),
       ...(w.turn_error ? { turn_error: w.turn_error } : {}),
+      ...(w.surface && w.surface.hooks_off ? { hooks_off: w.surface.hooks_off } : {}), // its settings switch all hooks off, and belay's guard with them
       ...(w.api_key_source && w.api_key_source !== 'none' ? { api_key_source: w.api_key_source } : {}), // billed to a key the user opted in to: said on the row, never silent
       ...(serves.has(w.id) ? { serves: serves.get(w.id) } : {}),
     })),

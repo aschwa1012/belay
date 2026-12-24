@@ -127,4 +127,22 @@ async function uncommittedLine(dir) {
   } catch { return null; }
 }
 
-module.exports = { copyInto, leftOut, uncommittedLine, LIMITS };
+// The text each of `files` (paths from the project folder `dir`) will have in a tree cut now, as { file: text or null }: the committed one, else at the
+// repository's top the ignored one copyInto takes. null when `dir` is in no repository: there are no trees, and agents work in the folder itself.
+async function inNewTree(dir, files) {
+  let top, here;
+  try { top = await G.toplevel(dir); here = await fsp.realpath(dir); } catch { return null; } // git answers with the real, long form of the path
+  const out = {};
+  for (const f of files) {
+    const c = await G.run(dir, ['show', `HEAD:./${f}`], { timeoutMs: LIMITS.ms });
+    out[f] = c.ok ? c.stdout : null;
+    if (c.ok || !G.samePath(top, here) || isUserFolder(top)) continue;
+    try {
+      await realFolders(dir, f, new Map(), false);
+      if ((await fsp.lstat(path.join(dir, f))).isFile() && (await G.run(dir, ['check-ignore', '-q', '--', f], { timeoutMs: LIMITS.ms })).ok) out[f] = await fsp.readFile(path.join(dir, f), 'utf8');
+    } catch { /* not there, or behind a link: not copied */ }
+  }
+  return out;
+}
+
+module.exports = { copyInto, leftOut, uncommittedLine, inNewTree, LIMITS };

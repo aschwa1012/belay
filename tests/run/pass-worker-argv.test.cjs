@@ -46,7 +46,7 @@ test('pass: a fresh launch and a resume drop the fixed surface, deny the agent t
     check(argvOf(sb, 'w-pass'), false);
     const settings = JSON.parse(fs.readFileSync(path.join(sb.data, 'workers', 'w-pass', 'settings.json'), 'utf8'));
     assert.ok(!('enabledPlugins' in settings), 'no plugin-disable block');
-    assert.ok(settings.hooks && settings.disableAllHooks === false, 'a project that switches hooks off does not switch off belay\'s guard');
+    assert.ok(settings.hooks && !('disableAllHooks' in settings), 'belay does not switch back on what the user switched off');
     assert.ok(settings.attribution, 'the attribution-off block stays without the lever');
     assert.deepStrictEqual(settings.env, { CLAUDE_CODE_EFFORT_LEVEL: '' }, 'the user\'s variable is cancelled, so --effort decides');
     const m2 = mgr(sb, createFakeCore(), PASS, true); // the lever: main decides the attribution block, pass only drops the plugin block

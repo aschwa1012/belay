@@ -65,6 +65,7 @@ function build(ready, launch) {
     const names = (l) => { const a = (l || []).filter((n) => typeof n === 'string').map((n) => n.slice(0, CAP.name)); if (a.length > CAP.servers) cut.push('connectors'); return a.slice(0, CAP.servers); };
     record.connectors = { allowed: names(launch.connectors.allowed), denied: names(launch.connectors.denied), state: launch.connectors.state, present_not_connected: names(launch.connectors.present_not_connected), retried: launch.connectors.retried === true }; // retried: this session is the one retry of a launch that showed a connector outside the set
   }
+  if (launch.hooksOff) record.hooks_off = launch.hooksOff; // which settings switch all hooks off for this session, belay's guard with them
   if (cut.length) record.cut = cut;
   return record;
 }

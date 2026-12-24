@@ -68,7 +68,6 @@ function settingsFor(settings, pass) {
   const { enabledPlugins, ...rest } = settings; // eslint-disable-line no-unused-vars
   const user = pass.user || { plugins: [], instructions: [], servers: [] };
   if (pass.effort) rest.env = { CLAUDE_CODE_EFFORT_LEVEL: '' }; // the variable in the user's settings `env` outranks --effort; empty in the --settings file it cancels theirs, so --effort decides and a skill's own effort still applies, which a level here would switch off (measured on 2.1.357)
-  if (rest.hooks) rest.disableAllHooks = false; // belay's guard hook is in this file, and `disableAllHooks` in the project's or the user's settings would switch it off with theirs; this file outranks both (measured on 2.1.357 for the project's settings; for the user's, by Claude Code's documentation only)
   if (user.plugins.length) rest.enabledPlugins = Object.fromEntries(user.plugins.map((n) => [n, false]));
   if (user.servers && user.servers.length) rest.deniedMcpServers = user.servers.map((serverName) => ({ serverName })); // the exact name, as `claude mcp list` and the init show it
   const more = pass.instructionExcludes ? pass.instructionExcludes(rest.claudeMdExcludes || [], user.instructions) : [...(rest.claudeMdExcludes || []), ...user.instructions]; // a worker's own answer (coder-tree.cjs excludes); an orchestrator's: the user's list
@@ -106,13 +105,14 @@ function checkPass(ready, { expectBelay = null, denied: list = [], deniedServers
   return { ok: true, evidence: { tools_hash: toolsHash, builtins: [...builtins].sort(), belay_tools: belayTools.sort(), plugins: (Array.isArray(ready.plugins) ? ready.plugins : []).map((p) => ({ name: p && p.name, source: p && p.source })) } }; // names only: a plugin's path is under the user folder
 }
 
-// The worker row's surface record for a launch: pass mode records the denied list, the setting sources (Claude Code's default, or `user` for a reviewer or a review task) and
-// that the live global file was excluded (a label: the path is under the user folder). Locked mode is as before.
+// The worker row's surface record for a launch: pass mode records the denied list, the setting sources (Claude Code's default, or `user` for a reviewer or a review task) and,
+// when a settings file it loads switches all hooks off, which kind of file (hooks-off.cjs; never its path). Locked mode is as before.
 function record(w, ready) {
   const SR = require('../core/surface-record.cjs');
   const userSettingsFile = w.userSettingsFile || require('./launch.cjs').userSettingsPath();
   if (w.surfaceMode !== 'pass') return SR.build(ready, { settingSources: [], denied: [], exclusions: [], userSettingsFile }); // locked launch: no setting sources, no denied list, no exclusions
-  return SR.build(ready, { settingSources: w.passSources ? [w.passSources] : ['default'], denied: w.deniedTools || [], exclusions: w.passUser || [], userSettingsFile, connectors: w.connectors && { ...require('./connectors.cjs').withPresent(w.connectors, ready && ready.mcp_servers), retried: w.connectorRetriedAt === w.launches } }); // what belay and the user left out; an excluded plugin that the init still lists is recorded, not refused (an excluded tool or server is refused at the start check)
+  const off = require('./hooks-off.cjs').find({ dir: require('./coder-tree.cjs').cwdOf(w), userOnly: !!w.surfaceUser, userFile: w.userSettingsFile || null });
+  return SR.build(ready, { hooksOff: off && off.source, settingSources: w.passSources ? [w.passSources] : ['default'], denied: w.deniedTools || [], exclusions: w.passUser || [], userSettingsFile, connectors: w.connectors && { ...require('./connectors.cjs').withPresent(w.connectors, ready && ready.mcp_servers), retried: w.connectorRetriedAt === w.launches } }); // what belay and the user left out; an excluded plugin that the init still lists is recorded, not refused (an excluded tool or server is refused at the start check)
 }
 
 module.exports = { SUBAGENT_TOOLS, CONNECTORS_OFF, denied, surfaceFor, modeFor, refresh, launchOptions, settingsFor, checkPass, record };
