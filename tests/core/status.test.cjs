@@ -195,6 +195,7 @@ test('the verdict judges the workers of the run shown, by the quiet limit of tha
     old = await openCore({ dataDir: dir, caller: callerFor('orchestrator', { run_id: 'run-crashed' }), embed: false });
     await old.run.attach({ adapter_pid: deadPid() });
     await old.worker.write({ id: 'w-old', substrate: 'claude-code', pid: deadPid(), state: 'starting' });
+    await old.worker.write({ id: 'w-left', substrate: 'claude-code', pid: process.pid, state: 'running', mid_turn: true }); // still running
 
     now = await openCore({ dataDir: dir, caller: callerFor('orchestrator', { run_id: 'run-now' }), embed: false });
     await now.run.attach({ adapter_pid: process.pid });
@@ -208,7 +209,7 @@ test('the verdict judges the workers of the run shown, by the quiet limit of tha
     let st = await now.status.get({});
     assert.strictEqual(st.verdict, 'alive', 'two quiet minutes, and a dead row of another run, are not a fault of this run');
     assert.deepStrictEqual(st.workers.map((w) => w.id), ['w-now']);
-    assert.deepStrictEqual(st.other_workers, { count: 1, alive: 0 });
+    assert.deepStrictEqual(st.other_workers, { count: 2, alive: 1, live: [{ id: 'w-left', run_id: 'run-crashed', pid: process.pid }] }, 'a worker a crashed run left running is named');
 
     quietFor(400000);
     assert.strictEqual((await now.status.get({})).verdict, 'degraded', 'past five minutes it is');
@@ -218,7 +219,7 @@ test('the verdict judges the workers of the run shown, by the quiet limit of tha
 
     // No row for the run asked about: every worker is listed, so a live one is never hidden.
     st = await now.status.get({ run_id: 'no-such-run' });
-    assert.deepStrictEqual(st.workers.map((w) => w.id).sort(), ['w-now', 'w-old']);
+    assert.deepStrictEqual(st.workers.map((w) => w.id).sort(), ['w-left', 'w-now', 'w-old']);
   } finally {
     for (const c of [old, now]) if (c) { try { await c.shutdownOwner(); } catch { /* best effort */ } try { await c.close(); } catch { /* best effort */ } }
     cleanup(dir);

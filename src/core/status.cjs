@@ -209,8 +209,16 @@ async function get(E, caller, args = {}) {
       ...(w.api_key_source && w.api_key_source !== 'none' ? { api_key_source: w.api_key_source } : {}), // billed to a key the user opted in to: said on the row, never silent
       ...(serves.has(w.id) ? { serves: serves.get(w.id) } : {}),
     })),
-    ...(others.length ? { other_workers: { count: others.length, alive: others.filter(rowPidAlive).length } } : {}), // rows of other runs, not judged above
+    ...(others.length ? { other_workers: otherWorkers(others) } : {}), // rows of other runs, not judged above
   };
+}
+
+// The workers of other runs as a count, and by name those whose recorded pid is in use (at most OTHER_LIVE_MAX): one a crashed run left
+// behind may still be running, and nothing else names it. A bare pid check: the number may since belong to another process.
+const OTHER_LIVE_MAX = 5;
+function otherWorkers(others) {
+  const live = others.filter(rowPidAlive);
+  return { count: others.length, alive: live.length, ...(live.length ? { live: live.slice(0, OTHER_LIVE_MAX).map(w => ({ id: w.id, run_id: w.run_id, pid: w.pid })) } : {}) };
 }
 
 // The index-query embeds of this run that hit their bound (memory.embedQuery writes an `embed_bound` event for each call in which
