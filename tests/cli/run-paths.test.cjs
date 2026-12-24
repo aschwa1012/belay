@@ -152,7 +152,7 @@ test('run: two turn ends in one chunk start one poll chain, holds are moments, a
   const dataDir = `${dir}/.belay`;
   const { specPath, wt, runId, orchestratorDir } = makeSpec(dir, { poll_ms: 300 });
   const holdsFile = `${dir}/holds.jsonl`;
-  const env = { BELAY_CLAUDE_EXE: FAKE_CLAUDE, FAKE_ANSWER_DELAY_MS: '6000', FAKE_EXTRA_INIT: '1', BELAY_TEST_HOLDS_FILE: holdsFile };
+  const env = { BELAY_CLAUDE_EXE: FAKE_CLAUDE, FAKE_ANSWER_GATE_FILE: `${dir}/orch.gate`, FAKE_EXTRA_INIT: '1', BELAY_TEST_HOLDS_FILE: holdsFile };
 
   const runCliProc = runCli(specPath, dataDir, env);
   let testCore = null;
@@ -169,6 +169,7 @@ test('run: two turn ends in one chunk start one poll chain, holds are moments, a
       id: 'w-hold', run_id: runId, substrate: 'claude-code', pid: fakeWorker.pid, pid_created: made.created, pid_image: 'node.exe',
       state: 'running', turns: 0, started_at: Date.now(),
     });
+    fs.writeFileSync(env.FAKE_ANSWER_GATE_FILE, ''); // the worker is mid-turn in the store: the orchestrator may now end its turns
 
     const streamPath = `${orchestratorDir}/stream.jsonl`;
     const gotResult = await waitForFileLine(streamPath, '"type":"result"', 60000);
@@ -193,7 +194,10 @@ test('run: two turn ends in one chunk start one poll chain, holds are moments, a
     assert.deepStrictEqual(receipt.holds[1].busy, []);
     assert.deepStrictEqual(receipt.holds[1].pending_deaths, ['w-hold']);
     assert.strictEqual(receipt.holds[1].established_by, "worker.list; pid dead, awaiting the detector's row");
-    assert.ok(Number.isInteger(receipt.polls) && receipt.polls >= 15 && receipt.polls <= 45, `polls out of [15,45] (build step 6h item 7: init now arrives at once, so polls run the fake's own 6,000 ms answer delay at poll_ms 300, not the old delayed burst; measured 31-32): ${receipt.polls}`);
+    // No fixed duration lies under the count, so it is held to the run's own clock: one chain polls at most once per poll_ms, plus the ready event's
+    // poll and the two these turn ends add. At least three: the busy hold, the pending death, the close.
+    const most = Math.ceil(receipt.ms / 300) + 3;
+    assert.ok(Number.isInteger(receipt.polls) && receipt.polls >= 3 && receipt.polls <= most, `polls out of [3,${most}] for a run of ${receipt.ms} ms: ${receipt.polls}`);
   } finally {
     await require('./stop-helpers.cjs').releaseCore(testCore);
     if (fakeWorker && P.pidAlive(fakeWorker.pid)) require('../crash.cjs').crash(fakeWorker);
@@ -373,11 +377,13 @@ async function plantHungWorker(testCore, wt, runId, workerId, adapterPid) {
     cwd: wt, env: { ...process.env, FAKE_HANG: '1' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
   });
   await new Promise((res) => proc.once('spawn', res));
-  const made = await readCreated(proc.pid); // the creation time the product records at spawn: without it the run's closing kill knows only the pid and the image, and a later process of the same image at a reused pid would be hit
-  await testCore.worker.write({
-    id: workerId, run_id: runId, substrate: 'claude-code', pid: proc.pid, pid_created: made.created, pid_image: 'node.exe',
-    state: 'starting', mid_turn: 1, turns: 0, started_at: Date.now(), adapter_pid: adapterPid, // a live adapter pid: the death grace is the detector's, not the orphan grace of a planted row
-  });
+  try {
+    const made = await readCreated(proc.pid); // the creation time the product records at spawn: without it the run's closing kill knows only the pid and the image, and a later process of the same image at a reused pid would be hit
+    await testCore.worker.write({
+      id: workerId, run_id: runId, substrate: 'claude-code', pid: proc.pid, pid_created: made.created, pid_image: 'node.exe',
+      state: 'starting', mid_turn: 1, turns: 0, started_at: Date.now(), adapter_pid: adapterPid, // a live adapter pid: the death grace is the detector's, not the orphan grace of a planted row
+    });
+  } catch (e) { require('../crash.cjs').crash(proc); throw e; } // the caller never got the handle, so its own cleanup cannot end it
   return proc;
 }
 
@@ -386,7 +392,7 @@ test("run: a starting row whose pid dies while the orchestrator is idle holds st
   const dataDir = `${dir}/.belay`;
   const { specPath, wt, orchestratorDir, runId } = makeSpec(dir, { poll_ms: 300 });
   const holdsFile = `${dir}/holds.jsonl`;
-  const env = { BELAY_CLAUDE_EXE: FAKE_CLAUDE, FAKE_ANSWER_DELAY_MS: '4000', BELAY_TEST_HOLDS_FILE: holdsFile };
+  const env = { BELAY_CLAUDE_EXE: FAKE_CLAUDE, FAKE_ANSWER_GATE_FILE: `${dir}/orch.gate`, BELAY_TEST_HOLDS_FILE: holdsFile };
 
   const t0 = Date.now();
   const runCliProc = runCli(specPath, dataDir, env);
@@ -397,6 +403,7 @@ test("run: a starting row whose pid dies while the orchestrator is idle holds st
     await waitUntil(async () => (await testCore.run.get()).run || null, 60000, 100);
 
     planted = await plantHungWorker(testCore, wt, runId, 'w-dead-start', runCliProc.proc.pid);
+    fs.writeFileSync(env.FAKE_ANSWER_GATE_FILE, ''); // the row is in the store: the orchestrator may now end its turn
     const streamPath = `${orchestratorDir}/stream.jsonl`;
     const gotResult = await waitForFileLine(streamPath, '"type":"result"', 60000);
     assert.ok(gotResult, "the orchestrator's own first turn never ended");
@@ -433,7 +440,7 @@ test('run: a dead row landing inside the grace produces the death wake with the 
   const dataDir = `${dir}/.belay`;
   const { specPath, wt, orchestratorDir, runId } = makeSpec(dir, { poll_ms: 300 });
   const holdsFile = `${dir}/holds.jsonl`;
-  const env = { BELAY_CLAUDE_EXE: FAKE_CLAUDE, FAKE_ANSWER_DELAY_MS: '4000', BELAY_TEST_HOLDS_FILE: holdsFile };
+  const env = { BELAY_CLAUDE_EXE: FAKE_CLAUDE, FAKE_ANSWER_GATE_FILE: `${dir}/orch.gate`, BELAY_TEST_HOLDS_FILE: holdsFile };
 
   const t0 = Date.now();
   const runCliProc = runCli(specPath, dataDir, env);
@@ -444,6 +451,7 @@ test('run: a dead row landing inside the grace produces the death wake with the 
     await waitUntil(async () => (await testCore.run.get()).run || null, 60000, 100);
 
     planted = await plantHungWorker(testCore, wt, runId, 'w-dead-detected', runCliProc.proc.pid);
+    fs.writeFileSync(env.FAKE_ANSWER_GATE_FILE, ''); // the row is in the store: the orchestrator may now end its turn
     const streamPath = `${orchestratorDir}/stream.jsonl`;
     const gotResult = await waitForFileLine(streamPath, '"type":"result"', 60000);
     assert.ok(gotResult, "the orchestrator's own first turn never ended");
