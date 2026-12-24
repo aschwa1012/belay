@@ -28,8 +28,9 @@ function readPart(projectDir, name) {
   }
 }
 
-// Run start. Writes once; an existing record is kept, so a relaunch of the same run id keeps its first freeze. Never throws.
-function fixRunInstructions({ dataDir, runId, projectDir }) {
+// Run start. Writes once; an existing record is kept, so a relaunch of the same run id keeps its first freeze. `orchestratorPass`
+// is recorded for the status line only. Never throws.
+function fixRunInstructions({ dataDir, runId, projectDir, orchestratorPass = false }) {
   try {
     if (!projectDir || fs.existsSync(`${base(dataDir, runId)}.json`)) return { ok: !!projectDir };
     const got = NAMES.map((n) => readPart(projectDir, n));
@@ -39,7 +40,7 @@ function fixRunInstructions({ dataDir, runId, projectDir }) {
     const reason = parts.length ? null : (skipped.join('; ') || 'no CLAUDE.md or CLAUDE.local.md in the project folder');
     fs.mkdirSync(dataDir, { recursive: true });
     if (parts.length) fs.writeFileSync(`${base(dataDir, runId)}.md`, text, { flag: 'wx' });
-    fs.writeFileSync(`${base(dataDir, runId)}.json`, JSON.stringify({ absent: !parts.length && !skipped.length, parts: parts.map((p) => ({ name: p.name, bytes: p.bytes.length, sha256: sha256(p.bytes) })), reason, sha256: parts.length ? sha256(text) : null, at: Date.now() }), { flag: 'wx' });
+    fs.writeFileSync(`${base(dataDir, runId)}.json`, JSON.stringify({ absent: !parts.length && !skipped.length, parts: parts.map((p) => ({ name: p.name, bytes: p.bytes.length, sha256: sha256(p.bytes) })), reason, sha256: parts.length ? sha256(text) : null, orchestrator_pass: orchestratorPass, at: Date.now() }), { flag: 'wx' });
     return { ok: true };
   } catch (e) { return { ok: false, reason: (e && e.message) || String(e) }; }
 }
@@ -92,10 +93,12 @@ function withGlobal(inst, { dataDir, runId, dir, surface }) {
   return { ...inst, ...copy, global: { path: g.rec.path, bytes: bytes.length, sha256: g.rec.sha256 } };
 }
 
-// An orchestrator launch: the same frozen text, else its own copy of the project folder's CLAUDE.md as before; `surface` is its mode.
-function forOrchestrator({ dataDir, runId, worktree, dir, surface = null }) {
+// A locked orchestrator's launch: the same frozen text, else its own copy of the project folder's CLAUDE.md as before. A pass one (`pass`)
+// is given no copy: Claude Code loads its files itself.
+function forOrchestrator({ dataDir, runId, worktree, dir, pass = false }) {
+  if (pass) return { path: null, reason: 'worker_surface is pass: Claude Code loads the instruction files itself' };
   const frozen = dataDir && runId ? readFrozen(dataDir, runId) : null;
-  return withGlobal((frozen && copyFrozen(frozen, dir)) || I.snapshotInstructions(worktree, dir), { dataDir, runId, dir, surface });
+  return (frozen && copyFrozen(frozen, dir)) || I.snapshotInstructions(worktree, dir);
 }
 
 module.exports = { fixRunInstructions, fixGlobalInstructions, withGlobal, readFrozen, copyFrozen, forOrchestrator, summary, statusLine };

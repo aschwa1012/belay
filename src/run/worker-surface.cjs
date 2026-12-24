@@ -3,7 +3,7 @@
 // instruction file that follow from it. Pure: no fs, no process; the caller gives the home folder and the environment.
 //
 // `locked` is today's launch. `pass` launches a Claude Code worker on the user's own setup (pass-argv.cjs: a reviewer, and a worker on a review task, read only the user source;
-// deny_tools leaves tools out; stage jobs and Codex stay locked) and gives every pass agent a copy of the user's global instruction file, frozen at run start (run-instructions.cjs).
+// deny_tools leaves tools out; stage jobs and Codex stay locked) and gives every pass worker a copy of the user's global instruction file, frozen at run start (run-instructions.cjs). A pass orchestrator loads the live file itself (pass-orchestrator.cjs).
 
 const MODES = ['pass', 'locked'];
 const DEFAULT = 'locked';
@@ -18,8 +18,8 @@ function forType(defaults, type) {
   return check(own) || check(defaults && defaults.surface) || DEFAULT;
 }
 
-// Does any agent of the run resolve to `pass`? Only then does the run read and copy the user's global file at all.
-const anyPass = (defaults) => !!defaults && (defaults.surface === 'pass' || Object.values(defaults.types || {}).some((t) => t && t.worker_surface === 'pass'));
+// Can any worker of the run resolve to `pass`? Only then does the run read and copy the user's global file at all.
+const anyPass = (defaults) => !!defaults && (defaults.surface === 'pass' || Object.entries(defaults.types || {}).some(([type, t]) => type !== 'orchestrator' && t && t.worker_surface === 'pass'));
 
 // Where Claude Code reads the user's global instruction file: `CLAUDE.md` in its config directory, which is `CLAUDE_CONFIG_DIR`
 // when that is set and `<home>/.claude` otherwise (the probe's case c15 loaded the file from there).

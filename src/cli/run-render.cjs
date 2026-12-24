@@ -37,6 +37,8 @@ function renderText(receipt) {
   else if (pl && pl.unchanged === false) lines.push(`plugin copy changed after spawn: ${(pl.changed_files || []).join(', ') || 'unreadable'}`); // ADR 0037 amendment 5 decision 4
   const act = receipt.mode === 'interactive' && receipt.orchestrator && receipt.orchestrator.interactive && receipt.orchestrator.interactive.actual;
   if (act && act.model_changed_by_user) lines.push(`orchestrator model: ${act.model} (chosen by the user with /model; requested ${receipt.orchestrator.model})`);
+  const askedEffort = act && (receipt.orchestrator.interactive.requested || {}).effort;
+  if (askedEffort && act.effort && act.effort !== askedEffort) lines.push(`orchestrator effort: ${act.effort} (requested ${askedEffort})`);
   if (act && act.resumed) lines.push(`orchestrator conversation: resumed with /resume (${act.resumed.session_id}); ${act.resumed.error ? `its surface could not be recorded: ${act.resumed.error}` : `its last recorded surface, not checked: model ${act.resumed.model || 'unknown'}, permission mode ${act.resumed.permission_mode || 'unknown'}`}`);
   if (receipt.levers) {
     const rr = receipt.review_rounds === null ? `unknown (${receipt.review_rounds_reason})` : receipt.review_rounds;

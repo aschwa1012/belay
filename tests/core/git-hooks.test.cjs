@@ -21,7 +21,7 @@ before(async () => {
   dir = sandbox();
   orch = await openCore({ dataDir: `${dir}/data`, caller: callerFor('orchestrator'), embed: false });
   await orch.run.attach({ adapter_pid: process.pid });
-  await stageRuns(`${dir}/data`, ["conflict", "edit", "msg", "plain", "pre", "rewrite"]);
+  await stageRuns(`${dir}/data`, ["conflict", "edit", "msg", "plain", "pre", "rewrite", "title"]);
   op = await openCore({ dataDir: `${dir}/data`, caller: { role: 'operator', run_id: 'cli', pid: process.pid }, embed: false });
 });
 
@@ -75,6 +75,18 @@ test('a commit-msg hook that exits 1 is named as commit-msg, not as the merge ho
   assert.strictEqual(row.state, 'failed');
   assert.match(row.error.message, /your commit-msg hook rejected the merge of task /);
   assert.match(row.error.message, /subject must not name belay/);
+});
+
+test('a commit-msg hook that lets git\'s own merges pass lets belay\'s merge pass, and the subject carries the commit\'s own', async () => {
+  const repo = makeRepo(dir);
+  const t = await orch.task.create({ spec: 'talk to the worker', acceptance: { commands: [exists('a.txt')] } });
+  const w = (await op.task.worktreeCreate({ task_id: t.id, repo })).worktree;
+  write(w.path, 'a.txt', 'a\n'); commit(w.path, 'Add "Größe" & 100% of `$HOME`\n\nmore detail');
+  await orch.task.evaluate({ task_id: t.id });
+  hook(repo, 'commit-msg', ['head -1 "$1" | grep -Eq "^(ORD-[0-9]+: |Merge )"']);
+  const row = await orch.integration.merge({ task_ids: [t.id], into: 'belay/integrate/title' });
+  assert.strictEqual(row.passed, true, JSON.stringify(row.error));
+  assert.strictEqual(git(repo, 'log', '-1', '--format=%B', row.head_sha), `Merge branch 'belay/${t.id}': Add "Größe" & 100% of \`$HOME\``);
 });
 
 test('a post-checkout hook that fails on worktree add is named, and the half-made tree and branch are removed', async () => {

@@ -130,7 +130,7 @@ test('review --all: runs on a queue below every trigger, applies the verdicts th
     const m = fakeManager(JSON.stringify({ verdicts: [{ id: n, verdict: 'archive', reason: 'the code confirms the hold', cites: [T.cite] }] }));
     const r = await cmd(T, ['review', '--all', '--run', 'lc-apply', '--worktree', T.repo], { makeManager: async () => m });
     assert.strictEqual(r.code, 0, r.text);
-    assert.deepStrictEqual([r.json.ran, r.json.trigger, r.json.result.counts.applied, m.spawned[0].model], [true, 'asked by hand', 1, 'claude-opus-5-5']);
+    assert.deepStrictEqual([r.json.ran, r.json.trigger, r.json.result.counts.applied, m.spawned[0].model], [true, 'asked by hand', 1, 'claude-opus-5-6']);
     const empty = await cmd(T, ['review', '--run', 'lc-apply'], { makeManager: async () => assert.fail('an empty queue spawns nothing') });
     assert.deepStrictEqual([empty.code, empty.json.reason], [0, 'empty queue']);
     const plain = await cmd(T, ['review', '--run', 'lc-plain']);
@@ -171,7 +171,7 @@ test('the built CLI with the fake executable: the real manager spawns the child,
 
 test('DEFAULTS: the stage levers are present with the agreed values', () => {
   assert.deepStrictEqual([DEFAULTS.scrub_wall_s, DEFAULTS.scrub_cost_cap_usd, DEFAULTS.review_min_held, DEFAULTS.review_max_age_runs, DEFAULTS.review_wall_s, DEFAULTS.review_cost_cap_usd, DEFAULTS.scrub_model, DEFAULTS.archive_review_model],
-    [300, 0.1, 3, 3, 600, 2, 'claude-haiku-5-5', 'claude-opus-5-5']);
+    [300, 0.1, 3, 3, 600, 2, 'claude-haiku-5-5', 'claude-opus-5-6']);
 });
 
 test('without --run the newest ENDED run with notes on is used; a live run is refused unless named', async (tcx) => {

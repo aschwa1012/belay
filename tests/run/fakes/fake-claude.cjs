@@ -62,7 +62,7 @@ if (process.env.FAKE_ECHO_MCP_TOOL_TIMEOUT === '1') {
 // ADR 0021: the mode the session actually started in and the build's version, overridable by FAKE_PERMISSION_MODE.
 const modeAt = process.argv.indexOf('--permission-mode');
 const PERMISSION_MODE = process.env.FAKE_PERMISSION_MODE || (modeAt >= 0 ? process.argv[modeAt + 1] : 'default');
-const VERSION = process.env.FAKE_CLAUDE_CODE_VERSION || '2.1.280-fake';
+const VERSION = process.env.FAKE_CLAUDE_CODE_VERSION || '2.1.354-fake';
 // ADR 0024, build step S2: the fake follows the real binary, never the reverse (6i-2's own rule). Its
 // built-ins are exactly the comma-split `--tools` value (none if absent); its belay tools are the ones
 // it lists today, less `permit` when `--permission-prompt-tool` is on this launch (decision 7).

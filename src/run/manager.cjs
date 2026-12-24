@@ -110,7 +110,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
     w.notesOn = !!(ctx.memoryLevers && ctx.memoryLevers.notes) && !NR.isJob(w.id); // a review job gets no notes contract
     const adapterLog = L.wireLogPath(w.dir); // every worker adapter logs here (build 12 A1)
     const allowSubagents = !!(agentDefaults && agentDefaults.allowSubagents === true); // workers.allow_subagents: lifts the denied list and the shell-session guard
-    const pass = PA.launchOptions({ mode: w.surfaceMode, user: w.surfaceUser, allowSubagents, typeDenied: require('./deny-tools.cjs').forType(agentDefaults, w.agentType), dataDir: root, runId, exclude: require('./exclusions.cjs').forType(agentDefaults, w.agentType), connectors: w.surfaceMode === 'pass' ? require('./connectors.cjs').forLaunch({ defaults: agentDefaults, type: w.agentType, narrowing: w.passConnectors }) : null }); // null for a locked worker; the user's exclusions and connectors follow the worker's current type
+    const pass = PA.launchOptions({ mode: w.surfaceMode, user: w.surfaceUser, effort: w.effort, allowSubagents, typeDenied: require('./deny-tools.cjs').forType(agentDefaults, w.agentType), dataDir: root, runId, exclude: require('./exclusions.cjs').forType(agentDefaults, w.agentType), connectors: w.surfaceMode === 'pass' ? require('./connectors.cjs').forLaunch({ defaults: agentDefaults, type: w.agentType, narrowing: w.passConnectors }) : null }); // null for a locked worker; the user's exclusions and connectors follow the worker's current type
     w.connectors = pass ? pass.connectors : null; w.deniedTools = pass ? pass.denied : []; w.typeDenied = pass ? pass.typeDenied : []; w.passExcludes = pass ? pass.excludes : []; w.passSources = pass ? pass.settingSources : null; w.passUser = pass ? pass.user.labels : []; w.deniedServers = pass ? pass.user.servers : []; // the argv, the start check and the surface record read these
     const { mcpJsonPath, settingsPath, plugins } = L.writeWorkerFiles({
       pass, allowSessions: allowSubagents,
@@ -206,7 +206,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
       agent = AD.forWorker(agentDefaults, { agent_type, model: modelArg, effort: effortArg, substrate });
       model = agent.model.value;
       effort = agent.effort.value;
-    }
+    } else if (effort === null && substrate === 'claude-code') effort = AD.DEFAULT_EFFORT; // no type: belay states the level here too
     validateSpawnArgs({ substrate, worktree, prompt, task_id, permission_prompt, permit_wait_ms, effort, worker_id, permission_mode });
     const codexSurface = CS.forSpawn(substrate, effort, agent); // a Codex worker: what belay set and what it left to the user's config
     const indexQueries = checkMemoryQueries(memory_queries);

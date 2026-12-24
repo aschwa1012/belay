@@ -56,9 +56,8 @@ test('settings: every memory lever is listed as memory.<key> with its default, d
     assert.deepStrictEqual(agents.filter((s) => s.key.endsWith('codex_model')).map((s) => [s.key, s.value]), ['coder', 'tester', 'reviewer', 'researcher'].map((t) => [`agents.${t}.codex_model`, null]));
     assert.ok(agents.every((s) => s.source === 'default'));
     const by = Object.fromEntries(agents.map((s) => [s.key, s.value]));
-    assert.deepStrictEqual([by['agents.coder.model'], by['agents.coder.effort'], by['agents.reviewer.model'], by['agents.reviewer.effort'], by['agents.orchestrator.model']],
-      ['claude-sonnet-5-5', null, 'claude-opus-5-5', 'high', 'claude-opus-5-5'], 'the roster is the built-in default');
-    assert.strictEqual(by['agents.orchestrator.effort'], null, 'the orchestrator has no built-in effort');
+    assert.deepStrictEqual([by['agents.coder.model'], by['agents.coder.effort'], by['agents.reviewer.model'], by['agents.reviewer.effort'], by['agents.orchestrator.model'], by['agents.orchestrator.effort']],
+      ['claude-sonnet-5-6', 'medium', 'claude-opus-5-6', 'high', 'claude-opus-5-6', 'medium'], 'the roster is the built-in default');
     const text = cli(dir, ['settings'], { json: false });
     assert.match(text.stdout, /memory\.index_bytes\s+1600\s+\(from default\)\s+\[integer 1\.\.4096\]/);
     assert.match(text.stdout, /agents\.reviewer\.effort\s+"high"\s+\(from default\)\s+\[low \| medium \| high \| xhigh \| max \| null\]/);
@@ -128,7 +127,7 @@ test('settings: agents.<type>.model and .effort are written, refused when wrong,
   try {
     const m = cli(dir, ['settings', 'agents.coder.model', 'claude-sonnet-5-5']);
     assert.strictEqual(m.code, 0, m.stderr);
-    assert.deepStrictEqual([m.out.old.value, m.out.new.value], ['claude-sonnet-5-5', 'claude-sonnet-5-5']);
+    assert.deepStrictEqual([m.out.old.value, m.out.new.value], ['claude-sonnet-5-6', 'claude-sonnet-5-5']);
     assert.strictEqual(cli(dir, ['settings', 'agents.reviewer.effort', 'high']).code, 0);
     const bad = cli(dir, ['settings', 'agents.reviewer.effort', 'ultra']);
     assert.strictEqual(bad.code, 2);
@@ -137,7 +136,7 @@ test('settings: agents.<type>.model and .effort are written, refused when wrong,
     assert.deepStrictEqual(readConfig(dir), { agents: { coder: { model: 'claude-sonnet-5-5' }, reviewer: { effort: 'high' } } });
     const unset = cli(dir, ['settings', 'agents.coder.model', 'null']);
     assert.strictEqual(unset.code, 0, unset.stderr);
-    assert.deepStrictEqual([unset.out.new.value, unset.out.new.source], ['claude-sonnet-5-5', 'default'], 'unset falls back to the built-in roster');
+    assert.deepStrictEqual([unset.out.new.value, unset.out.new.source], ['claude-sonnet-5-6', 'default'], 'unset falls back to the built-in roster');
     assert.strictEqual(cli(dir, ['settings', 'agents.reviewer.effort']).out.value, 'high');
   } finally { cleanup(dir); }
 });
@@ -195,6 +194,7 @@ test('run spec: the orchestrator model and effort default from agents.orchestrat
   const sb = runSandbox({ agents: { orchestrator: { model: 'cfg-model', effort: 'low' } } }, {});
   const spec = runSandbox({ agents: { orchestrator: { model: 'cfg-model', effort: 'low' } } }, { model: 'spec-model' });
   const plain = runSandbox(null, {});
+  const typed = runSandbox(null, { mode: 'interactive' });
   try {
     const cfg = `${sb.dir}/belay.config.json`;
     const d = parseSpec(sb.specPath, sb.dir);
@@ -207,9 +207,13 @@ test('run spec: the orchestrator model and effort default from agents.orchestrat
     assert.deepStrictEqual(w.agentSettings.orchestrator.effort, { value: 'max', source: '--effort' });
     const n = parseSpec(plain.specPath, plain.dir);
     assert.strictEqual(n.model, require('../../src/run/launch.cjs').DEFAULT_ORCHESTRATOR_MODEL);
-    assert.strictEqual(n.effort, null);
+    assert.strictEqual(n.effort, 'medium');
     assert.deepStrictEqual(n.agentSettings.orchestrator.model.source, 'default');
-  } finally { for (const x of [sb, spec, plain]) cleanup(x.dir); }
+    // An interactive orchestrator, by the flag or by the spec, is given no level: the user's own counts. A configured one still applies.
+    assert.strictEqual(parseSpec(plain.specPath, plain.dir, { interactive: true }).effort, null);
+    assert.strictEqual(parseSpec(typed.specPath, typed.dir).effort, null);
+    assert.strictEqual(parseSpec(sb.specPath, sb.dir, { interactive: true }).effort, 'low');
+  } finally { for (const x of [sb, spec, plain, typed]) cleanup(x.dir); }
 });
 
 test('run spec: an agents block the run cannot use is refused before anything starts', () => {

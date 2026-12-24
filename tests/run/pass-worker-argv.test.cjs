@@ -36,7 +36,7 @@ test('pass: a fresh launch and a resume drop the fixed surface, deny the agent t
   const sb = sandbox();
   const m = mgr(sb, createFakeCore(), PASS);
   try {
-    await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-pass' });
+    await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-pass', effort: 'high' });
     const check = (args, resumed) => {
       for (const gone of ['--tools', '--setting-sources=', '--strict-mcp-config']) assert.ok(!args.includes(gone), `${gone} is dropped`);
       assert.equal(args[args.indexOf('--disallowedTools') + 1], PA.SUBAGENT_TOOLS.join(','));
@@ -47,6 +47,7 @@ test('pass: a fresh launch and a resume drop the fixed surface, deny the agent t
     const settings = JSON.parse(fs.readFileSync(path.join(sb.data, 'workers', 'w-pass', 'settings.json'), 'utf8'));
     assert.ok(!('enabledPlugins' in settings), 'no plugin-disable block');
     assert.ok(settings.attribution, 'the attribution-off block stays without the lever');
+    assert.deepStrictEqual(settings.env, { CLAUDE_CODE_EFFORT_LEVEL: '' }, 'the user\'s variable is cancelled, so --effort decides');
     const m2 = mgr(sb, createFakeCore(), PASS, true); // the lever: main decides the attribution block, pass only drops the plugin block
     try {
       await m2.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-attr' });

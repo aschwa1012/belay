@@ -85,7 +85,7 @@ function makeConsole() {
     snapshotPending: () => !!hupSnapshot && (!hupResult || usable(hupResult)), refreshSnapshot: () => { if (hupSnapshot && hupResult && !usable(hupResult)) startSnap(); } };
 }
 
-// The one system prompt file (decision 3): the spawn-time CLAUDE.md copy, then the run's prompt.
+// The one system prompt file (decision 3): the spawn-time CLAUDE.md copy (none for a pass launch), then the run's prompt.
 function writeSystemPrompt(dir, instructions, promptText) {
   const parts = [];
   if (instructions && instructions.path) parts.push(fs.readFileSync(instructions.path, 'utf8'));
@@ -169,13 +169,13 @@ async function runInteractiveOrchestrator({ core, runId, dataDir, spec, onAttach
 
   const bind = await require('./bind-launch.cjs').bindOrchestrator(core, runId, { interactive: true }); // ADR 0045 decision 2; no expiry, the trust dialog comes first
   const PO = require('./pass-orchestrator.cjs'); const passMode = PO.modeFor(spec.agentDefaults || null); // worker_surface pass: the operator's own setup, recorded not killed (pass-orchestrator.cjs)
-  const pass = PO.options({ mode: passMode, dataDir, runId, defaults: spec.agentDefaults || null, interactive: true }); // interactive: no connector list (pass-orchestrator.cjs)
+  const pass = PO.options({ mode: passMode, defaults: spec.agentDefaults || null, interactive: true }); // interactive: no connector list (pass-orchestrator.cjs)
   const written = L.writeOrchestratorFiles({
     dir: orchestratorDir, runId, dataDir, mcpPath: L.mcpServerPath(), settingsPath: L.userSettingsPath(), cwd: worktree,
     agentDefaults: spec.agentDefaults || null, bind, stopIdleOnDone: !!spec.stopIdleOnDone, permissionPrompt: !!spec.permissionPrompt, allowAttribution: !!spec.allowCommitAttribution, pass, // ADR 0058
   });
   fs.writeFileSync(path.join(written.dir, 'prompt.txt'), promptText);
-  const instructions = require('./run-instructions.cjs').forOrchestrator({ dataDir, runId, worktree, dir: written.dir, surface: require('./worker-surface.cjs').forType(spec.agentDefaults || null, 'orchestrator') });
+  const instructions = require('./run-instructions.cjs').forOrchestrator({ dataDir, runId, worktree, dir: written.dir, pass: !!pass });
   const systemPromptFile = writeSystemPrompt(written.dir, instructions, promptText);
   const sessionId = crypto.randomUUID();
   const debugFile = fwd(path.join(written.dir, 'claude-debug.log'));
@@ -207,6 +207,7 @@ async function runInteractiveOrchestrator({ core, runId, dataDir, spec, onAttach
   // are headless). An explicit CLAUDE_CODE_NO_FLICKER in belay's own environment wins.
   // buildEnv scrubs the variable (a worker must not inherit it from claude's env), so an explicit value is put back here.
   env.CLAUDE_CODE_NO_FLICKER = process.env.CLAUDE_CODE_NO_FLICKER !== undefined ? process.env.CLAUDE_CODE_NO_FLICKER : (fullscreen ? '1' : '0');
+  if (pass && process.env.CLAUDE_CODE_EFFORT_LEVEL !== undefined) env.CLAUDE_CODE_EFFORT_LEVEL = process.env.CLAUDE_CODE_EFFORT_LEVEL; // the user's own session keeps their shell's level; a worker's buildEnv scrubs it again
   const altScreen = /^(1|true)$/i.test(String(env.CLAUDE_CODE_NO_FLICKER));
 
   let surfaceModule = null;

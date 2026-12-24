@@ -89,7 +89,7 @@ belay runs on **Windows 10 and 11 only**. It runs Claude Code on your **Claude s
 |---|---|
 | Windows | 10 or 11 |
 | Node.js | 24.19.0 or later |
-| Claude Code | 2.1.280 or later, logged in with a Claude subscription |
+| Claude Code | 2.1.354 or later, logged in with a Claude subscription |
 | git | on PATH |
 | A project | a git repository with at least one commit |
 | Codex CLI | optional; only for Codex workers |
@@ -120,7 +120,7 @@ belay run --interactive
 - **Notes.** Workers hand back short facts the code and docs do not tell; later workers on the same project get the few that match their task, marked verified or not, and can search the rest. Notes are kept in the project's store on your machine. `belay memory` reads and manages them; `belay settings memory.notes false` turns them off ([above](#notes-what-one-run-learns-the-next-run-gets)).
 - **Watching and stepping in.** The panel, `belay agents`, `belay tasks`, `belay notices` and `belay status` show the run. `belay message` sends a worker a turn, `belay pause` and `belay resume` park and bring back a worker or a whole run, `belay take-control` moves a task to you, and `belay stop` ends a run and its workers.
 - **Cost and receipts.** The panel and `belay agents` show each agent's estimated cost at API rates; `belay receipts <run-id>` gives each agent's model, turns, tokens, cost, tool calls and checks, and what each Claude Code worker's session had (tools, servers, plugins, the size of its first call). A run pauses at 90% of a `budget_usd` limit, and `belay resume <run-id> --budget <usd>` continues it.
-- **Per-agent models.** The orchestrator runs Opus 5.5, coders and testers Sonnet 5.5, reviewers and researchers Opus 5.5 at effort high. Change them with `belay settings agents.<type>.model <id>` and `agents.<type>.effort <level>`.
+- **Per-agent models.** The orchestrator runs Opus 5.6 and coders and testers Sonnet 5.6, at effort medium; reviewers and researchers run Opus 5.6 at effort high. An interactive orchestrator keeps your own effort level unless you give it one. Change them with `belay settings agents.<type>.model <id>` and `agents.<type>.effort <level>`.
 - **Clean-up of worktrees.** At the end of a run belay removes the finished worktrees and keeps every branch. The next run removes the finished worktrees a crashed run left. `belay worktree prune` lists the trees of runs that are gone, and `--yes` removes them. Name a branch you land on, such as `origin/main`, with `landed_on` (or `--landed-on`), and work that landed there by a squash pull request is recognised too.
 
 ## Your own Claude Code setup in a run

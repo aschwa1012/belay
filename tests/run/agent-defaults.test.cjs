@@ -47,7 +47,7 @@ test('agent_type: the configured model and effort are used, each with its source
     assert.deepStrictEqual([flag(a, '--model'), flag(a, '--effort')], ['cfg-coder', 'low']);
     // A type with only one configured default: the other is the built-in default.
     const rv = await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'one', worker_id: 'wr', agent_type: 'reviewer' });
-    assert.deepStrictEqual(rv.agent.model, { value: 'claude-opus-5-5', source: 'built-in default for reviewer' });
+    assert.deepStrictEqual(rv.agent.model, { value: 'claude-opus-5-6', source: 'built-in default for reviewer' });
     assert.deepStrictEqual(rv.agent.effort, { value: 'high', source: `${CFG} agents.reviewer.effort` });
   } finally { await m.shutdown().catch(() => {}); cleanup(sb.data); }
 });
@@ -67,7 +67,7 @@ test('agent_type: an explicit model or effort on the spawn always wins, and is n
   } finally { await m.shutdown().catch(() => {}); cleanup(sb.data); }
 });
 
-test('agent_type: absent, the spawn is what it was (no agent field, nothing taken from the config); an unknown type is E_ARGS', async () => {
+test('agent_type: absent, there is no agent field and nothing is taken from the config; an unknown type is E_ARGS', async () => {
   const sb = sandbox();
   const core = createFakeCore();
   const m = mgr(sb, core, DEFAULTS);
@@ -75,15 +75,13 @@ test('agent_type: absent, the spawn is what it was (no agent field, nothing take
     const row = await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'one', worker_id: 'wp' });
     assert.strictEqual(row.agent, undefined);
     const a = argsOf(sb, 'wp');
-    assert.deepStrictEqual([flag(a, '--effort'), a.includes('cfg-coder')], [null, false]);
+    assert.deepStrictEqual([flag(a, '--effort'), a.includes('cfg-coder')], ['medium', false]);
     await assert.rejects(m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'one', worker_id: 'wbad', agent_type: 'janitor' }), (e) => e.code === 'E_ARGS' && /coder, tester, reviewer, researcher/.test(e.message));
     await assert.rejects(core.worker.get({ worker_id: 'wbad' }), 'a refused spawn wrote no row');
   } finally { await m.shutdown().catch(() => {}); cleanup(sb.data); }
 });
 
-test('agent_type: with no configured defaults the type changes nothing; codex is given no configured effort or model', () => {
-  const none = AD.forWorker(null, { agent_type: 'coder', model: undefined, effort: undefined, substrate: 'claude-code' });
-  assert.deepStrictEqual([none.model, none.effort], [{ value: 'claude-sonnet-5-5', source: 'built-in default for coder' }, { value: null, source: 'default' }]);
+test('agent_type: codex is given no configured effort or model', () => {
   const codex = AD.forWorker(DEFAULTS, { agent_type: 'coder', substrate: 'codex' });
   assert.deepStrictEqual(codex.effort, { value: null, source: 'default' }, 'ADR 0028: codex takes no effort, so none is applied');
   assert.strictEqual(codex.model.value, null, 'nor the configured model');
@@ -111,10 +109,10 @@ test('agent_type: a Codex spawn gets neither the configured model nor the config
   assert.deepStrictEqual([empty.model, empty.effort], [
     { value: 'cfg-coder', source: `${CFG} agents.coder.model` }, { value: 'low', source: `${CFG} agents.coder.effort` }]);
   const bare = AD.forWorker(null, { agent_type: 'coder', model: '', substrate: 'claude-code' });
-  assert.deepStrictEqual(bare.model, { value: 'claude-sonnet-5-5', source: 'built-in default for coder' }, 'never "" from spawn argument');
+  assert.deepStrictEqual(bare.model, { value: 'claude-sonnet-5-6', source: 'built-in default for coder' }, 'never "" from spawn argument');
   const orch = AD.forOrchestrator({ path: CFG, types: {} }, { model: '', effort: '', builtinModel: 'builtin' });
   assert.deepStrictEqual(orch.model, { value: 'builtin', source: 'default' });
-  assert.deepStrictEqual(orch.effort, { value: null, source: 'default' });
+  assert.deepStrictEqual(orch.effort, { value: 'medium', source: 'built-in default for orchestrator' });
 });
 
 test('--agent-defaults: the adapter argv is parsed into agentDefaults and the run manager built from it resolves agent_type', async () => {
@@ -133,11 +131,11 @@ test('--agent-defaults: the adapter argv is parsed into agentDefaults and the ru
 });
 
 test('agent_type: each type resolves to the roster with no config, config over built-in, explicit over both, Codex untouched', () => {
-  const roster = { coder: ['claude-sonnet-5-5', null], tester: ['claude-sonnet-5-5', null], reviewer: ['claude-opus-5-5', 'high'], researcher: ['claude-opus-5-5', 'high'] };
+  const roster = { coder: ['claude-sonnet-5-6', 'medium'], tester: ['claude-sonnet-5-6', 'medium'], reviewer: ['claude-opus-5-6', 'high'], researcher: ['claude-opus-5-6', 'high'] };
   for (const [type, [model, effort]] of Object.entries(roster)) {
     const r = AD.forWorker(null, { agent_type: type, substrate: 'claude-code' });
     assert.deepStrictEqual(r.model, { value: model, source: `built-in default for ${type}` }, type);
-    assert.deepStrictEqual(r.effort, effort ? { value: effort, source: `built-in default for ${type}` } : { value: null, source: 'default' }, type);
+    assert.deepStrictEqual(r.effort, { value: effort, source: `built-in default for ${type}` }, type);
     const cfg = { path: CFG, types: { [type]: { model: 'cfg-m', effort: 'max' } } };
     const c = AD.forWorker(cfg, { agent_type: type, substrate: 'claude-code' });
     assert.deepStrictEqual([c.model.value, c.effort.value, c.model.source], ['cfg-m', 'max', `${CFG} agents.${type}.model`], type);
