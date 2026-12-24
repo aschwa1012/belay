@@ -24,7 +24,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, Timer } from 'claude-code'
 import type { BelayMenu as BelayMenuT, BelayPanelMenu, BelayPanelSettled, BelayPanelSnap, BelayPanelWatch } from '../../types/index'
 import { argvFor, buildSnapshot, sameWatch, fatalSnapshot, fwd, launcherLine, isWindowsPath, needsRun, parseRan, parseRunFile, projectRootOf, rebindDue, rebindTarget, watchOfRunFile, refreshEvery, repoCliGuess, roundParts, type Ran, type RunFileRead } from './fetch'
-import { CONFIRM_MS, reasonProblem, reviewProject, SETTLE_ACTIONS, SETTLE_UNKNOWN, PENDING_STALE_MS, pruneSettled, settleArgs, settleKind, settleLine, settledActive, shortId, type SettleAction } from './held'
+import { CONFIRM_MS, reviewProject, SETTLE_ACTIONS, SETTLE_REASONS, SETTLE_UNKNOWN, PENDING_STALE_MS, pruneSettled, settleArgs, settleKind, settleLine, settledActive, shortId, type SettleAction } from './held'
 import { COMMAND_TIMEOUT_MS, MEM_TIMEOUT_MS, MENU_EVERY_MS, MENU_OPEN_EVERY_MS, ROUND_TIMEOUT_MS, SETTINGS_EVERY_MS, START_TIMEOUT_MS, TRANSCRIPT_TAIL } from './limits'
 import { calm, DEFAULT_SETTINGS, DEFAULT_UI, noticesSeen } from './model'
 import { actionId, PROFILE_KEYS, cmdToast, confirmText, cycleDraft, draftOf, gb, modelById, normBadge, normMenu, resultLine, routeFit, routingWrites, sameDraft, writeArgv, type MemAction } from './memory'
@@ -406,13 +406,13 @@ async function memAct($: Host, a: MemAction): Promise<void> {
 
 // The settle of a held note that waits on the operator, inside the pane (the interactive orchestrator has no AskUserQuestion, so nothing here asks
 // a dialog). Four steps, each a press of a drawn element:
-//   1. a settle button of the open note (view.tsx SettleRow -> act.settle -> settleStart) starts the reason stage: an Input and a cancel button;
-//   2. Enter in the Input (act.reason -> reasonSubmit) checks the reason and moves to the confirm stage, which shows the exact reason;
+//   1. a settle button of the open note (view.tsx SettleRow -> act.settle -> settleStart) starts the reason stage: a button per fixed reason, a cancel button and
+//      the command that takes a reason in the person's own words;
+//   2. a reason button (act.reason -> reasonSubmit) moves to the confirm stage, which shows the exact reason;
 //   3. the confirm button (act.confirm -> settlePress) is the ONLY way to the write: `belay memory held settle <id> --<action> --reason <text>`;
 //   4. cancel, closing or opening a note, the note leaving the list or a change of run clears the pending state (the settleA atom).
 // The reason is one argv element. Steps 1 and 2 and cancel run no process.
 const settling = new Set<string>() // note ids whose settle is running
-let inlineFocused = false // the inline band has no focus prop: true only after a $.ui.focus on its Input was answered without a denial
 
 async function settleStart($: Host, action: SettleAction, id: string): Promise<void> {
   if (!SETTLE_ACTIONS.includes(action)) { $.ui.toast(`belay: unknown action ${action}.`); return }
@@ -424,32 +424,12 @@ async function settleStart($: Host, action: SettleAction, id: string): Promise<v
   if (settling.has(id) || settledActive((await read($, settledA))[id], snap, id)) { $.ui.toast(`belay: note ${shortId(id)} was just settled; wait for the next read before acting on it again.`); return }
   await update($, uiA, calm)
   await update($, settleA, () => ({ id, action, stage: 'reason', reason: '', title: listed.title, run: { runId: watch.runId, dataDir: watch.dataDir, cli: watch.cli, node: watch.node } }))
-  void focusReason($, snap, id) // not awaited: the Input is drawn only after this press returns, and the ring can move to it only then
 }
 
-// The Input is `autoFocus`, which takes the ring when the site takes the keyboard. A pane Button's click or hotkey can take it too, but the panel does not rely
-// on that: a docked pane is asked for the keys (`ui.open` with `focus`, a request and not a grant), which puts the ring on the autoFocus Input. That is the
-// one focus call; a second `$.ui.focus` on the docked pane is denied as redundant ("the focus moved meanwhile"), so only the inline band, which has no pane
-// to open, gets `$.ui.focus`. A refusal toasts nothing: the dim hint line in the reason stage, drawn while the pane is not focused, is the signal.
-async function focusReason($: Host, snap: BelayPanelSnap | null, id: string): Promise<void> {
-  const ui = await read($, uiA)
-  inlineFocused = false
-  if (!ui.open) return
-  const inline = (snap?.settings ?? DEFAULT_SETTINGS).pane === 'above-prompt' || !ui.placed
-  try {
-    if (inline) { const r = await $.ui.focus({ requestId: 'above-prompt', key: `reason:${id}` }); inlineFocused = !r.deny; $.ui.invalidate('ui.render') }
-    else await $.ui.open({ id: PANE, title: 'belay', focus: true })
-  } catch { /* the hint line shows while the pane is not focused */ }
-}
-
-// Enter in the reason Input. A reason that cannot be sent is toasted and the Input stays; a good one moves to the confirm stage. Nothing is run.
-async function reasonSubmit($: Host, value: string): Promise<void> {
+// A reason button. Only a word listed for the pending action moves to the confirm stage. Nothing is run.
+async function reasonSubmit($: Host, reason: string): Promise<void> {
   const p = await read($, settleA)
-  if (!p || p.stage !== 'reason') { $.ui.toast('belay: no reason is being asked for.'); return }
-  const reason = value.trim()
-  if (reason === '') { $.ui.toast('belay: type a reason first, or press cancel.'); return }
-  const problem = reasonProblem(reason)
-  if (problem) { $.ui.toast(problem); return }
+  if (!p || p.stage !== 'reason' || !SETTLE_REASONS[p.action].includes(reason)) { $.ui.toast('belay: no reason is being asked for.'); return }
   await update($, settleA, s => (s && s.id === p.id && s.stage === 'reason' ? { ...s, stage: 'confirm', reason } : s))
 }
 
@@ -539,8 +519,8 @@ function acts($: Host): Act {
 }
 
 // What a drawing reads: the atoms, the clock and the handlers, for the width it draws at.
-async function drawCtx($: Host, E: Els, snap: BelayPanelSnap, cols: number, focused: boolean): Promise<Ctx> {
-  return { E, snap, ui: await read($, uiA), now: await $.clock.now(), cols, act: acts($), pend: await read($, settleA), focused, settled: await read($, settledA), menu: await read($, menuA) }
+async function drawCtx($: Host, E: Els, snap: BelayPanelSnap, cols: number): Promise<Ctx> {
+  return { E, snap, ui: await read($, uiA), now: await $.clock.now(), cols, act: acts($), pend: await read($, settleA), settled: await read($, settledA), menu: await read($, menuA) }
 }
 
 export function registerPanel(on: On): void {
@@ -602,7 +582,7 @@ export function registerPanel(on: On): void {
     const snap = await read($, snapA)
     if (!watch) return <Box><Text dimColor>No belay run is watched. /belay watch [run-id]</Text></Box>
     if (!snap) return <BandWaiting E={E} runId={watch.runId} errors={[]} cols={e.props.bodyColumns} />
-    const c = await drawCtx($, E, snap, e.props.bodyColumns, e.props.isFocused)
+    const c = await drawCtx($, E, snap, e.props.bodyColumns)
     return e.surface === 'terminal' ? <Pane {...c} /> : <Fallback {...c} />
   })
 
@@ -613,7 +593,7 @@ export function registerPanel(on: On): void {
     const { Box } = E
     const snap = await read($, snapA)
     if (!snap) return <BandWaiting E={E} runId={watch.runId} errors={[]} cols={e.props.bodyColumns} />
-    const c = await drawCtx($, E, snap, e.props.bodyColumns, inlineFocused) // the band has no focus prop: the hint is for the docked pane
+    const c = await drawCtx($, E, snap, e.props.bodyColumns)
     const ui = c.ui
     // Inline when the person chose above-prompt, or when the docked pane is not seated (a narrow terminal).
     const inline = ui.open && (snap.settings.pane === 'above-prompt' || !ui.placed)
