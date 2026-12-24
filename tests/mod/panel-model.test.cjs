@@ -88,6 +88,19 @@ assert.strictEqual(M.reviewOutcome('ran as j: {"verdicts":3,"applied":2,"refused
   assert.strictEqual(M.reviewLine({ ...r, text: 'kept 3' }), 'archive review of smoke ended ok · kept 3');
 });
 
+test('only a merge belay marks as open is a notice: one that waits, with its command, and one that failed', () => {
+  const m = (o) => ({ kind: 'merge', ts: 1, integration_id: 'i1', into: 'main', task_ids: ['t1'], ...o });
+  const ns = M.normNotices({ events: [
+    m({ state: 'prepared', attention: 'waiting', rechecked: true, take_command: 'git merge abc', checkout: 'C:/x' }),
+    m({ state: 'conflict', attention: 'failed', task_id: 't1', files: ['a.js'] }), m({ state: 'conflict', task_id: 't1' }), m({ state: 'merged', task_id: 't1' }),
+  ] });
+  assert.deepStrictEqual(ns.map((n) => [n.tone, n.cmd]), [['permission', 'git merge abc'], ['dead', null]]);
+  assert.match(ns[0].text, /merge of t1 prepared for you; belay does not see/);
+  assert.match(ns[1].text, /conflict in a\.js/);
+  const newer = M.normNotices({ events: [{ kind: 'worker_stopped', ts: 9, worker_id: 'w' }] });
+  assert.strictEqual(M.byNewest([...newer, ns[0]])[0].kind, 'merge', 'an open merge is not pushed under newer rows');
+});
+
 test('a review notice shows a short id once, the verdict and the reviewer', () => {
   const id = 'ea6e2a67-1111-4222-8333-444455556666';
   const [n] = M.normNotices({ events: [{ kind: 'review_verdict', ts: 1, task_id: id, verdict: 'holds', judged_by: 'note-reviewer' }] });

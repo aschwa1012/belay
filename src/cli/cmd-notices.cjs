@@ -45,6 +45,7 @@
 const fs = require('node:fs');
 const C = require('./config.cjs');
 const P = require('./panel-common.cjs');
+const U = require('./notices-unread.cjs'); // `not_read` beside the events: the notes could not be read, and why
 const { openCore } = require('../core/index.cjs');
 
 const USAGE = 'usage: belay notices [run-id] [--since <ms|iso>] [--stall-ms <n>] [--data <dir>] [--json]\n';
@@ -388,9 +389,9 @@ function summaryOf(e) {
   }
 }
 
-function renderText(events, footer) {
-  const foot = footer ? P.wrapLine('  ', footer) : [];
-  if (!events.length) return ['(no notices)', ...foot, ''].join('\n');
+function renderText(events, footer, gap = null) {
+  const foot = [...(footer ? P.wrapLine('  ', footer) : []), ...(gap ? P.wrapLine('  ', P.clean(U.text(gap), 1200)) : [])];
+  if (!events.length) return [gap ? '(no notices in what was read)' : '(no notices)', ...foot, ''].join('\n');
   const lines = events.flatMap((e) => P.wrapLine(`${P.iso(e.ts)}  ${e.kind.padEnd(18)}  `, `${summaryOf(e)} [${P.clean(e.source, 80)}]`));
   lines.push(...foot, '');
   return lines.join('\n');
@@ -409,14 +410,15 @@ async function run(ctx) {
   try {
     return await core.readBatch(async () => { // one store copy for every read below
     const { chosen, source } = await P.chooseRun(core, parsed.runId);
-    const unembedded = await core.memory.unembedded({});
-    const heldNotes = await core.memory.held({ reports: true, reviews: true }).catch(() => null); // one read: counts, unjudged reports and review claims
+    const notes = U.reader(); // the memory reads may be refused where the others are not: the rest is still answered, and the gap is said
+    const unembedded = await notes.read(() => core.memory.unembedded({}), null);
+    const heldNotes = await notes.read(() => core.memory.held({ reports: true, reviews: true }), null, { optional: 'held notes' }); // one read: counts, unjudged reports and review claims
     const reviews = heldNotes && heldNotes.reviews ? { reviews: heldNotes.reviews } : null;
     if (!chosen) {
       if (!parsed.runId) {
         const events = ordered([...unembeddedEvents(unembedded, null), ...heldEvents(heldNotes, null), ...breakerEvents(heldNotes && heldNotes.breakers, null), ...reviewEvents(reviews, null), ...unjudgedEvents(heldNotes && heldNotes.unjudged_reports, null), ...strandedEvents(heldNotes && heldNotes.stranded, null)], parsed.since);
-        const empty = { run_id: null, run_id_source: source, since: parsed.since, stall_ms: parsed.stallMs, events, count: events.length };
-        return { code: 0, text: renderText(events), json: empty };
+        const empty = { run_id: null, run_id_source: source, since: parsed.since, stall_ms: parsed.stallMs, events, count: events.length, ...(notes.gap() ? { not_read: notes.gap() } : {}) };
+        return { code: 0, text: renderText(events, null, notes.gap()), json: empty };
       }
       const message = `no run row exists for ${parsed.runId}`;
       return { code: 1, text: `belay notices: ${P.clean(message)}\n`, json: { error: { code: 'E_NOT_FOUND', message, run_id: parsed.runId } } };
@@ -425,8 +427,8 @@ async function run(ctx) {
     const { workers } = await core.worker.list({});
     const { tasks } = await core.task.list({});
     const { integrations } = await core.integration.list({}).catch((e) => { if (/no such table/i.test(String(e && e.message))) return { integrations: [] }; throw e; }); // a store from before the table has none; any other failure is the command's
-    const { events: ledger } = await core.memory.events({ run_id: chosen.id, kinds: ['wrapup', ...STAGE_KINDS, 'merge_checks', 'researcher_changed'] });
-    const { events: searchRows } = await core.memory.events({ run_id: chosen.id, kinds: ['search'], search_failures: true });
+    const { events: ledger } = await notes.read(() => core.memory.events({ run_id: chosen.id, kinds: ['wrapup', ...STAGE_KINDS, 'merge_checks', 'researcher_changed'] }), { events: [] });
+    const { events: searchRows } = await notes.read(() => core.memory.events({ run_id: chosen.id, kinds: ['search'], search_failures: true }), { events: [] });
     const retro = retrievalEvents(chosen);
     // The wait rows of long queues, from the whole step log (paged: a wait keeps its first claim seq, so the oldest queue is not in the newest rows). A queue is named only while its step could still be taken.
     const queue = await queueFor(core, chosen, tasks);
@@ -436,7 +438,7 @@ async function run(ctx) {
       ...workerEvents(workers.filter((w) => w.run_id === chosen.id), chosen.id, parsed.stallMs, dataDir),
       ...verdictEvents(tasks.filter((t) => t.run_id === chosen.id), chosen.id),
       ...fixCapEvents(tasks.filter((t) => t.run_id === chosen.id), chosen.id),
-      ...require('./notices-merges.cjs').mergeEvents(integrations, chosen.id, { checksChanged: mcChanges.length > 0 }),
+      ...require('./merge-attention.cjs').mark(require('./notices-merges.cjs').mergeEvents(integrations, chosen.id, { checksChanged: mcChanges.length > 0 }), integrations, tasks),
       ...mcChanges,
       ...require('./notices-instructions.cjs').instructionEvents(tasks, integrations, chosen.id),
       ...require('./notices-researcher.cjs').changeEvents(ledger, chosen.id),
@@ -456,9 +458,9 @@ async function run(ctx) {
     ], parsed.since);
     const receipt = {
       run_id: chosen.id, run_id_source: source, since: parsed.since, stall_ms: parsed.stallMs,
-      events, count: events.length, owner: core.ownerInfo(), search_log: searchLogState(chosen),
+      events, count: events.length, owner: core.ownerInfo(), search_log: searchLogState(chosen), ...(notes.gap() ? { not_read: notes.gap() } : {}),
     };
-    return { code: 0, text: renderText(events, receipt.search_log === 'off' && searchWasInPlay(chosen) ? SEARCH_LOG_OFF_FOOTER : null), json: receipt };
+    return { code: 0, text: renderText(events, receipt.search_log === 'off' && searchWasInPlay(chosen) ? SEARCH_LOG_OFF_FOOTER : null, notes.gap()), json: receipt };
     });
   } catch (e) {
     return { code: 1, text: `belay notices: ${P.clean(e.message, 200)}\n`, json: { error: { code: e.code || 'E_INTERNAL', message: e.message } } };

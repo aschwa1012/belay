@@ -123,7 +123,7 @@ function pruneText(r) {
   const pinNote = (p) => `${p.ref} (${p.sha.slice(0, 12)}) ${p.droppable ? `${p.kept_by_branches.length ? `also reached by ${p.kept_by_branches.join(', ')}` : `landed on ${p.landed_on}`}; --yes --drop-pins drops it` : 'no branch reaches it; it is the only keeper and is never dropped'}`;
   if (r.pins.length) lines.push(`${r.pins.length} pin(s) in refs/belay/kept/:`, ...r.pins.map((p) => `  pin ${pinNote(p)}`));
   for (const p of r.pins_dropped) lines.push(`  dropped pin ${p}`);
-  if (r.removed.length || r.would_remove.length || iRem.length || iWould.length) lines.push('A process belay does not track (an editor, a terminal) holding a tree makes git fail; the tree is then reported failed; once the process is gone, belay worktree remove <task-id> finishes a task\'s tree and belay worktree remove --integration <id> finishes an integration tree.');
+  if (r.removed.length || r.would_remove.length || iRem.length || iWould.length) lines.push('A tree that a process belay does not track (an editor, a terminal) works in is kept whole (in_use); once the process is gone, belay worktree remove <task-id> finishes a task\'s tree and belay worktree remove --integration <id> finishes an integration tree.');
   return lines.join('\n') + '\n';
 }
 

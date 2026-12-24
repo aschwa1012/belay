@@ -1,7 +1,7 @@
 'use strict';
 require('../helpers/temp-root.cjs').enforceSafeTemp(process.env); // scratch never lands in an indexed folder, even for a bare `node file`
-// tree-guards-walk.test.cjs — the removal guard reads every entry of a tree once (lstat), and the check just before git, which
-// catches a link made after the first walk, looks only at what the first walk had not seen.
+// tree-guards-walk.test.cjs — the removal's walk finds every link, reads every entry once, lets the event loop turn and refuses what
+// it cannot read; a link whose folder is not in the tree is refused before its unlink.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -19,114 +19,49 @@ function tree(t) {
   for (const f of ['a/1.txt', 'a/b/2.txt', 'c/3.txt', '4.txt']) fs.writeFileSync(path.join(r, f), 'x');
   return { r, out };
 }
-function counting(t) {
-  const calls = { lstat: [], readdir: [] };
-  const { lstatSync, readdirSync } = T.io;
-  T.io.lstatSync = (p, ...a) => { calls.lstat.push(String(p)); return lstatSync(p, ...a); };
-  T.io.readdirSync = (p, ...a) => { calls.readdir.push(String(p)); return readdirSync(p, ...a); };
-  t.after(() => { T.io.lstatSync = lstatSync; T.io.readdirSync = readdirSync; });
-  return calls;
+// Replaces a read for one test: `before(path)` runs first.
+function onRead(t, name, before) {
+  const real = T.io[name];
+  T.io[name] = (p, ...a) => { before(String(p)); return real(p, ...a); };
+  t.after(() => { T.io[name] = real; });
 }
 
-test('the first walk lstats each entry once and the late check lstats none of them again', (t) => {
+test('the walk lstats each entry once, finds a stray link without going into it, and leaves out a recorded one', async (t) => {
+  const { r, out } = tree(t);
+  fs.writeFileSync(path.join(out, 'theirs.txt'), 'x');
+  for (const n of ['a/rec', 'c/stray']) fs.symlinkSync(out, path.join(r, n), 'junction');
+  const seen = [];
+  onRead(t, 'lstatSync', (p) => seen.push(p));
+  const found = await T.strayLinks(r, [{ path: path.join(r, 'a', 'rec') }]);
+  assert.deepEqual(found.map((x) => path.relative(r, x.path).split('\\').join('/')), ['c/stray']);
+  assert.equal(seen.length, 9, 'the 7 entries and the 2 links, nothing behind them');
+});
+
+test('the walk gives the event loop a turn when the disk is slow, so the store keeps answering', async (t) => {
   const { r } = tree(t);
-  const calls = counting(t);
-  const first = T.strayLinks(r, []);
-  assert.equal(calls.lstat.length, 7, 'a, a/b, a/1.txt, a/b/2.txt, c, c/3.txt, 4.txt: each once');
-  const before = calls.lstat.length;
-  assert.deepEqual(T.lateLinks(r, [], first), []);
-  assert.equal(calls.lstat.length, before, 'nothing already seen is lstat-ed again');
+  // A clock the reads move: every lstat takes 50 ms by it.
+  let now = 1000, turns = 0, on = true;
+  t.mock.method(Date, 'now', () => now);
+  onRead(t, 'lstatSync', () => { now += 50; });
+  t.after(() => { on = false; });
+  const turn = () => { turns++; if (on) setImmediate(turn); };
+  setImmediate(turn);
+  await T.strayLinks(r, []);
+  assert.ok(turns >= 6, `${turns} turns over 7 entries`);
 });
 
-test('a link added after the first walk is refused: in a listed directory, swapped for a directory, and inside a new directory', (t) => {
-  const { r, out } = tree(t);
-  const first = T.strayLinks(r, []);
-  fs.symlinkSync(out, path.join(r, 'a', 'late1'), 'junction');
-  fs.rmSync(path.join(r, 'c'), { recursive: true });
-  fs.symlinkSync(out, path.join(r, 'c'), 'junction'); // a seen directory replaced by a link
-  fs.mkdirSync(path.join(r, 'new', 'deep'), { recursive: true });
-  fs.symlinkSync(out, path.join(r, 'new', 'deep', 'late2'), 'junction');
-  const late = T.lateLinks(r, [], first).map((x) => x.path.split('/').slice(-3).join('/')).sort();
-  assert.ok(late.some((p) => p.endsWith('a/late1')) && late.some((p) => p.endsWith('deep/late2')) && late.some((p) => p.endsWith('/c')), late.join(','));
-  assert.ok(fs.existsSync(path.join(out)), 'nothing was followed');
-});
-
-test('a recorded junction is not stray, and an unreadable directory in the late check refuses', (t) => {
-  const { r, out } = tree(t);
-  const j = path.join(r, 'a', 'rec');
-  fs.symlinkSync(out, j, 'junction');
-  const first = T.strayLinks(r, [{ path: j }]);
-  assert.deepEqual(first, []);
-  assert.deepEqual(T.lateLinks(r, [{ path: j }], first), []);
-  const { readdirSync } = T.io;
-  T.io.readdirSync = () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }); };
-  t.after(() => { T.io.readdirSync = readdirSync; });
-  assert.throws(() => T.lateLinks(r, [{ path: j }], first), (e) => e.code === 'E_PRECONDITION' && e.detail.walk_failed === true);
-});
-
-test('a seen name re-made as a real directory holding a link is refused: a file, a recorded junction removed meanwhile, a stray link removed meanwhile', (t) => {
-  const { r, out } = tree(t);
-  const rec = path.join(r, 'a', 'rec'), stray = path.join(r, 'c', 'stray');
-  fs.symlinkSync(out, rec, 'junction');
-  fs.symlinkSync(out, stray, 'junction');
-  const first = T.strayLinks(r, [{ path: rec }]);
-  assert.equal(first.length, 1, 'the stray link is found by the first walk');
-  // what removeTree does between the walks, then something re-making the names as real directories
-  fs.rmdirSync(rec); fs.rmdirSync(stray);
-  fs.rmSync(path.join(r, '4.txt'));
-  for (const d of [rec, stray, path.join(r, '4.txt')]) { fs.mkdirSync(d); fs.symlinkSync(out, path.join(d, 'late'), 'junction'); }
-  const late = T.lateLinks(r, [{ path: rec }], first).map((x) => x.path);
-  assert.equal(late.length, 3, late.join(','));
-  for (const d of ['a/rec/late', 'c/stray/late', '4.txt/late']) assert.ok(late.some((p) => p.endsWith(d)), `${d} in ${late.join(',')}`);
-});
-
-test('a seen directory swapped for a junction is reported once and its target outside the tree is never read', (t) => {
-  const { r, out } = tree(t);
-  const target = path.join(path.dirname(out), 'target');
-  fs.mkdirSync(target);
-  fs.mkdirSync(path.join(out, 'outsub'));
-  fs.symlinkSync(target, path.join(out, 'outlink'), 'junction'); // links that live outside the tree
-  fs.symlinkSync(target, path.join(out, 'outsub', 'deeplink'), 'junction');
-  const first = T.strayLinks(r, []);
-  fs.rmSync(path.join(r, 'c'), { recursive: true });
-  fs.symlinkSync(out, path.join(r, 'c'), 'junction');
-  const calls = counting(t);
-  const late = T.lateLinks(r, [], first).map((x) => x.path);
-  assert.deepEqual(late.map((p) => path.relative(r, p).split('\\').join('/')), ['c']);
-  assert.ok(![...calls.readdir, ...calls.lstat].some((p) => p.split('\\').join('/').includes('/c/')), `read through the junction: ${calls.readdir.concat(calls.lstat).join(',')}`);
-});
-
-test('a real directory at a RECORDED junction path, re-made as that junction before the late check, is not read through', (t) => {
-  const { r, out } = tree(t);
-  const target = path.join(path.dirname(out), 'target');
-  fs.mkdirSync(target);
-  fs.mkdirSync(path.join(out, 'outsub'));
-  fs.symlinkSync(target, path.join(out, 'outlink'), 'junction'); // links that live outside the tree
-  fs.symlinkSync(target, path.join(out, 'outsub', 'deeplink'), 'junction');
-  const rec = path.join(r, 'a', 'rec');
-  fs.mkdirSync(rec);
-  const recorded = [{ path: rec }];
-  const first = T.strayLinks(r, recorded); // a real directory at the first walk, as an install re-making node_modules leaves it
-  fs.rmSync(rec, { recursive: true });
-  fs.symlinkSync(out, rec, 'junction'); // the recorded junction is back
-  const calls = counting(t);
-  assert.deepEqual(T.lateLinks(r, recorded, first), [], 'a recorded link is not stray, and what lies behind it is not the tree\'s');
-  const through = [...calls.readdir, ...calls.lstat].filter((p) => p.split('\\').join('/').includes('/a/rec/'));
-  assert.deepEqual(through, [], 'nothing under the junction was read');
-});
-
-test('a seen directory replaced by a plain file is not a refusal and not a link', (t) => {
+test('a directory the walk cannot read refuses', async (t) => {
   const { r } = tree(t);
-  const first = T.strayLinks(r, []);
-  fs.rmSync(path.join(r, 'a'), { recursive: true });
-  fs.writeFileSync(path.join(r, 'a'), 'now a file');
-  assert.deepEqual(T.lateLinks(r, [], first), []);
+  onRead(t, 'readdirSync', (p) => { if (p.endsWith('/c')) throw Object.assign(new Error('denied'), { code: 'EACCES' }); });
+  await assert.rejects(T.strayLinks(r, []), (e) => e.code === 'E_PRECONDITION' && e.detail.walk_failed === true);
 });
 
-test('a seen link that is still a link and recorded is not refused', (t) => {
+test('a link reached through another link is not the tree\'s and is refused; one in the tree passes', (t) => {
   const { r, out } = tree(t);
-  const rec = path.join(r, 'a', 'rec');
-  fs.symlinkSync(out, rec, 'junction');
-  const first = T.strayLinks(r, [{ path: rec }]);
-  assert.deepEqual(T.lateLinks(r, [{ path: rec }], first), []);
+  fs.mkdirSync(path.join(out, 'pkg'));
+  for (const p of [path.join(out, 'pkg', 'theirs'), path.join(r, 'a', 'own')]) fs.symlinkSync(out, p, 'junction');
+  fs.symlinkSync(path.join(out, 'pkg'), path.join(r, 'c', 'pkg'), 'junction'); // stands for a link Node reports as a plain folder
+  const check = T.treeCheck(r);
+  check(path.join(r, 'a', 'own'));
+  assert.throws(() => check(path.join(r, 'c', 'pkg', 'theirs')), (e) => e.code === 'E_PRECONDITION' && /not to its place in the tree/.test(e.message));
 });

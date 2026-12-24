@@ -158,6 +158,7 @@ async function run(ctx) {
   });
   runPauseControl = createRunPauseControl({
     runId: parsed.runId, core, hook: hookBox, stopInFlight: () => stopControl.stopping(), interactive: !!ce, afterResume: () => budget.recheck(),
+    onPaused: ce || ctx.json ? undefined : (by) => RI.printer(ctx)(`${require('./run-paused-line.cjs').pausedLine({ runId: parsed.runId, by, dataDir: ctx.dataDirGiven ? dataDir : null })}\n`), // a pause waits for the user, so the window says so; an interactive run's console is Claude Code's own screen
     // ADR 0034 decision 2: resuming an embedder-failure pause re-attempts the load; a load that still fails keeps the run paused.
     // ADR 0034 amendment 1: the operator may choose at the resume (params.embedder): keyword or off. The choice sets the run's mode here
     // and the resume goes ahead without re-loading the model; with no choice the model is re-loaded, and a load that still fails keeps
@@ -455,7 +456,7 @@ async function run(ctx) {
       thisSessionOnly: !!(attachRow && attachRow.reattached),
     }), 'the cost read', { skipped: 'the console closed first' }, () => {}).catch(() => ({ skipped: 'the read failed' }));
   const RA = require('./run-attention.cjs'); // what needs a look: the wakes' escalations and exceptions, the workers whose last turn failed, a red head at the end (not read once the console is closing)
-  const attention = await RA.attentionFor({ core, runId: parsed.runId, wakes, ce, within: RI.within });
+  const attention = await RA.attentionFor({ core, runId: parsed.runId, wakes, ce, within: RI.within, landedOn: parsed.landedOn });
   const receiptPath = `${orchestratorDir}/run.json`;
   const receipt = {
     cost, attention,

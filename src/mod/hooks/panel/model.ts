@@ -8,6 +8,7 @@ import type {
 } from '../../types/index'
 import { cells, clipCells } from './wrap'
 import { agentsReadState, bandBelay, bandTail, belayView, normAgentExtras, normBelay, pausedText } from './activity'
+import { mergeNotice } from './merges'
 import { normRetrievalModels } from './warm'
 import { ctxColor, CTX_WARN_PCT, ERR, MUTED, OK, WARN } from './theme'
 
@@ -210,14 +211,18 @@ export function normNotices(json: unknown): BelayNotice[] {
       mk('memory', String(n), `${n} held row${n === 1 ? '' : 's'} unreadable${closed.length ? ` · every note of ${closed.join(', ')} withheld` : ''}`, closed.join(' '), 'belay memory held', null)
     } else if (kind === 'run_ended') {
       mk('ended', str(e.run_id) ?? '?', `run ended · ${str(e.exit_reason) ?? 'reason not recorded'}`, str(e.run_id) ?? '', null, null)
+    } else if (kind === 'merge') {
+      const m = mergeNotice(e) // null for a merge that is settled
+      if (m) mk(m.tone, m.id, m.text, m.ids, m.cmd, null)
     }
   }
   return out
 }
 
-// The pane draws the newest NOTICE_ROWS notices and counts the older ones under them ("and N older").
+// The pane draws the newest NOTICE_ROWS notices and counts the older ones under them ("and N older"). A merge is listed only while it is open, so it
+// leads the others however old it is.
 export const NOTICE_ROWS = 8
-export const byNewest = (ns: BelayNotice[]): BelayNotice[] => [...ns].sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0))
+export const byNewest = (ns: BelayNotice[]): BelayNotice[] => [...ns].sort((a, b) => Number(b.kind === 'merge') - Number(a.kind === 'merge') || (b.ts ?? 0) - (a.ts ?? 0))
 // The notices that opening or watching the pane marks seen (decision 3): every one while the NOTICES list is open, older ones counted under it
 // included (marking only the drawn rows would leave the older ones new for ever); none while the list is folded or the Memory menu covers the pane.
 export const noticesSeen = (ns: BelayNotice[], ui: BelayPanelUi): BelayNotice[] => (ui.noticesFold || ui.memTab !== null ? [] : ns)

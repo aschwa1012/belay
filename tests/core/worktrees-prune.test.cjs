@@ -100,8 +100,8 @@ test('an unreadable directory keeps the tree (walk_failed) before anything is un
   git(a.w.path, 'add', '-A');
   git(a.w.path, '-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '-m', 'deeper');
   const real = fs.readdirSync;
-  const bad = path.join(a.w.path, 'base', 'deep');
-  fs.readdirSync = (p, ...rest) => { if (path.resolve(String(p)) === path.resolve(bad)) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }); return real(p, ...rest); };
+  const bad = path.join('base', 'deep'); // by its end: the walk reads the tree under its private name
+  fs.readdirSync = (p, ...rest) => { if (path.resolve(String(p)).endsWith(bad)) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }); return real(p, ...rest); };
   try {
     const k = has((await sweep('walk-run')).kept, a.id);
     assert.strictEqual(k && k.reason, 'walk_failed', JSON.stringify(k));

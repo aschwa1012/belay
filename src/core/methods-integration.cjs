@@ -11,6 +11,7 @@ const rows = require('./rows.cjs');
 const G = require('./git.cjs');
 const W = require('./methods-worktree.cjs');
 const { isPathId } = require('./path-id.cjs');
+const { isAside, isAsideOf } = require('./tree-aside.cjs');
 const J = require('./judged.cjs');
 const H = require('./git-hooks.cjs');
 const { mergeMessage, subjectsOf } = require('./merge-message.cjs');
@@ -113,6 +114,10 @@ async function integrationTree(E, repo, into, args, tasks, abandoned = []) {
   const listed = await G.worktrees(repo);
   const found = listed.find((w) => w.branch === into);
   if (found) {
+    if (isAside(found.path)) { // a merge never lands in a tree that is half removed
+      const made = rows.currentAll(E.store, 'integration').find((r) => r.created_worktree && !r.removed_at && r.worktree && isAsideOf(found.path, r.worktree));
+      throw err('E_PRECONDITION', `an earlier removal of ${into}'s tree was cut and left it at ${found.path}; belay worktree remove --integration ${made ? made.id : '<id>'} finishes it, then repeat the merge`, { path: found.path, integration_id: made ? made.id : null });
+    }
     // A worker working in that tree (or under it) would have the merge land under its edits (check finding 3).
     const w = W.liveWorkerIn(E, found.path);
     if (w) throw err('E_WORKER_LIVE', `worker ${w.id} (${w.state}) works in ${found.path}, where ${into} is checked out; belay does not merge under a live worker`, { worker_id: w.id, state: w.state, path: found.path });

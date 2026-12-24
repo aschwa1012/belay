@@ -80,10 +80,10 @@ function makeSpec(dir, overrides = {}) {
   return { specPath, wt, promptFile, runId, orchestratorDir };
 }
 
-function runCli(specPath, dataDir, env, cwd = ROOT) {
+function runCli(specPath, dataDir, env, cwd = ROOT, flags = ['--json']) {
   const childEnv = { ...process.env, ...env };
   guard.checkEnv(childEnv, 'runCli()'); // a named executable must be a fake of the tests
-  const proc = spawn(process.execPath, [CLI, 'run', specPath, '--data', dataDir, '--json'], {
+  const proc = spawn(process.execPath, [CLI, 'run', specPath, '--data', dataDir, ...flags], {
     cwd, env: childEnv, windowsHide: true,
   });
   let stdout = ''; proc.stdout.on('data', (d) => { stdout += d; });
