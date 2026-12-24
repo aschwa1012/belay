@@ -87,20 +87,21 @@ function onBranch(E, task) {
 
 // The commit on the branch (from `tip` back to the task's base) that is what `t` was judged on: the newest whose tree is the
 // judged tree, or for a row with only a head, that head when the tip contains it. Null when no commit on the branch is it.
-async function commitOf(cwd, t, tip) {
+// `run`: git.cjs run, or a caller's own over it (a bound on the time).
+async function commitOf(cwd, t, tip, run = G.run) {
   const j = judgedOf(t);
   if (!j) return null;
-  if (!j.tree) return (await G.run(cwd, ['merge-base', '--is-ancestor', j.head, tip])).ok ? j.head : null;
+  if (!j.tree) return (await run(cwd, ['merge-base', '--is-ancestor', j.head, tip])).ok ? j.head : null;
   const base = t.worktree && t.worktree.base_sha;
-  const log = await G.run(cwd, ['log', '--format=%H %T', tip, ...(base ? [`^${base}`] : []), '--']);
+  const log = await run(cwd, ['log', '--format=%H %T', tip, ...(base ? [`^${base}`] : []), '--']);
   if (!log.ok) return null;
   for (const line of log.stdout.split('\n')) {
     const [sha, treeSha] = line.trim().split(' ');
     if (treeSha === j.tree) return sha;
   }
   if (base) {
-    const b = await G.run(cwd, ['rev-parse', '--verify', `${base}^{tree}`]);
-    if (b.ok && b.stdout.trim() === j.tree && (await G.run(cwd, ['merge-base', '--is-ancestor', base, tip])).ok) return base;
+    const b = await run(cwd, ['rev-parse', '--verify', `${base}^{tree}`]);
+    if (b.ok && b.stdout.trim() === j.tree && (await run(cwd, ['merge-base', '--is-ancestor', base, tip])).ok) return base;
   }
   return null;
 }
