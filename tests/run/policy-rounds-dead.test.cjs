@@ -208,6 +208,20 @@ test('a waiting builder that wakes while its reviewer is being restarted: the re
   } finally { await e.close(); }
 });
 
+test('a waiting builder that wakes while a slow restart of its reviewer spans two passes: the retake does not give the review out beside it', async () => {
+  const e = await env('dead-rereview-wakes-slow');
+  try {
+    const { builder, fixId } = await fixedThenRefuterDead(e);
+    await waiting(e, builder);
+    const x = e.exec({ restartWorker: async () => ({ relaunch_in_flight: true }), stopWorker: async () => {} });
+    assert.deepStrictEqual(stepsOut(await x.tick(), 're_review'), [['re_review', 'skipped']]);
+    await waiting(e, builder, { mid_turn: 1 });
+    await revive(e)('rv-1');
+    assert.deepStrictEqual(stepsOut(await later(() => x.tick(), 90000), 're_review'), [['re_review', 'exception']]);
+    assert.deepStrictEqual(reReviewsOf(e, fixId), [], 'no review was made');
+  } finally { await e.close(); }
+});
+
 test('a builder whose own background command still runs after its hand-back is not waiting: its reviewer is not restarted beside it', async () => {
   const e = await env('dead-rereview-background');
   try {

@@ -86,6 +86,20 @@ async function settleKin(env, kin, tree) {
   return null;
 }
 
+// A builder left waiting can have been woken while its reviewer came up (a restart takes seconds, a slow one several passes): the review is not given out beside a coder at
+// work. `w`: the row of the reviewer that was brought back. -> null, or the step's end.
+async function wokenBeside(c, env, w, treeTask, label) {
+  const dir = w ? await require('./worker-dir.cjs').treeFor(env.core, w, treeTask) : null;
+  const woke = dir ? await writersIn(env, dir, w.id, treeTask, null, c.raised || null, true) : [];
+  return woke.length ? steps().exception(`${label} ${w.id} was restarted, and ${woke.map((x) => x.id).join(', ')} is in ${dir} and began to work meanwhile, so the review was not given out`) : null;
+}
+
+// The same look for a reviewer found ready, only when this step brought it back on an earlier pass (its restart was still coming up then). A first take reads nothing more.
+async function lookOnRetake(c, env, w, treeTask, role, label) {
+  if (role !== 'refuter' || !env.retaken || !env.restartTried || !w || w.id !== c.worker || !(await env.restartTried(c))) return null;
+  return wokenBeside(c, env, w, treeTask, label);
+}
+
 async function readyWorker(c, env, treeTask, role = 'builder', label = role) { // `label`: what the worker is called in the step's error
   const S = steps();
   const ws = ((await env.core.worker.list({})) || {}).workers || [];
@@ -94,7 +108,7 @@ async function readyWorker(c, env, treeTask, role = 'builder', label = role) { /
   if (w && w.state === 'starting' && w.pid_alive !== false) return { res: { outcome: 'skipped', error: `E_NOT_NOW: ${c.worker} is starting and is not up yet; the step is taken again once it is` } };
   const av = await S.availability(env, c.worker, label);
   const why = av.text;
-  if (!why) return { worker: c.worker };
+  if (!why) { const res = await lookOnRetake(c, env, w, treeTask, role, label); return res ? { res } : { worker: c.worker }; }
   if (av.busy) return { res: S.busyOutcome(c, c.worker, label, av.busy) }; // a live worker on another task is waited for; no other worker takes its place here
   // A restart in progress is not a stop: its old life reads `stopping`/`stopped` with stopped_by `restart` until the new one is up, so the step is taken again shortly (bounded: a row that stays stopped
   // for the restart grace after a restart is one that failed, and is an exception like any other stop).
@@ -132,12 +146,7 @@ async function readyWorker(c, env, treeTask, role = 'builder', label = role) { /
       const rec = await env.restart(c.worker);
       if (rec && rec.relaunch_in_flight === true) return { res: { outcome: 'skipped', error: `E_NOT_NOW: ${c.worker} is being restarted and is not up yet; the step is taken again once it is` } };
       const back = await S.availability(env, c.worker, label);
-      if (!back.text) {
-        // A builder left waiting can have been woken while the reviewer came up (a restart takes seconds): the review is not given out beside a coder at work.
-        const woke = role === 'refuter' && dir ? await writersIn(env, dir, c.worker, treeTask, null, c.raised || null, true) : [];
-        if (woke.length) return { res: S.exception(`${label} ${c.worker} was restarted, and ${woke.map((x) => x.id).join(', ')} is in ${dir} and began to work meanwhile, so the review was not given out`) };
-        return { worker: c.worker };
-      }
+      if (!back.text) { const res = role === 'refuter' ? await wokenBeside(c, env, back.worker, treeTask, label) : null; return res ? { res } : { worker: c.worker }; }
       // A restart gives back the task the worker held when it died (its relaunch): the worker is busy with it, and the step queues behind it as behind any busy worker.
       if (back.busy) return { res: S.busyOutcome(c, c.worker, label, back.busy) };
       tried.push(`restarted, but ${back.text}`);
@@ -298,4 +307,4 @@ async function noteFlaky(c, env) {
 
 const RUNNERS = { fix_eval: reassign, fix_run: reassign, reask: reassign, rerun_alone: rerun, rerun_eval: rerun, fix_conflict: mergeFix, fix_checks: mergeFix, fix_commit: mergeFix, note_flaky: noteFlaky };
 
-module.exports = { readyWorker, giveTask, RUNNERS, STEP_NAMES: RF.STEP_NAMES };
+module.exports = { readyWorker, lookOnRetake, giveTask, RUNNERS, STEP_NAMES: RF.STEP_NAMES };

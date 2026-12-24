@@ -231,7 +231,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
         return readFailed(rk, e);
       });
       const over = why ? null : await budgetRefusal(c, seen);
-      res = why ? { outcome: 'skipped', error: why } : over ? { outcome: c.step === 'relaunch' || c.step === 'restart_silent' ? 'skipped' : 'exception', error: over } : await STEPS.run(c, { core: stepCore, runId, recheckTasks: seen.tasks, assign: assignFor(stepCore), spawn: spawnFor ? spawnFor(stepCore) : null, restart: restartWorker, restartOnce: (step) => restartOnce(step, row.seq), restartTried, startsRefused, stop: stopWorker, recordOf, dataDir });
+      res = why ? { outcome: 'skipped', error: why } : over ? { outcome: c.step === 'relaunch' || c.step === 'restart_silent' ? 'skipped' : 'exception', error: over } : await STEPS.run(c, { core: stepCore, runId, recheckTasks: seen.tasks, assign: assignFor(stepCore), spawn: spawnFor ? spawnFor(stepCore) : null, restart: restartWorker, restartOnce: (step) => restartOnce(step, row.seq), restartTried, retaken: row.retake_of != null, startsRefused, stop: stopWorker, recordOf, dataDir });
     } catch (e) { res = { outcome: 'exception', error: errText(e) }; }
     if (res && res.outcome === 'exception' && !res.row_ref && /^E_PAUSED/.test(res.error || '')) res = { outcome: 'skipped', error: res.error }; // the core refused it for the pause: nothing was written
     if (res && res.outcome === 'exception' && !res.row_ref && require('./shutdown-gate.cjs').REFUSED_TEXT.test(res.error || '')) res = require('./shutdown-gate.cjs').skipped(String(res.error).slice(0, 200)); // a start refused for the shutdown that no step caught: nothing was written, and the next session retakes it
