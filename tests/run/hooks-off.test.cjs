@@ -43,7 +43,8 @@ test('only an orchestrator that no wake can reach is told so in its prompt', () 
     s.project({ disableAllHooks: true });
     assert.match(section(PASS, true), /no wake will come[^]*mcp__belay__status/);
     assert.strictEqual(section(PASS, false), '', 'a headless one is woken on its stdin');
-    assert.strictEqual(section({ types: {}, surface: null }, true), '', 'a locked one reads no such file');
+    assert.match(section({ types: {}, surface: null }, true), /no wake will come/, 'the default is the user\'s own setup');
+    assert.strictEqual(section({ types: { orchestrator: { worker_surface: 'locked' } }, surface: null }, true), '', 'a locked one reads no such file');
   } finally { s.end(); }
 });
 
