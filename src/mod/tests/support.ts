@@ -105,6 +105,8 @@ export type World = {
   /** Answers the dialogs give, in order (the reason, then the confirm); an empty queue dismisses. */
   awaitingList?: unknown
   settleReject?: string
+  /** What the clipboard call answers (default: copied); 'throws' is a Claude Code without the call. */
+  copy?: { isCopied: boolean; reason?: string } | 'throws'
   /** The launcher's answers, one per start (the last one repeats). */
   /** The launcher's process call itself fails (a timeout, a rejection). */
   launcherReject?: string
@@ -160,6 +162,8 @@ export function world(on: any, w: World) {
     if (w.settleGate && !seamFired && e.value === null && e.previous && e.previous.stage === 'confirm') { seamFired = true; await w.settleGate }
     return next(e)
   })
+  const copies: string[] = [] // every text the panel puts on the clipboard
+  on('ui.copy', ($: any, e: any) => { copies.push(e.text); return w.copy === 'throws' ? { deny: 'no such call' } : { value: w.copy ?? { isCopied: true } } })
   on('ui.close', () => ({ value: undefined }))
   on('ui.toast', ($: any, e: any) => { toasts.push(e.text); return { value: undefined } })
   on('process.run', async ($: any, e: any) => {
@@ -300,7 +304,7 @@ export function world(on: any, w: World) {
     if (a.includes('--settings')) parts.settings = await part('settings', 'settings', [], fixed && data ? projectRootOf(data) : e.init?.cwd)
     return done()
   }
-  return { clock, openArgs, settled, asked, ran, writes, opened, commands, toasts, spawned, attempts, rounds, stat, menuReads, menuWrites, w }
+  return { clock, openArgs, copies, settled, asked, ran, writes, opened, commands, toasts, spawned, attempts, rounds, stat, menuReads, menuWrites, w }
 }
 
 export const START = { cwd: '/x', surface: 'terminal', isInteractive: true } as const

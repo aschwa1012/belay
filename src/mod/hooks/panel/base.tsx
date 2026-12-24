@@ -8,7 +8,7 @@ import type { SettleAction } from './held'
 import type { MemAction } from './memory'
 import { headSeg } from './theme'
 
-export type Els = Pick<Elements['terminal'], 'Box' | 'Text' | 'Button' | 'Input'>
+export type Els = Pick<Elements['terminal'], 'Box' | 'Text' | 'Button'>
 export type Act = {
   select: (id: string) => void
   legend: () => void
@@ -22,8 +22,10 @@ export type Act = {
   /** A held note that waits on the operator: ask for a reason, confirm, then settle it (index.tsx). */
   /** A settle button of the open note: starts the reason stage. UI state only; it runs no process. */
   settle: (action: SettleAction, id: string) => void
-  /** The reason Input's Enter: checks the reason and moves to the confirm stage. Runs no process. */
+  /** A reason button of the pending settle: moves to the confirm stage with that word. Runs no process. */
   reason: (value: string) => void
+  /** Put the pending settle's command (a reason in the person's own words) on the clipboard. Runs no process. */
+  copy: () => void
   /** Cancel the pending settle. */
   cancel: () => void
   /** The operator has checked an unknown outcome (belay memory held): the row may be acted on again. UI state only. */
@@ -37,7 +39,7 @@ export type Act = {
   /** Fold the NOTICES section to its heading, or open it again. UI state only. */
   notices: () => void
 }
-export type Ctx = { E: Els; snap: BelayPanelSnap; ui: BelayPanelUi; now: number; cols: number; act: Act; pend: BelayPanelSettle | null; focused: boolean; settled: BelayPanelSettled; menu: BelayPanelMenu | null }
+export type Ctx = { E: Els; snap: BelayPanelSnap; ui: BelayPanelUi; now: number; cols: number; act: Act; pend: BelayPanelSettle | null; settled: BelayPanelSettled; menu: BelayPanelMenu | null }
 
 export const tp = (s: Seg): Record<string, unknown> => ({
   ...(s.c ? { color: s.c } : {}), ...(s.dim ? { dimColor: true } : {}), ...(s.bold ? { bold: true } : {}), wrap: 'truncate-end',

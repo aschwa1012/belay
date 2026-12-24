@@ -167,18 +167,31 @@ export const shortId = (id: string): string => id.slice(0, 8)
 export const settleArgs = (action: SettleAction, id: string, reason: string): string[] => ['memory', 'held', 'settle', id, `--${action}`, '--reason', reason, '--if-awaiting']
 
 export const settleVerb = (a: SettleAction): string => a[0]!.toUpperCase() + a.slice(1)
-// The confirm shows the reason exactly as it is sent (a reason over REASON_MAX is refused first, so nothing is cut).
 // The confirm line names the note by its title and its short id (two notes can share a prefix) and shows the reason exactly as it is sent.
 export const settleConfirm = (a: SettleAction, id: string, reason: string, title = ''): string => `${settleVerb(a)} ${title ? `"${cutClusters(title, 40)}" ` : ''}(${shortId(id)})? reason: ${reason}`
 
-export const REASON_MAX = 160
-// belay strips its own global options out of the argv before any command sees it, so a reason that is exactly one of them never arrives.
-const GLOBAL_FLAGS = ['--json', '--fix', '--data', '--help', '-h', '--'] // `--`: the end-of-options marker, refused too in case a command honours it
-// null when the reason can be sent as it is; otherwise the toast that says why it is refused.
-export function reasonProblem(reason: string): string | null {
-  if (reason.length > REASON_MAX) return `belay: the reason is ${reason.length} characters; at most ${REASON_MAX}. Shorten it.`
-  if (GLOBAL_FLAGS.includes(reason)) return `belay: a reason cannot be exactly ${reason}: belay would read it as its own option. Add a word to it.`
-  return null
+// The reasons a press can record, each one true for its action. archive takes the note out of use; release drops the reports and keeps the note, not
+// verified; reoffer gives the undecided note to the next archive review. Nothing is typed in the panel: letters go to the prompt unless a field holds the keyboard.
+export const SETTLE_REASONS: Readonly<Record<SettleAction, readonly string[]>> = {
+  archive: ['wrong', 'outdated', 'duplicate'],
+  release: ['still true', 'not a duplicate'],
+  reoffer: ['not sure', 'facts changed'],
+}
+
+// A value in a command the person pastes: the rule of src/cli/shell-arg.cjs, which this module cannot load (a run gets its own copy of the plugin). A test keeps the two equal.
+const quoted = (v: string): string => (/[ ,]/.test(v) ? `"${v}"` : v)
+export const pasteArg = (v: string): string | null => (/^[A-Za-z0-9][A-Za-z0-9 .,_-]*$/.test(v) ? quoted(v) : null)
+export const pastePath = (p: string): string | null => (/^[A-Za-z0-9][A-Za-z0-9 .,_:/-]*$/.test(p) ? quoted(p) : null)
+
+// The same settle with a reason in the person's own words, to run in a terminal, --if-awaiting included as in settleArgs. It ends in --reason with no value: pasted
+// and run as it is, or pasted only in part, belay refuses it for want of a reason.
+// `whole` is false when a value is not safe to paste: the command then lacks it, the line says so, and it is not offered for copying.
+export function settleCommand(action: SettleAction, id: string, dataDir: string | null): { text: string; whole: boolean } {
+  const note = pasteArg(id)
+  const dir = dataDir ? pastePath(dataDir.replace(/\\/g, '/')) : null
+  const text = `belay memory held settle ${note ?? '<note-id>'} --${action}${dir ? ` --data ${dir}` : ''} --if-awaiting --reason`
+  if (dataDir && !dir) return { text: `${text} (add --data and the run's data folder)`, whole: false }
+  return { text, whole: note !== null }
 }
 
 /** The error a belay command printed under --json: stdout, else stderr (the real CLI prints errors to stderr, pretty-printed). */
