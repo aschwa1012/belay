@@ -18,7 +18,7 @@ const ok = (r) => r.executable && r.exit_code === 0 && !r.timed_out;
 
 // `{ head_sha, tree_sha, uncommitted, uncommitted_paths, unread }` for a task judged in its own recorded tree, read before its
 // checks run; null when it is judged elsewhere, has no tree or no commit. Every read and the add run through git-safe (no hook,
-// no fsmonitor, no repository filter program; ADR 0054 decision 2), with the system line-ending keys passed back so content
+// no fsmonitor, no repository filter program; ADR 0054 decision 2), with the system config on so content
 // hashes as a commit would. A clean tree (git status lists nothing) is HEAD's tree, with no add. A dirty one is hashed through a
 // temporary index seeded from a copy of the tree's own index (its stat cache spares unchanged files). When the content cannot be
 // read (a failed add, a timeout, an embedded repository with no commit), the head is kept and `unread` says why: integrate then
