@@ -26,14 +26,22 @@ function run(seq) {
     if (life.replace) CC.fresh(w);
     let cur = life.replace ? 0 : saved;
     for (const s of life.turns) { cur += s; truth += s; w.costUsd = CC.total(w, cur); assert.ok(w.costUsd >= last - 1e-12, 'the row never falls'); last = w.costUsd; }
-    if (life.end === 'g' || life.end === 'u') saved = cur; // 'u': the adapter died, the worker saw stdin close and exited cleanly, but belay saw no exit code
+    if (life.unreported) { cur += life.unreported; truth += life.unreported; } // spent, but the process ended before a result said so
+    if (life.end === 'g' || life.end === 'u' || life.end === 'p') saved = cur; // 'u': the adapter died, the worker saw stdin close and exited cleanly, but belay saw no exit code
+    // 'p': belay closed stdin after a cut turn, exit code 1 with the total saved; 'k': belay's own kill; 'c': a crash. All three end with code 1.
+    w.stopRequested = life.end === 'p' || life.end === 'k'; if (life.end === 'k') w.killSent = true;
     w.exitCode = life.end === 'g' ? 0 : life.end === 'u' || life.end === 'uk' ? null : 1; CC.noteExit(w); // 'uk': unknown exit code, and the process was in fact killed
     if (life.adopt) w = { costUsd: w.costUsd, costBase: w.costBase, costSaved: CC.savedOf(w), exitCode: w.exitCode, exitSignal: null }; // what the row records, read back
   }
   return { truth, row: w.costUsd };
 }
-const G = 'g', K = 'k', U = 'u', UK = 'uk';
+const G = 'g', K = 'k', U = 'u', UK = 'uk', P = 'p', C = 'c';
 const SEQ = {
+  'a pause in mid-turn, resume': [{ turns: [0.3], end: P }, { turns: [0.16], end: G }],
+  'two pauses in one turn, a new adapter adopting after the second': [{ turns: [0.3], end: P }, { turns: [0.1], end: P, adopt: true }, { turns: [0.06], end: G }],
+  'a pause before the first cost figure': [{ turns: [], unreported: 0.1, end: P }, { turns: [0.2], end: P }, { turns: [], unreported: 0.1, end: P }, { turns: [0.3], end: G }],
+  'a kill between two pauses': [{ turns: [0.3], end: P }, { turns: [0.1], end: K }, { turns: [0.2], end: P }, { turns: [0.1], end: G }],
+  'a pause, then a crash': [{ turns: [0.3], end: P }, { turns: [0.1], end: C }, { turns: [0.2], end: G }],
   'graceful, resume': [{ turns: [0.0347364], end: G }, { turns: [0.0043765], end: G }],
   'kill, resume': [{ turns: [0.0102262], end: K }, { turns: [0.0020085], end: G }],
   'graceful, resume, kill, resume (measured)': [{ turns: [0.0050575], end: G }, { turns: [0.0024199], end: K }, { turns: [0.0009055], end: G }],
@@ -73,6 +81,26 @@ test('cost-carry: a first report below the saved total is counted whole, and say
   w.costUsd = CC.total(w, 0.2);
   near(w.costUsd, 1.2);
   assert.strictEqual(w.lastError.where, 'cost');
+});
+
+test('cost-carry: a worker paused in mid-turn (exit code 1) and resumed is not charged twice', async (t) => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-cost-pause-'));
+  const data = d.replace(/\\/g, '/');
+  fs.mkdirSync(path.join(d, 'wt'));
+  const core = createFakeCore({ runId: 'run-cp', resumeLineText: 'LINE' });
+  const m = createRunManager({ core, dataDir: data, runId: 'run-cp', paths: { claudeExe: path.join(__dirname, 'fakes', 'fake-claude.cjs').replace(/\\/g, '/'), userSettings: path.join(__dirname, 'fixtures', 'user-settings.json') } });
+  t.after(async () => { for (const k of ['FAKE_CUT_EXIT_1', 'FAKE_ANSWER_GATE_FILE', 'FAKE_COST_BASE']) delete process.env[k]; await m.shutdown().catch(() => {}); cleanup(d); });
+  process.env.FAKE_CUT_EXIT_1 = '1';
+  process.env.FAKE_ANSWER_GATE_FILE = `${data}/gate`; // the first turn is held open until the pause cuts it
+  await m.spawn({ substrate: 'claude-code', worktree: data + '/wt', prompt: 'one', worker_id: 'w1' });
+  const p = await m.pause({ worker_id: 'w1', by: 'operator:1' });
+  assert.strictEqual(p.exit.exit_code, 1);
+  near(p.row.cost_saved, 0.001, 'the pause saved the total');
+  fs.writeFileSync(`${data}/gate`, '');
+  process.env.FAKE_COST_BASE = '0.001'; // the resume restores it: its first turn reports 0.002
+  await m.resume({ worker_id: 'w1', by: 'operator:1' });
+  await m._waitTurn('w1', 20000);
+  near(m._worker('w1').costUsd, 0.002);
 });
 
 test('cost-carry: the graceful total is saved on the row, and a new adapter that adopts it keeps counting exactly', async (t) => {
