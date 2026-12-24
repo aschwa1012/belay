@@ -89,7 +89,7 @@ belay runs on **Windows 10 and 11 only**. It runs Claude Code on your **Claude s
 |---|---|
 | Windows | 10 or 11 |
 | Node.js | 24.19.0 or later |
-| Claude Code | 2.1.280 or later, logged in with a Claude subscription |
+| Claude Code | 2.1.354 or later, logged in with a Claude subscription |
 | git | on PATH |
 | A project | a git repository with at least one commit |
 | Codex CLI | optional; only for Codex workers |

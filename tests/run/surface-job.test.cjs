@@ -55,7 +55,7 @@ for (const prefix of PREFIXES) {
 
 test('the ready gate: a job id passes with no belay tool, an ordinary worker id with the same init fails', () => {
   const R = require('../../src/run/ready.cjs');
-  const init = { claude_code_version: '2.1.290', api_key_source: 'none', mcp_servers: [{ name: 'belay', status: 'connected' }], ...ready(JOB_TOOLS) };
+  const init = { claude_code_version: '2.1.354', api_key_source: 'none', mcp_servers: [{ name: 'belay', status: 'connected' }], ...ready(JOB_TOOLS) };
   assert.ok(R.verifyClaudeReady({ substrate: 'claude-code', id: 'notereview-x', tools: JOB_TOOLS }, init).ok);
   const plain = R.verifyClaudeReady({ substrate: 'claude-code', id: 'w-plain', tools: JOB_TOOLS }, init);
   assert.ok(!plain.ok && /not the adapter's own listing/.test(plain.reason), plain.reason);
@@ -85,7 +85,7 @@ test('replay: the init a real Claude Code 2.1.293 note-review job emitted passes
   const raw = fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'real-job-init.json'), 'utf8');
   const ev = createParser('claude-code').pushChunk(raw).events.find((e) => e.kind === 'ready');
   assert.ok(ev, 'the parser reads the real init as a ready event');
-  const gate = R.verifyClaudeReady({ substrate: 'claude-code', id: 'notereview-real', tools: JOB_TOOLS }, ev);
+  const gate = R.verifyClaudeReady({ substrate: 'claude-code', id: 'notereview-real', tools: JOB_TOOLS }, { ...ev, claude_code_version: R.MIN_CLAUDE_CODE_VERSION }); // recorded on a version now below the floor; the surface is what is replayed
   assert.ok(gate.ok, gate.reason);
   // the rule before the fix: no job flag, at least one belay tool
   const old = S.checkSurface(ev, { tools: JOB_TOOLS });

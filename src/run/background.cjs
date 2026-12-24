@@ -49,7 +49,7 @@ function noteBgTask(w, e) {
       if (!listed.has(id)) { w.bgTasks.delete(id); resolveBgTaskWaiters(w, id); }
     }
     for (const id of listed) {
-      if (!w.bgTasks.has(id)) w.bgTasks.set(id, { task_id: id, description: null, status: 'running', started_at: e.at });
+      if (!w.bgTasks.has(id)) w.bgTasks.set(id, { task_id: id, description: (e.descriptions && e.descriptions[id]) || null, status: 'running', started_at: e.at }); // a command moved to the background mid-way is first named here
     }
   }
 }
