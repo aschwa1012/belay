@@ -13,6 +13,7 @@ const W = require('./methods-worktree.cjs');
 const { isPathId } = require('./path-id.cjs');
 const J = require('./judged.cjs');
 const H = require('./git-hooks.cjs');
+const { mergeMessage, subjectsOf } = require('./merge-message.cjs');
 const { runCommand, outputTails, DEFAULT_COMMAND_TIMEOUT_MS, ACCEPTANCE_BUDGET_MS } = require('./evaluate.cjs');
 const { notMerged, stale, checkName } = require('./integration-state.cjs');
 const { pidAlive } = require('./lock.cjs');
@@ -172,7 +173,8 @@ async function mergeOne(tree, task, target) {
   const empty = sha === task.worktree.base_sha;
   if ((await G.run(tree, ['merge-base', '--is-ancestor', sha, 'HEAD'])).ok) return { ok: true, task_id: task.id, branch: b, sha, already: true, empty, ...facts };
   const judgedTree = await H.expectedTree(tree, sha); // what the merge writes with no hook; a hook that differs is reported
-  const r = await H.runTraced(tree, ['merge', '--no-ff', '--no-edit', '-m', `belay: merge task ${task.id} (${b})`, sha]);
+  const message = mergeMessage(b, await subjectsOf(tree, sha));
+  const r = await H.runTraced(tree, ['merge', '--no-ff', '--no-edit', '-m', message, sha]);
   if (r.ok) {
     const changed = await H.changedTree(tree, task.id, judgedTree, r.hooks || []);
     return { ok: true, task_id: task.id, branch: b, sha, already: false, ...facts, ...(changed ? { hook_changed_tree: changed } : {}), head_sha: (await G.must(tree, ['rev-parse', 'HEAD'], 'HEAD')).trim() };
