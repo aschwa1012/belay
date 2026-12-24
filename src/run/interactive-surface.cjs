@@ -161,7 +161,7 @@ function firstTimestamp(text) {
 //  - before it is reached only a decisive leak line, or a stale debug log (first timestamp before
 //    spawnedAt), fails, and at once. Nothing else can: not a missing version line, not a missing file.
 //  - once reached, the debug half is decided over the WHOLE file at reach + surfaceMs, and the session
-//    file's metadata (permission mode, version, file found) at reach + settleMs; a missing one fails.
+//    file's metadata (version, file found) at reach + settleMs; a missing one fails.
 //  - the model and effort checks never kill a live session: they are decided at finalize only. A model the user chose
 //    with /model is a fact (facts.model_changed_by_user), not a failure.
 // Reads only (invariant 6). stop() resolves what is pending with { ok: null, reason: 'stopped', ...known }.
