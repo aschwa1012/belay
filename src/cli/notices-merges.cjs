@@ -92,7 +92,7 @@ function summaryOf(e) {
     return `${t} merged${into}: branch ${e.branch ?? 'not recorded'}, ${commit}, merged head ${short(e.merged_head)}, ${re}${mc}${e.empty ? ', EMPTY: the branch was at its base, so no change landed' : ''}${e.already ? ', was already on the branch' : ''}${e.forced ? ', forced' : ''}`;
   }
   const re = e.rechecked === true ? 're-check passed' : e.rechecked === false ? `re-check FAILED (${(e.checks_failing || []).slice(0, 3).join('; ')})` : 'not re-checked';
-  if (e.state === 'prepared') return `${t} merge PREPARED${into}, waiting for you if not yet taken: commit ${short(e.prepared_sha)} (${re}) is kept, and the branch is checked out${e.checkout ? ` at ${e.checkout}` : ''}; run ${e.ff_command ?? 'git merge --ff-only <commit>'}`;
+  if (e.state === 'prepared') return `${t} merge PREPARED${into}, waiting for you if not yet taken: commit ${short(e.prepared_sha)} (${re}) is kept, and the branch is checked out${e.checkout ? ` at ${e.checkout}` : ''}; run ${e.take_command ?? e.ff_command ?? 'git merge --ff-only <commit>'}${e.branch_moved ? ' (the branch has moved since, so belay has not checked the result)' : ''}`;
   if (e.state === 'prepared_taken') return `${t} prepared merge${into} LANDED: commit ${short(e.prepared_sha)} (${re}) is on the branch, ${e.reason}`;
   if (e.state === 'prepared_discarded') return `${t} prepared merge${into} DISCARDED: commit ${short(e.prepared_sha)} (${re}) was never applied; ${e.reason}`;
   if (e.state === 'conflict') return `${t} CONFLICT${into}: ${e.reason}${e.files.length ? ` (${e.files.slice(0, 5).join(', ')}${e.files.length > 5 ? ', ...' : ''})` : ''}`;

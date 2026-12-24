@@ -4,6 +4,7 @@
 import type { BelayAgent, BelayHeld, BelayReadIssue, BelayPanelSnap, BelayPanelWatch } from '../../types/index'
 import { countAwaiting, normAwaiting, normHeld } from './held'
 import { DEFAULT_SETTINGS, normAgents, normNotices, normTranscript, parseMemoryNotice, parseSettings, heavyConfigured, type AgentsRead } from './model'
+import { noticesUnread } from './unread'
 
 export type RunFile = { role: string; runId: string; dataDir: string; cli: string; node: string; orchDir: string | null }
 export type RunFileRead = { file: RunFile } | { error: string }
@@ -99,7 +100,7 @@ export function parseRan(args: string[], r: { exitCode: number; stdout: string }
 export function fatalSnapshot(message: string, runId: string | null, now: number): BelayPanelSnap {
   return {
     fetchedAt: now, runId, mode: null, runState: null, stale: false, fatal: message, transcriptOk: false, transcriptAt: null,
-    startedAtMs: null, pausedAtMs: null, frozenAtMs: null, endedAtMs: null, tasks: null, maxFixRounds: null, fixHardCap: null, fixHardCapSource: null, embedder: null, retrievalModels: [], agents: [], footer: null, notices: [], held: null, transcript: null,
+    startedAtMs: null, pausedAtMs: null, frozenAtMs: null, endedAtMs: null, tasks: null, maxFixRounds: null, fixHardCap: null, fixHardCapSource: null, embedder: null, retrievalModels: [], agents: [], footer: null, notices: [], noticesUnread: noticesUnread(null, null), held: null, transcript: null,
     settings: DEFAULT_SETTINGS, memoryNotice: null, memWanted: false, errors: [], readIssues: [], goodAt: null,
   }
 }
@@ -154,6 +155,8 @@ export function buildSnapshot(p: Parts): BelayPanelSnap {
   if (ag && ag.runId === null && p.watch.runId === null) errors.push('no belay run found (this session\'s directory has no belay store, or the store has no runs)')
   const nj = take(p.notices, 'notices') // null: the round was cut short by a timeout, so the earlier notices stand
   const notices = nj !== undefined ? normNotices(nj) : (prev?.notices ?? [])
+  const unread = noticesUnread(p.notices, prev)
+  const notesRead = nj !== undefined && unread === null // the held line comes from the notes: without them the earlier one stands
   // belay-run.json means this is the orchestrator's own window; otherwise the run's mode, null when unknown.
   const mode = p.watch.fixed ? 'interactive' : ag ? ag.mode : (prev?.mode ?? null)
   const tj = take(p.transcript, 'transcript')
@@ -201,7 +204,7 @@ export function buildSnapshot(p: Parts): BelayPanelSnap {
     retrievalModels: ag ? ag.retrievalModels : (prev?.retrievalModels ?? []),
     agents: ag ? ag.agents : (prev?.agents ?? []),
     footer: ag ? ag.footer : (prev?.footer ?? null),
-    notices, held: heldWith(nj !== undefined ? normHeld(nj) : (prev?.held ?? null), aw, prev?.held ?? null, p.now), transcript, settings, memoryNotice,
+    notices, noticesUnread: unread, held: heldWith(notesRead ? normHeld(nj) : (prev?.held ?? null), aw, prev?.held ?? null, p.now), transcript, settings, memoryNotice,
     memWanted: sj !== undefined ? heavyConfigured(sj) : (prev?.memWanted ?? false), errors, readIssues, goodAt: readIssues.length ? (prev?.goodAt ?? null) : p.now,
   }
 }

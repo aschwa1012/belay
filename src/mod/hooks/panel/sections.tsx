@@ -4,6 +4,7 @@
 import type { BelayPanelSnap } from '../../types/index'
 import { bar, byNewest, money, NOTICE_ROWS, runBrief, staleLine, TONE, unseenNotices, type Seg } from './model'
 import { activitySummary, belayView, inFlight, IDLE_TEXT, pausedText, stepSegs, unknownText } from './activity'
+import { unreadLine, unreadWord } from './unread'
 import { cells, cmdLines, wordWrap, wrapHard } from './wrap'
 import { clip, INDENT, Line, Section, type Ctx, type Els } from './base'
 import { ATTN, BRAND, cardInner, CARD_MIN_COLS, ERR, MUTED, OK, WARN } from './theme'
@@ -133,13 +134,17 @@ export function Notices({ E, snap, ui, act, cols }: Ctx) {
   const ordered = byNewest(snap.notices)
   const fresh = unseenNotices(ordered, ui)
   const inner = cols - INDENT
-  if (!ordered.length) return <Section E={E} k="sn" title="NOTICES" cols={cols} summary={[{ t: 'none', dim: true }]} />
+  const u = snap.noticesUnread ?? null
+  const gap = u ? wrapHard(unreadLine(u), inner).map((t, i) => <Line E={E} w={inner} k={`nu${i}`} segs={[{ t, dim: true }]} />) : null // why, and what to do
+  if (!ordered.length && !u) return <Section E={E} k="sn" title="NOTICES" cols={cols} summary={[{ t: 'none', dim: true }]} />
+  if (!ordered.length) return <Section E={E} k="sn" title="NOTICES" cols={cols} summary={[{ t: `${u!.gap === 'never' ? '' : '0 listed · '}${unreadWord(u!)}`, c: WARN }]}>{gap}</Section>
   const open = !ui.noticesFold
   const worst = [...(fresh.length ? fresh : ordered)].sort((a, b) => TONE[a.tone].rank - TONE[b.tone].rank)[0]!
   const summary: Seg[] = [
     ...(open ? [] : [{ t: `${TONE[worst.tone].glyph} `, c: TONE[worst.tone].color } as Seg]),
     { t: `${ordered.length} listed` }, // never a bare digit: a one-cell leaf reads as a wrap gone wrong
     ...(fresh.length ? [{ t: ` (${fresh.length} new)`, c: WARN } as Seg] : []),
+    ...(u ? [{ t: ` · ${unreadWord(u)}`, c: WARN } as Seg] : []),
   ]
   return (
     <Section E={E} k="sn" title="NOTICES" cols={cols} summary={summary} fold={{ open, press: act.notices }}>
@@ -167,6 +172,7 @@ export function Notices({ E, snap, ui, act, cols }: Ctx) {
         )
       })}
       {open && ordered.length > NOTICE_ROWS && <Line E={E} w={inner} k="nm" segs={[{ t: `and ${ordered.length - NOTICE_ROWS} older`, dim: true }]} />}
+      {open && gap}
     </Section>
   )
 }

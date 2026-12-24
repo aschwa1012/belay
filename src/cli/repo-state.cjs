@@ -50,4 +50,4 @@ function repoState(dir) {
   return { state: 'no_commit', ref };
 }
 
-module.exports = { repoState, NO_COMMIT_MESSAGE, FIRST_COMMIT };
+module.exports = { repoState, locate, NO_COMMIT_MESSAGE, FIRST_COMMIT };
