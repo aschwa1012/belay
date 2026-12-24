@@ -54,7 +54,8 @@ const badKey = (k) => k.includes('=') || /[\x00-\x1f]/.test(k);
 // GIT_CONFIG_NOSYSTEM drops them too: every read gets core.fscache (a cache switch Git for Windows sets there; without it a
 // status of a large tree costs several times as long), and a read that hashes content (`lineEndings`: judged.cjs's add -A
 // into a temporary index) also gets core.autocrlf, core.eol, core.safecrlf and core.symlinks, so content hashes as a commit of
-// it would. One read, so a prepare spawns two git config calls, as before the core keys; nothing is cached across calls, since
+// it would. A `-c` beats every config file, so a content key the user's or the repository's config sets is not passed back: the
+// hardened call reads that value itself. One read, so a prepare spawns two git config calls, as before the core keys; nothing is cached across calls, since
 // the system config can change under a long-lived owner. `run(git, argv, { cwd, env, timeoutMs, maxOut, system })` resolves
 // `{ code, out: Buffer, total, kept, errTail }`; `system: true` reads with the system config.
 const CONTENT_KEYS = new Set(['core.autocrlf', 'core.eol', 'core.safecrlf', 'core.symlinks']);
@@ -70,6 +71,8 @@ async function filterOverrides(run, git, cwd, env, timeoutMs, { lineEndings = fa
   const out = [];
   const drivers = new Set();
   const mergers = new Set(); // merge.<name>.driver: merge-tree and merge run it for a path whose attributes name it
+  const own = new Set(); // the keys a scope other than system sets
+  for (let i = 0; i + 1 < parts.length; i += 2) if (parts[i] !== 'system') own.add(parts[i + 1].split('\n')[0].toLowerCase());
   for (let i = 0; i + 1 < parts.length; i += 2) {
     const [scope, entry] = [parts[i], parts[i + 1]];
     const nl = entry.indexOf('\n');
@@ -78,7 +81,7 @@ async function filterOverrides(run, git, cwd, env, timeoutMs, { lineEndings = fa
     if (scope === 'system') {
       if (badKey(key)) continue; // cannot be passed back; the filter stays absent, as NOSYSTEM leaves it
       const core = key.toLowerCase();
-      if (CORE_KEYS.has(core) && (nl < 0 || (CONTENT_KEYS.has(core) && !lineEndings))) continue;
+      if (CORE_KEYS.has(core) && (nl < 0 || (CONTENT_KEYS.has(core) && (!lineEndings || own.has(core))))) continue;
       if (/^merge\./i.test(key)) continue; // an administrator's driver is not passed back: NOSYSTEM leaves it absent
       out.push('-c', nl < 0 ? key : `${CORE_KEYS.has(core) ? core : key}=${entry.slice(nl + 1)}`);
       continue;

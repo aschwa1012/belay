@@ -23,6 +23,7 @@ const workers = [];
 
 before(async () => {
   dir = sandbox();
+  process.env.HOME = process.env.XDG_CONFIG_HOME = dir; // the developer's own ~/.gitconfig may set autocrlf, which wins over the system's
   repo = makeRepo(dir);
   marks = fwd(path.join(dir, 'marks'));
   fs.mkdirSync(marks);
