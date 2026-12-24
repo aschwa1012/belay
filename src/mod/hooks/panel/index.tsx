@@ -24,7 +24,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, Timer } from 'claude-code'
 import type { BelayMenu as BelayMenuT, BelayPanelMenu, BelayPanelSettled, BelayPanelSnap, BelayPanelWatch } from '../../types/index'
 import { argvFor, buildSnapshot, sameWatch, fatalSnapshot, fwd, launcherLine, isWindowsPath, needsRun, parseRan, parseRunFile, projectRootOf, rebindDue, rebindTarget, watchOfRunFile, refreshEvery, repoCliGuess, roundParts, type Ran, type RunFileRead } from './fetch'
-import { CONFIRM_MS, reviewProject, SETTLE_ACTIONS, SETTLE_REASONS, SETTLE_UNKNOWN, PENDING_STALE_MS, pruneSettled, settleArgs, settleKind, settleLine, settledActive, shortId, type SettleAction } from './held'
+import { CONFIRM_MS, reviewProject, SETTLE_ACTIONS, SETTLE_REASONS, SETTLE_UNKNOWN, PENDING_STALE_MS, pruneSettled, settleCommand, settleArgs, settleKind, settleLine, settledActive, shortId, type SettleAction } from './held'
 import { COMMAND_TIMEOUT_MS, MEM_TIMEOUT_MS, MENU_EVERY_MS, MENU_OPEN_EVERY_MS, ROUND_TIMEOUT_MS, SETTINGS_EVERY_MS, START_TIMEOUT_MS, TRANSCRIPT_TAIL } from './limits'
 import { calm, DEFAULT_SETTINGS, DEFAULT_UI, noticesSeen } from './model'
 import { actionId, PROFILE_KEYS, cmdToast, confirmText, cycleDraft, draftOf, gb, modelById, normBadge, normMenu, resultLine, routeFit, routingWrites, sameDraft, writeArgv, type MemAction } from './memory'
@@ -433,6 +433,16 @@ async function reasonSubmit($: Host, reason: string): Promise<void> {
   await update($, settleA, s => (s && s.id === p.id && s.stage === 'reason' ? { ...s, stage: 'confirm', reason } : s))
 }
 
+// The command for a reason in the person's own words, on one line: drawn, it wraps. A Claude Code without the call throws, which reads as not copied.
+async function copyCommand($: Host): Promise<void> {
+  const p = await read($, settleA)
+  const cmd = p && p.stage === 'reason' ? settleCommand(p.action, p.id, p.run.dataDir) : null
+  if (!cmd || !cmd.whole) return
+  let copied = false
+  try { copied = (await $.ui.copy({ text: cmd.text })).isCopied } catch { /* not copied */ }
+  $.ui.toast(copied ? 'belay: command copied. Paste it in a terminal and put your reason in place of the dots.' : 'belay: the command was NOT copied. It is in the panel, under the button.')
+}
+
 async function settlePress($: Host, pressed: string): Promise<void> {
   const p = await read($, settleA)
   if (!p || p.stage !== 'confirm' || p.id !== pressed) { $.ui.toast('belay: no settle is waiting for a confirm.'); return }
@@ -511,6 +521,7 @@ function acts($: Host): Act {
     mem: a => { void memAct($, a) },
     settle: (action, id) => { void settleStart($, action, id) },
     reason: value => { void reasonSubmit($, value) },
+    copy: () => { void copyCommand($) },
     cancel: () => { void update($, settleA, () => null) },
     recheck: id => { void recheckNote($, id) },
     commit: id => { void settlePress($, id) },

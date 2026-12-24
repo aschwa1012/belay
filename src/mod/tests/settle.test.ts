@@ -74,6 +74,24 @@ describe('the settle buttons', () => {
     })
   }
 
+  for (const [answer, copy, said] of [['copied', undefined, 'command copied'], ['refused', { isCopied: false, reason: 'no-clipboard' }, 'was NOT copied'], ['missing', 'throws', 'was NOT copied']] as const) {
+    test(`the copy button puts the whole command on one line; the clipboard call ${answer}: the toast says so and the command stays`, async ($, on) => {
+      const wd = await boot($, on, { file: true, runFile: { ...FULL_RUNFILE, data_dir: 'C:/a long folder/with a space/.belay' }, notices: waiting, copy })
+      await openPane($, wd)
+      const { ui } = await pane($, 'terminal', 40)
+      await ui.press({ key: OPEN })
+      await ui.press({ key: KEY('release') })
+      await ui.press({ key: `copy:${NOTE_ID}` })
+      await later(wd, 50)
+      const cmd = `belay memory held settle ${NOTE_ID} --release --data "C:/a long folder/with a space/.belay" --reason "..."`
+      expect(wd.copies).toEqual([cmd])
+      expect(wd.toasts.at(-1)).toContain(said)
+      expect(await drawnWords(ui)).toContain(cmd)
+      expect(wd.writes).toEqual([]) // nothing reaches the prompt
+      expect(wd.settled).toEqual([])
+    })
+  }
+
   test('a reason button, and every button before the confirm, run no process at all', async ($, on) => {
     const wd = await boot($, on, { notices: waiting })
     await openPane($, wd)

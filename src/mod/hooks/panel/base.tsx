@@ -24,6 +24,8 @@ export type Act = {
   settle: (action: SettleAction, id: string) => void
   /** A reason button of the pending settle: moves to the confirm stage with that word. Runs no process. */
   reason: (value: string) => void
+  /** Put the pending settle's command (a reason in the person's own words) on the clipboard. Runs no process. */
+  copy: () => void
   /** Cancel the pending settle. */
   cancel: () => void
   /** The operator has checked an unknown outcome (belay memory held): the row may be acted on again. UI state only. */

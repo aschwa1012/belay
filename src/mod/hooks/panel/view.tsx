@@ -100,6 +100,7 @@ function buttonRows<T extends string>(words: readonly T[], cols: number): T[][] 
 function SettleRow({ E, cols, n, act, open, pend, done }: { E: Els; cols: number; n: BelayAwaitingNote; act: Act; open: boolean; pend: BelayPanelSettle | null; done: { label: string; unknown: boolean; pending: boolean } | null }) {
   const { Box, Text, Button } = E
   const mine = open && pend && pend.id === n.id ? pend : null // this note's settle in progress: the reason, then the confirm
+  const own = mine ? settleCommand(mine.action, n.id, mine.run.dataDir) : null
   const room = Math.max(0, cols - 4 - 8) // the attention mark, the open mark and the id
   const whole = (n.title ? ` "${n.title}"` : '') + (n.reason ? ` · ${n.reason}` : '')
   const fits = cells(whole) <= room
@@ -124,8 +125,8 @@ function SettleRow({ E, cols, n, act, open, pend, done }: { E: Els; cols: number
           {lines(`${mine.action}: why?`, 'awy', { c: ATTN })}
           {buttonRows(SETTLE_REASONS[mine.action], cols).map((r, i) => <Box key={`aww-${n.id}-${i}`}>{r.map(why => <Button key={`why:${why}-${n.id}`} plain label={`  ▸ ${why}`} onPress={() => act.reason(why)} />)}</Box>)}
           <Button key={`cancel:${n.id}`} plain label="  ▸ cancel" onPress={act.cancel} />
-          {lines('or give your own reason in a terminal:', 'awo', { dim: true })}
-          {lines(settleCommand(mine.action, n.id, mine.run.dataDir), 'awc', { dim: true })}
+          {own!.whole ? <Button key={`copy:${n.id}`} plain label="  ▸ own reason: copy command" onPress={act.copy} /> : lines('own reason, in a terminal:', 'awo', { dim: true })}
+          {lines(own!.text, 'awc', { dim: true })}
         </Box>
       ) : null}
       {mine && mine.stage === 'confirm' ? (
