@@ -60,9 +60,8 @@ async function oldScratch({ core, ctx, dataDir, runId, levers }) {
   try {
     const RS = require('../run/review-scratch.cjs');
     const ended = ((await core.run.list({})).runs || []).filter((r) => r.ended_at != null).map((r) => r.id);
-    const busy = ((await core.worker.list({})).workers || []).filter((w) => !OVER.includes(w.state)).map((w) => w.id);
-    const got = RS.startRun(dataDir, runId, levers, { ended, busy });
-    if (!ctx.json && got.removed) RI.printer(ctx)(`review scratch of earlier runs: removed ${got.removed} folder(s), ${got.bytes} bytes\n`);
+    const busy = ((await core.worker.list({})).workers || []).filter((w) => !OVER.includes(w.state) || w.pid_alive === true).map((w) => w.id); // a run's end can mark a worker dead whose process it could not end
+    const got = RS.startRun(dataDir, runId, levers, { ended, busy, before: (n) => { if (!ctx.json) RI.printer(ctx)(`belay: removing the reviewers' scratch of ${n} ended run${n === 1 ? '' : 's'}\n`); } });
     if (!ctx.json) for (const l of RS.leftLines(got.left)) RI.printer(ctx)(`${l}\n`);
     return got.removed || got.left.length ? got : null;
   } catch (e) { return { error: (e && e.message) || String(e) }; }

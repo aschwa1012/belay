@@ -135,22 +135,33 @@ function closeRun(dataDir, runId, levers, { waitMs = 0 } = {}) {
   }
   if (!keep && folders.every((f) => f.removed)) { try { if (SD.runDir(dataDir, runId)) fs.rmdirSync(rd); } catch { /* not empty, or gone: left */ } }
   const gone = folders.filter((f) => f.removed);
+  // The mark is written again: without it the next run would remove what this receipt calls kept.
+  const unmarked = keep && ids.length ? mark(dataDir, runId) : null;
+  if (unmarked) return { review_scratch: { kept: false, error: `${ids.length} folder(s) are still in ${SD.scratchRoot(dataDir).split(path.sep).join('/')}/${runId}, but they could not be marked as kept (${unmarked}): copy away what you need, since a later run without keep_review_scratch removes them`, folders, removed_folders: 0, removed_bytes: 0 } };
   return { review_scratch: { kept: keep, folders, removed_folders: gone.length, removed_bytes: gone.reduce((n, f) => n + f.bytes, 0), ...(swept.length ? { swept } : {}) } };
 }
 
 function dropKeep(rd, empty) { try { fs.rmSync(path.join(rd, KEEP), { force: true }); if (empty) fs.rmdirSync(rd); } catch { /* not empty, or gone: left */ } }
 
+// Writes the mark into the run's folder. Null when it is there, else why it is not.
+function mark(dataDir, runId) {
+  const rd = SD.runDir(dataDir, runId);
+  if (!rd) return 'not a real directory';
+  try { fs.writeFileSync(path.join(rd, KEEP), ''); return null; } catch (e) { return codeOf(e); }
+}
+
 // The start of a run, before any worker exists: the scratch of runs that have ended goes (a crash left it, or a program had a file in it
 // open), and this run's folder is marked when its own is to be kept. `ended` holds the ids of the runs whose end is recorded, `busy` the ids
-// of the workers that are not over (a parked reviewer): a folder of any other run or worker is left. Returns { removed, bytes, left }.
-function startRun(dataDir, runId, levers, { ended = [], busy = [] } = {}) {
+// of the workers that are not over (a parked reviewer, a process that still answers): a folder of any other run or worker is left.
+// `before(n)` is called with the number of runs whose scratch goes, before anything is removed. Returns { removed, bytes, left }.
+function startRun(dataDir, runId, levers, { ended = [], busy = [], before = () => {} } = {}) {
   const out = { removed: 0, bytes: 0, left: [] };
   const mine = path.join(SD.scratchRoot(dataDir), String(runId));
   if (levers && levers.keep_review_scratch === true && SD.segment(runId)) {
     try {
       fs.mkdirSync(SD.scratchRoot(dataDir), { recursive: true });
-      if (SD.rootDir(dataDir)) { if (!isLink(mine)) fs.mkdirSync(mine, { recursive: true }); if (SD.runDir(dataDir, runId)) fs.writeFileSync(path.join(mine, KEEP), ''); }
-    } catch { /* not marked: this run's own close still keeps it */ }
+      if (SD.rootDir(dataDir)) { if (!isLink(mine)) fs.mkdirSync(mine, { recursive: true }); mark(dataDir, runId); }
+    } catch { /* not marked: this run's own close writes the mark again, or says that it could not */ }
   }
   const over = new Set(ended); over.delete(runId);
   const waits = new Set(busy);
@@ -159,12 +170,17 @@ function startRun(dataDir, runId, levers, { ended = [], busy = [] } = {}) {
   const note = (r, p) => { if (r.removed) { out.removed += 1; out.bytes += r.bytes; } else out.left.push({ path: p, error: r.error }); };
   for (const s of sweep(dataDir)) note(s, SD.scratchRoot(dataDir).split(path.sep).join('/') + '/' + s.entry);
   if (levers && levers.keep_review_scratch === true) return out; // the user keeps scratch: an older belay left no mark on what it kept, so no ended run's folder is judged
+  const todo = [];
   for (const name of names.filter((n) => over.has(n))) {
     const rd = SD.runDir(dataDir, name);
     let ids = [];
     try { ids = rd ? fs.readdirSync(rd) : []; } catch { continue; }
-    if (!rd || ids.includes(KEEP)) continue;
-    for (const id of ids.filter((x) => SD.segment(x) && !waits.has(x))) {
+    if (rd && !ids.includes(KEEP)) todo.push({ name, rd, ids: ids.filter((x) => SD.segment(x) && !waits.has(x)) });
+  }
+  const runs = todo.filter((t) => t.ids.length).length;
+  if (runs) before(runs);
+  for (const { name, rd, ids } of todo) {
+    for (const id of ids) {
       const id0 = SD.identity(path.join(rd, id)); // taken BEFORE the check, as at a close
       const dir = SD.scratchDir(dataDir, name, id);
       if (dir) note(removeChecked(dataDir, dir, id0), dir);

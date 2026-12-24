@@ -112,16 +112,34 @@ test('the start of a run removes the scratch an ended run left, and keeps what a
 test('the start of a run leaves the scratch of a run with no recorded end, of a parked reviewer, and of the run itself', async () => {
   const data = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-old-scratch-')));
   try {
-    const kept = [plantFor(data, 'live', 'r1'), plantFor(data, 'over', 'parked'), plantFor(data, 'me', 'r3')];
+    const kept = [plantFor(data, 'live', 'r1'), plantFor(data, 'over', 'parked'), plantFor(data, 'over', 'answers'), plantFor(data, 'me', 'r3')];
     const gone = plantFor(data, 'over', 'r4');
-    const core = { run: { list: async () => ({ runs: [{ id: 'live', ended_at: null }, { id: 'over', ended_at: 1 }, { id: 'me', ended_at: 1 }] }) }, worker: { list: async () => ({ workers: [{ id: 'parked', state: 'paused' }, { id: 'r4', state: 'dead' }] }) } };
-    const start = (levers) => require('../../src/cli/run-start-checks.cjs').oldScratch({ core, ctx: { json: true }, dataDir: data, runId: 'me', levers });
+    const core = { run: { list: async () => ({ runs: [{ id: 'live', ended_at: null }, { id: 'over', ended_at: 1 }, { id: 'me', ended_at: 1 }] }) }, worker: { list: async () => ({ workers: [{ id: 'parked', state: 'paused' }, { id: 'r4', state: 'dead', pid_alive: false }, { id: 'answers', state: 'dead', pid_alive: true }] }) } };
+    const said = []; // each line, and whether the folder was still there when it was printed
+    const start = (levers) => require('../../src/cli/run-start-checks.cjs').oldScratch({ core, ctx: { emit: (l) => said.push([l, fs.existsSync(gone)]) }, dataDir: data, runId: 'me', levers });
     assert.strictEqual(await start({ keep_review_scratch: true }), null);
     assert.ok(fs.existsSync(`${gone}/probe.cjs`), 'a run that keeps scratch removes no older folder, marked or not');
     const got = await start({});
     assert.deepStrictEqual([got.removed, got.left], [1, []]);
     assert.ok(!fs.existsSync(gone));
+    assert.strictEqual(said.length, 1);
+    assert.match(said[0][0], /scratch of 1 ended run\n/);
+    assert.strictEqual(said[0][1], true, 'said before the removal');
     for (const k of kept) assert.ok(fs.existsSync(`${k}/probe.cjs`), k);
+  } finally { cleanup(data); }
+});
+
+test('a close that keeps the scratch writes the mark again, and does not call it kept when it cannot', () => {
+  const data = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-keep-scratch-')));
+  try {
+    const dir = plantFor(data, 'k', 'r1'), keep = { keep_review_scratch: true };
+    assert.strictEqual(RS.closeRun(data, 'k', keep).review_scratch.kept, true);
+    assert.strictEqual(RS.startRun(data, 'next', {}, { ended: ['k'] }).removed, 0, 'a later run finds the mark');
+    fs.rmSync(`${data}/scratch/k/.keep`); fs.mkdirSync(`${data}/scratch/k/.keep`); // the mark cannot be written
+    const s = RS.closeRun(data, 'k', keep).review_scratch;
+    assert.strictEqual(s.kept, false);
+    assert.match(RS.lines({ review_scratch: s })[0], /could not be marked as kept/);
+    assert.ok(fs.existsSync(dir));
   } finally { cleanup(data); }
 });
 
