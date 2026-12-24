@@ -80,6 +80,24 @@ test('the wake text is facts: an evaluation result, an integration with a confli
   assert.deepStrictEqual(await w.poll(), [], 'a wake is sent once');
 });
 
+test('a merge with checks that did not finish says so, and long commands or a failure beside it never push that out', async () => {
+  const cut = (...argv) => ({ argv, passed: null, not_finished: true });
+  const textOf = async (ids, checks, passed) => {
+    const core = {
+      memory: { events: async () => ({ events: [detached('m', 'integrate', ids, 1000), ended('m', ids, { newest_row_id: 'i1' })] }) },
+      integration: { get: async () => ({ id: 'i1', state: 'evaluated', passed, conflict: null, checks }) },
+    };
+    const [wake] = await createCallWatcher({ core, runId: RUN, now: () => 3000 }).poll();
+    assert.ok(Buffer.byteLength(wake.text) <= 221, wake.text);
+    return wake.text;
+  };
+  assert.match(await textOf(['t1'], [{ argv: ['npm', 'test'], passed: true }, cut('npm', 'run', 'e2e')], null), /ended: evaluated; 1 check did not finish \(not failed\): npm run e2e\.$/);
+  const long = `tests/${'deep/'.repeat(30)}a.test.cjs`;
+  const uuids = ['1', '2', '3'].map((n) => `0b6f4a9e-3c1d-4f7a-9e2b-8d5c6a7f1e3${n}`);
+  assert.match(await textOf(uuids, [cut('node', long), cut('node', '--test', long)], null), /; 2 checks did not finish \(not failed\)\.$/);
+  assert.match(await textOf(['t1'], [{ argv: ['node', long], passed: false }, cut('node', '--test', long)], false), /; 1 check did not finish \(not failed\); failing: node /);
+});
+
 test('a call whose adapter died holds the close only until the pending bound, and an unreadable ledger wakes nothing', async () => {
   const RE = require('../../src/run/release-eval.cjs');
   let now = 10000;

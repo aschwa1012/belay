@@ -200,6 +200,13 @@ test('wakeText: the paused wake names the worker, the turn and who paused it, un
   assert.ok(Buffer.byteLength(text, 'utf8') < 400, `wake text is ${Buffer.byteLength(text, 'utf8')} bytes`);
 });
 
+test('wakeText: a worker the orchestrator paused is its own to resume, and that is not cut even with the longest id', () => {
+  const text = wakeText({ worker_id: 'w'.repeat(64), event: 'paused', turn: 99999, seq: 42, paused_by: 'orchestrator:4294967295' });
+  assert.match(text, /until you resume it \(worker_resume\)\.$/);
+  assert.ok(!text.includes('operator'), text);
+  assert.ok(Buffer.byteLength(text, 'utf8') <= 221, `${Buffer.byteLength(text, 'utf8')} bytes`);
+});
+
 test('diffWorkers: a row whose adapter is dead is held only the orphan grace; one with a live adapter, the long grace', () => {
   const alive = (pid) => pid === 111;
   const live = { id: 'wa', run_id: RUN, state: 'running', turns: 0, seq: 1, pid_alive: false, adapter_pid: 111 };

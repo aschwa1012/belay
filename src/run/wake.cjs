@@ -168,12 +168,14 @@ function wakeBody(event) {
   if (event.event === 'silent') return require('./silent-wake.cjs').textOf(event); // ADR 0074 amendment 17
   // build step 6f, decision 3's own words, ids and facts only (ADR 0015 §2): no worker output.
   if (event.event === 'paused') {
+    // The orchestrator lifts its own pause (pause-owner.cjs); worded short enough that the longest id does not cut that off.
+    if (require('./pause-owner.cjs').isOrchestratorsPause(event.paused_by)) return `belay: worker ${event.worker_id} was paused by ${event.paused_by} during turn ${event.turn}; its session is kept, and it takes no turn until you resume it (worker_resume).`;
     return `belay: worker ${event.worker_id} was paused by ${event.paused_by} during turn ${event.turn}; ` +
       `its process is parked and its session kept, and it takes no turn until the operator resumes it.`;
   }
   // ADR 0058: the hand-back's evaluation, as facts, sized so the whole text fits the interactive wake budget.
-  const te = event.turn_error; // the substrate's own word for the error, never worker output; the head is never cut, the clause after it is
-  const head = te ? `belay: worker ${event.worker_id} ended turn ${event.turn} in an error${te.subtype ? ` (${te.subtype})` : ''}.` : `belay: worker ${event.worker_id} finished turn ${event.turn}.`;
+  const te = event.turn_error, why = te && require('./turn-error.cjs').wordsOf(te); // belay's word for the cause or the substrate's own for the error, never worker output; the head is never cut, the clause after it is
+  const head = te ? `belay: worker ${event.worker_id} ended turn ${event.turn} in an error${why ? ` (${why})` : ''}.` : `belay: worker ${event.worker_id} finished turn ${event.turn}.`;
   const RE = require('./release-eval.cjs'), whole = RE.turnEndText(head, '', event.evaluated, event.evaluating), f = event.files_changed;
   if (!f) return whole;
   const { tail } = require('../core/researcher-changes.cjs'), room = RE.WAKE_TEXT_MAX - Buffer.byteLength(whole, 'utf8'), t = tail(f, room); // files that changed while a researcher ran commands
