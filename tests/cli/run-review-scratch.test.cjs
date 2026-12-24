@@ -88,6 +88,55 @@ test('with keep_review_scratch the folders stay and the receipt says so; a bad v
   } finally { cleanup(bad.dir); }
 });
 
+const plantFor = (data, run, id) => { const s = RS.ensure(data, id, run); assert.ok(s); fs.writeFileSync(`${s}/probe.cjs`, 'x'); return s; };
+
+test('the start of a run removes the scratch an ended run left, and keeps what a run with keep_review_scratch left', () => {
+  const r = setup({ keep_review_scratch: true });
+  const run = (runId) => {
+    const spec = { ...JSON.parse(fs.readFileSync(`${r.dir}/spec.json`, 'utf8')), run_id: runId, keep_review_scratch: false };
+    fs.writeFileSync(`${r.dir}/${runId}.json`, JSON.stringify(spec));
+    const p = spawnSync(process.execPath, [CLI, 'run', `${r.dir}/${runId}.json`, '--data', r.data, '--json'], { cwd: r.dir, env: { ...process.env, BELAY_CLAUDE_EXE: FAKE, FAKE_SESSION_ID: `fake-${runId}` }, encoding: 'utf8', windowsHide: true, timeout: 90000 });
+    assert.strictEqual(p.status, 0, p.stderr.slice(-600));
+    return JSON.parse(p.stdout);
+  };
+  try {
+    assert.strictEqual(run('second').review_scratch_at_start, undefined, 'nothing to remove');
+    const late = plantFor(r.data, 'second', 'rev-late'); // as when a file in it was in use at the close
+    assert.strictEqual(run('third').review_scratch_at_start.removed, 1);
+    assert.ok(!fs.existsSync(late));
+    assert.ok(fs.existsSync(`${r.data}/scratch/${r.runId}/rev-a/probe.cjs`), 'the kept run keeps its folders');
+    assert.ok(fs.existsSync(`${r.data}/scratch/an-older-run/rev-old/probe.cjs`), 'a run the store does not know is left alone');
+  } finally { cleanup(r.dir); }
+});
+
+test('the start of a run leaves the scratch of a run with no recorded end, of a parked reviewer, and of the run itself', async () => {
+  const data = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-old-scratch-')));
+  try {
+    const kept = [plantFor(data, 'live', 'r1'), plantFor(data, 'over', 'parked'), plantFor(data, 'me', 'r3')];
+    const gone = plantFor(data, 'over', 'r4');
+    const core = { run: { list: async () => ({ runs: [{ id: 'live', ended_at: null }, { id: 'over', ended_at: 1 }, { id: 'me', ended_at: 1 }] }) }, worker: { list: async () => ({ workers: [{ id: 'parked', state: 'paused' }, { id: 'r4', state: 'dead' }] }) } };
+    const got = await require('../../src/cli/run-start-checks.cjs').oldScratch({ core, ctx: { json: true }, dataDir: data, runId: 'me', levers: {} });
+    assert.deepStrictEqual([got.removed, got.left], [1, []]);
+    assert.ok(!fs.existsSync(gone));
+    for (const k of kept) assert.ok(fs.existsSync(`${k}/probe.cjs`), k);
+  } finally { cleanup(data); }
+});
+
+test('the close goes on trying a folder in use for the time it is given, and names one that stays', () => {
+  const data = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-busy-scratch-')));
+  const real = fs.renameSync;
+  let calls = 0;
+  const busy = (n) => (from, to) => { calls += 1; if (calls <= n) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); return real(from, to); };
+  try {
+    const dir = plantFor(data, 'r', 'w');
+    fs.renameSync = busy(Infinity);
+    const left = RS.closeRun(data, 'r', {});
+    assert.ok(RS.lines(left).some((l) => l.includes(dir)), 'the folder that stayed is named');
+    calls = 0; fs.renameSync = busy(5); // more refusals than the three tries of a close with no time
+    assert.strictEqual(RS.closeRun(data, 'r', {}, { waitMs: 60000 }).review_scratch.removed_folders, 1);
+  } finally { fs.renameSync = real; cleanup(data); }
+});
+
 test('a run that made no scratch folder has no review_scratch block', () => {
   const r = setup({}, false);
   try {

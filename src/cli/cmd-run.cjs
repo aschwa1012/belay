@@ -252,6 +252,7 @@ async function run(ctx) {
   const { warm, refused } = await START.warmAtStart({ core, guard, memOff, refusal, renderText });
   if (refused) return refused;
   const endedAtStart = await START.recordLapsed({ core, ctx }); // earlier runs whose processes are gone
+  const oldScratch = await START.oldScratch({ core, ctx, dataDir, runId: parsed.runId, levers: parsed.levers }); // the reviewers' scratch ended runs left
 
   // The trees a crash or a power-off left behind: runs proven dead have theirs removed by the close's own rules, before any worker exists.
   // Bounded, never fails the start; what it did is in the receipt and printed (run-dead-trees.cjs).
@@ -471,11 +472,11 @@ async function run(ctx) {
     wakes_held: wakesHeld, pauses, ...(partial && partial.failed_turn ? { failed_turn: partial.failed_turn } : {}), ...(partial && partial.ended_early ? { ended_early: partial.ended_early } : {}), ...(goOn ? { continue: goOn } : {}), ...(partial && partial.stall ? { stall: partial.stall } : {}), ...(partial && partial.silence ? { orchestrator_silence: partial.silence } : {}), ...(leftovers && (leftovers.found.length || leftovers.not_taken) ? { orchestrator_leftovers: leftovers } : {}),
     stop: stopReceipt, ms: Date.now() - t0, receipt_path: null,
     ...require('./run-routing.cjs').receiptBlock(routingPin, gotRun), // the pin as the row holds it at the end, so a fallback in force is in the receipt; under --json the start-up progress lines are here
-    levers: parsed.levers, ...(apiKey.on || apiKey.ignored ? { api_key_billing: apiKey } : {}), prompt_warnings: parsed.promptWarnings, on_embedder_failure_final: guard.mode(), memory_off: guard.memoryOff(), embedder: warm, dead_trees_at_start: deadTrees, ...(endedAtStart ? { ended_at_start: endedAtStart } : {}), embedder_failures: guard.events(), ...(guard.reloads().length ? { embedder_reloads: guard.reloads() } : {}), ...(embedBounds && embedBounds.length ? { embedder_bounds: embedBounds } : {}),
+    levers: parsed.levers, ...(apiKey.on || apiKey.ignored ? { api_key_billing: apiKey } : {}), prompt_warnings: parsed.promptWarnings, on_embedder_failure_final: guard.mode(), memory_off: guard.memoryOff(), embedder: warm, dead_trees_at_start: deadTrees, ...(endedAtStart ? { ended_at_start: endedAtStart } : {}), ...(oldScratch ? { review_scratch_at_start: oldScratch } : {}), embedder_failures: guard.events(), ...(guard.reloads().length ? { embedder_reloads: guard.reloads() } : {}), ...(embedBounds && embedBounds.length ? { embedder_bounds: embedBounds } : {}),
     review_rounds: reviewRounds.value, review_rounds_reason: reviewRounds.reason,
     workers_closed: closed ? workersClosedBlock(closed, endedRow ? (endedRow.workers_marked_dead || []) : null) : null,
     ...(closeStages ? { close_stages: closeStages } : {}), ...DT.receiptBlock(driveTmpStart, DT.snapshot(DT.folder())), ...(await require('./run-prepared.cjs').left(core, parsed.runId)), // close_stages only with notes on; prepared_left: merges kept for the user
-    ...(memoryEnd ? { memory_run_end: memoryEnd } : {}), ...(treesClosed ? { worktrees_closed: treesClosed } : {}), ...(taskChecks || {}), ...(await require('../run/run-digest.cjs').receiptField(core, dataDir, parsed.runId)), ...require('../run/review-scratch.cjs').closeRun(dataDir, parsed.runId, parsed.levers), // the run-end memory jobs; the reviewers' scratch removed (ADR 0054 amendment 1)
+    ...(memoryEnd ? { memory_run_end: memoryEnd } : {}), ...(treesClosed ? { worktrees_closed: treesClosed } : {}), ...(taskChecks || {}), ...(await require('../run/run-digest.cjs').receiptField(core, dataDir, parsed.runId)), ...require('../run/review-scratch.cjs').closeRun(dataDir, parsed.runId, parsed.levers, { waitMs: ce && ce.hupSeen() ? 0 : 3000 }), // the run-end memory jobs; the reviewers' scratch removed (ADR 0054 amendment 1)
   };
   try {
     fs.writeFileSync(receiptPath, `${JSON.stringify({ ...receipt, receipt_path: receiptPath }, null, 2)}\n`);
