@@ -242,6 +242,8 @@ A headless run has no chat. The orchestrator works from a brief in a file.
      - Resume it with `belay resume <run-id> --budget <usd>` or `--over-budget`.
      - A headless orchestrator's spend counts toward the limit; an interactive one's does not.
      - Codex turns report no dollars and count as unknown.
+   - **`merge_into`** set to `"allowed"` lets the orchestrator merge into any branch of yours without asking you, in an interactive run with this spec too. Name the branch in the brief, but belay does not check that the orchestrator keeps to it. Without the setting such a merge needs your approval, which a headless run does not wait for, so the work normally stays on `belay/integrate/<run-id>`.
+     - If your branch is checked out, belay only prepares the merge, and `belay notices` prints the command that lands it. With uncommitted files there, belay refuses the merge.
 
 3. Commit the spec and the brief, then start the run:
 
@@ -306,6 +308,8 @@ This leaves your data. Remove it by hand if you want it gone:
 **`account connector(s) outside the allowed set are in the init: claude.ai <Name>`.** A session on your own setup (`worker_surface` `pass`) showed an account connector that `workers.connectors` (or the agent type's `connectors`) does not allow. A worker's start is retried once with the name denied; the headless orchestrator's is not, and the run does not begin. To keep the connector out, add `"claude.ai <Name>"` under `mcp_servers` in `exclude` (`workers.exclude`, or `agents.orchestrator.exclude` for the orchestrator). To allow it, add it to the `connectors` list.
 
 **`MCP server(s) the user excluded are present: <name>`.** A server named in `exclude.mcp_servers` still connected. A server that a plugin brings may not be stopped by its own name (not measured): exclude the plugin. Or take the name out of `exclude`.
+
+**An MCP server or hook works in your own sessions but not in a run (`worker_surface` `pass`).** It may read a variable from your shell that belay does not pass on. Put the key itself, not `${NAME}`, in the server's own `env` entry in your user-level configuration, never in a `.mcp.json` you commit. [Known limits](docs/known-limits.md) has the other ways, and what each one exposes.
 
 **`worker_spawn: connector(s) <name> are not allowed for this worker` (`E_CONNECTOR_NOT_ALLOWED`).** The orchestrator asked for a connector that the config's list for that worker type does not include. A spawn may narrow the list, never widen it. Add the connector to that type's `connectors` if it has one, otherwise to `workers.connectors`, and start again, or have the orchestrator leave it out.
 
