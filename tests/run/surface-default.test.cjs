@@ -46,6 +46,17 @@ test('a worker whose row records a locked launch stays locked while the config s
   assert.equal(await mode({ types: {}, surface: 'pass' }, 'coder', 'w-3', 'claude-code', row), 'pass', 'a setting in the config always decides');
 });
 
+test('a tool limit that pass mode does not read is named at the start of the run, with the setting that brings it back', () => {
+  const AD = require('../../src/run/agent-defaults.cjs');
+  const line = (config) => AD.lostLimitsLine(AD.fromConfig({ found: true, path: 'cfg', config }));
+  const tools = ['Read', 'Grep'];
+  const said = line({ agents: { coder: { tools }, tester: { tools, worker_surface: 'locked' }, reviewer: { model: 'x' } } });
+  assert.match(said, /belay settings agents\.coder\.worker_surface locked/);
+  assert.doesNotMatch(said, /tester|reviewer/, 'a locked type keeps its limit, and a type with none has nothing to lose');
+  assert.equal(line({ worker_surface: 'locked', agents: { coder: { tools } } }), null);
+  assert.equal(line({}), null);
+});
+
 test('through the run manager with no setting: a coder is launched in pass mode with no copy of the instructions, a stage job locked with the project\'s, and a coder from a locked launch stays locked', async () => {
   const fwd = (p) => String(p).replace(/\\/g, '/');
   const FAKE = fwd(path.join(__dirname, 'fakes', 'fake-claude.cjs'));
