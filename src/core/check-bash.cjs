@@ -55,10 +55,17 @@ async function checkEnv() {
 }
 
 // runCommand for a check. A check the launcher failed says so on the last line of its stderr, which is what a wake quotes.
-async function runCheck(argv, cwd, timeoutMs, opts) {
-  const { env, changed, launcher } = await checkEnv();
+// `links`: the node_modules links belay recorded for its tree; one goes first when the check reinstalls packages (check-unlink.cjs).
+async function runCheck(argv, cwd, timeoutMs, { links = [], ...opts }) {
+  const { env, changed, launcher } = await checkEnv(), U = require('./check-unlink.cjs');
+  try { U.unlinkFor(argv, cwd, links); } catch (e) {
+    return { executable: false, exit_code: null, ms: 0, timed_out: false, stdout: '', stderr: '', spawn_error: `not run: it reinstalls packages, and belay could not remove the tree's node_modules link, so your own node_modules would be emptied (${e.code || e.message})` };
+  }
   const r = await require('./evaluate.cjs').runCommand(argv, cwd, timeoutMs, { ...opts, ...(changed ? { env: require('./long-paths.cjs').withLongPaths(env) } : {}) });
-  if (!launcher || (r.executable && r.exit_code === 0)) return r;
+  if (r.executable && r.exit_code === 0) return r;
+  const gone = U.goneNote(links);
+  if (gone) return { ...r, stderr: `${r.stderr}${r.stderr ? '\n' : ''}${gone}` };
+  if (!launcher) return r;
   const failed = r.executable ? LAUNCHER_FAILED.test(`${r.stdout}\n${r.stderr}`.replace(/\0/g, '')) : /^bash(\.exe)?$/i.test(argv[0]);
   return failed ? { ...r, stderr: `${r.stderr}${r.stderr ? '\n' : ''}${NO_BASH}` } : r;
 }
