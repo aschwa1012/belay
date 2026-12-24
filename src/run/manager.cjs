@@ -206,7 +206,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
       agent = AD.forWorker(agentDefaults, { agent_type, model: modelArg, effort: effortArg, substrate });
       model = agent.model.value;
       effort = agent.effort.value;
-    }
+    } else if (effort === null && substrate === 'claude-code') effort = AD.DEFAULT_EFFORT; // no type: belay states the level here too
     validateSpawnArgs({ substrate, worktree, prompt, task_id, permission_prompt, permit_wait_ms, effort, worker_id, permission_mode });
     const codexSurface = CS.forSpawn(substrate, effort, agent); // a Codex worker: what belay set and what it left to the user's config
     const indexQueries = checkMemoryQueries(memory_queries);

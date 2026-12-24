@@ -53,7 +53,7 @@ function refresh(w, { defaults, core }) {
 // `exclude` is what the user leaves out for this agent's type (exclusions.cjs forType): tools join the ONE denied list,
 // servers, plugins and instruction files go to belay's settings file, and `user` keeps the whole answer for the record.
 // `connectors` is connectors.cjs forLaunch's answer for this agent: the allowed names and the known ones to deny (empty: connectors off).
-// `effort` is the level belay asked for a worker (null: none asked, and the user's own setting decides).
+// `effort` is the level belay gives this agent (null, an interactive orchestrator or a worker of an older run: the user's own setting decides).
 function launchOptions({ mode, user = false, allowSubagents, typeDenied = [], dataDir, runId, exclude = null, connectors = null, effort = null }) {
   if (mode !== 'pass') return null;
   let g = null;

@@ -53,7 +53,6 @@ test('pass: a fresh launch and a resume drop the fixed surface, deny the agent t
       await m2.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-attr' });
       const s2 = JSON.parse(fs.readFileSync(path.join(sb.data, 'workers', 'w-attr', 'settings.json'), 'utf8'));
       assert.ok(!('enabledPlugins' in s2) && !('attribution' in s2), 'pass with the lever: neither block');
-      assert.ok(!('env' in s2), 'no level asked for: the user\'s own decides');
     } finally { await m2.shutdown(); }
     await m.restart({ worker_id: 'w-pass' });
     const args = argvOf(sb, 'w-pass');
