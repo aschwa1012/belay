@@ -171,6 +171,7 @@ async function runChild({ manager, workerId, worktree, model, capUsd, wallMs, pr
   } finally {
     if (aborted) await kill(); else await Promise.resolve(manager.stop({ worker_id: workerId })).catch(() => {});
     survivor = await reportSurvivor(manager, workerId, kill, sink); // the child must be gone before run.end
+    if (!survivor && !aborted && manager.dropTemp) manager.dropTemp(workerId); // a fast close has no time for it: the run's close takes what it can
   }
   return { text, cost, error, survivor };
 }

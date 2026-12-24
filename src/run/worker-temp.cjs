@@ -165,23 +165,69 @@ function closeRun(workers, runId, res, { root = base() } = {}) {
   const out = { removed: 0, bytes: 0, failed: [], kept: [...keep].filter(Boolean), swept };
   if (seg(runId)) {
     for (const w of workers.values()) if (w && w.id && !keep.has(w.id) && seg(w.id)) removeDir(dirFor(runId, w.id, root), out, w.id);
-    const run = runDirOf(runId, root);
-    try {
-      if (realDir(run)) {
-        const rest = fs.readdirSync(run);
-        const mine = ownerFile(process.pid);
-        if (rest.every((n) => OWNER_RE.test(n))) {
-          const others = rest.filter((n) => n !== mine).map((n) => Number(OWNER_RE.exec(n)[1]));
-          if (!others.some(alive)) fs.rmSync(run, { recursive: true, force: true });
-          else fs.rmSync(path.join(run, mine), { force: true });
-        }
-      }
-    } catch { /* left; the sweep takes it */ }
+    dropRunDir(runDirOf(runId, root));
   }
   return { ...(res || {}), worker_temp: out };
+}
+
+// The run folder itself, when only owner files are left in it; with another launcher still alive only this process's file goes.
+function dropRunDir(run) {
+  try {
+    if (!realDir(run)) return;
+    const rest = fs.readdirSync(run);
+    const mine = ownerFile(process.pid);
+    if (!rest.every((n) => OWNER_RE.test(n))) return;
+    const others = rest.filter((n) => n !== mine).map((n) => Number(OWNER_RE.exec(n)[1]));
+    if (!others.some(alive)) fs.rmSync(run, { recursive: true, force: true });
+    else fs.rmSync(path.join(run, mine), { force: true });
+  } catch { /* left; the sweep takes it */ }
+}
+
+// Removes what it can under `p`, one entry at a time: an entry that cannot go (a file a program has open) is passed over, a link is
+// unlinked and never followed, and `stop()` true ends it before the next entry. True when `p` is gone.
+async function clear(p, stop, note) {
+  if (stop()) { note.cut = true; return false; }
+  try {
+    const st = await fs.promises.lstat(p);
+    if (st.isSymbolicLink()) { try { await fs.promises.unlink(p); } catch { await fs.promises.rmdir(p); } return true; }
+    if (!st.isDirectory()) { await fs.promises.unlink(p); note.bytes += st.size; return true; }
+    let all = true;
+    for (const n of await fs.promises.readdir(p)) all = await clear(path.join(p, n), stop, note) && all;
+    if (all) await fs.promises.rmdir(p);
+    return all;
+  } catch (e) {
+    if (e && e.code === 'ENOENT') return true;
+    note.code = (e && e.code) || String(e);
+    return false;
+  }
+}
+
+// The run process's own pass at the run's end (src/cli/run-temp.cjs), after the adapter and the workers are gone: Claude Code ends the
+// adapter a few hundred ms after its session, usually before closeRun above is through, and an adapter that crashed never got to it.
+// `ended` holds the ids of the workers whose folders may go; every other folder is kept. What failed is tried once more after `retryMs`.
+async function removeRun(runId, ended, { root = base(), stop = () => false, retryMs = 250 } = {}) {
+  const out = { removed: 0, bytes: 0, failed: [], kept: [], cut: false };
+  const run = runDirOf(runId, root);
+  if (!seg(runId) || !realDir(path.join(root, ROOT)) || !realDir(run)) return out;
+  const names = fs.readdirSync(run).filter((n) => !OWNER_RE.test(n));
+  out.kept = names.filter((n) => !ended.has(n));
+  let todo = names.filter((n) => ended.has(n));
+  for (let pass = 0; todo.length && pass < 2 && !out.cut; pass += 1) {
+    if (pass) await new Promise((r) => setTimeout(r, retryMs));
+    out.failed = [];
+    for (const n of todo) {
+      const note = { bytes: 0, code: null, cut: false };
+      if (await clear(path.join(run, n), stop, note)) out.removed += 1;
+      else out.failed.push({ worker_id: n, code: note.code });
+      out.bytes += note.bytes; out.cut = out.cut || note.cut;
+    }
+    todo = out.failed.map((f) => f.worker_id);
+  }
+  dropRunDir(run);
+  return out;
 }
 
 // One log line for the adapter's shutdown line.
 const describe = (t) => (t ? `temp removed=${t.removed} bytes=${t.bytes} kept=${t.kept.length} failed=${t.failed.length}${t.swept && t.swept.swept ? ` swept=${t.swept.swept}` : ''}` : '');
 
-module.exports = { make, closeRun, sweep, birthOf, dirFor, runDirOf, base, describe, OWNER_RE, ownerFile, forgetSweep: () => { swept = null; }, ROOT };
+module.exports = { make, closeRun, removeRun, sweep, birthOf, dirFor, runDirOf, base, describe, OWNER_RE, ownerFile, forgetSweep: () => { swept = null; }, ROOT };

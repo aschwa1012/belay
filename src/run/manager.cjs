@@ -467,7 +467,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
     wait, pause: PZ.pause, resume: PZ.resume,
     waitFacts: () => require('./wait-facts.cjs').byWorker(core, workers.values()), // the per-worker facts `status` carries (idle_without_task, previous_row_dropped)
     // Read-only handles for tests and for the CLI's own views. Neither writes.
-    _worker: (id) => workers.get(id),
+    _worker: (id) => workers.get(id), dropTemp: (id) => { WT.closeRun(new Map([[id, { id }]]), runId, {}); }, // a stopped stage child's temp folder: its manager is never shut down (stage-job.cjs)
     // Which trees does this worker hold: its unreleased leases [{ lease_id, task_id, tree }], read from the store (lease-set.cjs); dropLease: a reassign or a cancel the adapter made.
     heldLeases: (id) => (workers.has(id) ? LSET.held(workers.get(id), core) : Promise.resolve([])), dropLease: ({ worker_id, task_id }) => LSET.drop(workers.get(worker_id), { task_id }),
     // A task_assign to this live worker: the task it holds now. Restart, park-resume, death handling, the memory records and the worker

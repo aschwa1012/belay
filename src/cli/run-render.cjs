@@ -50,7 +50,7 @@ function renderText(receipt) {
   const attentionLine = require('./run-attention.cjs').attentionLine(receipt.attention);
   if (attentionLine) lines.push(attentionLine);
   if (receipt.continue) lines.push(require('./run-continue.cjs').lineOf(receipt.continue, receipt.run_id));
-  lines.push(...RI.embedderLines(receipt), ...require('../run/review-scratch.cjs').lines(receipt), ...require('./run-trees.cjs').lines(receipt), ...require('./run-checks.cjs').lines(receipt), ...require('../run/drive-tmp.cjs').lines(receipt)); // ADR 0054 amendment 1: what the close removed
+  lines.push(...RI.embedderLines(receipt), ...require('../run/review-scratch.cjs').lines(receipt), ...require('./run-trees.cjs').lines(receipt), ...require('./run-temp.cjs').lines(receipt),...require('./run-checks.cjs').lines(receipt), ...require('../run/drive-tmp.cjs').lines(receipt)); // ADR 0054 amendment 1: what the close removed
   if (receipt.receipt_path) lines.push(`receipt: ${receipt.receipt_path}`);
   lines.push('');
   return lines.join('\n');
