@@ -36,7 +36,7 @@ It must print `2.1.354` or later. A session that reports an older version is sto
 
 belay runs on your subscription by default. It does not pass `ANTHROPIC_API_KEY` or similar variables to the sessions it starts, and it refuses a worker or a headless orchestrator that reports any API key source. An interactive orchestrator in pass mode (launched on your own Claude Code setup, `worker_surface` `pass`; see docs/known-limits.md) is your own session and is not checked: a key set in your settings is not refused. To run on an API key instead, start the run with `belay run --allow-api-key`, or with your own `BELAY_ALLOW_API_KEY=1` in the shell that starts it. A config file or a run spec cannot turn it on, a worker cannot either, and a run that already bills a key does not pass it on. belay then passes `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` from your environment to its Claude Code sessions, says so on one line at the start, accepts a session billed to a key, and records the source for each worker and the orchestrator (`belay agents` and `belay status` show it). The key is then in every worker's shell environment, and the costs belay shows are real dollars. Codex is not covered.
 
-belay starts every session in Claude Code's `auto` permission mode. A worker that gets `default` instead is accepted. The interactive orchestrator must get `auto`, or belay ends the session and names the mode it got.
+belay starts every session in Claude Code's `auto` permission mode. A worker that gets `default` instead is accepted. In `belay run --interactive` you can use manual, plan or accept-edits mode too. Claude Code then asks you before each belay tool you have not allowed, so the run waits for your answers until you go back to auto with Shift+Tab. Claude Code opens in manual mode by itself when a setting or the model rules out `auto`.
 
 ## 4. Install belay
 
@@ -299,7 +299,7 @@ This leaves your data. Remove it by hand if you want it gone:
 
 **`surface gate failed (session): effort: ...`.** The effort changed before the orchestrator's first reply, usually through `/effort`. This does not happen when `worker_surface` is `pass`. Start a new run and leave the effort as it is until the first reply.
 
-**`surface gate failed (session): permission_mode: got ..., requested auto`.** The orchestrator did not get `auto` mode. Update Claude Code. A settings file or managed setting that names `defaultMode` can also cause it.
+**`surface gate failed (session): permission_mode: got ..., requested auto`.** The interactive session began in `bypassPermissions` or `dontAsk` mode. If a setting selects it, remove it, and start a new run.
 
 **`Claude Code ... is below the floor 2.1.354`** (the interactive orchestrator), or **`the session reported Claude Code ... and belay needs 2.1.354 or later`** (a worker or the headless orchestrator). Update Claude Code. If `BELAY_CLAUDE_EXE` is set, check that it points at the new install.
 
