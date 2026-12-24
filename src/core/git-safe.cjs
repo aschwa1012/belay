@@ -49,7 +49,7 @@ const badKey = (k) => k.includes('=') || /[\x00-\x1f]/.test(k);
 // A clean or process filter named in the repository's own config runs on a plain `git status` of a stat-dirty file
 // (the ADR 0054 evidence). Every filter driver named outside the global and system configs (local, worktree, an include
 // of them) is switched off with belay's own `-c`; a driver name git's `-c` cannot carry (one holding '=') refuses the
-// read. The system config is not read (GIT_CONFIG_NOSYSTEM), so its filter keys, which only an administrator writes (Git
+// read. Most reads leave the system config out (GIT_CONFIG_NOSYSTEM), so its filter keys, which only an administrator writes (Git
 // for Windows installs git-lfs there), are read on their own and passed back as `-c`: without them a stat-dirty LFS file
 // reads as changed. core.fscache is passed back the same way (a cache switch Git for Windows sets there; without it a status of a
 // large tree costs several times as long). The keys that decide how content is read (core.autocrlf, core.eol, core.safecrlf,
@@ -75,8 +75,8 @@ async function filterOverrides(run, git, cwd, env, timeoutMs) {
     const key = nl < 0 ? entry : entry.slice(0, nl);
     if (scope === 'global') continue;
     if (scope === 'system') {
-      if (badKey(key)) continue; // cannot be passed back; the filter stays absent, as NOSYSTEM leaves it
-      if (/^merge\./i.test(key)) continue; // an administrator's driver is not passed back: NOSYSTEM leaves it absent
+      if (badKey(key)) continue; // cannot be passed back; in a read without the system config the filter stays absent
+      if (/^merge\./i.test(key)) continue; // an administrator's driver is not passed back: it stays absent in a read without the system config
       if (/^core\./i.test(key) && nl < 0) continue;
       out.push('-c', nl < 0 ? key : `${key}=${entry.slice(nl + 1)}`);
       continue;

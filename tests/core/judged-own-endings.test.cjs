@@ -20,6 +20,8 @@ const PASS = { commands: [{ argv: [process.execPath, '-e', 'process.exit(0)'], t
 // A sandbox whose git-safe calls see a system config of core.autocrlf=true, whatever the machine's own says.
 function withSystem(t) {
   const dir = sandbox();
+  const home = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
+  process.env.HOME = process.env.XDG_CONFIG_HOME = dir; // the developer's own ~/.gitconfig may set autocrlf, which wins over the system's
   const system = `${dir}/system-gitconfig`;
   fs.writeFileSync(system, '[core]\n\tautocrlf = true\n');
   const real = EV.runCommand;
@@ -29,7 +31,11 @@ function withSystem(t) {
     seen.reads++;
     return real(argv, cwd, ms, { ...o, env: { ...o.env, GIT_CONFIG_SYSTEM: system } });
   };
-  t.after(() => { EV.runCommand = real; cleanup(dir); });
+  t.after(() => {
+    EV.runCommand = real;
+    for (const [k, v] of Object.entries(home)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    cleanup(dir);
+  });
   return { dir, system, seen };
 }
 
