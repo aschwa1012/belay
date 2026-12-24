@@ -96,7 +96,7 @@ const RULES = [
   simple('openai_key', new RegExp(`${NOT_BEFORE}sk-(?:proj-)?[${TOK}]{20,}`, 'g'), (t) => t.includes('sk-'),
     (m) => m.startsWith('sk-proj-') || !/^sk-[a-z]+(?:-[a-z]+)+$/.test(m)),
   simple('github_token', new RegExp(`${NOT_BEFORE}(?:gh[pousr]_[A-Za-z0-9]{20,}|github_` + `pat_[A-Za-z0-9_]{20,})${REST}`, 'g'),
-    (t) => t.includes('gh')),
+    (t) => t.includes('gh') || t.includes('github_')),
   simple('aws_access_key', /(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])/g, (t) => t.includes('AKIA') || t.includes('ASIA')),
   simple('google_api_key', new RegExp(`${NOT_BEFORE}AIza[0-9A-Za-z_-]{35}${REST}`, 'g'), (t) => t.includes('AIza')),
   simple('npm_token', new RegExp(`${NOT_BEFORE}npm_[A-Za-z0-9]{36}${REST}`, 'g'), (t) => t.includes('npm_')),
