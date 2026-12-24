@@ -11,8 +11,8 @@
 // The wake is an `evaluated` event (wake.cjs passes its text through): kind, task, trigger row and plan field (or `none`) come first,
 // then the facts and a closing `Halted.` (no policy step on the task until the orchestrator acts or amends), the whole cut to the wake cap; E2 and E7 carry the finding titles review-wake.cjs already builds (ADR 0063).
 // A wake derived here is data, never an instruction, and no exception is resolved by belay (decision 4): this module only reads.
-// Halt (decision 3): an active E1 to E8 halts the task and its fixes; `haltedIds` says which, for the executor (haltScope is the seam
-// for ADR 0073 Q1, per task or per chain). E1, E2, E3, E5, E6 and E7 are active while the condition they name holds in the rows, so an
+// Halt (decision 3): an active E1 to E8 halts the task and its fixes; `haltedIds` says which, for the executor
+// (haltScope: what one halt covers). E1, E2, E3, E5, E6 and E7 are active while the condition they name holds in the rows, so an
 // orchestrator's act that clears it (a new task row, an amend included) lifts the halt; E8 lifts only on an amend, a cancel, a re-assign or a
 // fix or review the orchestrator made of the task, after the step. A wake is keyed on the FACT (the evaluation, the review, the step), never on the trigger row's current seq, so an amend
 // that rewrites the row does not send it again. The canonical table of trigger, task, key and lift is in api.md (Policy exception wakes).
@@ -47,8 +47,6 @@ const REVISION_IDS = 200; // task ids per policy.revisions call (its cap is 500)
 const AMEND_LIFTS = new Set(['E1', 'E2', 'E5', 'E6', 'E7', 'escalation']); // a plan amend after the exception lifts these halts (E8's own lift reads its step's policy_rev)
 const MERGE_SIDE = new Set(['integrate', 'fix_conflict', 'fix_checks', 'fix_commit']); // the steps whose E8 a passing merge lifts
 const HALTING = new Set(['E1', 'E2', 'E3', 'E5', 'E6', 'E7', 'E8', 'escalation']); // E4 is the worker's, E9 pauses the run, E10 is not a task's
-// ADR 0073 Q1 (open): 'task' halts the task and its fixes (the recommendation); 'chain' also halts what depends on them.
-const HALT_SCOPE = 'task';
 
 const bytes = (s) => Buffer.byteLength(s, 'utf8');
 const parse = (v) => { if (v && typeof v === 'object') return v; try { const p = typeof v === 'string' ? JSON.parse(v) : null; return p && typeof p === 'object' ? p : null; } catch { return null; } };
@@ -338,21 +336,18 @@ function derive(snap) {
   return out.filter((e, i) => out.findIndex((o) => o.uid === e.uid) === i); // one exception per trigger: the rows' E2 and a refused fix's E2 are one
 }
 
-// The tasks a halt covers: the task and the fixes that repair it ('task'), and, for 'chain', what depends on any of those.
-function haltScope(taskId, tasks, mode = HALT_SCOPE) {
+// The tasks a halt covers: the task and the fixes that repair it.
+function haltScope(taskId, tasks) {
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const ids = new Set([taskId]);
   for (const t of tasks) if (rootOf(t, byId).id === taskId) ids.add(t.id);
-  if (mode === 'chain') {
-    for (let grew = true; grew;) { grew = false; for (const t of tasks) if (!ids.has(t.id) && (t.depends_on || []).some((d) => ids.has(d))) { ids.add(t.id); grew = true; } }
-  }
   return ids;
 }
 // The task ids the executor takes no step on: the scope of every active E1 to E8.
-function haltedIds(exceptions, tasks, mode = HALT_SCOPE) {
+function haltedIds(exceptions, tasks) {
   const out = new Set();
   const gone = (e) => { const t = tasks.find((o) => o.id === e.task_id); return !!t && t.state === 'cancelled'; }; // a cancelled task is dropped: nothing halts on it
-  for (const e of exceptions) if (HALTING.has(e.exception) && !e.lifted && !gone(e)) for (const id of haltScope(e.task_id, tasks, mode)) out.add(id);
+  for (const e of exceptions) if (HALTING.has(e.exception) && !e.lifted && !gone(e)) for (const id of haltScope(e.task_id, tasks)) out.add(id);
   return out;
 }
 
@@ -448,4 +443,4 @@ const mergedOk = (d) => !!(d.integration && d.integration.state === 'merged') &&
 const finishedE1 = (e, t, tasks) => e.exception === 'E1' && !['review', 'integrate'].includes(e.field) && !!t && (t.state === 'done' || t.state === 'cancelled')
   && (!tasks || [...haltScope(e.task_id, tasks)].every((id) => { const u = tasks.find((x) => x.id === id); return !u || u.state === 'done' || u.state === 'cancelled'; }));
 
-module.exports = { finishedE1, readRevisionsStatus, mergedOk, unplannedEscalation, escalationFact, fixRoundsLeft, derive, readRevisions, familyIds, exceptionOf, policyOf, rootOf, haltScope, haltedIds, textOf, wakeOf, doneLift, createPolicyWatcher, HALTING, HALT_SCOPE, WAKE_TEXT_MAX, AMEND_LIFTS };
+module.exports = { finishedE1, readRevisionsStatus, mergedOk, unplannedEscalation, escalationFact, fixRoundsLeft, derive, readRevisions, familyIds, exceptionOf, policyOf, rootOf, haltScope, haltedIds, textOf, wakeOf, doneLift, createPolicyWatcher, HALTING, WAKE_TEXT_MAX, AMEND_LIFTS };
