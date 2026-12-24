@@ -103,7 +103,7 @@ after(() => {
 test('status text: an open row with a dead adapter pid reads not running, an ended run reads ended, a live row reads alive, and every line is a rung or a named fact', () => {
   const cases = [
     ['run-dead-adapter', `run: run-dead-adapter epoch 1 not running: adapter pid ${deadAdapterPid} is not alive, and the run was never ended`],
-    ['run-ended', `run: run-ended epoch 1 ended at ${ended.ended_at}: ${ended.exit_reason}`],
+    ['run-ended', `run: run-ended epoch 1 ended at ${new Date(ended.ended_at).toISOString()}: ${ended.exit_reason}`],
     ['run-live', 'run: run-live epoch 1 alive'],
   ];
   for (const [runId, expectedRunLine] of cases) {
@@ -132,6 +132,7 @@ test('status text: no store prints no store line, and a store that predates the 
     const a = withListingCheck(empty, 'status (no store)', () => spawnSync(process.execPath, [CLI, 'status', '--data', empty], { cwd: ROOT, windowsHide: true, encoding: 'utf8' }));
     assert.strictEqual(a.status, 0, `${a.stdout} / ${a.stderr}`);
     assert.ok(!/^store:/m.test(a.stdout), `no store, so no store: line:\n${a.stdout}`);
+    assert.match(a.stdout, /^run-alive .*no run yet$/m);
     const aj = JSON.parse(spawnSync(process.execPath, [CLI, 'status', '--data', empty, '--json'], { cwd: ROOT, windowsHide: true, encoding: 'utf8' }).stdout);
     assert.strictEqual(aj.store, null);
 

@@ -28,7 +28,7 @@ function parseArgs(argv) {
 }
 
 function renderText(receipt, dataDir = null) { // dataDir: only when --data was given, for the command that resumes a paused run
-  const lines = receipt.rungs.map(r => `${r.rung}  ${r.established ? 'established' : 'not established'}  ${r.by}`);
+  const lines = receipt.rungs.map(r => `${r.rung}  ${r.established ? 'established' : 'not established'}  ${r.rung === 'run-alive' && receipt.run_id_source === 'none' ? 'no run yet' : r.by}`);
   lines.push(`verdict: ${receipt.verdict}`);
   lines.push(`established_by: ${receipt.established_by}`);
   if (receipt.run) {
@@ -39,7 +39,7 @@ function renderText(receipt, dataDir = null) { // dataDir: only when --data was 
     // ever wrote.
     let life;
     if (r.alive) life = 'alive';
-    else if (r.ended_at != null) life = `ended at ${r.ended_at}: ${r.exit_reason}`;
+    else if (r.ended_at != null) life = `ended at ${new Date(r.ended_at).toISOString()}: ${r.exit_reason}`;
     else life = `not running: adapter pid ${r.adapter_pid} is not alive, and the run was never ended`;
     lines.push(`run: ${r.id} epoch ${r.epoch} ${life}`);
     if (r.background_hold) lines.push(`run: ${require('../core/run-background-hold.cjs').line(r.background_hold)}`);
