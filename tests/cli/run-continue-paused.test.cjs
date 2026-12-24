@@ -13,7 +13,7 @@ const {
 } = require('./stop-helpers.cjs');
 const { createRunManager, createWorkerControl } = require('../../src/run/index.cjs');
 const { openCore } = require('../../src/core/index.cjs');
-const cmdStatus =require('../../src/cli/cmd-status.cjs');
+const cmdStatus = require('../../src/cli/cmd-status.cjs');
 const P = require('../../src/run/process.cjs');
 
 const FAKE_CLAUDE = `${ROOT}/tests/run/fakes/fake-claude.cjs`;
@@ -100,6 +100,9 @@ test('a budget pause outlives its process: the continued run spends nothing, say
   s.pids.push({ pid: back.pid, created: back.pid_created });
 }));
 
+// The plain command, whole: with the data folder, or, when the folder's name is not safe to paste (a short name such as RUNNER~1), with the words that say to add it.
+const plainResume = (runId, before = '') => new RegExp(`${before}Resume it: belay resume ${runId}(?: --data \\S+| \\(add --data and the data folder .*\\))$`, 'm');
+
 test('after --continue a plain belay resume frees the user\'s own pause, and a budget pause whose limit was raised in the spec; the line and the status say so', { timeout: 300000 }, () => withLives({ budget_usd: 10 }, async (s) => {
   await s.life();
   assert.strictEqual((await cli(['pause', s.runId], s.dataDir)).status, 0);
@@ -107,7 +110,7 @@ test('after --continue a plain belay resume frees the user\'s own pause, and a b
   await s.life(['--continue']);
   assert.ok(await s.line(/is paused by belay pause.*belay resume/), s.proc.stdout);
   const status = await cmdStatus.run({ argv: [s.runId], cwd: ROOT, dataDir: s.dataDir, dataDirGiven: true });
-  assert.match(status.text, /Resume it: belay resume \S+ --data/);
+  assert.match(status.text, plainResume(s.runId));
   const resumed = await cli(['resume', s.runId], s.dataDir);
   assert.strictEqual(resumed.status, 0, `${resumed.stdout} / ${resumed.stderr}`);
   await s.core.run.assertNotPaused({});
@@ -117,7 +120,7 @@ test('after --continue a plain belay resume frees the user\'s own pause, and a b
   await s.die();
   fs.writeFileSync(s.made.specPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(s.made.specPath, 'utf8')), budget_usd: 40 }));
   await s.life(['--continue'], '1000');
-  const plain = new RegExp(`is paused: it reached its budget .*Resume it: belay resume ${s.runId} --data \\S+$`, 'm');
+  const plain = plainResume(s.runId, 'is paused: it reached its budget .*');
   assert.ok(await s.line(plain), `${s.proc.stdout} / ${s.proc.stderr}`);
   assert.match((await cmdStatus.run({ argv: [s.runId], cwd: ROOT, dataDir: s.dataDir, dataDirGiven: true })).text, plain);
   await s.leave(); // the run may end soon after the resume, and a core left here would take the store over
