@@ -173,7 +173,7 @@ Type /exit in Claude Code when you are finished: that ends the run.
 Then Claude Code opens as the orchestrator. Type your brief. Type `/orch` to open the panel.
 
 - Slash commands such as `/model` are fine. belay checks the model and the effort at the orchestrator's first reply only.
-- If you set an effort for the orchestrator, an `/effort` change before its first reply makes the run end as failed.
+- If you set an effort for the orchestrator, an `/effort` change before its first reply makes the run end as failed. With `worker_surface` set to `pass` it does not: the level you typed is kept, and the receipt names it.
 - `/resume` before your first message is allowed: the receipt names the conversation you moved to and its last model and permission mode, which belay records but does not check. A `/resume` after your first message is not recorded.
 - Quit with `/exit` to end the run.
 
@@ -297,7 +297,7 @@ This leaves your data. Remove it by hand if you want it gone:
 
 **`surface gate failed (session): model: ...`.** The orchestrator's model changed in a way other than `/model`. Start a new run.
 
-**`surface gate failed (session): effort: ...`.** The effort changed before the orchestrator's first reply, usually through `/effort`. Start a new run and leave the effort as it is until the first reply.
+**`surface gate failed (session): effort: ...`.** The effort changed before the orchestrator's first reply, usually through `/effort`. This does not happen when `worker_surface` is `pass`. Start a new run and leave the effort as it is until the first reply.
 
 **`surface gate failed (session): permission_mode: got ..., requested auto`.** The orchestrator did not get `auto` mode. Update Claude Code. A settings file or managed setting that names `defaultMode` can also cause it.
 

@@ -6,6 +6,7 @@ process.env.BELAY_TEST_MODE = '1'; process.env.BELAY_TEST_SKIP_EMBEDDER_WARMUP =
 
 const { test } = require('node:test');
 const assert = require('node:assert');
+const fs = require('node:fs');
 
 const H = require('./stop-helpers.cjs');
 const cmdRun = require('../../src/cli/cmd-run.cjs');
@@ -14,11 +15,11 @@ const { FAKE, makeSpec, withRun } = require('./run-interactive-helpers.cjs');
 const { ROOT, currentRunRow } = H;
 const OTHER = 'claude-haiku-5-5';
 
-async function realRun(dir, env) {
+async function realRun(dir, env, { argv = [], cwd = ROOT } = {}) {
   const { specPath, runId } = makeSpec(dir, { interactive_surface_ms: 1000 });
   const saved = { ...process.env };
   Object.assign(process.env, { BELAY_CLAUDE_EXE: FAKE, CLAUDE_CONFIG_DIR: `${dir}/claude-config`, FAKE_RECORD_FILE: `${dir}/rec.json`, FAKE_HOLD_MS: '3000', ...env });
-  try { return { ...(await cmdRun.run({ argv: [specPath], cwd: ROOT, dataDir: `${dir}/.belay`, json: true })), runId, dataDir: `${dir}/.belay` }; } finally { process.env = saved; }
+  try { return { ...(await cmdRun.run({ argv: [specPath, ...argv], cwd, dataDir: `${dir}/.belay`, json: true })), runId, dataDir: `${dir}/.belay` }; } finally { process.env = saved; }
 }
 
 test('a session with only a local /model command, then a quit, is exit 0 "operator quit before the first message" and not reached', async (t) => withRun(t, async (dir) => {
@@ -56,6 +57,17 @@ test('another model with NO /model command is still a failed launch', async (t) 
   assert.strictEqual(res.code, 1, res.text);
   assert.match(res.json.ended_by, /^surface gate failed \(session\): model: got claude-haiku-5-5, requested /);
   assert.strictEqual(res.json.orchestrator.interactive.actual.model_changed_by_user, false);
+}));
+
+test('pass: the user\'s own CLAUDE_CODE_EFFORT_LEVEL is kept in their session, recorded beside the requested level, and fails nothing', async (t) => withRun(t, async (dir) => {
+  fs.writeFileSync(`${dir}/belay.config.json`, JSON.stringify({ worker_surface: 'pass' }));
+  const res = await realRun(dir, { CLAUDE_CODE_EFFORT_LEVEL: 'low' }, { argv: ['--effort', 'high'], cwd: dir });
+  assert.strictEqual(res.code, 0, res.text);
+  const i = res.json.orchestrator.interactive;
+  assert.strictEqual(i.gate.status, 'passed');
+  assert.strictEqual(i.requested.effort, 'high');
+  assert.strictEqual(i.actual.effort, 'low');
+  assert.match(res.text, /orchestrator effort: low \(requested high\)/);
 }));
 
 test('a conversation moved to with /resume: the run is exit 0, its surface is recorded (model, mode, id) and printed, and nothing is failed', async (t) => withRun(t, async (dir) => {

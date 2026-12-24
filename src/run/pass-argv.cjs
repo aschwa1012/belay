@@ -53,14 +53,15 @@ function refresh(w, { defaults, core }) {
 // `exclude` is what the user leaves out for this agent's type (exclusions.cjs forType): tools join the ONE denied list,
 // servers, plugins and instruction files go to belay's settings file, and `user` keeps the whole answer for the record.
 // `connectors` is connectors.cjs forLaunch's answer for this agent: the allowed names and the known ones to deny (empty: connectors off).
-function launchOptions({ mode, user = false, allowSubagents, typeDenied = [], dataDir, runId, exclude = null, connectors = null }) {
+// `effort` is the level belay asked for a worker (null: none asked, and the user's own setting decides).
+function launchOptions({ mode, user = false, allowSubagents, typeDenied = [], dataDir, runId, exclude = null, connectors = null, effort = null }) {
   if (mode !== 'pass') return null;
   let g = null;
   try { g = require('../core/frozen-instructions-view.cjs').readGlobal(dataDir, runId); } catch { /* none frozen */ }
   const settingSources = user ? 'user' : null; // a reviewer or a worker on a review task: the `user` source does not load the global file (measured), so nothing is excluded and the frozen copy is the only one
   const excludes = g && g.rec && g.rec.sha256 && g.rec.path ? WS.globalExcludes({ settingSources, file: g.rec.path }) : [];
   const mine = require('./exclusions.cjs').apply(exclude);
-  return { denied: denied(allowSubagents, [...typeDenied, ...mine.denied]), typeDenied, excludes, settingSources, user: mine, connectors: connectors || { allowed: [], denied: [], state: 'unused' } };
+  return { denied: denied(allowSubagents, [...typeDenied, ...mine.denied]), typeDenied, excludes, settingSources, user: mine, connectors: connectors || { allowed: [], denied: [], state: 'unused' }, effort };
 }
 
 // belay's settings file for a pass launch: no plugin-disable block unless the user excluded plugins, and the live global file and the
@@ -69,6 +70,7 @@ function settingsFor(settings, pass) {
   if (!pass) return settings;
   const { enabledPlugins, ...rest } = settings; // eslint-disable-line no-unused-vars
   const user = pass.user || { plugins: [], instructions: [], servers: [] };
+  if (pass.effort) rest.env = { CLAUDE_CODE_EFFORT_LEVEL: '' }; // the variable in the user's settings `env` outranks --effort; empty in the --settings file it cancels theirs, so --effort decides and a skill's own effort still applies, which a level here would switch off (measured on 2.1.357)
   if (user.plugins.length) rest.enabledPlugins = Object.fromEntries(user.plugins.map((n) => [n, false]));
   if (user.servers && user.servers.length) rest.deniedMcpServers = user.servers.map((serverName) => ({ serverName })); // the exact name, as `claude mcp list` and the init show it
   const more = [...pass.excludes, ...user.instructions];
