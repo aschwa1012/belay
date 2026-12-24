@@ -104,6 +104,8 @@ export type World = {
   extra?: string[]; paused?: number; ended?: number; maxFix?: number | null; hardCap?: number | null; rejectAfter?: { verb: string; ms: number; msg: string }; startedAgo?: number; honorTail?: boolean; toolsOnly?: boolean; nullTs?: boolean; manyTexts?: boolean; longTranscript?: boolean; runId?: string; launcher?: { exitCode: number; stdout: string; stderr: string }; longNotices?: boolean; noPlace?: boolean; coder2Left?: number; coder1Title?: string; hang?: string | null; slow?: number; memoryNotice?: boolean; orchNoCost?: boolean; orchBasis?: string; deadReview?: boolean; deadCoder?: boolean; orchTokensOnly?: boolean; orchCost?: number; awaitingFail?: boolean; awaitingHang?: boolean; agentIds?: string[]; footer?: unknown
   /** Answers the dialogs give, in order (the reason, then the confirm); an empty queue dismisses. */
   awaitingList?: unknown
+  /** The notice kinds a round with --without-notes leaves out, as the real verb does. Without it every round answers in full. */
+  leftOut?: string[]
   settleReject?: string
   /** What the clipboard call answers (default: copied); 'throws' is a Claude Code without the call. */
   copy?: { isCopied: boolean; reason?: string } | 'throws'
@@ -291,6 +293,7 @@ export function world(on: any, w: World) {
     if (parts.agents.timedOut) return done()
     parts.notices = await part('notices', 'notices', runArg, e.init?.cwd)
     if (parts.notices.timedOut) return done()
+    if (w.leftOut && a.includes('--without-notes') && parts.notices.json) parts.notices.json = { ...parts.notices.json, events: parts.notices.json.events.filter((x: any) => !w.leftOut!.includes(x.kind)), left_out: { kinds: w.leftOut } }
     const held = ((parts.notices.json?.events ?? []) as any[]).filter(x => x.kind === 'notes_held').at(-1)
     if (held && Math.min(Number(held.count) || 0, Number(held.awaiting_operator) || 0) > 0) {
       parts.awaiting = await part('memory held --awaiting', 'awaiting', [], e.init?.cwd)

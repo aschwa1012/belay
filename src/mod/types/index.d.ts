@@ -146,6 +146,8 @@ export type BelayPanelSnap = {
   notices: BelayNotice[]
   /** Set while `notices` is not the whole, current list: why, and what the person can do. null or absent: it was read whole this round. */
   noticesUnread?: BelayNoticesUnread | null
+  /** When the notes (the held line, its list and the notices that need them) were last read whole; null when the next round must read them. */
+  notesAt: number | null
   /** null: belay reported no `notes_held` notice (nothing held, or not read yet). */
   held: BelayHeld | null
   transcript: BelayEntry[] | null

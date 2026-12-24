@@ -64,4 +64,6 @@ function searchWasInPlay(run) {
   return !!(lv && (lv.notes === true));
 }
 
-module.exports = { searchLogEvents, searchLogState, searchWasInPlay, SEARCH_LOG_OFF_FOOTER };
+const KINDS = Object.keys(STAGES).map((mode) => `search_${mode}_failed`);
+
+module.exports = { KINDS, searchLogEvents, searchLogState, searchWasInPlay, SEARCH_LOG_OFF_FOOTER };

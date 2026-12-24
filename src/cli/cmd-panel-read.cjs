@@ -19,15 +19,17 @@
 //   --prev-mode   the run mode the panel saw last round, used for the transcript only when the agents read fails
 //   --settings    read settings too (the panel asks every ten seconds)
 //   --prev-run    the run the panel saw last round, named to the later reads when the agents read fails
+//   --without-notes  leave out what needs the owner's operator check: the notices say so in `left_out`, and the awaiting list is not read. The panel
+//                 asks for the whole once a minute and after an action in it (fetch.ts notesDue), and shows that answer in between
 
 const SUB_TIMEOUT_MS = 6000; // each part; the panel's own bound on this process is longer (index.tsx)
 const ROUND_DEADLINE_MS = 20000; // the whole round, under the panel's 25 s bound: the parts done by then are returned and the rest stay null
-const USAGE = 'usage: belay panel-read [run-id] [--dir <dir>] [--tail <n>] [--fixed] [--prev-mode <mode>] [--prev-run <id>] [--settings] [--data <dir>] [--json]\n';
+const USAGE = 'usage: belay panel-read [run-id] [--dir <dir>] [--tail <n>] [--fixed] [--prev-mode <mode>] [--prev-run <id>] [--settings] [--without-notes] [--data <dir>] [--json]\n';
 
 const usageError = (message) => ({ code: 2, text: `belay panel-read: ${message}\n${USAGE}`, json: { error: message } });
 
 function parseArgs(argv) {
-  const out = { runId: null, dir: null, tail: null, fixed: false, prevMode: null, prevRun: null, settings: false };
+  const out = { runId: null, dir: null, tail: null, fixed: false, prevMode: null, prevRun: null, settings: false, withoutNotes: false };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     const value = () => { i += 1; return argv[i]; };
@@ -41,6 +43,7 @@ function parseArgs(argv) {
     else if (a === '--prev-run') { out.prevRun = value(); if (!out.prevRun || out.prevRun.startsWith('-')) return { error: '--prev-run needs a run id' }; }
     else if (a === '--fixed') out.fixed = true;
     else if (a === '--settings') out.settings = true;
+    else if (a === '--without-notes') out.withoutNotes = true;
     else if (a.startsWith('-')) return { error: `unknown option ${a}` };
     else if (out.runId === null) out.runId = a;
     else return { error: 'too many arguments' };
@@ -110,7 +113,7 @@ async function round(d) {
   runId = opts.runId || (seen && typeof seen.run_id === 'string' ? seen.run_id : null) || opts.prevRun || null;
   const runArg = runId ? [runId] : [];
   if (cut || stop(agents)) return done();
-  const notices = parts.notices = await read('notices', runArg);
+  const notices = parts.notices = await read('notices', [...runArg, ...(opts.withoutNotes ? ['--without-notes'] : [])]);
   if (cut || stop(notices)) return done();
   if (notices.json && awaitingOf(notices.json) > 0) {
     parts.awaiting = await read('awaiting', ['held', '--awaiting'], 'memory');
