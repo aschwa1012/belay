@@ -3,7 +3,9 @@
 // measurements fit (Claude Code 2.1.321, ADR 0068 amendment 1): the substrate saves the session total only at a GRACEFUL exit, a kill saves
 // nothing, and a --resume starts from the last saved total (zero if none was ever saved). belay sees a graceful exit itself: exit code 0,
 // or code 1 when belay closed the worker's stdin after a turn was cut off (a pause or a stop in mid-turn: Claude Code saves the total and exits
-// with 1). A process killed on Windows also ends with code 1, so belay marks the record before its own kill (`killSent`, pid-identity.cjs).
+// with 1). A process killed on Windows also ends with code 1 and saves nothing. Three facts tell it apart: the mark this adapter sets before its
+// own kill (`killSent`, pid-identity.cjs), the mark `belay worker kill` leaves (kill-mark.cjs), and a turn still open in the stream, since a turn
+// that was cut off has its result line. The kills of `belay stop` and of the run's close leave no mark: only the open turn shows those.
 // So the worker keeps ONE number per session, `saved`: the process-reported total at the session's last graceful exit (0 until one happens;
 // reset on a replace, a fresh session). It is the worker row's `cost_saved`, so an adopting adapter and a park resume have it.
 // A new process's reports R are relative to `saved`: the row grows by R - saved, from the cost at its launch, so it never falls.
@@ -19,10 +21,10 @@ const EPS = 1e-9;
 // A fresh session (the replace branch): its total starts at zero and nothing is saved.
 function fresh(w) { w.costBase = w.costUsd; w.costSaved = 0; w.costGraceful = false; }
 
-// The process ended. True when the substrate saved the session total: exit code 0, or code 1 after belay asked for the end and nobody killed it.
+// The process ended. True when the substrate saved the session total: exit code 0, or code 1 after belay asked for the end, with no turn open and no kill known.
 function noteExit(w) {
   const operatorKill = () => !!(w.ctx && w.id && require('../core/kill-mark.cjs').isKilledLoose(w.ctx.dataDir, w.id, w.pid, w.pidCreated));
-  w.costGraceful = w.exitCode === 0 || (w.exitCode === 1 && w.exitSignal == null && !!w.stopRequested && !w.killSent && !operatorKill());
+  w.costGraceful = w.exitCode === 0 || (w.exitCode === 1 && w.exitSignal == null && !!w.stopRequested && !w.streamTurnOpen && !w.killSent && !operatorKill());
 }
 
 // The saved total as the row records it: the exited process's own last report if it ended cleanly and reported, else the earlier figure.

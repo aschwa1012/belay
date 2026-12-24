@@ -103,6 +103,31 @@ test('cost-carry: a worker paused in mid-turn (exit code 1) and resumed is not c
   near(m._worker('w1').costUsd, 0.002);
 });
 
+test('cost-carry: a busy worker that another process kills while belay is closing it has saved nothing', async (t) => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-cost-outside-'));
+  const data = d.replace(/\\/g, '/');
+  fs.mkdirSync(path.join(d, 'wt'));
+  const core = createFakeCore({ runId: 'run-co', resumeLineText: 'LINE' });
+  const m = createRunManager({ core, dataDir: data, runId: 'run-co', paths: { claudeExe: path.join(__dirname, 'fakes', 'fake-claude.cjs').replace(/\\/g, '/'), userSettings: path.join(__dirname, 'fixtures', 'user-settings.json') } });
+  const env = { FAKE_ANSWER_GATE_FILE: `${data}/gate`, FAKE_ANSWER_GATE_ONCE: '1', FAKE_IGNORE_STDIN_END: '1', FAKE_STDIN_END_FILE: `${data}/closed` };
+  t.after(async () => { for (const k of Object.keys(env)) delete process.env[k]; await m.shutdown().catch(() => {}); cleanup(d); });
+  const until = async (what, fn) => { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > 20000) throw new Error(`timed out: ${what}`); await new Promise((r) => setTimeout(r, 20)); } };
+  Object.assign(process.env, env);
+  fs.writeFileSync(`${data}/gate.1`, ''); // turn 1 is answered, turn 2 is held open
+  await m.spawn({ substrate: 'claude-code', worktree: data + '/wt', prompt: 'one', worker_id: 'w1' });
+  await m._waitTurn('w1', 20000);
+  await m.message({ worker_id: 'w1', text: 'two' });
+  const w = m._worker('w1');
+  await until('turn 2 opens', () => w.streamTurnOpen);
+  const stopping = m.stop({ worker_id: 'w1', mode: 'graceful', timeout_ms: 20000 });
+  await until('stdin closes', () => fs.existsSync(env.FAKE_STDIN_END_FILE));
+  await require('../../src/run/process.cjs').killProcess(w.child); // as `belay stop` does from its own process: this record gets no mark
+  const r = await stopping;
+  assert.strictEqual(r.exit_code, 1);
+  assert.strictEqual(r.killed, false, 'the stop itself sent no kill');
+  near(core.currentWorker('w1').cost_saved, 0, 'nothing was saved');
+});
+
 test('cost-carry: the graceful total is saved on the row, and a new adapter that adopts it keeps counting exactly', async (t) => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-cost-carry-'));
   const data = d.replace(/\\/g, '/');
