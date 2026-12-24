@@ -225,22 +225,22 @@ function drive(c, w, snap, total, seen = new Map()) {
 const ids = (out) => out.map((o) => wakeId(RUN, o.wake));
 
 test('a stall first seen with the slot already high gives one wake at the threshold, the next after a full interval', () => {
-  // The rows were written 16 min + 3 x 30 min - 110 s before the first poll, so at the threshold the span the store shows is 10 s into slot 6.
-  const age = 16 * MIN + 3 * 30 * MIN - 110000; // the first wake lands 10 s past a slot boundary
+  // The rows were written 124 min - 110 s before the first poll, so at the threshold the span the store shows is 10 s into slot 6.
+  const age = 124 * MIN - 110000; // the first wake lands 10 s past a slot boundary
   const c = clock(W + age), w = mk(c);
-  const out = drive(c, w, stalled(), 40 * MIN);
+  const out = drive(c, w, stalled(), 70 * MIN);
   const slot = RM.indexOf(age + 120000);
   assert.strictEqual(slot, 6);
   assert.strictEqual(out.length, 2, out.map((o) => `${o.at}: ${o.wake.text}`).join('\n'));
   assert.ok(out[0].at >= 120000 && out[0].at < 130000, `first wake at the threshold, got ${out[0].at}`);
   assert.match(ids(out)[0], new RegExp(`:r${slot}:stalled`), 'the first wake is the reached slot, not a time wake followed by it');
-  assert.match(out[0].wake.text, /^belay: reminder, still stalled 1 h 4\d min on the same state/);
+  assert.match(out[0].wake.text, /^belay: reminder, still stalled 2 h \d min on the same state/);
   assert.match(ids(out)[1], new RegExp(`:r${slot + 1}:stalled`));
-  assert.ok(out[1].at - out[0].at >= 29 * MIN, `the next reminder a full interval later, got ${out[1].at - out[0].at}`);
+  assert.ok(out[1].at - out[0].at >= 59 * MIN, `the next reminder a full interval later, got ${out[1].at - out[0].at}`);
 });
 
 test('a watcher over rows a day old (a host that slept) sends one wake in the first minutes, never two', () => {
-  const c = clock(W + 47 * 60 * MIN), w = mk(c);
+  const c = clock(W + 47.5 * 60 * MIN), w = mk(c); // half an hour from the hourly reminders' next time (47 h 4 min, 48 h 4 min)
   const out = drive(c, w, stalled(), 10 * MIN);
   assert.strictEqual(out.length, 1, out.map((o) => `${o.at}: ${o.wake.text}`).join('\n'));
   assert.match(ids(out)[0], /:r\d+:stalled/);
@@ -250,7 +250,7 @@ test('a normal stall keeps its first wake at the threshold and each reminder at 
   const c = clock(W + 10000);
   const out = drive(c, mk(c), stalled(), 80 * MIN);
   const at10 = out.map((o) => Math.round((o.at + 10000) / 10000) * 10000);
-  assert.deepStrictEqual(at10, [130000, 4 * MIN, 8 * MIN, 16 * MIN, 46 * MIN, 76 * MIN]);
+  assert.deepStrictEqual(at10, [130000, 4 * MIN, 8 * MIN, 16 * MIN, 32 * MIN, 64 * MIN]);
   assert.match(out[0].wake.text, /^belay: stalled \d+s/);
   assert.ok(!/:r\d+:stalled/.test(ids(out)[0]), 'the first wake of a stall seen as it began is the time wake');
   assert.strictEqual(new Set(ids(out)).size, out.length);

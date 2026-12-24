@@ -1,7 +1,7 @@
 'use strict';
 require('../helpers/tmp.cjs');
 // stall-remind.test.cjs — the stall wake's reminders (stall-remind.cjs, stall-wake.cjs timed): while the state stays unchanged the orchestrator is woken again at 2 (the
-// time wake), 4, 8 and 16 minutes of quiet and every 30 minutes after, each with its own id; the index comes from the rows' write times and the clock, so a rebuilt
+// time wake), 4, 8, 16, 32 and 64 minutes of quiet and every hour after, each with its own id; the index comes from the rows' write times and the clock, so a rebuilt
 // watcher computes the same ids. Through the injected clock: no sleep, no process.
 
 const test = require('node:test');
@@ -38,15 +38,30 @@ const mod = () => import(pathToFileURL(path.resolve(__dirname, '../../src/mod/ho
 const idsOf = (out) => out.map((o) => wakeId(RUN, o.wake));
 const at10 = (out) => out.map((o) => Math.round(o.at / 10000) * 10000);
 
-test('the slots: none before 2 minutes, the time wake, then 4, 8, 16 minutes and every 30 minutes', () => {
+test('the slots: none before 2 minutes, the time wake, then doubling to 64 minutes and every hour, without end', () => {
   assert.strictEqual(RM.indexOf(2 * MIN - 1), -1);
-  assert.deepStrictEqual([2, 3, 4, 7, 8, 15, 16, 45, 46, 75, 76].map((m) => RM.indexOf(m * MIN)), [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5]);
+  assert.deepStrictEqual([2, 3, 4, 7, 8, 15, 16, 31, 32, 64, 123, 124, 183, 184].map((m) => RM.indexOf(m * MIN)), [0, 0, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6, 7]);
+  assert.strictEqual(RM.indexOf(8 * 60 * MIN) + 1, 12, 'twelve wakes in eight hours');
+  for (let h = 2; h < 24 * 7; h += 1) assert.strictEqual(RM.indexOf((h + 1) * 60 * MIN) - RM.indexOf(h * 60 * MIN), 1, `one more in the hour after hour ${h}`);
+});
+
+test('a worker the operator paused: the first wake, no reminder while that pause is all the run waits on, and reminders again once it ends', () => {
+  const lease = { id: 'l', holder: 'bx', holder_role: 'worker', expired: false };
+  const held = T('N', { state: 'assigned', lease }), next = T('M', { depends_on: ['N'] });
+  const paused = (by) => [worker('bx', { state: 'paused', pid_alive: false, paused_at: W, paused_by: by })];
+  const run = (tasks, by) => { const c = clock(); c.tick(10000); const w = mk(c); return { c, w, out: drive(c, w, base(tasks), { total: 9 * MIN, workers: paused(by), from: W }) }; };
+  const { c, w, out } = run([held, next], 'operator:77');
+  assert.deepStrictEqual(at10(out), [130000], 'the task behind the paused one waits on the pause too');
+  const r = c.t;
+  assert.deepStrictEqual(at10(drive(c, w, base([held, next]), { total: 5 * MIN, from: r })), [4 * MIN - 10000], 'resumed and idle: counted from the last poll that saw the pause');
+  assert.strictEqual(run([held, T('P')], 'operator:77').out.length, 3, 'an open task beside it is a cause of its own');
+  for (const by of ['orchestrator:77', 'operator:77 [budget (run)]']) assert.strictEqual(run([held], by).out.length, 3, `${by} is not the operator's own pause`);
 });
 
 test('an unchanged stall wakes at each reminder time, once, each with a new id, and never between', () => {
   const c = clock(); c.tick(10000);
   const out = drive(c, mk(c), stalled(), { total: 80 * MIN, from: W });
-  assert.deepStrictEqual(at10(out), [130000, 4 * MIN, 8 * MIN, 16 * MIN, 46 * MIN, 76 * MIN]);
+  assert.deepStrictEqual(at10(out), [130000, 4 * MIN, 8 * MIN, 16 * MIN, 32 * MIN, 64 * MIN]);
   assert.strictEqual(new Set(idsOf(out)).size, out.length, 'every wake has its own id');
   assert.ok(out.every((o, i) => (i === 0 ? /^belay: stalled \d+s/ : /^belay: reminder, still stalled (?:\d+ h )?\d+ min on the same state/).test(o.wake.text)), out.map((o) => o.wake.text).join('\n'));
   assert.ok(out.every((o) => Buffer.byteLength(o.wake.text) <= PW.WAKE_TEXT_MAX && o.wake.task_ids.includes('X') && /X/.test(o.wake.text)));
@@ -236,7 +251,7 @@ test('a watcher rebuilt mid-silence loses no reminder and repeats none', () => {
   const workersAt = silentAfter(W + 10 * MIN);
   const whole = drive(clock(), { total: 80 * MIN, snapAt: assigned, workersAt }).map((o) => o.wid);
   assert.strictEqual(new Set(whole).size, whole.length);
-  assert.strictEqual(whole.length, 5, 'the time wake, then 4, 8, 16 and 46 minutes after the worker stopped counting as moving');
+  assert.strictEqual(whole.length, 6, 'the time wake, then 4, 8, 16, 32 and 64 minutes after the worker stopped counting as moving');
   for (const R of [16, 18, 20, 25, 40]) {
     const sent = new Set(drive(clock(), { total: R * MIN - 10000, snapAt: assigned, workersAt }).map((o) => o.wid));
     const fresh = drive(clock(W + R * MIN), { total: 80 * MIN - R * MIN, snapAt: assigned, workersAt }).map((o) => o.wid).filter((id) => !sent.has(id));
@@ -293,7 +308,7 @@ test('a watcher rebuilt mid-stall still sends every reminder the first had not s
   const snapAt = () => base([done('X'), review('X')]), workersAt = () => [worker('bx', { last_event_at: W - 30000 })];
   const c0 = clock(); c0.tick(10000);
   const whole = drive(c0, { total: 50 * MIN, snapAt, workersAt }).map((o) => o.wid);
-  assert.strictEqual(whole.length, 5, 'the time wake, 4, 8, 16 and 46 minutes');
+  assert.strictEqual(whole.length, 5, 'the time wake, 4, 8, 16 and 32 minutes');
   for (const R of [5, 7.5, 15]) {
     const c1 = clock(); c1.tick(10000);
     const sent = new Set(drive(c1, { total: R * MIN - 20000, snapAt, workersAt }).map((o) => o.wid));
