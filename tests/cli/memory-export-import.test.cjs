@@ -126,6 +126,24 @@ test('export: --since filters by created_at, --out writes the file and a receipt
   } finally { cleanup(dir); }
 });
 
+test('export: with no --namespace a run with notes exports its whole project namespace; the receipt says where it looked, the exported lines do not', async () => {
+  const dir = sandbox();
+  try {
+    const core = fakeCore([
+      { id: 'n1', namespace: 'project/acme', type: 'note', text: 'a note', created_at: 1 },
+      { id: 'd1', namespace: 'project/acme', type: 'decision', text: 'a decision', created_at: 2 },
+      { id: 'r1', namespace: 'run/run-p', type: 'fact', text: 'a run record', created_at: 3 },
+    ]);
+    core.run.list = async () => ({ runs: [{ id: 'run-p', alive: false, project: 'acme', memory_levers: JSON.stringify({ project: 'acme', notes: true }) }] });
+    const out = await run(dir, ['export'], core);
+    assert.deepStrictEqual(lines(out.text).map(x => x.id || x.count), [2, 'n1', 'd1'], 'every line of the output is a row or the header');
+    assert.strictEqual(out.json.scope, 'project');
+    const file = await run(dir, ['export', '--out', 'notes.jsonl'], core);
+    assert.match(file.text, /exported project\/acme \(/);
+    assert.strictEqual(fs.readFileSync(`${dir}/notes.jsonl`, 'utf8'), out.text);
+  } finally { cleanup(dir); }
+});
+
 test('export: more rows than one list page and one get_many chunk are all exported once', async () => {
   const dir = sandbox();
   try {
