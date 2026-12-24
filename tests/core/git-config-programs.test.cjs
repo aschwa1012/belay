@@ -14,6 +14,7 @@ const { spawnSync } = require('node:child_process');
 const { makeRepo, git, write, commit } = require('./worktree-helpers.cjs');
 
 const GS = require('../../src/core/git-safe.cjs');
+const EV = require('../../src/core/evaluate.cjs');
 const { stateOf } = require('../../src/core/judged.cjs');
 const { pinHead } = require('../../src/core/tree-guards.cjs');
 
@@ -79,6 +80,32 @@ test('a filter and a diff program in a submodule\'s own config, nested or not, d
   touch(`${top}/mod/deep/base/keep.txt`);
   spawnSync('git', ['diff', '--no-ext-diff', 'HEAD'], { cwd: top, windowsHide: true });
   assert.deepStrictEqual(ran(), ['deep', 'external', 'mid'], 'the control: a plain diff runs all three');
+});
+
+test('a submodule folder with a damaged .git ends in git\'s own error, not in a search without end', async (t) => {
+  const { dir } = sandbox(t);
+  const sub = makeRepo(dir), top = makeRepo(dir);
+  addSubmodule(top, sub, 'mod'); commit(top, 'mod');
+  fs.rmSync(`${top}/mod/.git`); write(top, 'mod/.git/HEAD', 'ref: refs/heads/main\n');
+  const real = EV.runCommand;
+  let calls = 0;
+  EV.runCommand = (...a) => { calls += 1; return calls > 12 ? Promise.resolve({ executable: false, exit_code: null, stdout: '', stderr: '', spawn_error: 'too many git calls' }) : real(...a); };
+  t.after(() => { EV.runCommand = real; });
+  const r = await GS.safeGit(['status', '--porcelain'], top, 60000, { lineEndings: true });
+  assert.strictEqual(r.exit_code, 128, `${r.spawn_error} after ${calls} calls`);
+});
+
+test('a squash that moved a submodule reads as landed whatever the user\'s diff.submodule says', async (t) => {
+  const { dir } = sandbox(t);
+  const sub = makeRepo(dir), top = makeRepo(dir);
+  addSubmodule(top, sub, 'mod'); commit(top, 'mod');
+  const move = (n) => { write(`${top}/mod`, 'n.txt', `${n}\n`); git(`${top}/mod`, 'add', '-A'); git(`${top}/mod`, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', `n ${n}`); write(top, 'base/keep.txt', `${n}\n`); commit(top, `move ${n}`); };
+  git(top, 'checkout', '-qb', 'task'); move(1);
+  const head = git(top, 'rev-parse', 'HEAD');
+  git(top, 'checkout', '-q', 'main'); git(top, 'merge', '-q', '--squash', 'task'); git(top, 'commit', '-qm', 'squash');
+  move(2); // the ref changed the same file since, so only the patch can say it
+  fs.writeFileSync(`${dir}/.gitconfig`, '[diff]\n\tsubmodule = log\n');
+  assert.deepStrictEqual(await require('../../src/core/landed.cjs').landed(top, 'main', head), { landed: true, how: 'patch' });
 });
 
 test('a filter the user\'s own config defines keeps working when a repository or a submodule names it again', async (t) => {

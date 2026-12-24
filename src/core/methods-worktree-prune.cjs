@@ -11,7 +11,7 @@ const S = require('./methods-worktree-sweep.cjs');
 const L = require('./run-lapsed.cjs');
 const W = require('./methods-worktree.cjs');
 const G = require('./git.cjs');
-const { NO_HOOKS } = require('./git-safe.cjs');
+const { noHooks } = require('./git-safe.cjs');
 
 const PIN_PREFIX = 'refs/belay/kept/';
 
@@ -81,7 +81,7 @@ async function prune(E, caller, args) {
   if (pinState.note && !out.landed_note) out.landed_note = pinState.note;
   if (yes && args.drop_pins === true) {
     for (const p of out.pins.filter((x) => x.droppable)) {
-      const d = await G.run(p.repo, [...NO_HOOKS, 'update-ref', '-d', p.ref, p.sha]);
+      const d = await noHooks(p.repo, G.GIT_TIMEOUT_MS).then((off) => G.run(p.repo, [...off, 'update-ref', '-d', p.ref, p.sha]), (e) => ({ ok: false, stderr: e.message }));
       if (d.ok) out.pins_dropped.push(p.ref); else out.failed.push({ run_id: null, task_ids: [], path: p.repo, branch: null, code: 'E_GIT', error: `${p.ref} could not be dropped: ${d.stderr.split('\n')[0]}` });
     }
     out.pins = out.pins.filter((p) => !out.pins_dropped.includes(p.ref));
