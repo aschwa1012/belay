@@ -157,6 +157,9 @@ function narrow(answer, ids, shape) {
   return { ...answer, tasks: tasks.map(shape), ...(missing.length ? { not_found: missing } : {}) };
 }
 
+// A worker's task_list: the core's rows as they are, or only the ones task_ids names.
+const only = (answer, ids) => (Array.isArray(ids) && ids.length && answer && Array.isArray(answer.tasks) ? narrow(answer, ids, (t) => t) : answer);
+
 // task_list: summary rows; `task_ids` narrows the listing to those tasks and answers each in the detail shape.
 function taskList(answer, { task_ids = null } = {}) {
   if (!answer || !Array.isArray(answer.tasks)) return answer;
@@ -365,4 +368,4 @@ async function viewed(name, args, run, facts = null) { // `facts`: { call, dataD
   return detail ? full : require('./views-settled.cjs').collapse(full); // a finished task is one short row and a long free text is cut; task_ids gives the row whole
 }
 
-module.exports = { compactTask, compactCheck, taskList, taskEvaluate, integrate, withTask, memoryReport, leaseRelease, viewed, isViewed, VIEWED, SPEC_HEAD };
+module.exports = { compactTask, compactCheck, only, taskList,taskEvaluate, integrate, withTask, memoryReport, leaseRelease, viewed, isViewed, VIEWED, SPEC_HEAD };
