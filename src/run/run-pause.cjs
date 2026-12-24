@@ -133,7 +133,7 @@ function createRunPauseControl({ runId, core, hook, pauseWorker, resumeWorker, s
 
   // A run that ended while it was paused and is carried on: its end cleared the pause from the run row, so there is nothing to resume, but the
   // workers that pause parked are still parked and would hold this life open without a word. They are relaunched once the new orchestrator's adapter
-  // is up. `parks` is the ended pause's own record (null: the run was not paused when it ended). A worker somebody paused by itself is not
+  // is up. `parks` is what the run's own pauses recorded (run-carry-on.cjs runParks). A worker somebody paused by itself is not
   // touched; it is told to `onStillPaused(worker_id, paused_by)`.
   async function bringBack(parks, caller) {
     const { resume: ids, left_parked } = classifyResumeSet(await pausedRows(), parks);

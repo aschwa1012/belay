@@ -5,7 +5,7 @@
 const QUIET = new Set(['paused', 'pre_close']); // a worker's park (event `paused`, whoever asked for it) and the pre-close check: not counted
 
 // -> the receipt's `attention` block.
-function attentionBlock({ wakes, turnErrors, redHead, unmerged, failedTurn = null, endedEarly = null, left = null }) {
+function attentionBlock({ wakes, turnErrors, redHead, unmerged, failedTurn = null, endedEarly = null, left = null, expired = 0 }) {
   let escalations = 0; let exceptions = 0;
   const escalated = []; const raised = [];
   for (const w of wakes || []) {
@@ -15,7 +15,7 @@ function attentionBlock({ wakes, turnErrors, redHead, unmerged, failedTurn = nul
     else if (w.exception && !QUIET.has(w.event)) { exceptions += 1; raised.push(who ? `${w.exception} ${who}` : w.exception); }
   }
   const failed = (turnErrors || []).filter(Boolean);
-  return { ...(failedTurn ? { orchestrator_turn_failed: failedTurn.text } : {}), ...(endedEarly && endedEarly !== 'failed_turn' ? { orchestrator_ended: endedEarly } : {}), ...(endedEarly || (left && (left.unfinished.length || (unmerged && unmerged.named.length))) ? { left } : {}), escalations, exceptions, ...(escalated.length ? { escalated } : {}), ...(raised.length ? { raised } : {}), ...(failed.length ? { turn_errors: failed.length, turn_errored: failed } : {}), ...(unmerged && unmerged.named.length ? { not_on_run_branch: unmerged.named } : {}), ...(unmerged && (unmerged.unchecked === true || unmerged.unchecked.length) ? { run_branch_unchecked: unmerged.unchecked } : {}), ...(redHead ? { red_head: redHead } : {}) };
+  return { ...(failedTurn ? { orchestrator_turn_failed: failedTurn.text } : {}), ...(endedEarly && endedEarly !== 'failed_turn' ? { orchestrator_ended: endedEarly } : {}), ...(endedEarly || (left && (left.unfinished.length || (unmerged && unmerged.named.length) || expired)) ? { left } : {}), ...(expired ? { merges_expired: expired } : {}), escalations, exceptions, ...(escalated.length ? { escalated } : {}), ...(raised.length ? { raised } : {}), ...(failed.length ? { turn_errors: failed.length, turn_errored: failed } : {}), ...(unmerged && unmerged.named.length ? { not_on_run_branch: unmerged.named } : {}), ...(unmerged && (unmerged.unchecked === true || unmerged.unchecked.length) ? { run_branch_unchecked: unmerged.unchecked } : {}), ...(redHead ? { red_head: redHead } : {}) };
 }
 
 // -> { integration, task } when the newest merge that moved the run's branch ran its checks and they failed, and nothing green landed after it
@@ -47,7 +47,7 @@ async function turnErrorWorkers(core, runId) {
 // -> the receipt's `attention` block, reading the failed turns, the head and the work left off the run's branch unless the console is closing
 // (the work is then `run_branch_unchecked: true`, since silence would read as nothing missing). `landedOn`: the user's landed_on ref, or null.
 // `failedTurn`: the headless loop's failed last turn (orchestrator-turn-error.cjs), or null; `endedEarly`: how the orchestrator failed the run (failed_turn, exited, silent), or null.
-async function attentionFor({ core, runId, wakes, ce, within, landedOn = null, failedTurn = null, endedEarly = null }) {
+async function attentionFor({ core, runId, wakes, ce, within, landedOn = null, failedTurn = null, endedEarly = null, expired = 0 }) { // expired: the merges that waited for the user's approval when the run ended
   const closing = !!(ce && ce.hupSeen());
   const turnErrors = closing ? [] : await within(ce, turnErrorWorkers(core, runId), 'the turn-error read', [], () => {}).catch(() => []);
   const redHead = closing ? null : await within(ce, redHeadOf(core, runId), 'the red-head read', null, () => {}).catch(() => null);
@@ -57,7 +57,7 @@ async function attentionFor({ core, runId, wakes, ce, within, landedOn = null, f
   // Done work without a review is not called unfinished when the orchestrator ended the run by itself: the user may have landed it, or wanted no review. It is
   // when its review was under way, and `not_on_run_branch` names the work that was to be merged.
   if (left && !endedEarly) left.unfinished = left.unfinished.filter((x) => x.why !== 'not reviewed' || (left.in_review.includes(x.task) && !unmerged.named.some((u) => u.task === x.task)));
-  return attentionBlock({ wakes, turnErrors, redHead, unmerged, failedTurn, endedEarly, left });
+  return attentionBlock({ wakes, turnErrors, redHead, unmerged, failedTurn, endedEarly, left, expired });
 }
 
 // "a, b, c and 2 more": at most `max` names (three), so the line stays short.

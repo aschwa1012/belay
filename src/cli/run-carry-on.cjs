@@ -120,7 +120,7 @@ async function sectionOf({ core, runId }) {
   if (!left) out.push('Its tasks could not be summed up here: read them with `mcp__belay__task_list`.');
   else if (!tasks.length) out.push('It made no task before it ended.');
   else {
-    out.push(`It has ${tasks.length} task${tasks.length === 1 ? '' : 's'}, ${done} done.${left.merged_any ? ` Merged work is on ${into}.` : ''}`);
+    out.push(`It has ${tasks.length} task${tasks.length === 1 ? '' : 's'}, ${done} done.${left.merged_any && !lost ? ` Merged work is on ${into}.` : ''}`);
     if (open.length) out.push('Unfinished:', ...open.slice(0, NAMED).map(describe), ...(open.length > NAMED ? [`- and ${open.length - NAMED} more`] : []));
     if (loose.length) out.push(`Done and not merged by belay: ${loose.slice(0, NAMED).map((x) => line(x.task, 80)).join(', ')}${loose.length > NAMED ? ` and ${loose.length - NAMED} more` : ''}.`);
   }
@@ -156,23 +156,26 @@ function keepReceipt(orchestratorDir) {
   } catch { /* no earlier receipt, or not readable: this life's replaces it */ }
 }
 
-// What the run's pause had parked when the run ended. The end clears the pause from the run row, but the workers stay parked and hold the next life open.
-// `epochs`: run.get's history before the attach -> the pause's own record, or null when the run was not paused at its end.
-function parksAtEnd(epochs) {
-  const rows = epochs || [];
-  if (!rows.length || rows[rows.length - 1].ended_at == null) return null; // a run that never ended still has its pause: run-pause.cjs adopt
-  const last = rows.filter((r) => r.ended_at == null).pop();
-  if (!last || last.paused_at == null) return null;
-  const parks = last.pause_parks;
-  try { return typeof parks === 'string' ? JSON.parse(parks) : parks || null; } catch { return null; }
+// What the run's own pauses ever parked, newest first. The end of a run clears its pause from the row, but the workers stay parked and hold the next life
+// open, and that life can end too before they are back, so the whole history is read (`epochs`: run.get's, before the attach). It is safe to name a park
+// that is long over: resume-set.cjs takes only a worker whose row still carries that very pause, so one paused again since is not touched.
+function runParks(epochs) {
+  const parked = [];
+  for (const r of (epochs || []).slice().reverse()) {
+    let p = r.pause_parks;
+    try { if (typeof p === 'string') p = JSON.parse(p); } catch { p = null; }
+    if (p && Array.isArray(p.parked)) parked.push(...p.parked);
+  }
+  return { parked, already_parked: [], unconfirmed: [] };
 }
 
-// The last step before the launch, while the rows are still the earlier life's -> { promptText (what the orchestrator is sent), ended, parks }.
+// The last step before the launch, while the rows are still the earlier life's -> { promptText (what the orchestrator is sent), parks (runParks, or
+// null: a new run, or one that died while paused, whose pause is still on its row and is resumed as such: run-pause.cjs adopt) }.
 async function prepare({ core, runId, promptText, orchestratorDir }) {
   const { run, epochs } = await core.run.get();
-  if (!run) return { promptText, ended: false, parks: null };
+  if (!run) return { promptText, parks: null };
   keepReceipt(orchestratorDir);
-  return { promptText: await promptWith({ core, runId, promptText }), ended: run.ended_at != null, parks: parksAtEnd(epochs) };
+  return { promptText: await promptWith({ core, runId, promptText }), parks: run.paused_at == null ? runParks(epochs) : null };
 }
 
-module.exports = { takeContinue, refuseEarly, refuse, prepare, sectionOf, parksAtEnd };
+module.exports = { takeContinue, refuseEarly, refuse, prepare, sectionOf };

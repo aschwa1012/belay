@@ -291,7 +291,7 @@ async function run(ctx) {
         routingPin = await require('./run-routing.cjs').pinAtStart(core, { levers: parsed.levers, write: ctx.json ? null : (m) => process.stderr.write(m) }); // as the memory notice: under --json stderr carries failure receipts, so the progress goes into the receipt's retrieval block instead
       } catch (e) { return { ok: false, stage: 'pin', error: (e && e.message) || String(e) }; } // the attach landed; the pin is what failed
       runPauseControl.adopt(attachRow.run); // the last step, with nothing awaited after it: a pause an earlier process of this run died under is held from here
-      if (carried.ended) runPauseControl.bringBack(carried.parks, opCaller).catch((e) => process.stderr.write(`belay run: warning: the workers parked when the run ended could not be read: ${(e && e.message) || e}\n`));
+      if (carried.parks) runPauseControl.bringBack(carried.parks, opCaller).catch((e) => process.stderr.write(`belay run: warning: the workers parked when the run ended could not be read: ${(e && e.message) || e}\n`));
       return { ok: true, attach: attachRow };
     } catch (e) {
       return { ok: false, error: (e && e.message) || String(e) };
@@ -466,8 +466,8 @@ async function run(ctx) {
       thisSessionOnly: !!(attachRow && attachRow.reattached),
     }), 'the cost read', { skipped: 'the console closed first' }, () => {}).catch(() => ({ skipped: 'the read failed' }));
   const RA = require('./run-attention.cjs'); // what needs a look: the wakes' escalations and exceptions, the workers whose last turn failed, a red head at the end (not read once the console is closing)
-  const attention = await RA.attentionFor({ core, runId: parsed.runId, wakes, ce, within: RI.within, landedOn: parsed.landedOn, failedTurn: partial ? partial.failed_turn : null, endedEarly: partial ? partial.ended_early : null });
-  const goOn = attachRow && (attention.left || (partial && partial.ended_early)) ? require('./run-continue.cjs').blockOf({ runId: parsed.runId, argv: cont.rest, positional: fl.rest[0], specPath, dataDir: givenDir, left: attention.left, attention, expired: ((endedRow && endedRow.merges_expired) || []).length }) : null; // it left work, or its orchestrator failed it: how to carry it on
+  const attention = await RA.attentionFor({ core, runId: parsed.runId, wakes, ce, within: RI.within, landedOn: parsed.landedOn, failedTurn: partial ? partial.failed_turn : null, endedEarly: partial ? partial.ended_early : null, expired: ((endedRow && endedRow.merges_expired) || []).length });
+  const goOn = attachRow && (attention.left || (partial && partial.ended_early)) ? require('./run-continue.cjs').blockOf({ runId: parsed.runId, argv: cont.rest, positional: fl.rest[0], specPath, dataDir: givenDir, left: attention.left, attention }) : null; // it left work or a merge the user had not approved, or its orchestrator failed it: how to carry it on
   const receiptPath = `${orchestratorDir}/run.json`;
   const receipt = {
     cost, attention,

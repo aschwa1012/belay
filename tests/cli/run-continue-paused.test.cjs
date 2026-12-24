@@ -123,6 +123,10 @@ test('a run stopped while its budget had paused it: refused until the limit is r
   assert.strictEqual(s.row().epoch, s.epoch, 'nothing was started');
 
   fs.writeFileSync(s.made.specPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(s.made.specPath, 'utf8')), budget_usd: 40 }));
+  await s.life(['--continue', s.runId]); // a life that ends before its orchestrator's first belay call: w1 is not back yet
+  await s.leave();
+  assert.strictEqual((await cli(['stop', s.runId], s.dataDir)).status, 0);
+  assert.ok(await waitForExit(s.proc.proc, 60000), 'the second life did not end');
   await s.life(['--continue', s.runId], '1000');
   assert.ok(await s.line(/w2 is still paused.*belay resume w2/), `${s.proc.stdout} / ${s.proc.stderr}`);
   await s.control.listen(); // the new orchestrator's adapter is up

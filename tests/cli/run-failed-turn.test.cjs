@@ -57,6 +57,14 @@ test('with every task done the line claims no more than that and names what is n
   for (const line of [research, noPlan]) assert.doesNotMatch(line, /complete|closing report/);
 });
 
+test('a merge still waiting for the user\'s approval at the end is told, though every task is done and merged', async () => {
+  const l = await left([task('a')]);
+  const end = (expired) => attentionBlock({ wakes: [], left: l, expired });
+  assert.strictEqual(end(0).left, undefined, 'nothing left: no line');
+  const attention = end(1);
+  assert.match(lineOf(blockOf({ ...args, left: attention.left, attention }), 'r1'), /for your approval expired.*--continue r1/);
+});
+
 test('work that is refuted or not reviewed is unfinished, and the command carries the same run on, left out when a part is not safe to paste', async () => {
   const l = await left([task('a'), task('bad', { review: { state: 'refuted', review_id: 'x' } }), task('new', { review: null, integration: { state: 'not_merged', into: null } }), task('new-review', { state: 'open', acceptance: { verdict: true }, depends_on: ['new'] })]);
   assert.deepStrictEqual(l.unfinished, [{ task: 'bad', why: 'refuted' }, { task: 'new', why: 'not reviewed' }]);

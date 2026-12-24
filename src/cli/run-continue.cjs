@@ -43,8 +43,9 @@ function commandOf({ argv, positional, specPath, runId, data }) {
   return args.includes(null) ? null : ['belay', 'run', ...args, '--continue', runId].join(' ') + data;
 }
 
-// -> the receipt's `continue` block. `left`: leftOf's answer; `attention`: the receipt's block (a red head); `expired`: how many merges waited for the user's approval at the end.
-function blockOf({ runId, argv, positional, specPath, dataDir = null, left, attention = {}, expired = 0 }) {
+// -> the receipt's `continue` block. `left`: leftOf's answer; `attention`: the receipt's block (a red head, and how many merges waited for the user's approval at the end).
+function blockOf({ runId, argv, positional, specPath, dataDir = null, left, attention = {} }) {
+  const expired = attention.merges_expired;
   const folder = dataDir ? pathArgOf(dataDir) : null;
   const data = folder ? ` --data ${folder}` : '';
   const out = { all_done: !!left && left.tasks > 0 && !left.unfinished.length, tasks: `belay tasks ${runId}${data}`, merged_into: left && left.merged_any ? `belay/integrate/${runId}` : null, command: commandOf({ argv, positional, specPath, runId, data }), ...(expired ? { merges_expired: expired } : {}), ...(dataDir && !folder ? { add_data: true } : {}) };
