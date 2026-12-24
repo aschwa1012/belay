@@ -18,7 +18,7 @@ const DEFAULT_ON_EMBEDDER_FAILURE = EM.DEFAULT_MODE; // ADR 0034 decision 2, ame
 // The one sentence that asks the orchestrator for `memory_queries` at task creation. Its only reader is the first-message index
 // (memory-preface.cjs), so it is told to the orchestrator only when that lever is on; off, the placeholder is ''
 // and the prompt asks for nothing the run never reads.
-const MEMORY_REPORT_LINE = ' If a note is wrong, out of date or contradicted by the evaluation of a task or the code, report it with `mcp__belay__memory_report` and say why (it holds the note for the archive review); you need not wait for the operator.';
+const MEMORY_REPORT_LINE = ' If a note is wrong, out of date or contradicted by the evaluation of a task or the code, report it with `mcp__belay__memory_report` and say why (it holds the note for the archive review); you need not wait for the user.';
 // The Rules of thumb line for a run with the permission channel on (run lever permission_prompt); '' otherwise.
 const PERMISSION_LINE = '- Answer permission requests (`mcp__belay__permission_list`, `mcp__belay__permission_decide`) only when the request is inside the plan.\n';
 // ADR 0047 amendment (2026-10-22), decision 7: in a notes run the orchestrator's memory bullet says four things, and a run outcome is a summary. The
@@ -42,21 +42,18 @@ const MEMORY_QUERIES_LINE = ' Also give `memory_queries`: 2 to 4 short search li
 // read elapsed time from (ADR 0037 amendment 7). A pause stops the run's clock (ADR 0023 amendment 3), so the deadline moves later by it.
 // Without a start (a prompt check, not a launch) the times are left out. Written in from timeout_ms and dropped when that is 0.
 // `mode` is 'headless' (the default, byte-identical to before) or 'interactive' (ADR 0037 decision 4: the run
-// does not end, so stop-and-surface is stop, store, tell the operator, then wait).
+// does not end, so the stop is: stop, record the outcome, tell the user, then wait).
 function cutoffRule(fixCutoff, timeoutMs, mode = 'headless', startedAt = null) {
   if (fixCutoff === 'cap-only') return 'Do not stop fix rounds before the fix-round limit.';
   const timeCond = timeoutMs > 0
     ? `; the run's time bound (${timeoutMs} ms from its start${Number.isFinite(startedAt) ? `, ${new Date(startedAt).toISOString()}, so ${new Date(startedAt + timeoutMs).toISOString()}, later by any time the run is paused` : ''}) is near, judged by the time now (\`date -u\` in a shell)`
     : '';
-  const interactive = mode === 'interactive';
-  const surface = interactive
-    ? '(stop, record the outcome, tell the operator the open blocking findings, then wait for them)'
-    : '(end the run and name the open blocking findings for the human)';
-  return `You may stop fix rounds before the fix-round limit, only towards stop-and-surface ${surface}, `
-    + 'and only when one of these holds: the same blocking finding '
+  const then = mode === 'interactive'
+    ? 'Then stop, record the outcome, tell the user the open blocking findings with the condition and its evidence, and wait for them.'
+    : 'Then end the run and name the open blocking findings for the user, with the condition and its evidence.';
+  return 'You may stop fix rounds before the fix-round limit only when one of these holds: the same blocking finding '
     + 'survived a fix round; a fix round introduced a new regression; the fix needs files outside the task\'s '
-    + `owned set${timeCond}. Name the condition and its evidence when you ${interactive ? 'stop' : 'close'}. Never `
-    + 'report a refuted step as passing or mark it done.'
+    + `owned set${timeCond}. ${then} Never report a refuted step as passing or mark it done.`
     + (timeoutMs > 0 ? '' : ' The run has no time bound.');
 }
 
@@ -285,7 +282,7 @@ function stripMarkers(text) {
 
 // ADR 0037 amendment 8: the orchestrator is told the run's plan, the one every work task takes at create unless it states its own (run-policy-levers.cjs).
 // With a plan it carries the plan-first directive (plan the work, then go hands off); without one, the flow where the orchestrator takes each step.
-const PLAN_FIRST = 'Plan the work first: preview and size the batch (see Tasks), then create every work task with `task_create`, an independent one with `worktree: true`, and a dependent one with its `depends_on` and no tree (belay cuts its tree from `belay/integrate/<run>` once its dependencies are merged, so they are in it). Then end your turn and rely on the wakes: act on an exception or an escalation, and on the done wake decide whether you are done. Do not spawn or assign a task whose plan builds it; handle a step yourself only when you have a specific reason, and say why in your reply to the user. If a builder dies, belay restarts it once; you are woken only if that did not work, and then restart it or assign the task yourself.';
+const PLAN_FIRST = 'Plan the work first: preview and size the batch (see Tasks), then create every work task with `task_create`, an independent one with `worktree: true`, and a dependent one with its `depends_on` and no tree (belay cuts its tree from `belay/integrate/<run>` once its dependencies are merged, so they are in it). Then end your turn and rely on the wakes: act on an exception, and on the done wake decide whether you are done. Do not spawn or assign a task whose plan builds it; handle a step yourself only when you have a specific reason, and say why in your reply to the user. If a worker the plan gave a task dies, belay restarts it once; you are woken only if that did not work, and then restart it or assign the task yourself.';
 const NO_PLAN = 'This run has no run plan: a task has a plan only if you give it a `policy`; otherwise you assign, review, fix and merge it yourself.';
 function runPlanLine(levers) {
   const p = levers && levers.policy_default;
@@ -293,6 +290,18 @@ function runPlanLine(levers) {
   return `This run's plan, which every work task you create takes unless you give it a \`policy\` of its own (a field you leave out takes this plan; a field set to null keeps that step yours) or \`policy: null\`, is \`${JSON.stringify(p)}\`. ${PLAN_FIRST}`;
 }
 
+// The bullet after the memory bullet of "Your role", from two facts: the orchestrator's worker surface (`pass` or `locked`, from
+// pass-orchestrator.cjs modeFor over the run's agent defaults) and whether the run has notes. Locked says nothing, and the
+// template renders as if the placeholder were not there. Each text starts with a newline so it is a bullet of its own. belay does not read
+// the user's own Claude Code settings: a user who switched auto memory off there is told "unless", not a falsehood.
+const AUTO_MEMORY_NOTES = "\n- You also have Claude Code's own memory (auto memory), unless the user has switched it off in Claude Code; workers do not. Keep there the big ideas the development should remember for later: its direction and the decisions behind it. Put a gotcha or a niche fact that a later worker may need for its own task in a belay note, where workers find it. belay does not see, review or remove what you write in your own memory.";
+const AUTO_MEMORY_PLAIN = "\n- Claude Code's own memory (auto memory) is on for you unless the user has switched it off in Claude Code.";
+function autoMemoryLine(surface, notesOn) {
+  if (surface !== 'pass') return '';
+  return notesOn ? AUTO_MEMORY_NOTES : AUTO_MEMORY_PLAIN;
+}
+
+// `opts.orchestratorSurface` is 'pass' or 'locked' (absent: locked), for {{auto_memory_line}}.
 function substituteLevers(text, levers, timeoutMs = 0, opts = {}) {
   const rule = cutoffRule(levers.fix_cutoff, timeoutMs, (opts && opts.mode) || 'headless', opts && Number.isFinite(opts.startedAt) ? opts.startedAt : null);
   const a = String(text).split('{{run_plan}}').join(runPlanLine(levers) + require('./run-merge-checks-levers.cjs').mergeChecksLine(levers)).split('{{max_fix_rounds}}');
@@ -313,7 +322,10 @@ function substituteLevers(text, levers, timeoutMs = 0, opts = {}) {
     return out;
   };
   const spanned = span(span(withRule, 'memory_use', MEMORY_USE_NOTES), 'memory_outcome', MEMORY_OUTCOME_NOTES);
-  const r = spanned.split('{{memory_report_line}}');
+  const autoText = autoMemoryLine(opts && opts.orchestratorSurface, notesOn); // set by the launch from the orchestrator's setting, never by a session
+  const am = spanned.split('{{auto_memory_line}}');
+  const dd = am.join(autoText).split('{{docs_dir}}');
+  const r = (dd.length > 1 ? dd.join(require('./run-brief.cjs').docsDir()) : dd[0]).split('{{memory_report_line}}'); // the folder is looked up only when the template has the placeholder
   const q = r.join(notesOn ? MEMORY_REPORT_LINE : '').split('{{memory_queries_line}}');
   const queriesOn = !!(levers.memory_levers && levers.memory_levers.first_message_index);
   const permOn = levers.permission_prompt === true;
@@ -322,6 +334,8 @@ function substituteLevers(text, levers, timeoutMs = 0, opts = {}) {
   const substituted = { max_fix_rounds: a.length - 1, fix_cutoff_rule: b.length - 1 };
   if (queriesOn) substituted.memory_queries_line = q.length - 1;
   if (permOn) substituted.permission_line = pl.length - 1;
+  if (dd.length > 1) substituted.docs_dir = dd.length - 1;
+  if (autoText && am.length > 1) substituted.auto_memory_line = am.length - 1;
   if (notesOn) {
     substituted.memory_report_line = r.length - 1;
     if (spans.memory_use) substituted.memory_use = spans.memory_use;
