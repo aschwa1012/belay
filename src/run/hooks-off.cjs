@@ -61,7 +61,7 @@ async function startLine({ defaults, dir, interactive, ...from }) {
 }
 
 // The section an interactive pass-mode orchestrator's prompt gains when its session has no hooks, so no wake reaches it; '' for any other launch (a headless
-// one is woken on its stdin, a locked one reads none of these files). `dir`: the folder its session starts in.
+// one is woken on its stdin; a locked one reads only the managed settings, and is not told when those switch hooks off). `dir`: the folder its session starts in.
 function promptSection({ defaults, dir, interactive, ...from }) {
   if (!interactive || WS.forType(defaults, 'orchestrator') !== 'pass' || !find({ dir, ...from })) return '';
   return fs.readFileSync(path.join(__dirname, 'prompts', 'hooks-off.md'), 'utf8').trim();
