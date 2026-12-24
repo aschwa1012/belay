@@ -34,7 +34,7 @@ function createWrites({ child, state, parser, silence, t0, getHold, planned, dat
     // cannot be made delivers the wake: an exception is never lost for want of a file.
     // A worker death or stale record has the same key, and is claimed only once a plan is in force (the plan's relaunch and silence steps read the claim).
     const uid = require('./run-digest.cjs').wakeUid(ev);
-    if (uid && (ev.exception || ev.event === 'policy_done' || planned.value())) {
+    if (uid && (ev.exception || ev.event === 'policy_done' || ev.event === 'instructions_changed' || planned.value())) {
       let won = true;
       try { won = require('./run-digest.cjs').claimException({ dataDir, runId, uid }); } catch { won = true; }
       if (!won) { state.wakesSuppressed.push({ ...ev, reason: 'already delivered (its claim is held)' }); return; }

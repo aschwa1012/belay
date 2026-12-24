@@ -177,7 +177,8 @@ async function mergeOne(tree, task, target) {
   const r = await H.runTraced(tree, ['merge', '--no-ff', '--no-edit', '-m', message, sha]);
   if (r.ok) {
     const changed = await H.changedTree(tree, task.id, judgedTree, r.hooks || []);
-    return { ok: true, task_id: task.id, branch: b, sha, already: false, ...facts, ...(changed ? { hook_changed_tree: changed } : {}), head_sha: (await G.must(tree, ['rev-parse', 'HEAD'], 'HEAD')).trim() };
+    const instr = target.unjudged ? await require('./instruction-changes.cjs').ofMerge(tree) : null; // no evaluation read this work: its merge does
+    return { ok: true, task_id: task.id, branch: b, sha, already: false, ...facts, ...(instr ? { instruction_files: instr } : {}), ...(changed ? { hook_changed_tree: changed } : {}), head_sha: (await G.must(tree, ['rev-parse', 'HEAD'], 'HEAD')).trim() };
   }
   const u = await G.run(tree, ['diff', '--name-only', '--diff-filter=U', '-z']);
   const files = u.ok ? u.stdout.split('\0').filter(Boolean) : [];
@@ -347,7 +348,7 @@ async function merge(E, caller, args) {
           break;
         }
         await recordHead(E, tree.path, base, by); // the integration branch has moved: belay's record moves with it, now
-        out.merged.push(MRS.withReview({ task_id: m.task_id, branch: m.branch, sha: m.sha, already: m.already, by_this_call: !m.already, empty: !!m.empty, judged_by: m.judged_by, covers: m.covers, ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.hook_changed_tree ? { hook_changed_tree: m.hook_changed_tree } : {}) }, m.already ? undefined : reviewAt));
+        out.merged.push(MRS.withReview({ task_id: m.task_id, branch: m.branch, sha: m.sha, already: m.already, by_this_call: !m.already, empty: !!m.empty, judged_by: m.judged_by, covers: m.covers, ...(m.instruction_files ? { instruction_files: m.instruction_files } : {}), ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.hook_changed_tree ? { hook_changed_tree: m.hook_changed_tree } : {}) }, m.already ? undefined : reviewAt));
         trying = null;
         const left = m.hook_changed_tree && m.hook_changed_tree.uncommitted_files;
         if (left) { // the merge went in, but its tree holds edits the commit does not: nothing more is merged or checked on it

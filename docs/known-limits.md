@@ -71,7 +71,7 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
 - **A silent worker is restarted only if it is a Claude Code worker.**
 - **A dependent task is cut when its dependency is done.** Under a plan that does not merge, a task with one finished dependency is cut from the dependency's branch, possibly before its review, so a later fix to the dependency is not in the dependent's tree. A dependent whose tree the orchestrator makes at task creation is still cut from the repository's head. If the dependency's tree and branch were removed, the dependent's build fails. Merging both tasks by hand into a new branch needs an explicit base.
 - **A failed-review wake leaves the merge to the orchestrator.** After another reviewer holds a re-review, the orchestrator's own merge of the fix does not lift the halt. A very long cause is cut to its start and end.
-- **Other wakes.** Besides the cases the README names, the orchestrator is also woken for a step the plan leaves to it (a plan with no review step), an evaluation the plan cannot carry (a commit refused for a reason other than a hook, or a review with no verdict after one re-ask), and a silent worker the plan did not start.
+- **Other wakes.** Besides the cases the README names, the orchestrator is also woken for a step the plan leaves to it (a plan with no review step), an evaluation the plan cannot carry (a commit refused for a reason other than a hook, or a review with no verdict after one re-ask), and a silent worker the plan did not start. It is woken too, with nothing halted, when a task's work changes instruction files such as `CLAUDE.md`.
 
 ## Reviews
 
@@ -90,6 +90,8 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
   - a 20-second time-out.
 
   Do not stash in the project during a run.
+
+- **A notice says when work changes instruction files, and stops nothing.** `belay notices` and the panel name the `CLAUDE.md`, `AGENTS.md`, `.mcp.json` and `.claude` files a task's work changes. A git-ignored file (often `CLAUDE.local.md`) is not seen. A task whose worker merged your own branch in, or rebased onto it, is shown with your changes too. The notice of failing work merged by force goes away if the same task is evaluated again without the change. Work in no tree of its own and with no base given, and a branch you merge by hand before belay evaluated it, are not covered.
 
 ## Merging and landing
 

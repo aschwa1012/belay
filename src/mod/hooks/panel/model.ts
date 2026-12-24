@@ -147,10 +147,11 @@ export const TONE: Record<BelayNotice['tone'], { glyph: string; color: string; r
   refuted: { glyph: '✕', color: 'error', rank: 2 },
   stalled: { glyph: '◌', color: 'warning', rank: 3 },
   paused: { glyph: '‖', color: WARN, rank: 4 },
-  holds: { glyph: '✓', color: OK, rank: 5 },
-  stopped: { glyph: '✓', color: 'inactive', rank: 6 },
-  ended: { glyph: '✓', color: 'inactive', rank: 7 },
-  memory: { glyph: '◇', color: 'warning', rank: 8 },
+  changed: { glyph: '▲', color: 'warning', rank: 5 },
+  holds: { glyph: '✓', color: OK, rank: 6 },
+  stopped: { glyph: '✓', color: 'inactive', rank: 7 },
+  ended: { glyph: '✓', color: 'inactive', rank: 8 },
+  memory: { glyph: '◇', color: 'warning', rank: 9 },
 }
 
 export function normNotices(json: unknown): BelayNotice[] {
@@ -181,6 +182,13 @@ export function normNotices(json: unknown): BelayNotice[] {
       const refuted = e.verdict === 'refuted' || (e.passed === false && e.executable !== false)
       if (!holds && !refuted) continue
       mk(holds ? 'holds' : 'refuted', t, `review ${holds ? 'holds' : 'refuted'}${str(e.judged_by) ? ` · ${str(e.judged_by)}` : ''}`, t.slice(0, 8), null, null, t)
+    } else if (kind === 'instructions_changed') {
+      const t = str(e.task_id) ?? '?'
+      const paths = arr(e.paths).map(p => str(p)).filter((p): p is string => !!p)
+      if (!paths.length) continue
+      const more = (num(e.count) ?? paths.length) - Math.min(2, paths.length)
+      const merged = !str(e.merged_into) ? 'not merged' : e.review_held === true ? 'merged, review holds' : e.review_held === false ? 'merged, no review holds' : 'merged'
+      mk('changed', `${t}:${str(e.digest) ?? ''}`, `${t.slice(0, 8)} changes ${paths.slice(0, 2).map(p => clean(p, 60)).join(', ')}${more > 0 ? ` +${more}` : ''} · ${merged}`, '', str(e.command), w, t)
     } else if (kind === 'run_paused') {
       mk('paused', str(e.run_id) ?? '?', `run paused${str(e.paused_by) ? ` by ${str(e.paused_by)}` : ''}`, str(e.run_id) ?? '', null, null)
     } else if (kind === 'notes_unembedded') {

@@ -63,7 +63,7 @@ export type BelayActivity = { idle: boolean; line: string | null; steps: BelaySt
 export type BelayNotice = {
   key: string
   kind: string
-  tone: 'permission' | 'dead' | 'stalled' | 'holds' | 'refuted' | 'paused' | 'ended' | 'stopped' | 'memory'
+  tone: 'permission' | 'dead' | 'stalled' | 'holds' | 'refuted' | 'paused' | 'changed' | 'ended' | 'stopped' | 'memory'
   ts: number | null
   agentId: string | null
   taskId: string | null

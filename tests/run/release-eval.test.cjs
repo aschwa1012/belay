@@ -280,6 +280,12 @@ test('a passed hand-back with commits that break the convention says how many', 
   assert.ok(Buffer.byteLength(three.text, 'utf8') <= RE.WAKE_TEXT_MAX);
 });
 
+test('a hand-back that changes instruction files names them on the same wake, a count when the names do not fit', async () => {
+  const f = (paths) => ({ instruction_files: { paths, count: paths.length } });
+  assert.strictEqual((await landed(doneWith('t1', f(['CLAUDE.md', '.mcp.json'])))).text, `${BASE.slice(0, -1)}; changes instruction files "CLAUDE.md", ".mcp.json".`);
+  assert.match((await landed(doneWith('t1', f([`${'d/'.repeat(80)}CLAUDE.md`])))).text, /; changes 1 instruction file\.$/);
+});
+
 test('no fact, a zero count or an unreadable one adds nothing', async () => {
   for (const cc of [undefined, { count: 0 }, { count: 'x' }, null]) assert.strictEqual((await landed(doneWith('t1', { commit_convention: cc }))).text, BASE);
 });

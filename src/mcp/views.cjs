@@ -97,6 +97,7 @@ function summaryResults(facts, checks) {
   for (const k of ['trigger', 'flaky', 'timed_out', 'uncommitted', 'stale']) if (facts[k] !== undefined && facts[k] !== null) out[k] = facts[k];
   if (facts.env && facts.env.env_fp) { out.env_fp = facts.env.env_fp; if (Array.isArray(facts.env.changed) && facts.env.changed.length) out.env_changed = facts.env.changed.length > 8 ? [...facts.env.changed.slice(0, 8), `and ${facts.env.changed.length - 8} more`] : facts.env.changed; }
   if (facts.commit_convention && facts.commit_convention.count > 0) out.commit_convention = facts.commit_convention.count; // commits that break what is mechanical (a fact, never a check); task_ids names them
+  if (facts.instruction_files && facts.instruction_files.count > 0) out.instruction_files = facts.instruction_files.count; // files that steer an agent, changed by this work (a fact, never a check); task_ids names them
   out.checks = checks.length;
   out.failing = checks.filter((c) => c && !c.passed).map(label);
   const flaky = checks.filter((c) => c && c.passed && c.flaky).map(label);
@@ -177,6 +178,7 @@ function mergedEntry(m) {
   if (m.already === true) e.already = true;
   if (m.judged_by != null) e.judged_by = m.judged_by;
   if (Array.isArray(m.covers) && m.covers.some((id) => id !== m.task_id)) e.covers = m.covers;
+  if (m.instruction_files) e.instruction_files = m.instruction_files.paths; // forced work no evaluation read: this answer is where its instruction changes are told
   return e; // left_out and hook_changed_tree are on the row's own fields
 }
 function integrate(row) {
