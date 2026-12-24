@@ -1,7 +1,8 @@
 'use strict';
 // hooks-off.cjs — `disableAllHooks` in a settings file that a pass-mode agent loads switches every hook off, belay's own with them, and belay leaves it so.
 // Two of belay's things are hooks: the guard on an agent's tool calls (guard.cjs), and the mod that gives an interactive orchestrator its panel and its
-// wakes (src/mod; Claude Code does not load a mod then, measured on 2.1.357). This file finds the setting and says it in one line. It checks nothing.
+// wakes (src/mod; Claude Code does not load a mod then, measured on 2.1.357). This file finds the setting and says it:
+// one line to the user, and a prompt section to such an orchestrator. It checks nothing.
 // Files are ranked as Claude Code documents it: managed, project local, project, user. `find` reads files only; `startLine` also asks git what a task's tree
 // will hold, since workers read their tree's settings and not the project folder's.
 
@@ -55,8 +56,15 @@ async function startLine({ defaults, dir, interactive, ...from }) {
   const agents = [workers, orch && !interactive ? 'the orchestrator' : null].filter(Boolean).join(' and ');
   const acts = [...(workers ? ['pushing or writing to GitHub with gh', 'using git stash'] : []), 'killing processes by name', ...(workers && !(defaults && defaults.allowSubagents) ? ['starting Claude Code or Codex sessions'] : []), 'writing to \\tmp at the root of the drive'];
   const guard = agents ? ` belay's own guards are off too for ${workers ? 'pass-mode ' : ''}${agents}: belay does not stop them from ${acts.slice(0, -1).join(', ')} or ${acts[acts.length - 1]}.` : '';
-  const panel = orch && interactive ? ' This session has no belay panel, and the orchestrator is not told when a worker finishes or fails: ask it to check the run\'s status.' : '';
+  const panel = orch && interactive ? ' This session has no belay panel, and the orchestrator is not told when a worker finishes or fails: it is asked to check every few minutes instead, and you can ask it to check sooner.' : '';
   return `belay run: ${files.join(' and ')} ${files.length > 1 ? 'switch' : 'switches'} all Claude Code hooks off (disableAllHooks).${guard}${panel}`;
 }
 
-module.exports = { find, startLine };
+// The section an interactive pass-mode orchestrator's prompt gains when its session has no hooks, so no wake reaches it; '' for any other launch (a headless
+// one is woken on its stdin, a locked one reads none of these files). `dir`: the folder its session starts in.
+function promptSection({ defaults, dir, interactive, ...from }) {
+  if (!interactive || WS.forType(defaults, 'orchestrator') !== 'pass' || !find({ dir, ...from })) return '';
+  return fs.readFileSync(path.join(__dirname, 'prompts', 'hooks-off.md'), 'utf8').trim();
+}
+
+module.exports = { find, startLine, promptSection };
