@@ -14,6 +14,7 @@
 const crypto = require('node:crypto');
 const reviewWake = require('./review-wake.cjs');
 const { gitWords, commitWho, commitReasonTail, commitFacts } = require('./commit-wake.cjs'); // the failed-commit wake words
+const IW = require('./instruction-wake.cjs'); // the changes to files that steer an agent, as a tail
 const MT = require('./midturn.cjs'); // whether a worker's turn is open (awaitsEvaluation)
 const { forecastTask } = require('../core/conflict-forecast.cjs');
 
@@ -80,7 +81,7 @@ function summaryOf(row, byId, forecasts) {
   const fr = fixRoundsOf(row, byId);
   const fc = forecasts && typeof forecasts.get === 'function' && forecasts.get(`${row.id}:${row.handoff && row.handoff.at}`);
   const review = reviewWake.reviewOf(row); // a review whose verdict check was executable: its facts ride on the wake (review-wake.cjs)
-  return { task_id: row.id, state: row.state, passed: !!r.passed, executable: !!r.executable, checks: ((r.checks) || []).length, failing: failedKinds(row), ...(formWhy(row) ? { why: formWhy(row), form: formOf(row) } : {}), ...(review ? { review } : {}), ...(r.flaky ? { flaky: true } : {}), ...(r.uncommitted ? { uncommitted: true } : {}), ...(r.queued ? { queued: r.queued } : {}), ...(fr ? { fix_rounds: fr } : {}), ...(fc ? { forecast: fc } : {}), ...(foreignOf(row) ? { foreign: foreignOf(row) } : {}), ...(conventionOf(row) ? { convention: conventionOf(row) } : {}) };
+  return { task_id: row.id, state: row.state, passed: !!r.passed, executable: !!r.executable, checks: ((r.checks) || []).length, failing: failedKinds(row), ...(formWhy(row) ? { why: formWhy(row), form: formOf(row) } : {}), ...(review ? { review } : {}), ...(r.flaky ? { flaky: true } : {}), ...(r.uncommitted ? { uncommitted: true } : {}), ...(r.queued ? { queued: r.queued } : {}), ...(fr ? { fix_rounds: fr } : {}), ...(fc ? { forecast: fc } : {}), ...(foreignOf(row) ? { foreign: foreignOf(row) } : {}), ...(conventionOf(row) ? { convention: conventionOf(row) } : {}), ...(IW.factOf(row) ? { instructions: IW.factOf(row) } : {}) };
 }
 
 const unevaluated = (t, runId, workerId) => t.run_id === runId && t.state === 'released' && t.handoff && t.handoff.by === workerId && !t.handoff.stood_down
@@ -274,6 +275,7 @@ function clause(evs, room) {
   // The forecast tails take what room the bare clauses leave (the review render below is given room - 2, so they leave that too).
   let spare = room - 2 - Buffer.byteLength(` ${parts.join('; ')}.`, 'utf8');
   evs.forEach((e, i) => { const t = e.error === 'E_COMMIT' ? commitReasonTail(e, spare) : ''; parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); }); // git's words, after the remedy, in what room is left
+  evs.forEach((e, i) => { const t = IW.tail(e, spare); parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); });
   evs.forEach((e, i) => { const t = foreignTail(e, spare); parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); });
   evs.forEach((e, i) => { const t = conflictTail(e, spare); parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); });
   evs.forEach((e, i) => { const t = e.state === 'done' ? conventionTail(e, spare) : ''; parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); });
@@ -445,7 +447,7 @@ async function enrichWakes(core, runId, events, seen, { holdMs = 0, now = Date.n
     const seq = Math.max(...evs.map((e) => Number(seen.get(e.task_id)) || Number(e.seq) || 0));
     out.push({ event: 'evaluated', worker_id: `eval:${evs[0].task_id}`, turn: 0, seq, task_id: evs[0].task_id, ...(evs.length > 1 ? { task_ids: evs.map((e) => e.task_id) } : {}), text });
   }
-  return out;
+  return require('../core/researcher-changes.cjs').onTurnEnds(core, runId, out, workers); // a researcher's turn end says which files changed while it ran commands
 }
 
 // The receipt of a settled forecast: a ledger event (kind release_forecast), once per forecast, whether or not a wake carried it.

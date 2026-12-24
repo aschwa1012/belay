@@ -98,17 +98,17 @@ test('spawn: effort is on the worker row as effort_requested and on the argv of 
   } finally { await teardown([m2, m1], sb); }
 });
 
-test('spawn: a worker spawned without effort has a null effort_requested and no --effort on any launch', async () => {
+test('spawn: a worker spawned without a type or an effort runs at medium on every launch', async () => {
   const sb = sandbox();
   const core = createFakeCore();
   const m = mgr(sb, core);
   try {
     const row = await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'one', worker_id: 'w2' });
-    assert.strictEqual(row.effort_requested, null);
-    assert.strictEqual(effortOf(lastArgs(sb, 'w2')), null);
+    assert.strictEqual(row.effort_requested, 'medium');
+    assert.strictEqual(effortOf(lastArgs(sb, 'w2')), 'medium');
     await m._waitTurn('w2', 8000);
     await m.pause({ worker_id: 'w2', by: 'operator:1' });
     await m.resume({ worker_id: 'w2', by: 'operator:1' });
-    assert.strictEqual(effortOf(lastArgs(sb, 'w2')), null);
+    assert.strictEqual(effortOf(lastArgs(sb, 'w2')), 'medium');
   } finally { await teardown([m], sb); }
 });

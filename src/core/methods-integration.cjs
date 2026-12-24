@@ -11,9 +11,11 @@ const rows = require('./rows.cjs');
 const G = require('./git.cjs');
 const W = require('./methods-worktree.cjs');
 const { isPathId } = require('./path-id.cjs');
+const { isAside, isAsideOf } = require('./tree-aside.cjs');
 const J = require('./judged.cjs');
 const H = require('./git-hooks.cjs');
-const { runCommand, outputTails, DEFAULT_COMMAND_TIMEOUT_MS, ACCEPTANCE_BUDGET_MS } = require('./evaluate.cjs');
+const { mergeMessage, subjectsOf } = require('./merge-message.cjs');
+const { outputTails, DEFAULT_COMMAND_TIMEOUT_MS, ACCEPTANCE_BUDGET_MS } = require('./evaluate.cjs');
 const { notMerged, stale, checkName } = require('./integration-state.cjs');
 const { pidAlive } = require('./lock.cjs');
 const INC = require('./integration-incremental.cjs');
@@ -112,6 +114,10 @@ async function integrationTree(E, repo, into, args, tasks, abandoned = []) {
   const listed = await G.worktrees(repo);
   const found = listed.find((w) => w.branch === into);
   if (found) {
+    if (isAside(found.path)) { // a merge never lands in a tree that is half removed
+      const made = rows.currentAll(E.store, 'integration').find((r) => r.created_worktree && !r.removed_at && r.worktree && isAsideOf(found.path, r.worktree));
+      throw err('E_PRECONDITION', `an earlier removal of ${into}'s tree was cut and left it at ${found.path}; belay worktree remove --integration ${made ? made.id : '<id>'} finishes it, then repeat the merge`, { path: found.path, integration_id: made ? made.id : null });
+    }
     // A worker working in that tree (or under it) would have the merge land under its edits (check finding 3).
     const w = W.liveWorkerIn(E, found.path);
     if (w) throw err('E_WORKER_LIVE', `worker ${w.id} (${w.state}) works in ${found.path}, where ${into} is checked out; belay does not merge under a live worker`, { worker_id: w.id, state: w.state, path: found.path });
@@ -172,10 +178,12 @@ async function mergeOne(tree, task, target) {
   const empty = sha === task.worktree.base_sha;
   if ((await G.run(tree, ['merge-base', '--is-ancestor', sha, 'HEAD'])).ok) return { ok: true, task_id: task.id, branch: b, sha, already: true, empty, ...facts };
   const judgedTree = await H.expectedTree(tree, sha); // what the merge writes with no hook; a hook that differs is reported
-  const r = await H.runTraced(tree, ['merge', '--no-ff', '--no-edit', '-m', `belay: merge task ${task.id} (${b})`, sha]);
+  const message = mergeMessage(b, await subjectsOf(tree, sha));
+  const r = await H.runTraced(tree, ['merge', '--no-ff', '--no-edit', '-m', message, sha]);
   if (r.ok) {
     const changed = await H.changedTree(tree, task.id, judgedTree, r.hooks || []);
-    return { ok: true, task_id: task.id, branch: b, sha, already: false, ...facts, ...(changed ? { hook_changed_tree: changed } : {}), head_sha: (await G.must(tree, ['rev-parse', 'HEAD'], 'HEAD')).trim() };
+    const instr = target.unjudged ? await require('./instruction-changes.cjs').ofMerge(tree) : null; // no evaluation read this work: its merge does
+    return { ok: true, task_id: task.id, branch: b, sha, already: false, ...facts, ...(instr ? { instruction_files: instr } : {}), ...(changed ? { hook_changed_tree: changed } : {}), head_sha: (await G.must(tree, ['rev-parse', 'HEAD'], 'HEAD')).trim() };
   }
   const u = await G.run(tree, ['diff', '--name-only', '--diff-filter=U', '-z']);
   const files = u.ok ? u.stdout.split('\0').filter(Boolean) : [];
@@ -236,6 +244,7 @@ async function rerun(tasks, tree, reuse, head, beside = null, extra = [], until 
   const fit = until !== null && typeof until === 'object';
   if (fit) until = Date.now() + Math.min(list.reduce((s, c) => s + c.timeout_ms + FIT_OVERHEAD_MS, 0), until.capMs); // a command that is reused costs nothing, so the sum only ever errs long
   const spanMs = fit ? until - Date.now() : ACCEPTANCE_BUDGET_MS;
+  const links = store ? require('./check-unlink.cjs').linksOf(store, tree) : [];
   for (const c of list) {
     const declared = c.source && c.task_timeout_ms && c.task_timeout_ms !== c.integrate_timeout_ms ? { declared_timeout_ms: { task: c.task_timeout_ms, integrate: c.integrate_timeout_ms } } : {}; // each source's own limit, whichever ran
     const mark = { ...(c.source ? { source: c.source } : {}), ...(c.run_level ? { run_level: true } : {}), ...declared, ...(c.covered ? { covered: c.covered } : {}) };
@@ -245,7 +254,7 @@ async function rerun(tasks, tree, reuse, head, beside = null, extra = [], until 
     const t0 = Date.now();
     if (until - t0 <= 0) { checks.push({ argv: c.argv, cwd: c.cwd, timeout_ms: c.timeout_ms, task_ids: c.task_ids, ...mark, executable: false, exit_code: null, ms: 0, timed_out: false, passed: null, not_finished: true, not_run: `the call's commands share a budget of ${spanMs} ms and it was spent` }); continue; }
     const allowed = Math.min(c.timeout_ms, until - t0);
-    const r = await runCommand(c.argv, c.cwd, allowed, { keep: 'ends', register: 'check', activity: true }); // the ends and the failure section, as task.evaluate keeps
+    const r = await require('./check-bash.cjs').runCheck(c.argv, c.cwd, allowed, { links, keep: 'ends', register: 'check', activity: true }); // the ends and the failure section, as task.evaluate keeps
     const concurrent = beside ? beside(t0, Date.now()) : [];
     const killedByBudget = r.timed_out && allowed < c.timeout_ms; // the call's budget ended it, not its own timeout: it did not finish, which is not a failure
     checks.push({
@@ -345,7 +354,7 @@ async function merge(E, caller, args) {
           break;
         }
         await recordHead(E, tree.path, base, by); // the integration branch has moved: belay's record moves with it, now
-        out.merged.push(MRS.withReview({ task_id: m.task_id, branch: m.branch, sha: m.sha, already: m.already, by_this_call: !m.already, empty: !!m.empty, judged_by: m.judged_by, covers: m.covers, ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.hook_changed_tree ? { hook_changed_tree: m.hook_changed_tree } : {}) }, m.already ? undefined : reviewAt));
+        out.merged.push(MRS.withReview({ task_id: m.task_id, branch: m.branch, sha: m.sha, already: m.already, by_this_call: !m.already, empty: !!m.empty, judged_by: m.judged_by, covers: m.covers, ...(m.instruction_files ? { instruction_files: m.instruction_files } : {}), ...(m.left_out ? { left_out: m.left_out } : {}), ...(m.hook_changed_tree ? { hook_changed_tree: m.hook_changed_tree } : {}) }, m.already ? undefined : reviewAt));
         trying = null;
         const left = m.hook_changed_tree && m.hook_changed_tree.uncommitted_files;
         if (left) { // the merge went in, but its tree holds edits the commit does not: nothing more is merged or checked on it

@@ -30,7 +30,7 @@ const COLUMNS = {
 
 // Text in SQLite, parsed objects on the wire (api.md §1).
 const JSON_COLUMNS = {
-  run: ['policy_default', 'orch_model_fallback', 'api_billing'], worker: ['memory_queries', 'tools', 'leases_released', 'cost_estimate', 'model_fallback', 'turn_error', 'surface'], lease: ['tree'],
+  run: ['policy_default', 'orch_model_fallback', 'api_billing', 'background_hold'], worker: ['memory_queries', 'tools', 'leases_released', 'cost_estimate', 'model_fallback', 'turn_error', 'surface'], lease: ['tree'],
   task: ['acceptance', 'files_owned', 'results', 'depends_on', 'handoff', 'worktree', 'answers', 'amended', 'follows_up', 'policy', 'trigger', 'memory_queries'],
   integration: ['task_ids', 'merged', 'conflict', 'error', 'checks', 'junctions', 'forced', 'approver', 'prepared'],
   checkpoint: ['files_touched', 'tool_digest', 'stated'],

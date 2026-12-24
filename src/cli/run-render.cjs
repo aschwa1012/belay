@@ -37,6 +37,9 @@ function renderText(receipt) {
   else if (pl && pl.unchanged === false) lines.push(`plugin copy changed after spawn: ${(pl.changed_files || []).join(', ') || 'unreadable'}`); // ADR 0037 amendment 5 decision 4
   const act = receipt.mode === 'interactive' && receipt.orchestrator && receipt.orchestrator.interactive && receipt.orchestrator.interactive.actual;
   if (act && act.model_changed_by_user) lines.push(`orchestrator model: ${act.model} (chosen by the user with /model; requested ${receipt.orchestrator.model})`);
+  const askedEffort = act && (receipt.orchestrator.interactive.requested || {}).effort;
+  if (askedEffort && act.effort && act.effort !== askedEffort) lines.push(`orchestrator effort: ${act.effort} (requested ${askedEffort})`);
+  if (act && /^(default|plan|acceptEdits)$/.test(act.permission_mode)) lines.push(`orchestrator permission mode at the first message: ${act.permission_mode === 'default' ? 'manual' : act.permission_mode} (belay asked for auto). Outside auto mode Claude Code asks before each belay tool you have not allowed, so the run waited for you. If you did not choose it, a setting or the model rules out auto.`);
   if (act && act.resumed) lines.push(`orchestrator conversation: resumed with /resume (${act.resumed.session_id}); ${act.resumed.error ? `its surface could not be recorded: ${act.resumed.error}` : `its last recorded surface, not checked: model ${act.resumed.model || 'unknown'}, permission mode ${act.resumed.permission_mode || 'unknown'}`}`);
   if (receipt.levers) {
     const rr = receipt.review_rounds === null ? `unknown (${receipt.review_rounds_reason})` : receipt.review_rounds;
@@ -46,6 +49,7 @@ function renderText(receipt) {
   if (costLine) lines.push(costLine);
   const attentionLine = require('./run-attention.cjs').attentionLine(receipt.attention);
   if (attentionLine) lines.push(attentionLine);
+  if (receipt.continue) lines.push(require('./run-continue.cjs').lineOf(receipt.continue, receipt.run_id));
   lines.push(...RI.embedderLines(receipt), ...require('../run/review-scratch.cjs').lines(receipt), ...require('./run-trees.cjs').lines(receipt), ...require('./run-checks.cjs').lines(receipt), ...require('../run/drive-tmp.cjs').lines(receipt)); // ADR 0054 amendment 1: what the close removed
   if (receipt.receipt_path) lines.push(`receipt: ${receipt.receipt_path}`);
   lines.push('');

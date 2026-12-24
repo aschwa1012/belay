@@ -36,6 +36,7 @@ const LC = require('./lifecycle.cjs'); const WT = require('./worker-temp.cjs'); 
 const { createWriteRow } = require('./write-row.cjs');
 const { createStartFail } = require('./start-fail.cjs');
 const SM = require('./spawn-move.cjs');
+const CT = require('./coder-tree.cjs'); // the folder a pass worker is started in: its task's tree
 const LSET = require('./lease-set.cjs'); const HM = require('./home.cjs'); // the unreleased leases a worker holds; the home folder a Claude Code worker starts in (ADR 0089 piece 1)
 // A park's own worst case, the longest one started during a restart's first turn takes to settle (`restart`).
 const PARK_SETTLE_WAIT_MS = INTERRUPT_TIMEOUT_MS + EXIT_TIMEOUT_MS;
@@ -110,8 +111,8 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
     w.notesOn = !!(ctx.memoryLevers && ctx.memoryLevers.notes) && !NR.isJob(w.id); // a review job gets no notes contract
     const adapterLog = L.wireLogPath(w.dir); // every worker adapter logs here (build 12 A1)
     const allowSubagents = !!(agentDefaults && agentDefaults.allowSubagents === true); // workers.allow_subagents: lifts the denied list and the shell-session guard
-    const pass = PA.launchOptions({ mode: w.surfaceMode, user: w.surfaceUser, allowSubagents, typeDenied: require('./deny-tools.cjs').forType(agentDefaults, w.agentType), dataDir: root, runId, exclude: require('./exclusions.cjs').forType(agentDefaults, w.agentType), connectors: w.surfaceMode === 'pass' ? require('./connectors.cjs').forLaunch({ defaults: agentDefaults, type: w.agentType, narrowing: w.passConnectors }) : null }); // null for a locked worker; the user's exclusions and connectors follow the worker's current type
-    w.connectors = pass ? pass.connectors : null; w.deniedTools = pass ? pass.denied : []; w.typeDenied = pass ? pass.typeDenied : []; w.passExcludes = pass ? pass.excludes : []; w.passSources = pass ? pass.settingSources : null; w.passUser = pass ? pass.user.labels : []; w.deniedServers = pass ? pass.user.servers : []; // the argv, the start check and the surface record read these
+    const pass = PA.launchOptions({ mode: w.surfaceMode, user: w.surfaceUser, effort: w.effort, instructionExcludes: (hygiene, user) => CT.excludes(w, hygiene, user), allowSubagents, typeDenied: require('./deny-tools.cjs').forType(agentDefaults, w.agentType), dataDir: root, runId, exclude: require('./exclusions.cjs').forType(agentDefaults, w.agentType), connectors: w.surfaceMode === 'pass' ? require('./connectors.cjs').forLaunch({ defaults: agentDefaults, type: w.agentType, narrowing: w.passConnectors }) : null }); // null for a locked worker; the user's exclusions and connectors follow the worker's current type
+    w.connectors = pass ? pass.connectors : null; w.deniedTools = pass ? pass.denied : []; w.typeDenied = pass ? pass.typeDenied : []; w.passSources = pass ? pass.settingSources : null; w.passUser = pass ? pass.user.labels : []; w.deniedServers = pass ? pass.user.servers : []; // the argv, the start check and the surface record read these
     const { mcpJsonPath, settingsPath, plugins } = L.writeWorkerFiles({
       pass, allowSessions: allowSubagents,
       dir: w.dir, workerId: w.id, runId, dataDir: root, mcpPath, settingsPath: settingsSource, logPath: adapterLog,
@@ -131,9 +132,9 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
       workerId: w.id, runId, dataDir: root, mcpPath, logPath: w.adapterLogPath, notes: w.notesOn,
     });
   }
-  const launch = (w, o) => require('./bind-launch.cjs').launchBound({ core, runId, root, mcpPath, writeRow, shutdownFlags }, w, () => launchNow(w, o)); // ADR 0045: one launch of a worker at a time, its bind opened first
+  const launch = (w, o) => require('./bind-launch.cjs').launchBound({ core, runId, root, mcpPath, writeRow, shutdownFlags, prepare: (x) => CT.prepare(x, { defaults: agentDefaults, core, runId, dataDir: root, project: worktree, writeFilesFor }) }, w, () => launchNow(w, o)); // ADR 0045: one launch of a worker at a time, its bind opened first; before the bind, the mode and the folder follow the worker's current type and task (coder-tree.cjs)
   async function launchNow(w, { resume = null, prompt = null, path = 'spawn' } = {}) { // `path` ('spawn', 'message', 'restart') shapes the advice of an oversized-line refusal
-    const moved = PA.refresh(w, { defaults: agentDefaults, core }); if (moved && await moved) writeFilesFor(w); // the mode follows the worker's current type and task; a change rewrites its launch files. A run with no pass setting gets false, and no await
+    require('./researcher-watch.cjs').begin(w, ctx);
     try { GD.checkLaunch(w); } catch (e) { await GD.refuseLaunch(ctx, w, e, () => PI.pidLive(w)); } // sync and first (Codex's check-then-spawn stays one tick); only a refusal awaits
     const spec = LS.buildChecked(w, exeFor, { resume, prompt }, (sp) => AL.checkCommandLine(sp.exe, sp.args, { workerId: w.id, path })); // before any state change: an oversized line is refused, not thrown by spawn; a Codex prompt that does not fit goes on stdin
     w.argvHash = L.writeArgvJson(w.dir, spec);
@@ -151,9 +152,9 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
     const child = AL.guardSpawn(w.id, () => P.spawnWorker({
       // ADR 0016: `cwd` goes to `buildEnv` too, so `PWD` agrees with the real working directory. 6d:
       // MCP_TOOL_TIMEOUT is set only with permission_prompt, always outside permit_wait_ms's own bound.
-      exe: spec.exe, args: spec.args, cwd: w.worktree,
+      exe: spec.exe, args: spec.args, cwd: spec.cwd,
       env: L.buildEnv(process.env, {
-        substrate: w.substrate, cwd: w.worktree, workerId: w.id, tempDir: WT.make(runId, w.id, { dataDir: root }), connectorsOff: w.surfaceMode === 'pass' && !(w.connectors && w.connectors.allowed.length), connectorsOn: !!(w.connectors && w.connectors.allowed.length),
+        substrate: w.substrate, cwd: spec.cwd, workerId: w.id, tempDir: WT.make(runId, w.id, { dataDir: root }), connectorsOff: w.surfaceMode === 'pass' && !(w.connectors && w.connectors.allowed.length), connectorsOn: !!(w.connectors && w.connectors.allowed.length),
         mcpToolTimeoutMs: w.permissionPrompt ? w.permitWaitMs + 60000 : null,
       }),
       stdin: w.substrate === 'claude-code' ? 'pipe' : 'ignore', input: spec.stdinText, // a Codex prompt on stdin is written and closed by spawnWorker
@@ -206,7 +207,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
       agent = AD.forWorker(agentDefaults, { agent_type, model: modelArg, effort: effortArg, substrate });
       model = agent.model.value;
       effort = agent.effort.value;
-    }
+    } else if (effort === null && substrate === 'claude-code') effort = AD.DEFAULT_EFFORT; // no type: belay states the level here too
     validateSpawnArgs({ substrate, worktree, prompt, task_id, permission_prompt, permit_wait_ms, effort, worker_id, permission_mode });
     const codexSurface = CS.forSpawn(substrate, effort, agent); // a Codex worker: what belay set and what it left to the user's config
     const indexQueries = checkMemoryQueries(memory_queries);
@@ -238,9 +239,8 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
     w.scratchDir = scratch; // a Codex launch adds it as a writable root
     if (substrate === 'codex' && await require('./trusted-instructions.cjs').readsReviewedTree({ core, agentType: agent_type, taskId: task_id })) { w.noProjectDoc = true; try { fs.writeFileSync(path.join(w.dir, 'no-project-doc'), '1'); } catch { /* the launch below still carries the flag; a relaunch of a non-reviewer type would not */ } } // a Codex worker that reads a coder's tree takes no AGENTS.md from it; the marker file carries that across a relaunch
     if (substrate === 'claude-code') {
-      w.instructions = await require('./trusted-instructions.cjs').snapshotFor({ core, worktree: hp ? hp.tree : w.worktree, dir: w.dir, agentType: agent_type, taskId: task_id, dataDir: root, runId }); // spawn only; the run's frozen project files when there are any, else the tree's copy, and for a reviewer the commit's, never its working copy
-      w.instructions = require('./run-instructions.cjs').withGlobal(w.instructions, { dataDir: root, runId, dir: w.dir, surface: mode }); // the user's frozen global file after them, for a pass launch only (the mode of this spawn: a stage job has no agent type and is locked)
-    }
+      w.instructions = CT.loadsOwn(w) ? CT.NO_COPY : await require('./trusted-instructions.cjs').snapshotFor({ core, worktree: hp ? hp.tree : w.worktree, dir: w.dir, agentType: agent_type, taskId: task_id, dataDir: root, runId }); // spawn only; the run's frozen project files when there are any, else the tree's copy, and for a reviewer the commit's, never its working copy; none for a pass worker that loads its own files
+    } w.instructionsTrusted = !!w.surfaceUser; // a reviewer's or a review task's copy
 
     // The worker row comes first, with no pid yet: `task.assign` refuses a worker with no row, and the
     // resume line needs the lease it creates. Only `running` is pid-checked, so this is legitimate.
@@ -476,7 +476,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
       const w = workers.get(worker_id);
       if (!w || !task_id) return false;
       if (scratch && w.substrate === 'codex') w.scratchDir = scratch; // a review given by task_assign: the folder the text names must be writable on the next turn; never cleared by a later task (it is the worker's own, removed at run close)
-      require('./lost-tasks.cjs').noteWorked(w); w.taskId = task_id; w.taskSpec = typeof spec === 'string' ? spec : ''; w.review = review || null; w.handbackRule = rule || ''; w.treeSentence = require('./tree-line.cjs').treeLine(task, w.substrate); LSET.add(w, lease_id, task_id, task);
+      require('./lost-tasks.cjs').noteWorked(w); w.taskId = task_id; w.taskSpec = typeof spec === 'string' ? spec : ''; w.review = review || null; w.handbackRule = rule || ''; w.treeSentence = require('./tree-line.cjs').treeLine(task, w.substrate, CT.goesToTree(w)); LSET.add(w, lease_id, task_id, task); require('./researcher-watch.cjs').begin(w, ctx);
       return true;
     },
     // The note-review brief for a verdict task assigned to this live worker (task_assign appends it, as a spawn does).

@@ -14,21 +14,25 @@ const SHOWN_MAX = 5; // changed paths named per tree in the hand-back
 const norm = (p) => (typeof p === 'string' && p ? p.replace(/[\\]/g, '/').replace(/\/+$/, '').toLowerCase() : null);
 const home = (w) => !!(w && w.worktree && require('./home-folder.cjs').isHome(w.worktree, w.id));
 
-// The run's live task trees other than the task's own: `{ trees: [{ worktree, task_id, task_ids }], capped, total }`.
+// The run's live task trees other than the task's own: `{ trees: [{ worktree, task_id, task_ids }], capped, total }`. The tree the worker's process was
+// started in comes first, also when its own task is over: a command or a project hook that acts on "the current folder" writes there.
 function targetsOf(store, task, worker) {
+  const start = norm(require('./home-folder.cjs').startedIn(worker));
+  const startIn = (k) => !!start && !!k && (start === k || start.startsWith(`${k}/`));
   const own = new Set();
   const mine = RT.reviewedTree(store, { depends_on: [task.id] });
   if (mine && mine.worktree) own.add(norm(mine.worktree));
   if (worker && worker.worktree && !home(worker)) own.add(norm(worker.worktree));
   const byTree = new Map();
   for (const t of rows.currentAll(store, 'task')) {
-    if (t.id === task.id || t.run_id !== task.run_id || t.state === 'done' || t.state === 'cancelled') continue;
+    if (t.id === task.id || t.run_id !== task.run_id) continue;
+    if ((t.state === 'done' || t.state === 'cancelled') && !(t.worktree && !t.worktree.removed_at && startIn(norm(t.worktree.path)))) continue;
     const r = RT.reviewedTree(store, { depends_on: [t.id] });
     const k = r && r.worktree ? norm(r.worktree) : null;
     if (!k || own.has(k)) continue;
     if (byTree.has(k)) byTree.get(k).task_ids.push(t.id); else byTree.set(k, { worktree: r.worktree, task_id: t.id, task_ids: [t.id] });
   }
-  const all = [...byTree.values()];
+  const all = [...byTree.values()].sort((a, b) => Number(startIn(norm(b.worktree))) - Number(startIn(norm(a.worktree)))); // the cap below never drops the start tree
   return { trees: all.slice(0, TREES_MAX), capped: all.length > TREES_MAX, total: all.length };
 }
 

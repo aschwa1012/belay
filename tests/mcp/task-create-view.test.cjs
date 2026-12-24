@@ -20,6 +20,13 @@ test('a task created with its tree answers the tree; a task that inherited one d
   assert.strictEqual(inherited.worktree, undefined);
 });
 
+test('a new tree\'s answer counts and names the Claude Code files left out of it, and is silent when there are none', async () => {
+  const at = async (claude_files) => (await views.viewed('task_worktree', { task_id: 'a' }, async () => row('a', { worktree: { ...tree, claude_files } }))).worktree.claude_files_left_out;
+  const skipped = ['1', '2', '3', '4'].map((n) => ({ path: `.claude/${n}`, reason: 'x' }));
+  assert.deepStrictEqual(await at({ copied: 1, bytes: 1, skipped, skipped_more: 6 }), { count: 10, first: skipped.slice(0, 3) });
+  assert.strictEqual(await at({ copied: 1, bytes: 1, skipped: [] }), undefined);
+});
+
 test('a batch answers one entry per task, in order, each with its own overlaps and warning', async () => {
   const out = await views.viewed('task_create', { tasks: [{}] }, async () => ({ tasks: [row('a', { worktree: tree, overlaps: [{ task_id: 'z' }], warning: 'w' }), row('b')] }));
   assert.deepStrictEqual(out.tasks.map((t) => t.id), ['a', 'b']);

@@ -63,7 +63,7 @@ The orchestrator declares the tasks once, with what depends on what. belay's def
 - when a review holds with should-fix findings, it makes a follow-up task once the work has merged, that the plan builds, reviews and merges the same way;
 - if a worker the plan gave a task dies, belay restarts it once.
 
-These steps are carried out by belay, not re-decided by a model each time, and none of them wakes the orchestrator. It is woken when something needs a decision, for example: the fix-round limit is reached, a merge conflict outlasts its own bound, a step failed, a review cannot be taken (for example, the reviewer would be judging its own work), a merge's checks did not finish, a restarted worker dies or goes silent again, you stop a worker by hand, a worker escalates, the run pauses on its budget, or 80% of a headless run's time bound has passed. It is woken once more when the work is done: every task merged and the merged code's checks passing.
+These steps are carried out by belay, not re-decided by a model each time, and none of them wakes the orchestrator. It is woken when something needs a decision, for example: the fix-round limit is reached, a merge conflict outlasts its own bound, a step failed, a review cannot be taken (for example, the reviewer would be judging its own work), a merge's checks did not finish, a restarted worker dies or goes silent again, you stop a worker by hand, a worker escalates, the run pauses on its budget, or 80% of a headless run's time bound has passed. It is also told, with nothing halted, when a task's work changes instruction files such as `CLAUDE.md`. It is woken once more when the work is done: every task merged and the merged code's checks passing.
 
 An example. Your brief asks for an API endpoint and a settings page that calls it. The orchestrator creates two tasks; the page depends on the endpoint. belay starts a coder on the endpoint, then a reviewer. The review refutes it, so belay sends the findings back to that coder, then the fix back to that reviewer. The review holds, belay merges the endpoint and runs the checks, and only then cuts the page's worktree from the merged branch and starts its coder. None of those steps wakes the orchestrator: unless something needs a decision, its next wake is the one that says both are merged.
 
@@ -89,7 +89,7 @@ belay runs on **Windows 10 and 11 only**. It runs Claude Code on your **Claude s
 |---|---|
 | Windows | 10 or 11 |
 | Node.js | 24.19.0 or later |
-| Claude Code | 2.1.280 or later, logged in with a Claude subscription |
+| Claude Code | 2.1.354 or later, logged in with a Claude subscription |
 | git | on PATH |
 | A project | a git repository with at least one commit |
 | Codex CLI | optional; only for Codex workers |
@@ -120,9 +120,36 @@ belay run --interactive
 - **Your own Claude Code setup.** Claude Code workers and both orchestrators launch on your setup: your settings, plugins, skills, MCP servers and global `CLAUDE.md` load as in a session of your own, except account connectors (off for workers and the headless orchestrator) and the tools that start agents or message other sessions (off for workers), which stay off unless you allow them. To launch them with only belay's tools instead, run `belay settings worker_surface locked`. [docs/known-limits.md](docs/known-limits.md) says what that covers.
 - **Notes.** Workers hand back short facts the code and docs do not tell; later workers on the same project get the few that match their task, marked verified or not, and can search the rest. Notes are kept in the project's store on your machine. `belay memory` reads and manages them; `belay settings memory.notes false` turns them off ([above](#notes-what-one-run-learns-the-next-run-gets)).
 - **Watching and stepping in.** The panel, `belay agents`, `belay tasks`, `belay notices` and `belay status` show the run. `belay message` sends a worker a turn, `belay pause` and `belay resume` park and bring back a worker or a whole run, `belay take-control` moves a task to you, and `belay stop` ends a run and its workers.
-- **Cost and receipts.** The panel and `belay agents` show each agent's estimated cost at API rates; `belay receipts <run-id>` gives each agent's model, turns, tokens, cost, tool calls and checks, and what each Claude Code worker's session had (tools, servers, plugins, the size of its first call). A run pauses at 90% of a `budget_usd` limit, and `belay resume <run-id> --budget <usd>` continues it.
-- **Per-agent models.** The orchestrator runs Opus 5.5, coders and testers Sonnet 5.5, reviewers and researchers Opus 5.5 at effort high. Change them with `belay settings agents.<type>.model <id>` and `agents.<type>.effort <level>`.
+- **Cost and receipts.** The panel and `belay agents` show each agent's estimated cost at API rates; `belay receipts <run-id>` gives each agent's model, turns, tokens, cost, tool calls and checks, and what each Claude Code worker's session had (tools, servers, plugins, the size of its first call). A run pauses once the cost of its finished turns reaches 90% of a `budget_usd` limit, and `belay resume <run-id> --budget <usd>` continues it.
+- **Per-agent models.** The orchestrator runs Opus 5.6 and coders and testers Sonnet 5.6, at effort medium; reviewers and researchers run Opus 5.6 at effort high. An interactive orchestrator keeps your own effort level unless you give it one. Change them with `belay settings agents.<type>.model <id>` and `agents.<type>.effort <level>`.
 - **Clean-up of worktrees.** At the end of a run belay removes the finished worktrees and keeps every branch. The next run removes the finished worktrees a crashed run left. `belay worktree prune` lists the trees of runs that are gone, and `--yes` removes them. Name a branch you land on, such as `origin/main`, with `landed_on` (or `--landed-on`), and work that landed there by a squash pull request is recognised too.
+
+## Your own Claude Code setup in a run
+
+Each agent of a run launches on the run's worker surface, `locked` or `pass`. Set it with `worker_surface` in `belay.config.json`, at the top level or per agent type as `agents.<type>.worker_surface`; the orchestrator's is `agents.orchestrator.worker_surface`.
+
+- `locked`: the agent sees only the tools, instructions and settings belay gives it. None of your settings, plugins, skills, other MCP servers, account connectors, global `CLAUDE.md` or auto memory. Your project's own `CLAUDE.md` and `CLAUDE.local.md` are passed in as they were when the run started.
+- `pass`: the agent runs on your own Claude Code setup (settings, plugins, skills, hooks, MCP servers, built-in tools). It loads your instruction files itself, as your own session does: a worker in the tree of its first task, where it stays while it works later tasks in other trees. Reviewers, and any worker started on a review task, read only your user-level settings, and get the project's `CLAUDE.md` as it was when the run started, so nothing from the tree they judge loads. Codex workers and belay's stage jobs always launch locked.
+
+What you can change for pass-mode agents:
+
+- `workers.allow_subagents`: `true` lets workers use the tools that start agents or message other sessions. Without it they are left out. An orchestrator in pass mode keeps them. It also lets a Claude Code worker's shell start its own `claude` or `codex` session, which belay otherwise blocks.
+- `agents.<type>.deny_tools`: built-in tools a worker type leaves out. A researcher leaves out `Bash`, `PowerShell` and `Monitor` unless you change it.
+- `workers.exclude`, and `agents.<type>.exclude`, which adds to it: lists of `tools`, `mcp_servers`, `plugins` and `instructions` to leave out. An excluded MCP server is not started.
+- `workers.connectors`: the claude.ai account connectors a worker may have, by name; none unless you name them. `agents.<type>.connectors` replaces that list for one type, and a spawn can only narrow it. The headless orchestrator reads only `agents.orchestrator.connectors`. An interactive orchestrator in pass mode keeps your connectors: it is your own session.
+
+```json
+{
+  "worker_surface": "pass",
+  "workers": {
+    "exclude": { "mcp_servers": ["my-local-db"], "plugins": ["noisy-plugin"] },
+    "connectors": ["Gmail"]
+  },
+  "agents": { "reviewer": { "worker_surface": "locked" } }
+}
+```
+
+`belay settings` lists every setting with its value, where it was set and the values it allows (`belay settings --json` adds what each one means); `belay settings <key> <value>` changes one. What each session really had is in `belay receipts` (workers) and in the run's `orchestrator.surface_record` (orchestrator). The limits are in [docs/known-limits.md](docs/known-limits.md).
 
 ## How it works
 

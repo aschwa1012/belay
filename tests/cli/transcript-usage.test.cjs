@@ -36,6 +36,7 @@ test('shipped rates: opus 5.5, hand-computed', (t) => { // 4000 + 40000 + 2000 +
   assert.strictEqual(u.cache_write_assumed_5m, 0);
 });
 test('shipped rates: sonnet 5.5, hand-computed', (t) => { near(usdOf(t, 'claude-sonnet-5-5', TOK).cost_usd, 0.0505); }); // 2000 + 20000 + 1000 + 7500 + 20000 (read $0.10 per million, as the model table says)
+test('shipped rates: opus 5.6 and sonnet 5.6 are priced like the 5.5 rows', (t) => { near(usdOf(t, 'claude-opus-5-6', TOK).cost_usd, 0.101); near(usdOf(t, 'claude-sonnet-5-6', TOK).cost_usd, 0.0505); });
 test('shipped rates: fable 5.1, hand-computed', (t) => { near(usdOf(t, 'claude-fable-5-1', TOK).cost_usd, 0.25); }); // 10000 + 100000 + 2500 + 37500 + 100000
 test('shipped rates: haiku 5.5 small prompt (19000 tokens)', (t) => { near(usdOf(t, 'claude-haiku-5-5', TOK).cost_usd, 0.002575); }); // 100 + 1000 + 100 + 375 + 1000
 test('shipped rates: haiku 5.5 large prompt (159000 tokens), the higher tier', (t) => { // 500 + 5000 + 7500 + 1875 + 5000
@@ -179,6 +180,16 @@ test('agents row: tokens from the transcript, "no rate" note for an unknown mode
   const streamed = { context_tokens: 99, cost_usd: 1.5 }; // the stream already gave usage: the transcript is not consulted
   fillFromTranscript(streamed, d, { id: 'r1', epoch: 1 }, opts);
   assert.deepStrictEqual(streamed, { context_tokens: 99, cost_usd: 1.5 });
+});
+
+test('agents row: the level the session runs at replaces the requested one when they differ', (t) => {
+  const d = tmp(t);
+  const f = path.join(d, 's.jsonl');
+  fs.writeFileSync(f, asst('m1', 'test-model-a', [1, 1, 1, 1], { effort: 'low' }));
+  fs.writeFileSync(`${d}/run-start.json`, JSON.stringify({ run_id: 'r1', mode: 'interactive', epoch: 1, session_file: f }));
+  const row = { context_tokens: null, cost_usd: null, effort: 'high', effort_is: 'requested' };
+  fillFromTranscript(row, d, { id: 'r1', epoch: 1 }, { projectsRoot: d });
+  assert.deepStrictEqual([row.effort, row.effort_is], ['low', 'session transcript']);
 });
 
 test('agents row: a marker outside the projects directory gives n/a and says why', (t) => {

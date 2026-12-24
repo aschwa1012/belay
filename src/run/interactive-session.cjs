@@ -63,6 +63,9 @@ function isPromptRow(e) {
   return true;
 }
 
+// An interactive session is the user's own: these modes (default is manual) never end it. Outside auto the user is asked more, not less.
+const USER_MODES = ['auto', 'default', 'plan', 'acceptEdits'];
+
 function checkSessionFile(text, requested = {}) {
   const floor = requested.versionFloor || MIN_CLAUDE_CODE_VERSION;
   const { entries, error } = parseLines(text);
@@ -71,14 +74,14 @@ function checkSessionFile(text, requested = {}) {
   const facts = { permission_mode: null, model: null, version: null, effort: null, prompted: !!error || entries.some(isPromptRow) };
   if (error) checks.push(fail('parse', error));
 
-  const modes = entries.filter((e) => e.type === 'permission-mode');
-  if (!modes.length) checks.push(absent('permission_mode', '{"type":"permission-mode","permissionMode":...}'));
-  else {
-    facts.permission_mode = modes[0].permissionMode;
-    checks.push(facts.permission_mode === requested.permissionMode
-      ? pass('permission_mode', facts.permission_mode)
-      : fail('permission_mode', `got ${facts.permission_mode}, requested ${requested.permissionMode}`));
-  }
+  // The mode of the first message, from its own row; null when that row names none (a command that is a prompt). It decides nothing.
+  // What can fail is the mode the file began in, and only one that is not the user's to pick here.
+  facts.permission_mode = (entries.find(isPromptRow) || {}).permissionMode || null;
+  const began = (entries.find((e) => e.type === 'permission-mode') || {}).permissionMode;
+  if (began && began !== requested.permissionMode && !USER_MODES.includes(began)) {
+    facts.permission_mode = began;
+    checks.push(fail('permission_mode', `got ${began}, requested ${requested.permissionMode}`));
+  } else checks.push(pass('permission_mode', facts.permission_mode || 'not known'));
 
   const att = entries.filter((e) => e.attachment).map((e) => e.attachment);
   // The model is the assistant entries' `message.model` (E1, I1: claude-sonnet-5-5). A typed-first-message
@@ -122,13 +125,14 @@ function checkSessionFile(text, requested = {}) {
   else {
     facts.version = versioned.version;
     checks.push(compareVersions(facts.version, floor) < 0
-      ? fail('version', `Claude Code ${facts.version} is below the floor ${floor}`)
+      ? fail('version', `Claude Code ${facts.version} is below the floor ${floor}; update Claude Code`)
       : pass('version', facts.version));
   }
 
   const efforts = [...new Set(entries.filter((e) => e.type === 'assistant' && e.effort).map((e) => e.effort))];
   if (efforts.length) facts.effort = efforts[0];
   if (!requested.effort) checks.push(pass('effort', 'none requested'));
+  else if (requested.record && rows.length) checks.push(pass('effort', `recorded: ${efforts.join(', ') || 'none named'} (requested ${requested.effort})`)); // a pass launch: the user's own level (CLAUDE_CODE_EFFORT_LEVEL, /effort) is a fact, not a failure
   else if (!efforts.length) checks.push(absent('effort', '"effort":"<level>" on an assistant entry'));
   else checks.push(efforts.length === 1 && efforts[0] === requested.effort
     ? pass('effort', efforts[0])

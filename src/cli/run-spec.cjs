@@ -36,7 +36,7 @@ const PROMPT_KEYS = ['prompt_file', 'brief_file'];
 // All of it: usage errors here return before the data dir is created, the core is opened, or a
 // process is spawned (TASK.md step 1).
 // `opts.found` is the discovered config (default: discovered from cwd); `opts.effort` is `--effort`, which beats the
-// config's agents.orchestrator.effort.
+// config's agents.orchestrator.effort; `opts.interactive` is `--interactive`, which beats the spec's `mode`.
 // Job ids are a prefix (up to 11), the run id, a hyphen and a base-36 time (up to 9): 40 keeps them inside the 64-character id grammar.
 const RUN_ID_MAX = 40;
 const NO_SPEC_HELP = '; to make one run `belay init --spec`, or start an interactive session without one: `belay run --interactive`';
@@ -125,12 +125,12 @@ function parseSpec(specPath, cwd, opts = {}) {
   const modeKeys = RI.parseModeKeys(spec); // ADR 0037 decision 1
   if (modeKeys.error) return { error: modeKeys.error };
 
-  const orch = AD.forOrchestrator(agents, { model: spec.model, effort: opts.effort || null, builtinModel: L.DEFAULT_ORCHESTRATOR_MODEL });
+  const orch = AD.forOrchestrator(agents, { model: spec.model, effort: opts.effort || null, builtinModel: L.DEFAULT_ORCHESTRATOR_MODEL, interactive: !!opts.interactive || modeKeys.fields.mode === 'interactive' });
   const runId = spec.run_id ? String(spec.run_id) : crypto.randomUUID();
   if (!isPathId(runId)) return { error: pathIdMessage('run_id', runId) };
   if (runId.length > RUN_ID_MAX) return { error: `run_id ${JSON.stringify(runId.slice(0, 50))} is ${runId.length} characters and the limit is ${RUN_ID_MAX}: belay's own job worker ids carry it (archreview-<run_id>-<time>) and must stay within 64` }; // it names the orchestrator's temp directory and prefixes job worker ids
   return {
-    specPath: opts.defaultSpec ? null : specPath, shippedOnly: given.length === 0, worktree, promptFile, promptText, briefFile, briefText, runId, levers, landedOn: landedOn.value,
+    specPath: opts.defaultSpec ? null : specPath, shippedOnly: given.length === 0, worktree, promptFile, promptText, briefFile, briefText, runId, runIdGiven: !!spec.run_id, levers, landedOn: landedOn.value,
     model: orch.model.value, effort: orch.effort.value, agentSettings: { orchestrator: orch }, agentDefaults: agents,
     allowedTools: spec.allowed_tools === undefined ? null : spec.allowed_tools,
     orchestratorDirRaw: spec.orchestrator_dir ? resolveRel(spec.orchestrator_dir) : null,

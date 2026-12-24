@@ -318,7 +318,7 @@ function retriesError(acceptance) {
 
 // `beside(t0, t1)` (ADR 0061 section 4 (b)): the evaluations that ran beside a command, as [{ task_id, overlap_ms }]; a check with
 // any records them as `concurrent`, so a flaky failure can be weighed against load.
-async function runAcceptance(acceptance, worktree, filesOwned, { base, baseSource, integration = null, cancel = null, budgetMs = ACCEPTANCE_BUDGET_MS, beside = null } = {}) {
+async function runAcceptance(acceptance, worktree, filesOwned, { base, baseSource, integration = null, cancel = null, budgetMs = ACCEPTANCE_BUDGET_MS, beside = null, links = [] } = {}) {
   const checks = [];
   const until = Date.now() + budgetMs; // one clock for the task's commands and the run's merge checks (run_level): the whole evaluation stays inside the client's wait
   const commands = (acceptance && Array.isArray(acceptance.commands)) ? acceptance.commands : [];
@@ -336,7 +336,7 @@ async function runAcceptance(acceptance, worktree, filesOwned, { base, baseSourc
     }
     const once = async (room) => {
       let mine = null;
-      const r = await runCommand(c.argv, cwd, Math.min(own, room), { keep: 'ends', register: 'check', activity: true, ...(cancel ? { onChild: (ch) => { mine = ch; cancel.live.add(ch); if (cancel.cancelled) killTree(ch); } } : {}) });
+      const r = await require('./check-bash.cjs').runCheck(c.argv, cwd, Math.min(own, room), { links, keep: 'ends', register: 'check', activity: true, ...(cancel ? { onChild: (ch) => { mine = ch; cancel.live.add(ch); if (cancel.cancelled) killTree(ch); } } : {}) });
       if (mine) cancel.live.delete(mine);
       return r;
     };

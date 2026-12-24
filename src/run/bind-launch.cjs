@@ -66,11 +66,14 @@ async function launchBound(env, w, doLaunch) {
   if (w.launchSlot) throw err('E_SUBSTRATE', `worker ${w.id}: a launch of it is already in progress; one process per turn`, { worker_id: w.id, substrate: w.substrate, state: w.state });
   w.launchSlot = true;
   try {
-    if (!hasBinds(env.core)) {
+    const stops = w.stopCalls || 0;
+    // The folder and the launch files of this launch (coder-tree.cjs prepare), before the bind is written into mcp.json. null: nothing to await.
+    const ready = env.prepare ? env.prepare(w) : null;
+    if (!ready && !hasBinds(env.core)) {
       try { SG.refuse(env.shutdownFlags, `the launch of worker ${w.id}`, { worker_id: w.id, reason: 'shutdown' }); return await doLaunch(); } catch (e) { await settleUnregistered(env, w, e); throw e; } // the refusal and the spawn are one tick
     }
-    const stops = w.stopCalls || 0;
     try {
+      if (ready) await ready;
       await bindWorker(env, w);
       let down = null; try { SG.refuse(env.shutdownFlags, `the launch of worker ${w.id}`, { worker_id: w.id, reason: 'shutdown' }); } catch (e) { down = e; } // a shutdown that began during the bind: same tick as the spawn
       if (down || (w.stopCalls || 0) !== stops) {

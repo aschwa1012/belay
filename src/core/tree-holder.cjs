@@ -102,7 +102,10 @@ function inTree(E, dir, opts = {}) {
   const l = leaseHolders(E, dir, { exceptTask: opts.exceptTask || null, strict: true })[0];
   if (l && l.worker.id !== opts.except) return { ...l.worker, via: 'lease', lease_id: l.lease.id, lease_task_id: l.task.id };
   const r = reviewHolders(E, dir, { strict: true }).find((x) => x.worker.id !== opts.except); // a reviewer in a home folder, with its review open
-  return r ? { ...r.worker, via: 'review_lease', lease_id: r.lease.id, lease_task_id: r.task.id } : null;
+  if (r) return { ...r.worker, via: 'review_lease', lease_id: r.lease.id, lease_task_id: r.task.id };
+  // A pass-mode worker stays in the tree it was started in while it works later tasks in others. It holds no lease here, but a project hook may still write here, and the folder under a process cannot go.
+  const s = rows.currentAll(E.store, 'worker').find((w) => w.id !== opts.except && homeWorker(w) && !TERMINAL_WORKER.has(w.state) && w.pid != null && pidAlive(w.pid) && ((d) => !!d && W().under(d, dir))(HF.startedIn(w)));
+  return s ? { ...s, via: 'process_folder' } : null;
 }
 
 // Is `dir` a folder inside some task's recorded tree: the worker launched there is a tree worker, not a neutral-home one.

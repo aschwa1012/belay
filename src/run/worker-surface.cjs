@@ -1,13 +1,14 @@
 'use strict';
-// worker-surface.cjs — the `worker_surface` setting ("pass" or "locked") and the two pure facts about the user's global
-// instruction file that follow from it. Pure: no fs, no process; the caller gives the home folder and the environment.
+// worker-surface.cjs — the `worker_surface` setting ("pass" or "locked"), and where the user's own Claude Code config lies.
+// Pure: no fs, no process; the caller gives the home folder and the environment.
 //
-// `pass` is the default: a setting left out means pass. `locked` is the fixed launch of earlier versions, kept as a value. `pass` launches a Claude Code worker on the user's own setup (pass-argv.cjs: a reviewer, and a worker on a review task, read only the user source;
-// deny_tools leaves tools out; stage jobs and Codex stay locked) and gives every pass agent a copy of the user's global instruction file, frozen at run start (run-instructions.cjs).
+// `pass` is the default: a setting left out means pass. It launches a Claude Code worker on the user's own setup (pass-argv.cjs: a reviewer, and a worker on a review task, read only the user source;
+// deny_tools leaves tools out; stage jobs and Codex stay locked), with Claude Code loading the instruction files itself (coder-tree.cjs, pass-orchestrator.cjs).
+// `locked` is the fixed launch of earlier versions, kept as a value.
 
 const MODES = ['pass', 'locked'];
 const DEFAULT = require('../core/surface-default.cjs'); // an absent setting means this (pass); the one place it lives
-const TYPES = ['coder', 'tester', 'reviewer', 'researcher', 'orchestrator']; // the agent types a setting can name (agent-defaults.cjs AGENT_KEYS)
+const WORKERS = ['coder', 'tester', 'reviewer', 'researcher', null]; // the worker types a setting can name (agent-defaults.cjs WORKER_TYPES), and a worker spawned with no type
 
 // Config value -> a mode, or null when it is not one (the caller refuses a file that holds such a value).
 const check = (v) => (MODES.includes(v) ? v : null);
@@ -31,21 +32,14 @@ function recorded(w) {
   return w && Array.isArray(w.rowToolsRaw) ? 'locked' : null;
 }
 
-// Does any agent of the run resolve to `pass`? Only then does the run read and copy the user's global file at all.
-const anyPass = (defaults) => TYPES.some((t) => forType(defaults, t) === 'pass');
+// Can any worker of the run resolve to `pass`? A run in which none can asks nothing more at a launch.
+const anyPass = (defaults) => WORKERS.some((t) => forType(defaults, t) === 'pass');
 
-// Where Claude Code reads the user's global instruction file: `CLAUDE.md` in its config directory, which is `CLAUDE_CONFIG_DIR`
-// when that is set and `<home>/.claude` otherwise (the probe's case c15 loaded the file from there).
-function globalFile({ home, env = {} }) {
+// Claude Code's config directory, where it reads the user's global instruction file and rules: `CLAUDE_CONFIG_DIR` when that is set and
+// `<home>/.claude` otherwise.
+function configDir({ home, env = {} }) {
   const dir = env.CLAUDE_CONFIG_DIR || `${String(home).replace(/[\\/]+$/, '')}/.claude`;
-  return `${String(dir).replace(/\\/g, '/').replace(/\/+$/, '')}/CLAUDE.md`;
+  return String(dir).replace(/\\/g, '/').replace(/\/+$/, '');
 }
 
-// A launch whose setting sources are left at Claude Code's default (`settingSources` null: no flag) loads the live global file by
-// itself (probe case c15). With `--setting-sources user` it does not (c14), and with the empty value it does not either. Returns the
-// `claudeMdExcludes` entries that keep the frozen copy the only one, so the file is not loaded twice (probe case c16).
-function globalExcludes({ settingSources = null, file }) {
-  return settingSources === null || settingSources === undefined ? [file] : [];
-}
-
-module.exports = { MODES, DEFAULT, check, explicit, forType, recorded, anyPass, globalFile, globalExcludes };
+module.exports = { MODES, DEFAULT, check, explicit, forType, recorded, anyPass, configDir };

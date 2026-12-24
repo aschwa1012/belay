@@ -45,6 +45,7 @@ function createPolicyWatcher({ core, runId, enabled = false, dataDir = null }) {
     last = derive(snap);
     const out = [];
     for (const e of last) if (!sent.has(e.uid)) { sent.add(e.uid); out.push(wakeOf(e)); }
+    for (const w of require('./instruction-wake.cjs').planWakes(snap, seen && seen.ownedBy)) { const k = `${w.worker_id}:${w.key}`; if (!sent.has(k)) { sent.add(k); out.push(w); } } // work that changes files that steer an agent: told at its evaluation, halting nothing
     let done = require('./done-wake.cjs').doneOf(snap, last); // ADR 0074 amendment 4: the one routine wake, when every planned task has gone the whole way
     if (done && !sent.has(`done:${done.key}`)) {
       sent.add(`done:${done.key}`);

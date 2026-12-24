@@ -1,5 +1,5 @@
 'use strict';
-// review-stage.cjs — the Opus 5.5 archive reviewer ("hold, then decide"), a stage of run close after the scrub. The run manager spawns
+// review-stage.cjs — the archive reviewer (lever archive_review_model, Opus 5.6 by default; "hold, then decide"), a stage of run close after the scrub. The run manager spawns
 // one read-only child that clears the WHOLE held queue of the project in one spawn, with no item cap, under its wall cap and its cost
 // cap (the recorded cost is the binding check). It runs when the queue has at least `review_min_held` marks, or the oldest has waited
 // `review_max_age_runs` runs, or a mark targets a note a review verified, and ONLY when the lever `archive_review_auto` is true (default

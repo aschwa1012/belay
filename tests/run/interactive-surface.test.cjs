@@ -106,7 +106,7 @@ test('the real C1 session excerpt passes and yields the facts', () => {
 });
 
 const SESSION_MUTATIONS = [
-  ['permission_mode', (t) => t.replace(/"permissionMode":"auto"/g, '"permissionMode":"default"'), /got default, requested auto/],
+  ['permission_mode', (t) => t.replace(/"permissionMode":"auto"/g, '"permissionMode":"dontAsk"'), /got dontAsk, requested auto/],
   ['model', (t) => t.replace(/claude-sonnet-5-5/g, 'claude-haiku-4-5'), /claude-haiku-4-5/],
   ['version', (t) => t.replace(/"version":"2\.1\.293"/g, '"version":"2.1.100"'), /below the floor/],
   ['effort', (t) => t.replace(/"effort":"medium"/g, '"effort":"low"'), /got low, requested medium/],
@@ -135,11 +135,10 @@ test('session: a memory-typed attachment is a leak too', () => {
 test('session: an empty file or one with only the leading entries is pending, not failed', () => {
   const e = S.checkSessionFile('', REQ);
   assert.strictEqual(e.ok, null);
-  assert.ok(e.pending.includes('permission_mode') && e.pending.includes('model'));
+  assert.ok(e.pending.includes('version') && e.pending.includes('model'));
   const head = SESSION.split('\n').slice(0, 2).join('\n') + '\n'; // mode + permission-mode only
   const r = S.checkSessionFile(head, REQ);
   assert.strictEqual(r.ok, null);
-  assert.ok(!r.pending.includes('permission_mode'));
   assert.ok(r.pending.includes('model') && r.pending.includes('effort'));
 });
 
@@ -402,13 +401,13 @@ test('gate: a first assistant reply arriving at 200 s passes the session half', 
   g.stop();
 });
 
-test('gate: a missing stage-1 entry (permission-mode) still fails at settleMs even while the reply is pending', async () => {
-  const noMode = rd('session-i2.jsonl').split('\n').filter((l) => !l.includes('"type":"permission-mode"')).join('\n');
-  const env = fakeEnv({ D: DEBUG_P, [SPATH]: noMode });
+const noVersion = (name) => rd(name).replace(/"version":"[^"]*"/g, '"version":null');
+test('gate: a missing stage-1 entry (version) still fails at settleMs even while the reply is pending', async () => {
+  const env = fakeEnv({ D: DEBUG_P, [SPATH]: noVersion('session-i2.jsonl') });
   const g = mk(env, { requested: E1_REQ });
   const s = watch(g.session);
   env.advance(15000); await tick();
-  assert.strictEqual(s.value.failed, 'permission_mode');
+  assert.strictEqual(s.value.failed, 'version');
   g.stop();
 });
 
@@ -495,16 +494,15 @@ test('gate: a missing version line before the session is reached fails nothing, 
   g.stop();
 });
 
-test('gate: a session lacking permission-mode fails at firstMessage + settleMs, naming it', async () => {
-  const noMode = rd('session-e1.jsonl').split('\n').filter((l) => !l.includes('"type":"permission-mode"')).join('\n');
-  const env = fakeEnv({ D: DEBUG_P, [SPATH]: noMode });
+test('gate: a session lacking a version fails at firstMessage + settleMs, naming it', async () => {
+  const env = fakeEnv({ D: DEBUG_P, [SPATH]: noVersion('session-e1.jsonl') });
   const g = mk(env, { requested: E1_REQ });
   const s = watch(g.session);
   env.advance(14750); await tick();
   assert.strictEqual(s.done, false);
   env.advance(250); await tick();
   assert.strictEqual(s.value.ok, false);
-  assert.strictEqual(s.value.failed, 'permission_mode');
+  assert.strictEqual(s.value.failed, 'version');
   g.stop();
 });
 
@@ -530,7 +528,7 @@ test('gate: no session file anywhere fails session_file_missing at firstMessage 
 });
 
 test('gate: a session value that differs resolves ok false at once', async () => {
-  const env = fakeEnv({ D: DEBUG_P, [SPATH]: rd('session-e1.jsonl').replace(/"permissionMode":"auto"/g, '"permissionMode":"plan"') });
+  const env = fakeEnv({ D: DEBUG_P, [SPATH]: rd('session-e1.jsonl').replace(/"permissionMode":"auto"/g, '"permissionMode":"dontAsk"') });
   const g = mk(env, { requested: E1_REQ });
   const r = await g.session;
   assert.strictEqual(r.ok, false);
@@ -545,13 +543,13 @@ test('gate: stop() resolves pending halves with reason stopped and every fact le
   env.advance(500);
   assert.ok(env.timerCount() > 0);
   const cur = g.current();
-  assert.strictEqual(cur.session.facts.permission_mode, 'auto');
+  assert.strictEqual(cur.session.facts.session_file, SPATH);
   assert.strictEqual(cur.debug.facts.version, '2.1.293');
   g.stop();
   const d = await g.debug;
   const s = await g.session;
   assert.strictEqual(d.ok, null); assert.strictEqual(d.reason, 'stopped'); assert.strictEqual(d.facts.version, '2.1.293');
-  assert.strictEqual(s.ok, null); assert.strictEqual(s.reason, 'stopped'); assert.strictEqual(s.facts.permission_mode, 'auto');
+  assert.strictEqual(s.ok, null); assert.strictEqual(s.reason, 'stopped');
   assert.strictEqual(s.facts.session_file, SPATH);
   assert.strictEqual(await g.firstMessage, null, 'a mode-only session file holds no prompt: not reached');
   assert.strictEqual(env.timerCount(), 0);
@@ -590,19 +588,18 @@ test('gate: finalize() sees a leak line that arrived after the last poll', async
   assert.strictEqual(r.debug.failed, 'skills');
 });
 
-test('gate: finalize() with a first message but no assistant entry fails no_assistant_reply_before_exit; a missing permission-mode still names itself', async () => {
+test('gate: finalize() with a first message but no assistant entry fails no_assistant_reply_before_exit; a missing version still names itself', async () => {
   const env = fakeEnv({ D: DEBUG_P, [SPATH]: rd('session-i2.jsonl') });
   const g = mk(env, { requested: { ...REQ, effort: null } });
   const r = await g.finalize();
   assert.strictEqual(r.session.ok, false);
   assert.strictEqual(r.session.failed, 'no_assistant_reply_before_exit');
   assert.match(r.session.detail, /model/);
-  const noMode = rd('session-e1.jsonl').split('\n').filter((l) => !l.includes('"permission-mode"')).join('\n');
-  const env2 = fakeEnv({ D: DEBUG_P, [SPATH]: noMode });
+  const env2 = fakeEnv({ D: DEBUG_P, [SPATH]: noVersion('session-e1.jsonl') });
   const g2 = mk(env2, { requested: E1_REQ });
   const r2 = await g2.finalize();
   assert.strictEqual(r2.session.ok, false);
-  assert.strictEqual(r2.session.failed, 'permission_mode');
+  assert.strictEqual(r2.session.failed, 'version');
 });
 
 test('gate: finalize() with no first message resolves both halves ok null, reason not reached, and firstMessage null', async () => {

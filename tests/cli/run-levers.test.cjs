@@ -74,7 +74,7 @@ test('levers: substituteLevers replaces every placeholder, counts them, and pass
   assert.strictEqual(plain.text, 'no placeholders here\n');
   assert.deepStrictEqual(plain.substituted, { max_fix_rounds: 0, fix_cutoff_rule: 0 });
   const orch = substituteLevers('{{fix_cutoff_rule}}', { max_fix_rounds: 2, fix_cutoff: 'orchestrator' }, 600000).text;
-  for (const part of ['survived a fix round', 'new regression', 'outside the task', 'stop-and-surface', 'report a refuted step as passing',
+  for (const part of ['survived a fix round', 'new regression', 'outside the task', 'name the open blocking findings', 'report a refuted step as passing',
     'the run\'s time bound (600000 ms from its start) is near, judged by the time now (`date -u` in a shell)']) {
     assert.ok(orch.includes(part), `the orchestrator rule names "${part}"`);
   }
@@ -86,7 +86,7 @@ test('levers: substituteLevers replaces every placeholder, counts them, and pass
   assert.ok(at.includes('the run\'s time bound (600000 ms from its start, 2026-11-06T12:00:00.000Z, so 2026-11-06T12:10:00.000Z, later by any time the run is paused) is near, judged by the time now (`date -u` in a shell)'), at);
   assert.ok(!substituteLevers('{{fix_cutoff_rule}}', { max_fix_rounds: 2, fix_cutoff: 'orchestrator' }, 0, { startedAt: Date.UTC(2026, 10, 6) }).text.includes('2026-'), 'no bound: no times');
   assert.match(none, /The run has no time bound\./);
-  assert.match(none, /owned set\. Name the condition/);
+  assert.match(none, /owned set\. Then end the run and name the open blocking findings/);
 });
 
 test('run: bad max_fix_rounds and fix_cutoff exit 2 before anything is created; good values run', () => {
@@ -186,7 +186,7 @@ test('template: the shipped orchestrator prompt has both placeholders and the fo
   assert.ok(!/\bland\b/.test(text), 'no "land" wording');
   const done = substituteLevers(text, { max_fix_rounds: 2, fix_cutoff: 'orchestrator' }, 0);
   assert.ok(!done.text.includes('{{'), 'substitution leaves no placeholder');
-  assert.deepStrictEqual(done.substituted, { max_fix_rounds: 2, fix_cutoff_rule: 1 });
+  assert.deepStrictEqual(done.substituted, { max_fix_rounds: 2, fix_cutoff_rule: 1, docs_dir: 1 });
 });
 
 // ---- ADR 0041 decision 1: the spec's `memory` block ----

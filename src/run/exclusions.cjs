@@ -4,7 +4,7 @@
 // `enabledPlugins` keys) and `instructions` (instruction-file paths or globs). Pure: no fs, no process; agent-defaults.cjs and
 // settings-keys.cjs require it, so `belay settings` lists the block without loading a run module.
 //
-// belay adds no exclusion of its own. Nothing here knows an agent type or a mode: pass-argv.cjs applies the result to whatever
+// The user's exclusions only: the instruction files belay itself leaves out of a launch are not here. Nothing here knows an agent type or a mode: pass-argv.cjs applies the result to whatever
 // launches in pass mode.
 
 const KINDS = ['tools', 'mcp_servers', 'plugins', 'instructions'];
@@ -59,7 +59,7 @@ function forType(defaults, type) {
 
 // What a launch does with the lists: `denied` (the tools) joins the `--disallowedTools` list, `servers` become `deniedMcpServers` entries
 // in belay's settings file (the server is then never started; `--disallowedTools mcp__<server>` only hid its tools and left it
-// connected), `plugins` become `enabledPlugins: false` entries, `instructions` join `claudeMdExcludes`, and `labels` are what the
+// connected), `plugins` become `enabledPlugins: false` entries, `instructions` join `claudeMdExcludes` with a leading `~` made the home folder, and `labels` are what the
 // surface record states (names only: a path may sit under the user's folder, so an instruction exclusion is a count).
 function apply(ex) {
   const e = ex || EMPTY();
@@ -67,7 +67,7 @@ function apply(ex) {
     denied: [...e.tools],
     servers: [...e.mcp_servers],
     plugins: [...e.plugins],
-    instructions: [...e.instructions],
+    instructions: e.instructions.map((p) => p.replace(/^~(?=\/|$)/, () => require('node:os').homedir().replace(/\\/g, '/'))), // Claude Code does not expand `~` in claudeMdExcludes (measured on 2.1.357)
     labels: [
       ...e.tools.map((t) => `tool ${t}`),
       ...e.mcp_servers.map((s) => `mcp server ${s}`),

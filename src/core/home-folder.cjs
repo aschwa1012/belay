@@ -1,5 +1,5 @@
 'use strict';
-// home-folder.cjs — pure. The folder a Claude Code worker is launched in when it goes to its task's tree (proposed ADR 0089 piece 1) is
+// home-folder.cjs — pure but for startedIn. The folder a Claude Code worker is launched in when it goes to its task's tree (proposed ADR 0089 piece 1) is
 // <data>/workers/<worker id>/home: belay makes it, it lies in no tree and in no indexed folder. A worker row carries only its folder,
 // so "this worker's folder is a home" is read from the folder's shape: it is exactly that path for that worker. The core asks it where a
 // worker's folder would otherwise be taken for the tree the worker is working in (task-holds.cjs, work-tree.cjs).
@@ -38,4 +38,11 @@ function lastTree(tasks, w) {
   return named && !namedHanded ? named : best ? best.path : named;
 }
 
-module.exports = { homeOf, isHome, isAnyHome, lastTree, HOME_NAME };
+// The folder a home worker's process was last started in, when that was not its home: a pass-mode worker is started in its task's tree. The run manager writes it
+// beside the home (home.json `cwd`) before each launch. null when there is none. Read only where a tree is about to be removed or replaced under a process.
+function startedIn(w) {
+  if (!w || !isHome(w.worktree, w.id)) return null;
+  try { const j = JSON.parse(require('node:fs').readFileSync(`${String(w.worktree).replace(/[\\/]+$/, '')}/../home.json`, 'utf8')); return typeof j.cwd === 'string' && j.cwd ? j.cwd : null; } catch { return null; }
+}
+
+module.exports = { homeOf, isHome, isAnyHome, lastTree, startedIn, HOME_NAME };

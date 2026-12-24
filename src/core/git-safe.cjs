@@ -5,7 +5,8 @@
 // - git is the absolute path found in the absolute PATH entries, never a bare name and never the cwd.
 // - The environment drops every inherited GIT_* variable (GIT_DIR, GIT_CONFIG_PARAMETERS and GIT_CONFIG_COUNT inject
 //   config) and sets GIT_CONFIG_NOSYSTEM, GIT_ATTR_NOSYSTEM, GIT_OPTIONAL_LOCKS=0 (status writes no index: invariant 6),
-//   GIT_TERMINAL_PROMPT=0, GIT_NO_LAZY_FETCH=1 and a `cat` pager.
+//   GIT_TERMINAL_PROMPT=0, GIT_NO_LAZY_FETCH=1 and a `cat` pager. A read that compares or hashes content leaves
+//   GIT_CONFIG_NOSYSTEM out (`lineEndings`, prepare).
 // - PRE: `--no-pager` and `-c` settings for no fsmonitor program, no signature check, no pager, no index refresh by diff,
 //   and a hooks path that can never be a directory; then filterOverrides switches off every clean, smudge and process
 //   filter named outside the global and system configs, and passes the system config's filter keys back as `-c`.
@@ -48,21 +49,19 @@ const badKey = (k) => k.includes('=') || /[\x00-\x1f]/.test(k);
 // A clean or process filter named in the repository's own config runs on a plain `git status` of a stat-dirty file
 // (the ADR 0054 evidence). Every filter driver named outside the global and system configs (local, worktree, an include
 // of them) is switched off with belay's own `-c`; a driver name git's `-c` cannot carry (one holding '=') refuses the
-// read. The system config is not read (GIT_CONFIG_NOSYSTEM), so its filter keys, which only an administrator writes (Git
+// read. Most reads leave the system config out (GIT_CONFIG_NOSYSTEM), so its filter keys, which only an administrator writes (Git
 // for Windows installs git-lfs there), are read on their own and passed back as `-c`: without them a stat-dirty LFS file
-// reads as changed. The same system read takes the core keys that run nothing (CORE_KEYS), passed back the same way, since
-// GIT_CONFIG_NOSYSTEM drops them too: every read gets core.fscache (a cache switch Git for Windows sets there; without it a
-// status of a large tree costs several times as long), and a read that hashes content (`lineEndings`: judged.cjs's add -A
-// into a temporary index) also gets core.autocrlf, core.eol, core.safecrlf and core.symlinks, so content hashes as a commit of
-// it would. One read, so a prepare spawns two git config calls, as before the core keys; nothing is cached across calls, since
-// the system config can change under a long-lived owner. `run(git, argv, { cwd, env, timeoutMs, maxOut, system })` resolves
-// `{ code, out: Buffer, total, kept, errTail }`; `system: true` reads with the system config.
-const CONTENT_KEYS = new Set(['core.autocrlf', 'core.eol', 'core.safecrlf', 'core.symlinks']);
-const CORE_KEYS = new Set(['core.fscache', ...CONTENT_KEYS]);
-async function filterOverrides(run, git, cwd, env, timeoutMs, { lineEndings = false } = {}) {
+// reads as changed. core.fscache is passed back the same way (a cache switch Git for Windows sets there; without it a status of a
+// large tree costs several times as long). The keys that decide how content is read (core.autocrlf, core.eol, core.safecrlf,
+// core.symlinks) are never passed back: a `-c` beats every config file, in the tree and in its submodules, and a submodule does not
+// read the tree's own config, so no `-c` is right for both. A read that needs them (`prepare`'s `lineEndings`) runs with the system
+// config on. Nothing is cached across calls, since the system config can change under a long-lived owner.
+// `run(git, argv, { cwd, env, timeoutMs, maxOut, system })` resolves `{ code, out: Buffer, total, kept, errTail }`; `system: true`
+// reads with the system config.
+async function filterOverrides(run, git, cwd, env, timeoutMs) {
   // One read, with the system config on, tags each entry with its scope (`scope\0key\nvalue\0`): the system entries are passed back
   // and the entries of any other scope but global are switched off, so a hardened read costs one config spawn, not two.
-  const r = await run(git, ['--no-pager', 'config', '--null', '--show-scope', '--get-regexp', '^(filter\.|merge\..+\.driver$|core\.(fscache|autocrlf|eol|safecrlf|symlinks)$)'], { cwd, env, timeoutMs, maxOut: 65536, system: true });
+  const r = await run(git, ['--no-pager', 'config', '--null', '--show-scope', '--get-regexp', '^(filter\.|merge\..+\.driver$|core\.fscache$)'], { cwd, env, timeoutMs, maxOut: 65536, system: true });
   if (r.code === 1 && r.total === 0) return []; // no such key anywhere
   if (r.code !== 0) throw checkFailed('git config', r);
   if (r.total > r.kept) throw tooMany();
@@ -76,11 +75,10 @@ async function filterOverrides(run, git, cwd, env, timeoutMs, { lineEndings = fa
     const key = nl < 0 ? entry : entry.slice(0, nl);
     if (scope === 'global') continue;
     if (scope === 'system') {
-      if (badKey(key)) continue; // cannot be passed back; the filter stays absent, as NOSYSTEM leaves it
-      const core = key.toLowerCase();
-      if (CORE_KEYS.has(core) && (nl < 0 || (CONTENT_KEYS.has(core) && !lineEndings))) continue;
-      if (/^merge\./i.test(key)) continue; // an administrator's driver is not passed back: NOSYSTEM leaves it absent
-      out.push('-c', nl < 0 ? key : `${CORE_KEYS.has(core) ? core : key}=${entry.slice(nl + 1)}`);
+      if (badKey(key)) continue; // cannot be passed back; in a read without the system config the filter stays absent
+      if (/^merge\./i.test(key)) continue; // an administrator's driver is not passed back: it stays absent in a read without the system config
+      if (/^core\./i.test(key) && nl < 0) continue;
+      out.push('-c', nl < 0 ? key : `${key}=${entry.slice(nl + 1)}`);
       continue;
     }
     const mm = /^merge\.(.+)\.driver$/i.exec(key);
@@ -101,23 +99,24 @@ async function filterOverrides(run, git, cwd, env, timeoutMs, { lineEndings = fa
 }
 // The hardened setup for one worktree: git's path, the environment and the filter overrides, read once. A caller making several
 // reads of one tree (a review snapshot) prepares once and passes it to each safeGit. Resolves { git, env, filters } or { error }.
-// `lineEndings` adds the system content keys (filterOverrides), for a caller that hashes content.
+// `lineEndings`, for a caller that compares or hashes content: its reads run with the system config on, at the system's own rank, so the
+// tree and each submodule read their files as plain git does. Only an administrator writes that config; PRE and the filters still win.
 // `register` is the spawn-register kind of the config reads ('check' by default: every caller is the core reading a worker's or an
 // integration tree, whose config and hooks are a worker's code; null: none).
 async function prepare(cwd, timeoutMs, env = process.env, { lineEndings = false, register = 'check', onChild = null } = {}) {
   const { runCommand } = require('./evaluate.cjs'); // lazy: evaluate.cjs requires this module
   const git = findGit(env);
   if (!git) return { error: 'git was not found on PATH' };
-  const base = gitEnv(env);
+  const { GIT_CONFIG_NOSYSTEM, ...withSystem } = gitEnv(env);
+  const base = { ...withSystem, GIT_CONFIG_NOSYSTEM };
   const run = async (g, argv, { cwd: c, timeoutMs: t, maxOut, system }) => {
-    const e = { ...base };
-    if (system) delete e.GIT_CONFIG_NOSYSTEM;
+    const e = system ? withSystem : base;
     const r = await runCommand([g, ...argv], c, t, { env: e, tail: maxOut, register, ...(onChild ? { onChild: (ch) => onChild(ch, argv) } : {}) });
     const out = Buffer.from(r.stdout || '', 'utf8');
     return { code: r.executable ? r.exit_code : -1, out, total: r.truncated ? out.length + 1 : out.length, kept: out.length, errTail: String(r.stderr || r.spawn_error || '') };
   };
   try {
-    return { git, env: base, filters: await filterOverrides(run, git, cwd, env, timeoutMs, { lineEndings }) };
+    return { git, env: lineEndings ? withSystem : base, filters: await filterOverrides(run, git, cwd, env, timeoutMs) };
   } catch (e) { return { error: e.message }; }
 }
 

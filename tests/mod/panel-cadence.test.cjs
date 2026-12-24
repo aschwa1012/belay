@@ -71,6 +71,22 @@ test('a failing part keeps the previous value for that part and is reported, whi
   assert.strictEqual(snap.goodAt, good.goodAt, 'a round with a failed part is not "all fresh"');
 });
 
+test('the notices list says when it was never read, is not current, or lacks the notes', () => {
+  const watch = { runId: 'r-1', dataDir: 'C:/d', cli: null, node: null, orchDir: null, fixed: false, error: null };
+  const round = (prev, notices) => F.buildSnapshot({ watch, prev, now: 100, agents: { json: { run_id: 'r-1', agents: [] } }, notices, transcript: null, settings: null });
+  const failed = { error: 'belay notices r-1 exit 1: store busy' };
+  const never = round(null, failed);
+  assert.deepStrictEqual([never.noticesUnread.gap, never.noticesUnread.why], ['never', 'store busy']);
+  assert.strictEqual(round(never, null).noticesUnread.gap, 'never', 'a round cut short before the read does not count as one');
+  const held = { kind: 'notes_held', count: 2, by_project: { acme: 2 } };
+  const good = round(never, { json: { events: [held] } });
+  assert.strictEqual(good.noticesUnread, null);
+  assert.strictEqual(round(good, failed).noticesUnread.gap, 'round');
+  const partial = round(good, { json: { events: [], not_read: { what: 'notes and more', why: 'refused', do: 'open another terminal' } } });
+  assert.deepStrictEqual(partial.noticesUnread, { gap: 'notes', why: 'Missing: notes and more. refused', fix: 'open another terminal' });
+  assert.strictEqual(partial.held.count, 2, 'the held notes last read stand');
+});
+
 test('roundParts: a round the verb cut at its own deadline is slow, so the panel backs off', () => {
   const r = F.roundParts({ json: { partial: true, parts: { agents: { json: {} }, notices: { json: {} }, awaiting: null, transcript: null, settings: null } } });
   assert.strictEqual(r.slow, true);

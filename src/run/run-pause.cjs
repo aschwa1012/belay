@@ -20,8 +20,9 @@ function resumeWakeText(by, resumed, left, held) {
   return build(0).slice(0, 220);
 }
 
-function createRunPauseControl({ runId, core, hook, pauseWorker, resumeWorker, stopInFlight, beforeResume, afterResume, interactive = false }) {
+function createRunPauseControl({ runId, core, hook, pauseWorker, resumeWorker, stopInFlight, beforeResume, afterResume, onPaused, interactive = false }) {
   let inFlight = null; // { op: 'pause'|'resume', promise }
+  let untold = null; // `by` of a pause that took hold and was not yet handed to onPaused
   // ADR 0037 wave 2 fix: an interactive run has no run-hold, so this process's own memory is the ground truth for
   // "paused" (a stale paused_at carried across a reattach does not count) and the wake publisher's hold.
   let interactivePaused = false;
@@ -143,6 +144,7 @@ function createRunPauseControl({ runId, core, hook, pauseWorker, resumeWorker, s
       return exitedAfterWrite;
     }
     if (interactive) interactivePaused = true; // from here the wake publisher holds its wakes
+    untold = by;
     const { interrupt, timeout } = await interruptOrchestrator(by);
 
     const outcomes = new Map();
@@ -232,6 +234,16 @@ function createRunPauseControl({ runId, core, hook, pauseWorker, resumeWorker, s
     return null;
   }
 
+  // onPaused(by): told once per pause that took hold, when a resume is accepted again (one sent while the parks are still under way is
+  // refused E_BUSY), and also when a later step of the pause failed, since the run is held all the same. Not when the run is being ended.
+  function tell() {
+    const by = untold;
+    untold = null;
+    if (by === null || typeof onPaused !== 'function') return;
+    if ((typeof stopInFlight === 'function' && stopInFlight()) || (typeof hook.finishing === 'function' && hook.finishing())) return;
+    try { onPaused(by); } catch { /* the caller's hook never fails a pause */ }
+  }
+
   function pause(params, reason) {
     const wrong = refuseWrongRun(params);
     if (wrong) return wrong;
@@ -243,7 +255,8 @@ function createRunPauseControl({ runId, core, hook, pauseWorker, resumeWorker, s
     if (inFlight && inFlight.op === 'pause') return inFlight.promise;
     const p = doPause(params, reason);
     inFlight = { op: 'pause', promise: p };
-    p.then(() => { inFlight = null; }, () => { inFlight = null; });
+    const settle = () => { inFlight = null; tell(); };
+    p.then(settle, settle);
     return p;
   }
 

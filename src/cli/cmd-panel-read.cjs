@@ -69,12 +69,12 @@ async function part(label, read, d) {
     const r = await d.bound(Promise.resolve().then(read), d.timeoutMs);
     if (!r || r.code !== 0) {
       const said = r && r.json && r.json.error ? (typeof r.json.error === 'string' ? r.json.error : r.json.error.message) : '';
-      return { error: `belay ${label} exit ${r ? r.code : '?'}${said ? `: ${String(said).slice(0, 100)}` : ''}` };
+      return { error: `belay ${label} exit ${r ? r.code : '?'}${said ? `: ${String(said).slice(0, 300)}` : ''}` };
     }
     return { json: r.json };
   } catch (e) {
     if (e && e.code === TIMED_OUT) return { error: `belay ${label} timed out`, timedOut: true };
-    return { error: `belay ${label} did not run: ${String((e && e.message) || e).slice(0, 100)}` };
+    return { error: `belay ${label} did not run: ${String((e && e.message) || e).slice(0, 300)}` };
   }
 }
 

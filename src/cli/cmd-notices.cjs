@@ -10,6 +10,8 @@
 //   worker_stopped      a worker row in `stopped`
 //   worker_stalled      a worker mid-turn whose last event is older than the stall threshold, with its pid check
 //   merge               a merge the run made, from its integration rows (src/cli/notices-merges.cjs): one per landing, a work merged with its fix being one (`merged_with` names the fix) (branch, judged commit, merged head, whether the re-check of the head passed), and a conflict, failure, abandoned or running merge with its reason
+//   instructions_changed  a task's work changes files that steer an agent (CLAUDE.md, AGENTS.md, .mcp.json, .claude): the files, whether it is merged and its review held, the diff to read (src/cli/notices-instructions.cjs)
+//   researcher_changed  files changed while a researcher ran commands: the files and the researchers, never who changed them (src/cli/notices-researcher.cjs)
 //   review_verdict      a verdict check on a review task's results (ADR 0025)
 //   fix_past_default_cap  a work task whose fixes went past belay's default hard cap (5) in a run with no cap set: one per task, a fact, nothing refused
 //   step_queued         a worker that plan steps have waited behind for longer than 30 minutes (ADR 0074 amendment 21): the worker, what it is busy with, how many steps wait; derived
@@ -43,6 +45,7 @@
 const fs = require('node:fs');
 const C = require('./config.cjs');
 const P = require('./panel-common.cjs');
+const U = require('./notices-unread.cjs'); // `not_read` beside the events: the notes could not be read, and why
 const { openCore } = require('../core/index.cjs');
 
 const USAGE = 'usage: belay notices [run-id] [--since <ms|iso>] [--stall-ms <n>] [--data <dir>] [--json]\n';
@@ -343,6 +346,10 @@ function summaryOf(e) {
       return require('./notices-merges.cjs').summaryOf(e);
     case 'merge_checks_changed':
       return require('./notices-checks.cjs').summaryOf(e);
+    case 'instructions_changed':
+      return require('./notices-instructions.cjs').summaryOf(e);
+    case 'researcher_changed':
+      return require('./notices-researcher.cjs').summaryOf(e);
     case 'fix_past_default_cap':
       return `${id('task', e.task_id)} has ${e.fix_rounds_used} fix tasks, ${e.past} past belay's default of ${e.default_cap}; no cap was set for this run, so nothing was refused`;
     case 'review_verdict':
@@ -382,9 +389,9 @@ function summaryOf(e) {
   }
 }
 
-function renderText(events, footer) {
-  const foot = footer ? P.wrapLine('  ', footer) : [];
-  if (!events.length) return ['(no notices)', ...foot, ''].join('\n');
+function renderText(events, footer, gap = null) {
+  const foot = [...(footer ? P.wrapLine('  ', footer) : []), ...(gap ? P.wrapLine('  ', P.clean(U.text(gap), 1200)) : [])];
+  if (!events.length) return [gap ? '(no notices in what was read)' : '(no notices)', ...foot, ''].join('\n');
   const lines = events.flatMap((e) => P.wrapLine(`${P.iso(e.ts)}  ${e.kind.padEnd(18)}  `, `${summaryOf(e)} [${P.clean(e.source, 80)}]`));
   lines.push(...foot, '');
   return lines.join('\n');
@@ -403,14 +410,15 @@ async function run(ctx) {
   try {
     return await core.readBatch(async () => { // one store copy for every read below
     const { chosen, source } = await P.chooseRun(core, parsed.runId);
-    const unembedded = await core.memory.unembedded({});
-    const heldNotes = await core.memory.held({ reports: true, reviews: true }).catch(() => null); // one read: counts, unjudged reports and review claims
+    const notes = U.reader(); // the memory reads may be refused where the others are not: the rest is still answered, and the gap is said
+    const unembedded = await notes.read(() => core.memory.unembedded({}), null);
+    const heldNotes = await notes.read(() => core.memory.held({ reports: true, reviews: true }), null, { optional: 'held notes' }); // one read: counts, unjudged reports and review claims
     const reviews = heldNotes && heldNotes.reviews ? { reviews: heldNotes.reviews } : null;
     if (!chosen) {
       if (!parsed.runId) {
         const events = ordered([...unembeddedEvents(unembedded, null), ...heldEvents(heldNotes, null), ...breakerEvents(heldNotes && heldNotes.breakers, null), ...reviewEvents(reviews, null), ...unjudgedEvents(heldNotes && heldNotes.unjudged_reports, null), ...strandedEvents(heldNotes && heldNotes.stranded, null)], parsed.since);
-        const empty = { run_id: null, run_id_source: source, since: parsed.since, stall_ms: parsed.stallMs, events, count: events.length };
-        return { code: 0, text: renderText(events), json: empty };
+        const empty = { run_id: null, run_id_source: source, since: parsed.since, stall_ms: parsed.stallMs, events, count: events.length, ...(notes.gap() ? { not_read: notes.gap() } : {}) };
+        return { code: 0, text: renderText(events, null, notes.gap()), json: empty };
       }
       const message = `no run row exists for ${parsed.runId}`;
       return { code: 1, text: `belay notices: ${P.clean(message)}\n`, json: { error: { code: 'E_NOT_FOUND', message, run_id: parsed.runId } } };
@@ -418,9 +426,9 @@ async function run(ctx) {
     const { requests } = await core.permission.list({ run_id: chosen.id, states: ['pending'] });
     const { workers } = await core.worker.list({});
     const { tasks } = await core.task.list({});
-    const { integrations } = await core.integration.list({ run_id: chosen.id }).catch((e) => { if (/no such table/i.test(String(e && e.message))) return { integrations: [] }; throw e; }); // a store from before the table has none; any other failure is the command's
-    const { events: ledger } = await core.memory.events({ run_id: chosen.id, kinds: ['wrapup', ...STAGE_KINDS, 'merge_checks'] });
-    const { events: searchRows } = await core.memory.events({ run_id: chosen.id, kinds: ['search'], search_failures: true });
+    const { integrations } = await core.integration.list({}).catch((e) => { if (/no such table/i.test(String(e && e.message))) return { integrations: [] }; throw e; }); // a store from before the table has none; any other failure is the command's
+    const { events: ledger } = await notes.read(() => core.memory.events({ run_id: chosen.id, kinds: ['wrapup', ...STAGE_KINDS, 'merge_checks', 'researcher_changed'] }), { events: [] });
+    const { events: searchRows } = await notes.read(() => core.memory.events({ run_id: chosen.id, kinds: ['search'], search_failures: true }), { events: [] });
     const retro = retrievalEvents(chosen);
     // The wait rows of long queues, from the whole step log (paged: a wait keeps its first claim seq, so the oldest queue is not in the newest rows). A queue is named only while its step could still be taken.
     const queue = await queueFor(core, chosen, tasks);
@@ -430,8 +438,10 @@ async function run(ctx) {
       ...workerEvents(workers.filter((w) => w.run_id === chosen.id), chosen.id, parsed.stallMs, dataDir),
       ...verdictEvents(tasks.filter((t) => t.run_id === chosen.id), chosen.id),
       ...fixCapEvents(tasks.filter((t) => t.run_id === chosen.id), chosen.id),
-      ...require('./notices-merges.cjs').mergeEvents(integrations, chosen.id, { checksChanged: mcChanges.length > 0 }),
+      ...require('./merge-attention.cjs').mark(require('./notices-merges.cjs').mergeEvents(integrations, chosen.id, { checksChanged: mcChanges.length > 0 }), integrations, tasks),
       ...mcChanges,
+      ...require('./notices-instructions.cjs').instructionEvents(tasks, integrations, chosen.id),
+      ...require('./notices-researcher.cjs').changeEvents(ledger, chosen.id),
       ...wrapupEvents(ledger, chosen.id),
       ...stageEvents(ledger, chosen.id),
       ...unembeddedEvents(unembedded, chosen.id),
@@ -448,9 +458,9 @@ async function run(ctx) {
     ], parsed.since);
     const receipt = {
       run_id: chosen.id, run_id_source: source, since: parsed.since, stall_ms: parsed.stallMs,
-      events, count: events.length, owner: core.ownerInfo(), search_log: searchLogState(chosen),
+      events, count: events.length, owner: core.ownerInfo(), search_log: searchLogState(chosen), ...(notes.gap() ? { not_read: notes.gap() } : {}),
     };
-    return { code: 0, text: renderText(events, receipt.search_log === 'off' && searchWasInPlay(chosen) ? SEARCH_LOG_OFF_FOOTER : null), json: receipt };
+    return { code: 0, text: renderText(events, receipt.search_log === 'off' && searchWasInPlay(chosen) ? SEARCH_LOG_OFF_FOOTER : null, notes.gap()), json: receipt };
     });
   } catch (e) {
     return { code: 1, text: `belay notices: ${P.clean(e.message, 200)}\n`, json: { error: { code: e.code || 'E_INTERNAL', message: e.message } } };

@@ -1,12 +1,12 @@
 'use strict';
 // orchestrator-idle-close.cjs — the headless orchestrator's idle-close decision, moved out of orchestrator.cjs (its line budget). Once
 // the orchestrator is idle: hold the close for a mid-turn worker, an unanswered write, a pending death, a parked or stopping worker,
-// a release evaluation or a plan's step due or in flight; then write the steps no digest has shown (digest-wake.cjs); otherwise tell it once about the trees the close would keep (ADR 0065 amendment 1), then close its stdin. An open turn silent for `silent_after_ms` (orchestrator-silence.cjs) is treated as idle by the same rules, and its close names the silence.
+// a release evaluation or a plan's step due or in flight; then write the steps no digest has shown (digest-wake.cjs); otherwise tell it once about the trees the close would keep (ADR 0065 amendment 1), then close its stdin. An open turn silent for `silent_after_ms` (orchestrator-silence.cjs) is treated as idle by the same rules, and its close names the silence. A close after a turn that failed on its own (orchestrator-turn-error.cjs) names the failure.
 // -> true when this pass closed the run (the caller returns without scheduling another poll).
 const { isMidTurn } = require('./wake.cjs');
 
 async function idleClose(c) {
-  const { state, rows, runId, pending_deaths, turnAtCall, hold, awaitingWakeIds, callWatcher, bg = null, recordHold, preClose, writeWake, closeThenKillOnDeadline, policyWatcher = null, flushDigest = null, stall = null, silence = null } = c;
+  const { state, rows, runId, pending_deaths, turnAtCall, hold, awaitingWakeIds, callWatcher, bg = null, recordHold, preClose, writeWake, closeThenKillOnDeadline, policyWatcher = null, flushDigest = null, stall = null, silence = null, turnError = null } = c;
   // A plan's step due or in flight holds the close too (policy-close-hold.cjs): belay's own next step is not left to a closing run.
   const planHolds = policyWatcher ? (state.policyHold || (state.policyHold = require('./policy-close-hold.cjs').createPolicyCloseHold())).holds(policyWatcher.snapshot(), { exceptions: policyWatcher.active() }) : [];
   const busy = rows.filter((w) => w.run_id === runId && isMidTurn(w)).map((w) => w.id);
@@ -35,12 +35,15 @@ async function idleClose(c) {
       if (flushDigest && await flushDigest()) return false; // ADR 0074 amendment 2: steps no wake carried are written alone before the close; that write holds it until it is read
       if (state.finishing) return true;
       if (sil && !silence.check()) return false; // a line arrived while the digest was read: the turn is moving again
-      closeThenKillOnDeadline(sil ? silence.reason(sil) : 'orchestrator ended a turn with no worker mid-turn; stdin closed', { own: true }); return true; }
+      const failed = !sil && turnError ? turnError.reason('no worker was mid-turn, so the run ended') : null;
+      state.endedEarly = sil ? 'silent' : failed ? 'failed_turn' : null;
+      closeThenKillOnDeadline(sil ? silence.reason(sil) : failed || 'orchestrator ended a turn with no worker mid-turn; stdin closed', { own: true }); return true; }
   } else if (pendingIds.length) {
     const kept = rows.filter((w) => pendingIds.includes(w.id) && w.pid_dead_seen_at != null); // rows the dead-pid memory is holding dead (dead-pids.cjs)
     const by = kept.length ? `worker.list; pid dead (seen dead at ${kept.map((w) => `${w.id} ${w.pid_dead_seen_at}`).join(', ')} by ${[...new Set(kept.map((w) => w.pid_dead_by))].join(', ')}, and the number reads alive since: another process may hold it), awaiting the detector's row` : "worker.list; pid dead, awaiting the detector's row";
     recordHold(turnAtCall, busy, awaiting, by, pendingIds, parked, live);
   } else {
+    state.heldByBackground = !!bg && busy.length === 0 && state.pendingWrites.length === 0 && parked.length === 0 && live.length === bg.holds().length; // nothing else holds it: `belay status` says so (background-hold-note.cjs)
     recordHold(turnAtCall, busy, awaiting, 'worker.list', pendingIds, parked, live);
   }
   return false;

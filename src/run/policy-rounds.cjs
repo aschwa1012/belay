@@ -8,16 +8,16 @@
 //   rerun_eval   the evaluation that could not run is run again, once per hand-back (no round)
 //   rerun_alone  a failure that ran beside other evaluations is run again with none beside it, once per hand-back (no round)
 //   reask        a reviewer that released with no verdict is asked again, once per review (no round, a bound of its own)
-//   fix_conflict an integrate conflict goes to the builder of the conflicting task as a fix task (a round: a `repairs` row)
+//   fix_conflict an integrate conflict goes to the builder of the conflicting task as a fix task (not a fix round: its own bound, max_conflict_rounds; conflict-fix.cjs)
 //   fix_checks   integration checks that failed go to the builder as a fix task (a round)
 //   fix_commit   a done hand-back with no commit past its base (or work left uncommitted) goes to the builder as a fix task (a round)
 //   rerun_merge  a merge whose checks did not finish in the call's budget is checked again, only those, with a full budget (no round, once per integration)
 //   note_flaky   a pass on a retry is recorded as a fact (no round, no wake)
-// A round is counted on the work the chain began from, against the run's max_fix_rounds (and fix_hard_cap): the fix tasks (`repairs`) and
-// the round steps above, so every kind spends the one cap. At the cap nothing is due and E2 wakes (policy-wakes.cjs).
+// A round is counted on the work the chain began from, against the run's max_fix_rounds (and fix_hard_cap): the fix tasks (`repairs`) other than the plan's conflict fixes, and
+// the round steps above; a plan's conflict fix spends max_conflict_rounds instead (conflict-fix.cjs). At the cap nothing is due and E2 wakes (policy-wakes.cjs).
 
 const ROUND_STEPS = new Set(['fix_eval', 'fix_run']); // steps that spend a round without making a fix task
-const MERGE_FIX_STEPS = new Set(['fix_conflict', 'fix_checks', 'fix_commit']); // steps that make a fix task (a `repairs` row spends the round)
+const MERGE_FIX_STEPS = new Set(['fix_conflict', 'fix_checks', 'fix_commit']); // steps that make a fix task (a `repairs` row spends the round, except a fix_conflict fix: conflict-fix.cjs)
 const RERUN_STEPS = new Set(['rerun_alone', 'rerun_eval']);
 const SENDING = new Set(['fix_eval', 'fix_run', 'reask', 'fix_conflict', 'fix_checks', 'fix_commit']); // the steps that send a worker work (the budget rule)
 const STEP_NAMES = new Set([...ROUND_STEPS, ...MERGE_FIX_STEPS, ...RERUN_STEPS, 'rerun_merge', 'reask', 'note_flaky']);

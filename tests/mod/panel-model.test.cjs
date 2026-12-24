@@ -88,6 +88,19 @@ assert.strictEqual(M.reviewOutcome('ran as j: {"verdicts":3,"applied":2,"refused
   assert.strictEqual(M.reviewLine({ ...r, text: 'kept 3' }), 'archive review of smoke ended ok · kept 3');
 });
 
+test('only a merge belay marks as open is a notice: one that waits, with its command, and one that failed', () => {
+  const m = (o) => ({ kind: 'merge', ts: 1, integration_id: 'i1', into: 'main', task_ids: ['t1'], ...o });
+  const ns = M.normNotices({ events: [
+    m({ state: 'prepared', attention: 'waiting', rechecked: true, take_command: 'git merge abc', checkout: 'C:/x' }),
+    m({ state: 'conflict', attention: 'failed', task_id: 't1', files: ['a.js'] }), m({ state: 'conflict', task_id: 't1' }), m({ state: 'merged', task_id: 't1' }),
+  ] });
+  assert.deepStrictEqual(ns.map((n) => [n.tone, n.cmd]), [['permission', 'git merge abc'], ['dead', null]]);
+  assert.match(ns[0].text, /merge of t1 prepared for you; belay does not see/);
+  assert.match(ns[1].text, /conflict in a\.js/);
+  const newer = M.normNotices({ events: [{ kind: 'worker_stopped', ts: 9, worker_id: 'w' }] });
+  assert.strictEqual(M.byNewest([...newer, ns[0]])[0].kind, 'merge', 'an open merge is not pushed under newer rows');
+});
+
 test('a review notice shows a short id once, the verdict and the reviewer', () => {
   const id = 'ea6e2a67-1111-4222-8333-444455556666';
   const [n] = M.normNotices({ events: [{ kind: 'review_verdict', ts: 1, task_id: id, verdict: 'holds', judged_by: 'note-reviewer' }] });
@@ -95,6 +108,19 @@ test('a review notice shows a short id once, the verdict and the reviewer', () =
   assert.strictEqual(n.ids, 'ea6e2a67');
   assert.ok(!n.text.includes(id) && !n.ids.includes(id));
   assert.strictEqual(n.taskId, id, 'the full id stays on the row for matching');
+});
+
+test('a change to instruction files is a row, with the diff command, and is unseen until the list is opened', () => {
+  const ns = M.normNotices({ events: [{ kind: 'instructions_changed', ts: 1, task_id: 'task-3', digest: 'd', paths: ['CLAUDE.md', '.mcp.json', 'web/CLAUDE.md'], count: 3, merged_into: 'main', review_held: true, command: 'git diff a b' }] });
+  assert.strictEqual(ns[0].text, 'task-3 changes CLAUDE.md, .mcp.json +1 · merged, review holds');
+  assert.strictEqual(ns[0].cmd, 'git diff a b');
+  assert.strictEqual(M.unseenNotices(ns, M.DEFAULT_UI).length, 1);
+});
+
+test('files that changed while a researcher ran a command are a row, unseen until the list is opened', () => {
+  const ns = M.normNotices({ events: [{ kind: 'researcher_changed', ts: 1, worker_id: 'res-1', workers: ['res-1'], paths: ['a.js', 'b.js', 'c.js'], count: 3 }] });
+  assert.strictEqual(ns[0].text, '3 files changed while researcher res-1 ran a command · a.js, b.js +1');
+  assert.strictEqual(M.unseenNotices(ns, M.DEFAULT_UI).length, 1);
 });
 
 test('parseMemoryNotice and buildSnapshot: the no-project notice rides the settings read, survives a failed read and goes when belay stops reporting it', async () => {

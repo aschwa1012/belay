@@ -13,6 +13,7 @@ const holds = require('./task-holds.cjs');
 const TH = require('./tree-holder.cjs');
 const { pidAlive } = require('./lock.cjs');
 const SI = require('./sweep-integration.cjs');
+const { placeOf, judgedAt, isAsideOf, stillListed } = require('./tree-aside.cjs');
 
 const SWEEP_BUDGET_MS = 120000;
 const NAMED = 20;
@@ -37,7 +38,7 @@ async function cancel(E, caller, args) {
 async function ignoredPaths(rec) {
   const r = await G.run(rec.path, ['status', '--porcelain', '-z', '--ignored=matching', '--untracked-files=normal']);
   if (!r.ok) return null;
-  const links = new Set((rec.junctions || []).map((j) => key(j.path)));
+  const links = new Set(W.stillLinks(rec.junctions).map((j) => key(j.path)));
   return r.stdout.split('\0').filter((l) => l.startsWith('!! ')).map((l) => l.slice(3))
     .filter((p) => !links.has(key(`${rec.path}/${p.replace(/\/$/, '')}`)));
 }
@@ -64,14 +65,16 @@ async function keepReason(E, group, ctx) {
   const named = new Set(group.tasks.flatMap((t) => (t.worktree && t.worktree.unproven_workers) || []));
   const held = ctx.workers.find((x) => named.has(x.id) && x.pid != null && pidAlive(x.pid));  // named by id, not by folder
   if (held) return { reason: 'kill_unproven', detail: `worker ${held.id} was not proven ended by an earlier close, and pid ${held.pid} still answers` };
-  if (!fs.existsSync(rec.path)) return { reason: 'already_gone', detail: 'the path is not on disk; belay worktree remove <task-id> records it' };
-  if (!(await G.worktrees(rec.repo)).some((x) => G.samePath(x.path, rec.path))) return { reason: 'not_listed', detail: 'the path is on disk but git no longer lists it as a worktree; belay deletes nothing and writes no row' };
-  {
-    const dirty = await G.dirtyPaths(rec.path);
-    if (dirty.length) return { reason: 'dirty', detail: `${dirty.length} uncommitted path(s)`, paths: dirty.slice(0, NAMED) };
-    const head = await W.symbolicHead(rec.path);
+  const p = await placeOf(rec);
+  if (p.reason === 'already_gone') return { reason: p.reason, detail: 'the path is not on disk; belay worktree remove <task-id> records it' };
+  if (p.reason) return { reason: p.reason, detail: 'the path is on disk but git no longer lists it as a worktree; belay deletes nothing and writes no row' };
+  const dir = judgedAt(rec, p.cut, ctx.dryRun), where = p.cut ? `; an earlier removal was cut and left the tree at ${p.cut}` : '';
+  if (dir) {
+    const dirty = await G.dirtyPaths(dir);
+    if (dirty.length) return { reason: 'dirty', detail: `${dirty.length} uncommitted path(s)${where}`, paths: dirty.slice(0, NAMED) };
+    const head = await W.symbolicHead(dir);
     if (head !== `refs/heads/${rec.branch}` || !(await G.branchExists(rec.repo, rec.branch))) {
-      return { reason: 'head_off_branch', detail: head ? `HEAD is ${head}` : 'HEAD is detached' };
+      return { reason: 'head_off_branch', detail: `${head ? `HEAD is ${head}` : 'HEAD is detached'}${where}` };
     }
   }
   const integ = ctx.integrations.find((i) => (i.worktree && G.samePath(i.worktree, rec.path))
@@ -81,7 +84,7 @@ async function keepReason(E, group, ctx) {
   if (other) return { reason: 'shared_with_live_run', detail: `task ${other.id} of run ${other.run_id}` };
   // A done task's work is finished only when it landed (ADR 0065 amendment 4): its commits stay reachable from the tree's branch, but the tree is where its owner reviews it.
   const m = await SI.workMerged(group, ctx, E);
-  if (!m.merged) return { reason: 'not_merged', detail: m.detail };
+  if (!m.merged) return { reason: 'not_merged', detail: `${m.detail}${where}` };
   return null;
 }
 
@@ -94,6 +97,7 @@ async function findOrphans(repos, recorded) {
     const prefix = `${key(repo)}.worktrees/`;
     for (const x of list) {
       if (!x.branch || !x.branch.startsWith('belay/') || !key(x.path).startsWith(prefix) || recorded.has(key(x.path))) continue;
+      if ([...recorded].some((p) => isAsideOf(x.path, p))) continue; // a recorded tree whose removal was cut
       const contains = await G.run(repo, ['branch', '--contains', x.head, '--format=%(refname:short)']);
       const atBase = contains.ok && contains.stdout.split('\n').some((b) => b.trim() && !b.trim().startsWith('belay/'));
       out.push({ path: x.path, branch: x.branch, head: x.head, at_base: atBase });
@@ -187,7 +191,7 @@ async function sweep(E, caller, args) {
   const budget = Number.isFinite(args.budget_ms) ? args.budget_ms : SWEEP_BUDGET_MS;
   const allTasks = rows.currentAll(E.store, 'task');
   const allIntegrations = rows.currentAll(E.store, 'integration');
-  const ctx = { runId, allTasks, allIntegrations, views: TH.taskViews(E.store), integrations: allIntegrations.filter((i) => !i.removed_at), workers: rows.currentAll(E.store, 'worker'), unproven: new Set(args.unproven_workers || []), closePending: args.close_pending === true, landedOn: args.landed_on || null, landedState: { skip: false, note: null, ms: 0 }, liveness: holds.runLiveness(E.store) };
+  const ctx = { runId, allTasks, allIntegrations, views: TH.taskViews(E.store), integrations: allIntegrations.filter((i) => !i.removed_at), workers: rows.currentAll(E.store, 'worker'), unproven: new Set(args.unproven_workers || []), closePending: args.close_pending === true, dryRun: args.dry_run === true, landedOn: args.landed_on || null, landedState: { skip: false, note: null, ms: 0 }, liveness: holds.runLiveness(E.store) };
   const groups = treeGroups(allTasks, runId);
   const out = { removed: [], kept: [], failed: [], orphans: [], integration_kept: [], integration_removed: [], skipped: null, ms: 0 };
   if (args.dry_run === true) return dryRun(E, groups, ctx, out, t0);
@@ -221,12 +225,10 @@ async function sweep(E, caller, args) {
         out.kept.push({ ...base, reason: 'dirty', detail: `${e.detail.dirty.length} uncommitted path(s)`, paths: e.detail.dirty.slice(0, NAMED) });
         continue;
       }
-      // A head that could not be pinned, or a directory the link walk could not read, keeps the tree: nothing was removed.
-      if (e.detail && (e.detail.pin_failed || e.detail.walk_failed)) {
-        out.kept.push({ ...base, reason: e.detail.pin_failed ? 'pin_failed' : 'walk_failed', detail: e.message });
-        continue;
-      }
-      const listed = await G.worktrees(g.rec.repo).then((l) => l.some((x) => G.samePath(x.path, g.rec.path))).catch(() => null);
+      // A head that could not be pinned, a directory the link walk could not read, or a program working in it keeps the tree: nothing was removed.
+      const why = ['pin_failed', 'walk_failed', 'in_use'].find((k) => e.detail && e.detail[k]);
+      if (why) { out.kept.push({ ...base, reason: why, detail: e.message }); continue; }
+      const listed = await stillListed(g.rec.repo, g.rec.path);
       out.failed.push({ ...base, code: e.code || 'E_INTERNAL', error: e.message, git_still_lists: listed, leftover: false });
     }
   }

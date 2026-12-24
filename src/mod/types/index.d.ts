@@ -63,7 +63,7 @@ export type BelayActivity = { idle: boolean; line: string | null; steps: BelaySt
 export type BelayNotice = {
   key: string
   kind: string
-  tone: 'permission' | 'dead' | 'stalled' | 'holds' | 'refuted' | 'paused' | 'ended' | 'stopped' | 'memory'
+  tone: 'permission' | 'dead' | 'stalled' | 'holds' | 'refuted' | 'paused' | 'changed' | 'ended' | 'stopped' | 'memory'
   ts: number | null
   agentId: string | null
   taskId: string | null
@@ -144,6 +144,8 @@ export type BelayPanelSnap = {
   agents: BelayAgent[]
   footer: BelayPanelFooter | null
   notices: BelayNotice[]
+  /** Set while `notices` is not the whole, current list: why, and what the person can do. null or absent: it was read whole this round. */
+  noticesUnread?: BelayNoticesUnread | null
   /** null: belay reported no `notes_held` notice (nothing held, or not read yet). */
   held: BelayHeld | null
   transcript: BelayEntry[] | null
@@ -158,6 +160,9 @@ export type BelayPanelSnap = {
   /** When the last round with no read issue ended; null if none has yet. */
   goodAt: number | null
 }
+
+/** never: no round has read the notices; round: this round did not, an earlier list stands; notes: read, without what the notes would add. */
+export type BelayNoticesUnread = { gap: 'never' | 'round' | 'notes'; why: string; fix: string }
 
 export type BelayReadIssue = { verb: string; timedOut: boolean; /** The failure in words, clipped; empty for a timeout. */ text: string }
 

@@ -193,7 +193,7 @@ class Parser {
       return [this.ev('bg_task', { op: 'started', task_id: j.task_id, tasks: null, status: null, is_backgrounded: true, description: j.description || null }, rawType)];
     }
     if (j.type === 'system' && j.subtype === 'background_tasks_changed') {
-      return [this.ev('bg_task', { op: 'list', task_id: null, tasks: (j.tasks || []).map((t) => t.task_id), status: null, is_backgrounded: null, description: null }, rawType)];
+      return [this.ev('bg_task', { op: 'list', task_id: null, tasks: (j.tasks || []).map((t) => t.task_id), descriptions: Object.fromEntries((j.tasks || []).map((t) => [t.task_id, t.description || null])), status: null, is_backgrounded: null, description: null }, rawType)];
     }
     if (j.type === 'system' && j.subtype === 'task_updated') {
       return [this.ev('bg_task', { op: 'status', task_id: j.task_id, tasks: null, status: (j.patch && j.patch.status) || null, is_backgrounded: null, description: null }, rawType)];
@@ -340,6 +340,7 @@ class Parser {
             is_error: !!j.is_error,
             subtype: j.subtype || null,
             text: typeof j.result === 'string' ? j.result : '',
+            ...(j.is_error && Array.isArray(j.errors) ? { error_text: j.errors.filter((e) => typeof e === 'string').join('; ') } : {}), // some error results carry their message here and not in `result`
             duration_ms: typeof j.duration_ms === 'number' ? j.duration_ms : null,
             externally_triggered: externally,
             answers_write: answersWrite,

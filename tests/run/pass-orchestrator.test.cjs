@@ -17,7 +17,8 @@ const PO = require('../../src/run/pass-orchestrator.cjs');
 
 const FAKE = path.join(__dirname, 'fakes', 'fake-claude.cjs').replace(/\\/g, '/');
 const fwd = (p) => String(p).replace(/\\/g, '/');
-const ORCH_PASS = { types: { orchestrator: { worker_surface: 'pass' } }, path: null, surface: null };
+const EXCLUDE = { tools: [], mcp_servers: [], plugins: [], instructions: ['~/x/NOTES.md', '**/rules/a.md'] };
+const ORCH_PASS = { types: { orchestrator: { worker_surface: 'pass', exclude: EXCLUDE } }, path: null, surface: null };
 
 test('pass: the orchestrator drops the fixed surface, keeps belay\'s config last', () => {
   const argv = L.orchestratorLaunchArgv({ mcpJsonPath: '/o/mcp.json', settingsPath: '/o/settings.json', pass: true, resumeSessionId: 's-1' });
@@ -45,17 +46,19 @@ async function orchestrate(knob) {
   const d = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-pass-orch-')));
   const dataDir = `${d}/.belay`;
   fs.mkdirSync(`${d}/wt`, { recursive: true }); fs.mkdirSync(dataDir, { recursive: true });
-  const core = createFakeCore();
+  fs.writeFileSync(`${d}/wt/CLAUDE.md`, 'project rules'); fs.writeFileSync(`${d}/global.md`, 'global rules');
+  const RI = require('../../src/run/run-instructions.cjs'); // frozen, as `belay run` does for its workers
+  RI.fixRunInstructions({ dataDir, runId: 'run-pass-orch', projectDir: `${d}/wt` });  const core = createFakeCore();
   core.worker = { ...core.worker, list: async () => ({ workers: [] }) };
   const saved = process.env.BELAY_CLAUDE_EXE;
   process.env.BELAY_CLAUDE_EXE = FAKE; process.env.FAKE_SURFACE = knob;
   try {
     const result = await runOrchestrator({
       core, runId: 'run-pass-orch', dataDir,
-      spec: { worktree: `${d}/wt`, promptText: 'hello', orchestratorDir: `${d}/orch`, model: 'claude-sonnet-5', allowedTools: null, startupTimeoutMs: 8000, timeoutMs: 0, mcpToolTimeoutMs: 60000, pollMs: 100, closeGraceMs: 3000, agentDefaults: ORCH_PASS },
+      spec: { worktree: `${d}/wt`, promptText: 'hello', orchestratorDir: `${d}/orch`, model: 'claude-sonnet-5', allowedTools: null, startupTimeoutMs: 8000, timeoutMs: 0, mcpToolTimeoutMs: 60000, pollMs: 100, closeGraceMs: 3000, agentDefaults: ORCH_PASS, effort: 'high' },
       onAttached: async () => ({ ok: true }),
     });
-    return { result, argv: JSON.parse(fs.readFileSync(`${d}/orch/argv.json`, 'utf8')).spec.args };
+    return { result, argv: JSON.parse(fs.readFileSync(`${d}/orch/argv.json`, 'utf8')).spec.args, settings: JSON.parse(fs.readFileSync(`${d}/orch/settings.json`, 'utf8')) };
   } finally {
     if (saved === undefined) delete process.env.BELAY_CLAUDE_EXE; else process.env.BELAY_CLAUDE_EXE = saved;
     delete process.env.FAKE_SURFACE;
@@ -74,12 +77,15 @@ test('pass: a session that reports a memory folder is accepted and recorded as a
 });
 
 test('pass: the start check accepts the user\'s server and the agent tools, records the session, and refuses belay tools that are not the adapter\'s own', async () => {
-  const { result, argv } = await orchestrate('pass-subagents');
+  const { result, argv, settings } = await orchestrate('pass-subagents');
+  assert.deepStrictEqual(settings.env, { CLAUDE_CODE_EFFORT_LEVEL: '' }, 'the user\'s variable is cancelled, so --effort decides');
   assert.doesNotMatch(String(result.ended_by), /surface|belay denied|adapter/, `the pass init is accepted: ${result.ended_by}`);
   const rec = result.orchestrator.surface_record;
   assert.ok(rec.tools.builtin.includes('Agent') && rec.servers.list.some((s) => s.name === 'user_srv'), JSON.stringify(rec));
   assert.deepStrictEqual(rec.setting_sources, ['default']);
   assert.ok(!argv.includes('--tools') && !argv.includes('--strict-mcp-config'), 'the argv the fake received is the pass one');
+  assert.ok(!argv.includes('--append-system-prompt-file'), 'no copy of the frozen files: Claude Code loads the live ones');
+  assert.deepStrictEqual(settings.claudeMdExcludes, [`${fwd(os.homedir())}/x/NOTES.md`, '**/rules/a.md'], 'only the user\'s own exclusions, `~` expanded');
   const shadow = await orchestrate('foreign-belay'); // a second server named belay replaced the adapter
   assert.match(String(shadow.result.ended_by), /not the adapter's own listing/, shadow.result.ended_by);
 });

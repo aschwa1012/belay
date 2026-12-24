@@ -8,6 +8,7 @@ import type {
 } from '../../types/index'
 import { cells, clipCells } from './wrap'
 import { agentsReadState, bandBelay, bandTail, belayView, normAgentExtras, normBelay, pausedText } from './activity'
+import { mergeNotice } from './merges'
 import { normRetrievalModels } from './warm'
 import { ctxColor, CTX_WARN_PCT, ERR, MUTED, OK, WARN } from './theme'
 
@@ -147,10 +148,11 @@ export const TONE: Record<BelayNotice['tone'], { glyph: string; color: string; r
   refuted: { glyph: '✕', color: 'error', rank: 2 },
   stalled: { glyph: '◌', color: 'warning', rank: 3 },
   paused: { glyph: '‖', color: WARN, rank: 4 },
-  holds: { glyph: '✓', color: OK, rank: 5 },
-  stopped: { glyph: '✓', color: 'inactive', rank: 6 },
-  ended: { glyph: '✓', color: 'inactive', rank: 7 },
-  memory: { glyph: '◇', color: 'warning', rank: 8 },
+  changed: { glyph: '▲', color: 'warning', rank: 5 },
+  holds: { glyph: '✓', color: OK, rank: 6 },
+  stopped: { glyph: '✓', color: 'inactive', rank: 7 },
+  ended: { glyph: '✓', color: 'inactive', rank: 8 },
+  memory: { glyph: '◇', color: 'warning', rank: 9 },
 }
 
 export function normNotices(json: unknown): BelayNotice[] {
@@ -181,6 +183,19 @@ export function normNotices(json: unknown): BelayNotice[] {
       const refuted = e.verdict === 'refuted' || (e.passed === false && e.executable !== false)
       if (!holds && !refuted) continue
       mk(holds ? 'holds' : 'refuted', t, `review ${holds ? 'holds' : 'refuted'}${str(e.judged_by) ? ` · ${str(e.judged_by)}` : ''}`, t.slice(0, 8), null, null, t)
+    } else if (kind === 'instructions_changed') {
+      const t = str(e.task_id) ?? '?'
+      const paths = arr(e.paths).map(p => str(p)).filter((p): p is string => !!p)
+      if (!paths.length) continue
+      const more = (num(e.count) ?? paths.length) - Math.min(2, paths.length)
+      const merged = !str(e.merged_into) ? 'not merged' : e.review_held === true ? 'merged, review holds' : e.review_held === false ? 'merged, no review holds' : 'merged'
+      mk('changed', `${t}:${str(e.digest) ?? ''}`, `${t.slice(0, 8)} changes ${paths.slice(0, 2).map(p => clean(p, 60)).join(', ')}${more > 0 ? ` +${more}` : ''} · ${merged}`, '', str(e.command), w, t)
+    } else if (kind === 'researcher_changed') {
+      const paths = arr(e.paths).map(p => str(p)).filter((p): p is string => !!p)
+      if (!paths.length) continue
+      const n = num(e.count) ?? paths.length, many = arr(e.workers).length, more = n - Math.min(2, paths.length)
+      const where = e.own === true ? `in researcher ${w ?? '?'}'s own tree` : many > 1 ? `while ${many} researchers ran commands` : `while researcher ${w ?? '?'} ran a command`
+      mk('changed', w ?? '?', `${n} file${n === 1 ? '' : 's'} changed ${where} · ${paths.slice(0, 2).map(p => clean(p, 60)).join(', ')}${more > 0 ? ` +${more}` : ''}`, '', str(e.command))
     } else if (kind === 'run_paused') {
       mk('paused', str(e.run_id) ?? '?', `run paused${str(e.paused_by) ? ` by ${str(e.paused_by)}` : ''}`, str(e.run_id) ?? '', null, null)
     } else if (kind === 'notes_unembedded') {
@@ -196,14 +211,18 @@ export function normNotices(json: unknown): BelayNotice[] {
       mk('memory', String(n), `${n} held row${n === 1 ? '' : 's'} unreadable${closed.length ? ` · every note of ${closed.join(', ')} withheld` : ''}`, closed.join(' '), 'belay memory held', null)
     } else if (kind === 'run_ended') {
       mk('ended', str(e.run_id) ?? '?', `run ended · ${str(e.exit_reason) ?? 'reason not recorded'}`, str(e.run_id) ?? '', null, null)
+    } else if (kind === 'merge') {
+      const m = mergeNotice(e) // null for a merge that is settled
+      if (m) mk(m.tone, m.id, m.text, m.ids, m.cmd, null)
     }
   }
   return out
 }
 
-// The pane draws the newest NOTICE_ROWS notices and counts the older ones under them ("and N older").
+// The pane draws the newest NOTICE_ROWS notices and counts the older ones under them ("and N older"). A merge is listed only while it is open, so it
+// leads the others however old it is.
 export const NOTICE_ROWS = 8
-export const byNewest = (ns: BelayNotice[]): BelayNotice[] => [...ns].sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0))
+export const byNewest = (ns: BelayNotice[]): BelayNotice[] => [...ns].sort((a, b) => Number(b.kind === 'merge') - Number(a.kind === 'merge') || (b.ts ?? 0) - (a.ts ?? 0))
 // The notices that opening or watching the pane marks seen (decision 3): every one while the NOTICES list is open, older ones counted under it
 // included (marking only the drawn rows would leave the older ones new for ever); none while the list is folded or the Memory menu covers the pane.
 export const noticesSeen = (ns: BelayNotice[], ui: BelayPanelUi): BelayNotice[] => (ui.noticesFold || ui.memTab !== null ? [] : ns)

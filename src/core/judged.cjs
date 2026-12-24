@@ -18,7 +18,7 @@ const ok = (r) => r.executable && r.exit_code === 0 && !r.timed_out;
 
 // `{ head_sha, tree_sha, uncommitted, uncommitted_paths, unread }` for a task judged in its own recorded tree, read before its
 // checks run; null when it is judged elsewhere, has no tree or no commit. Every read and the add run through git-safe (no hook,
-// no fsmonitor, no repository filter program; ADR 0054 decision 2), with the system line-ending keys passed back so content
+// no fsmonitor, no repository filter program; ADR 0054 decision 2), with the system config on so content
 // hashes as a commit would. A clean tree (git status lists nothing) is HEAD's tree, with no add. A dirty one is hashed through a
 // temporary index seeded from a copy of the tree's own index (its stat cache spares unchanged files). When the content cannot be
 // read (a failed add, a timeout, an embedded repository with no commit), the head is kept and `unread` says why: integrate then
@@ -87,20 +87,21 @@ function onBranch(E, task) {
 
 // The commit on the branch (from `tip` back to the task's base) that is what `t` was judged on: the newest whose tree is the
 // judged tree, or for a row with only a head, that head when the tip contains it. Null when no commit on the branch is it.
-async function commitOf(cwd, t, tip) {
+// `run`: git.cjs run, or a caller's own over it (a bound on the time).
+async function commitOf(cwd, t, tip, run = G.run) {
   const j = judgedOf(t);
   if (!j) return null;
-  if (!j.tree) return (await G.run(cwd, ['merge-base', '--is-ancestor', j.head, tip])).ok ? j.head : null;
+  if (!j.tree) return (await run(cwd, ['merge-base', '--is-ancestor', j.head, tip])).ok ? j.head : null;
   const base = t.worktree && t.worktree.base_sha;
-  const log = await G.run(cwd, ['log', '--format=%H %T', tip, ...(base ? [`^${base}`] : []), '--']);
+  const log = await run(cwd, ['log', '--format=%H %T', tip, ...(base ? [`^${base}`] : []), '--']);
   if (!log.ok) return null;
   for (const line of log.stdout.split('\n')) {
     const [sha, treeSha] = line.trim().split(' ');
     if (treeSha === j.tree) return sha;
   }
   if (base) {
-    const b = await G.run(cwd, ['rev-parse', '--verify', `${base}^{tree}`]);
-    if (b.ok && b.stdout.trim() === j.tree && (await G.run(cwd, ['merge-base', '--is-ancestor', base, tip])).ok) return base;
+    const b = await run(cwd, ['rev-parse', '--verify', `${base}^{tree}`]);
+    if (b.ok && b.stdout.trim() === j.tree && (await run(cwd, ['merge-base', '--is-ancestor', base, tip])).ok) return base;
   }
   return null;
 }

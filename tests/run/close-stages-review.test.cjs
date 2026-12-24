@@ -96,7 +96,7 @@ test('the whole queue is cleared in ONE spawn, no item cap, with both notes, the
   const o = await review(m);
   assert.strictEqual(m.spawned.length, 1, 'one spawn for the whole queue');
   const a = m.spawned[0];
-  assert.deepStrictEqual([a.model, a.allowed_tools, a.tools, a.max_budget_usd, m.waits[0].timeout_ms], ['claude-opus-5-5', ['Read', 'Glob', 'Grep'], ['Read', 'Glob', 'Grep'], 2, 600000]);
+  assert.deepStrictEqual([a.model, a.allowed_tools, a.tools, a.max_budget_usd, m.waits[0].timeout_ms], ['claude-opus-5-6', ['Read', 'Glob', 'Grep'], ['Read', 'Glob', 'Grep'], 2, 600000]);
   assert.ok(a.worker_id.startsWith('archreview-lc-apply-') && !('task_id' in a));
   const brief = fs.readFileSync(/(\S+brief\.md)/.exec(a.prompt)[1], 'utf8');
   for (const id of all) assert.ok(brief.includes(id), `the brief holds ${id}`);

@@ -25,7 +25,7 @@ async function note(w, core, hold) {
   try {
     const task = await core.task.get({ task_id: w.taskId });
     if (task && task.acceptance && task.acceptance.verdict === true) return require('./review-scratch.cjs').treeLine(await reviewBlock(w, core, task));
-    return treeLine(task, w.substrate);
+    return treeLine(task, w.substrate, require('./coder-tree.cjs').goesToTree(w));
   } catch { return ''; }
 }
 

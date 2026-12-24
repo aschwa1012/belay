@@ -38,6 +38,22 @@ const work = (id, over = {}) => task(id, { state: 'done', policy: PLAN, handoff:
 const kinds = (xs) => xs.map((e) => `${e.exception}${e.field !== 'none' ? `:${e.field}` : ''}`).sort();
 const snap = (tasks, extra = {}) => ({ runId: RUN, tasks, integrations: [], steps: [], failures: [], ...extra });
 
+test('planned work that changes instruction files wakes once at its evaluation, and again only for new content', async () => {
+  const instr = (digest) => release({ instruction_files: { paths: ['CLAUDE.md'], count: 1, digest, base: 'a', head: 'b', at: 20 } });
+  let W = work(UUID, { results: instr('d1') });
+  const core = { task: { list: async () => ({ tasks: [W] }) }, integration: { list: async () => ({ integrations: [] }) } };
+  const w = PW.createPolicyWatcher({ core, runId: RUN, enabled: true });
+  const poll = async (seen) => (await w.poll(seen)).filter((e) => e.event === 'instructions_changed');
+  const [first, ...rest] = await poll();
+  assert.strictEqual(rest.length, 0);
+  assert.match(require('../../src/run/wake.cjs').wakeText(first), /changes instruction files "CLAUDE\.md"\. Nothing is halted/);
+  assert.ok(B(first.text) <= PW.WAKE_TEXT_MAX - 15 && require('../../src/run/run-digest.cjs').wakeUid(first), 'inside the cap with its ref, and it has a key to claim its delivery by');
+  assert.deepStrictEqual(await poll(), []);
+  W = work(UUID, { results: instr('d2') });
+  assert.deepStrictEqual(await poll({ ownedBy: new Map([[`${UUID}:10`, true]]) }), [], 'a hand-back that wakes the orchestrator itself says it there');
+  assert.strictEqual((await poll()).length, 1);
+});
+
 test('a refuted review: a plan with a fix step is routine; without one it is E1 on fix; at the fix cap it is E2 with the titles', () => {
   const rv = { state: 'refuted', review_id: 'R', rounds_left: 1, fix_rounds_used: 1, max_fix_rounds: 2 };
   const R = reviewTask('R', 'W', 'refuted', [f('blocking', 'null deref in parse'), f('should-fix', 'no test')]);

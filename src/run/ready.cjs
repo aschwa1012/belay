@@ -12,11 +12,11 @@ const SETTLED_GRACE_MS = 300; // how much longer that log is read after the work
 const now = () => Date.now();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// ADR 0021 amendment 3: the operator's floor. Opus 5.5 is served only from this build on, and an
-// older binary would start a worker that cannot run the production roster.
-const MIN_CLAUDE_CODE_VERSION = '2.1.280';
+// The oldest Claude Code belay runs on. The Claude 5.6 models, belay's defaults, arrived in this build, so an
+// older binary is refused by name here.
+const MIN_CLAUDE_CODE_VERSION = '2.1.354';
 
-// Compares the leading dotted numbers of two version strings ('2.1.281', '2.1.280-fake'): -1, 0, 1.
+// Compares the leading dotted numbers of two version strings ('2.1.355', '2.1.354-fake'): -1, 0, 1.
 function compareVersions(a, b) {
   const nums = (v) => String(v).split(/[^0-9.]/)[0].split('.').map((n) => Number(n) || 0);
   const x = nums(a); const y = nums(b);
@@ -46,7 +46,7 @@ function expectedBelayTools(w) {
 function verifyClaudeReady(w, ready) {
   const version = ready && ready.claude_code_version;
   if (version && compareVersions(version, MIN_CLAUDE_CODE_VERSION) < 0) {
-    return { ok: false, reason: `the session reported Claude Code ${version} in its system/init, and belay needs ${MIN_CLAUDE_CODE_VERSION} or later; set BELAY_CLAUDE_EXE to a newer install` };
+    return { ok: false, reason: `the session reported Claude Code ${version} in its system/init, and belay needs ${MIN_CLAUDE_CODE_VERSION} or later; update Claude Code, or set BELAY_CLAUDE_EXE to a newer install` };
   }
   // Belay runs on the subscription only. An init whose apiKeySource is anything but "none" (ANTHROPIC_API_KEY, an auth token, a
   // helper) means the session is billed elsewhere: refuse it, naming the source. An init that carries no apiKeySource at all is
@@ -77,7 +77,7 @@ function verifyClaudeReady(w, ready) {
   // ADR 0024, build step S2: a surface other than the one it allows fails this same gate, for a
   // fresh launch, a restart, a resume and the orchestrator alike (extends the gate; adds no new one).
   // A pass-mode worker keeps only belay's own invariants here (the surface record states the rest): pass-argv.cjs checkPass.
-  const surface = w && w.surfaceMode === 'pass' ? require('./pass-argv.cjs').checkPass(ready, { expectBelay: expectedBelayTools(w), denied: w.deniedTools || [], deniedServers: w.deniedServers || [], connectors: w.connectors || null, cwd: require('./home.cjs').isHome(w) ? w.worktree : null }) : S.checkSurface(ready, { expectBelay: expectedBelayTools(w), permissionPrompt: !!(w && w.permissionPrompt), tools: (w && require('./deny-tools.cjs').effectiveLocked(w)) || null, job: !!(w && require('./job-prefixes.cjs').isJobId(w.id)), cwd: w && require('./home.cjs').isHome(w) ? w.worktree : null });
+  const surface = w && w.surfaceMode === 'pass' ? require('./pass-argv.cjs').checkPass(ready, { expectBelay: expectedBelayTools(w), denied: w.deniedTools || [], deniedServers: w.deniedServers || [], connectors: w.connectors || null, cwd: require('./home.cjs').isHome(w) ? require('./coder-tree.cjs').cwdOf(w) : null }) : S.checkSurface(ready, { expectBelay: expectedBelayTools(w), permissionPrompt: !!(w && w.permissionPrompt), tools: (w && require('./deny-tools.cjs').effectiveLocked(w)) || null, job: !!(w && require('./job-prefixes.cjs').isJobId(w.id)), cwd: w && require('./home.cjs').isHome(w) ? w.worktree : null });
   if (!surface.ok) return { ok: false, reason: surface.reason, ...(surface.connectorsOnly ? { connectorsOnly: true } : {}) };
   return { ok: true, evidence: { mcp_servers: seen, ...surface.evidence } };
 }

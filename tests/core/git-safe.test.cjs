@@ -75,9 +75,9 @@ test('an inherited GIT_DIR is dropped: the read is of the worktree, not the dire
   } finally { p.rm(); fs.rmSync(other, { recursive: true, force: true }); }
 });
 
-test('the system core keys that run nothing come back in the one scope-tagged read: fscache to every read, line endings and symlinks to a content hash', async () => {
+test('the system filters and core.fscache come back from the one scope-tagged read', async () => {
   const seen = [];
-  const sys = [['system', 'filter.lfs.clean\ngit-lfs clean -- %f'], ['system', 'core.fscache\ntrue'], ['system', 'core.autocrlf\ntrue'], ['system', 'core.symlinks\nfalse'], ['system', 'core.safecrlf\nwarn']].map(([s, e]) => `${s}\0${e}\0`).join('');
+  const sys = [['system', 'filter.lfs.clean\ngit-lfs clean -- %f'], ['system', 'core.fscache\ntrue']].map(([s, e]) => `${s}\0${e}\0`).join('');
   const run = async (g, argv, opts) => {
     seen.push({ argv, system: !!opts.system });
     const out = Buffer.from(sys, 'utf8');
@@ -85,10 +85,8 @@ test('the system core keys that run nothing come back in the one scope-tagged re
   };
   assert.deepStrictEqual(await GS.filterOverrides(run, 'git', '.', {}, 1000), ['-c', 'filter.lfs.clean=git-lfs clean -- %f', '-c', 'core.fscache=true']);
   assert.strictEqual(seen.length, 1, 'one git config call');
-  assert.deepStrictEqual(await GS.filterOverrides(run, 'git', '.', {}, 1000, { lineEndings: true }),
-    ['-c', 'filter.lfs.clean=git-lfs clean -- %f', '-c', 'core.fscache=true', '-c', 'core.autocrlf=true', '-c', 'core.symlinks=false', '-c', 'core.safecrlf=warn']);
   const asked = new RegExp(seen[0].argv[seen[0].argv.length - 1]);
   assert.ok(seen[0].system && seen[0].argv.includes('--show-scope'), 'the system config is on, and entries carry their scope');
-  for (const k of ['filter.lfs.clean', 'core.fscache', 'core.autocrlf', 'core.eol', 'core.safecrlf', 'core.symlinks']) assert.ok(asked.test(k), `the system read asks for ${k}`);
+  for (const k of ['filter.lfs.clean', 'core.fscache']) assert.ok(asked.test(k), `the system read asks for ${k}`);
   assert.ok(!asked.test('core.fsmonitor') && !asked.test('core.hookspath') && !asked.test('core.fscachex'), 'never a key that runs a program, nor a longer name');
 });

@@ -53,6 +53,8 @@ const USAGE = [
   '      workers.connectors | agents.<type>.connectors   the claude.ai account connectors a pass-mode agent may have, comma-separated names (none by default);',
   '          a worker type\'s list replaces workers.connectors; the headless orchestrator reads only agents.orchestrator.connectors',
   '',
+  'a run spec has keys of its own, which are not settings: a headless run merges into your branch without your approval only with "merge_into": "allowed" in belay-spec.json (INSTALL.md, step 10)',
+  '',
 ].join('\n');
 
 function usageError(message) {

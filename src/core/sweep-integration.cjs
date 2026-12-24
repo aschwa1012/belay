@@ -9,6 +9,7 @@ const rows = require('./rows.cjs');
 const G = require('./git.cjs');
 const W = require('./methods-worktree.cjs');
 const TH = require('./tree-holder.cjs');
+const { placeOf, judgedAt, stillListed } = require('./tree-aside.cjs');
 
 const NAMED = 20;
 const LANDED_BUDGET_MS = 10000; // what the landed checks of one clean-up pass may take in all; trees after that are kept, unchecked, and it is said once
@@ -50,12 +51,15 @@ async function keepReason(E, g, ctx) {
   if (idle) return { reason: 'codex_resumable', detail: `worker ${idle.id} (idle) can be resumed in this tree` };
   const unproven = ctx.workers.find((x) => ctx.unproven.has(x.id) && TH.workerIn(ctx.views, x, g.path));
   if (unproven) return { reason: 'kill_unproven', detail: `worker ${unproven.id} was not proven ended by the close` };
-  if (!fs.existsSync(g.path)) return { reason: 'already_gone', detail: 'the path is not on disk' };
-  if (!(await G.worktrees(g.repo)).some((x) => G.samePath(x.path, g.path))) return { reason: 'not_listed', detail: 'the path is on disk but git no longer lists it as a worktree; belay deletes nothing' };
-  const dirty = await G.dirtyPaths(g.path);
-  if (dirty.length) return { reason: 'dirty', detail: `${dirty.length} uncommitted path(s)`, paths: dirty.slice(0, NAMED) };
-  const head = await W.symbolicHead(g.path);
-  if (head !== `refs/heads/${g.branch}` || !(await G.branchExists(g.repo, g.branch))) return { reason: 'head_off_branch', detail: head ? `HEAD is ${head}` : 'HEAD is detached' };
+  const p = await placeOf(g);
+  if (p.reason) return { reason: p.reason, detail: p.reason === 'already_gone' ? 'the path is not on disk' : 'the path is on disk but git no longer lists it as a worktree; belay deletes nothing' };
+  const dir = judgedAt(g, p.cut, ctx.dryRun), where = p.cut ? `; an earlier removal was cut and left the tree at ${p.cut}` : '';
+  if (dir) {
+    const dirty = await G.dirtyPaths(dir);
+    if (dirty.length) return { reason: 'dirty', detail: `${dirty.length} uncommitted path(s)${where}`, paths: dirty.slice(0, NAMED) };
+    const head = await W.symbolicHead(dir);
+    if (head !== `refs/heads/${g.branch}` || !(await G.branchExists(g.repo, g.branch))) return { reason: 'head_off_branch', detail: `${head ? `HEAD is ${head}` : 'HEAD is detached'}${where}` };
+  }
   const otherRow = ctx.allIntegrations.find((r) => r.run_id !== ctx.runId && !r.removed_at && r.worktree && G.samePath(r.worktree, g.path) && ctx.liveness(r.run_id).live);
   const otherTask = ctx.allTasks.find((t) => t.run_id !== ctx.runId && W.active(t) && G.samePath(W.active(t).path, g.path) && ctx.liveness(t.run_id).live);
   const other = otherRow || otherTask;
@@ -80,8 +84,9 @@ async function removeOne(E, caller, g, base) {
     if (e.code === 'E_PRECONDITION' && e.detail && Array.isArray(e.detail.dirty)) return { kept: { ...base, reason: 'dirty', detail: `${e.detail.dirty.length} uncommitted path(s)`, paths: e.detail.dirty.slice(0, NAMED) } };
     if (e.code === 'E_BUSY') return { kept: { ...base, reason: 'merge_in_flight', detail: e.message } };
     if (e.code === 'E_WORKER_LIVE') return { kept: { ...base, reason: 'live_worker', detail: e.message } };
-    if (e.detail && (e.detail.pin_failed || e.detail.walk_failed)) return { kept: { ...base, reason: e.detail.pin_failed ? 'pin_failed' : 'walk_failed', detail: e.message } };
-    const listed = await G.worktrees(g.repo).then((l) => l.some((x) => G.samePath(x.path, g.path))).catch(() => null);
+    const why = ['pin_failed', 'walk_failed', 'in_use'].find((k) => e.detail && e.detail[k]);
+    if (why) return { kept: { ...base, reason: why, detail: e.message } };
+    const listed = await stillListed(g.repo, g.path);
     return { failed: { ...base, code: e.code || 'E_INTERNAL', error: e.message, git_still_lists: listed, leftover: false } };
   }
   const r = row.removal;

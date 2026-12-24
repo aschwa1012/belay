@@ -24,7 +24,7 @@ git --version
 
 Any current version will do. belay uses git to make a worktree and a branch for each task, and to merge them. It runs git with long paths on, so deep folders work.
 
-## 3. Claude Code 2.1.280 or later, logged in
+## 3. Claude Code 2.1.354 or later, logged in
 
 Install Claude Code and sign in with your Claude subscription, as [its documentation](https://code.claude.com/docs) describes. Then:
 
@@ -32,11 +32,11 @@ Install Claude Code and sign in with your Claude subscription, as [its documenta
 claude --version
 ```
 
-It must print `2.1.280` or later. A session that reports an older version is stopped.
+It must print `2.1.354` or later. A session that reports an older version is stopped.
 
-belay runs on your subscription by default. It does not pass `ANTHROPIC_API_KEY` or similar variables to the sessions it starts, and it refuses a worker that reports any API key source. To run on an API key instead, start the run with `belay run --allow-api-key`, or with your own `BELAY_ALLOW_API_KEY=1` in the shell that starts it. A config file or a run spec cannot turn it on, a worker cannot either, and a run that already bills a key does not pass it on. belay then passes `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` from your environment to its Claude Code sessions, says so on one line at the start, accepts a session billed to a key, and records the source for each worker and the orchestrator (`belay agents` and `belay status` show it). The key is then in every worker's shell environment, and the costs belay shows are real dollars. Codex is not covered.
+belay runs on your subscription by default. It does not pass `ANTHROPIC_API_KEY` or similar variables to the sessions it starts, and it refuses a worker or a headless orchestrator that reports any API key source. An interactive orchestrator in pass mode (launched on your own Claude Code setup, `worker_surface` `pass`; see docs/known-limits.md) is your own session and is not checked: a key set in your settings is not refused. To run on an API key instead, start the run with `belay run --allow-api-key`, or with your own `BELAY_ALLOW_API_KEY=1` in the shell that starts it. A config file or a run spec cannot turn it on, a worker cannot either, and a run that already bills a key does not pass it on. belay then passes `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` from your environment to its Claude Code sessions, says so on one line at the start, accepts a session billed to a key, and records the source for each worker and the orchestrator (`belay agents` and `belay status` show it). The key is then in every worker's shell environment, and the costs belay shows are real dollars. Codex is not covered.
 
-belay starts every session in Claude Code's `auto` permission mode. A worker that gets `default` instead is accepted. The interactive orchestrator must get `auto`, or belay ends the session and names the mode it got.
+belay starts every session in Claude Code's `auto` permission mode. A worker that gets `default` instead is accepted. In `belay run --interactive` you can use manual, plan or accept-edits mode too. Claude Code then asks you before each belay tool you have not allowed, so the run waits for your answers until you go back to auto with Shift+Tab. Claude Code opens in manual mode by itself when a setting or the model rules out `auto`.
 
 ## 4. Install belay
 
@@ -77,7 +77,7 @@ git add -A
 git commit -m "first commit"
 ```
 
-Commit anything you want the workers to see. Uncommitted changes are not in their worktrees, and belay does not warn you about them.
+Commit anything you want the workers to see. Uncommitted changes are not in their worktrees, and belay does not warn you about them (except for Claude Code files such as `CLAUDE.md`, when coders run on your own setup).
 
 ## 6. belay init
 
@@ -173,7 +173,7 @@ Type /exit in Claude Code when you are finished: that ends the run.
 Then Claude Code opens as the orchestrator. Type your brief. Type `/orch` to open the panel.
 
 - Slash commands such as `/model` are fine. belay checks the model and the effort at the orchestrator's first reply only.
-- If you set an effort for the orchestrator, an `/effort` change before its first reply makes the run end as failed.
+- If you set an effort for the orchestrator, an `/effort` change before its first reply makes the run end as failed. With `worker_surface` set to `pass` it does not: the level you typed is kept, and the receipt names it.
 - `/resume` before your first message is allowed: the receipt names the conversation you moved to and its last model and permission mode, which belay records but does not check. A `/resume` after your first message is not recorded.
 - Quit with `/exit` to end the run.
 
@@ -183,7 +183,7 @@ After you quit, belay closes the run. It stops the workers, removes the worktree
 - the exit code and the run's fix limits;
 - the worktrees it removed and kept, with the reason for each it kept;
 - one `cost:` line saying what the run cost and how sure belay is of it;
-- a `needs a look:` line, only when the run held an escalation, an exception or a worker whose last turn failed, or ended on a red head;
+- a `needs a look:` line, only when the run held an escalation, an exception or a worker whose last turn failed, left finished work off its branch or could not check that, ended on a red head, or (headless) ended because its orchestrator failed: then it names the cause and the unfinished tasks, and a line below it says how to go on;
 - the path of `run.json` in `%TEMP%\belay-run\<run-id>\`.
 
 When a `belay run` starts, it prints `recorded the end of run <id>: its processes were gone` for each earlier run of the project that was killed without writing its end and whose processes are proven gone.
@@ -228,20 +228,22 @@ A headless run has no chat. The orchestrator works from a brief in a file.
 
    - **`timeout_ms`** is the run's time bound in milliseconds. The default is 0, no bound.
      - In a run with a plan, the orchestrator is told once when 80% of the bound has passed.
-     - At the bound, belay closes the orchestrator's input and ends the run.
+     - At the bound, belay waits for a git call it is running (such as a merge or a worktree change), then closes the orchestrator's input and ends the run.
      - A paused run's clock stops.
    - **`silent_after_ms`** (optional, 180000 to 3600000, default 300000) is how long a headless orchestrator's turn may produce no output at all before belay stops holding the run open for it.
      - The count starts at the orchestrator's own last output (text, a tool call, a tool's progress heartbeat, a thinking line). Claude Code's acknowledgement of a message belay wrote to it does not count, so belay's own notices cannot keep a dead turn open. Time the machine spent asleep is not counted.
      - A turn that thinks or runs a tool is not silent: those produce output about every second and every 30 seconds. A long text answer, or a very large file written in one tool call, produces none until it is whole (about 2 seconds per KB), so a limit that is too low can end a healthy turn.
-     - After that long the run closes as soon as nothing else holds it. A worker mid-turn is waited for. Each notice belay still owes the orchestrator before a close (open tasks, uncommitted trees, unread steps) is written once and holds the close until it is answered or `mcp_tool_timeout_ms` (default 120000) passes. Then the orchestrator's input is closed, and `close_grace_ms` (default 10000) is allowed before it is killed.
-     - So with the defaults a hung turn ends about 5 minutes after its last output when nothing is owed, and at most about 11 minutes after it when all three notices are owed (300 s, three timeouts of 120 s, 10 s). A planned run's stall reminders are writes of the same kind and can add one more timeout after the last of them. Raising `mcp_tool_timeout_ms` lengthens each of those waits.
+     - After that long the run closes as soon as nothing else holds it. A worker mid-turn is waited for, and so is background work the orchestrator started and left running (a background command or subagent; the hold ends 30 minutes after that work started). Each notice belay still owes the orchestrator before a close (open tasks, uncommitted trees, unread steps) is written once and holds the close until it is answered or `mcp_tool_timeout_ms` (default 120000) passes. Then belay waits for a git call it is running (such as a merge or a worktree change), the orchestrator's input is closed, and `close_grace_ms` (default 10000) is allowed before it is killed.
+     - So with the defaults a hung turn ends about 5 minutes after its last output when nothing is owed, and at most about 11 minutes after it when all three notices are owed (300 s, three timeouts of 120 s, 10 s). Those figures leave out the background hold above (up to 30 minutes) and a git call that is still running (it is bounded by its own timeout, not by these figures). A planned run's stall reminders are writes of the same kind and can add one more timeout after the last of them. Raising `mcp_tool_timeout_ms` lengthens each of those waits.
      - The run exits 1, and `ended_by` says the orchestrator's turn went silent, where its stream is (`stream.jsonl` in the run's `orchestrator_dir`) and that `silent_after_ms` can be raised.
      - The same number decides when a worker is called silent.
    - **`budget_usd`** is a spend limit in dollars at API rates.
-     - At 90% of the limit, belay pauses the run: its workers are parked and the plan starts no new step. The run is not stopped.
-     - Resume it with `belay resume <run-id> --budget <usd>` or `--over-budget`.
+     - Once the cost of finished turns reaches 90% of the limit, belay pauses the run: its workers are parked and the plan starts no new step. A turn's cost counts only when the turn ends, so one long turn can take the run to the limit or past it before the pause. The run is not stopped.
+     - A paused run waits until you resume it. Without `--json`, its console prints one line that says why it paused and how to resume it: `belay resume <run-id> --budget <usd>` or `--over-budget`.
      - A headless orchestrator's spend counts toward the limit; an interactive one's does not.
      - Codex turns report no dollars and count as unknown.
+   - **`merge_into`** set to `"allowed"` lets the orchestrator merge into any branch of yours without asking you, in an interactive run with this spec too. Name the branch in the brief, but belay does not check that the orchestrator keeps to it. Without the setting such a merge needs your approval, which a headless run does not wait for, so the work normally stays on `belay/integrate/<run-id>`.
+     - If your branch is checked out, belay only prepares the merge, and `belay notices` prints the command that lands it. With uncommitted files there, belay refuses the merge.
 
 3. Commit the spec and the brief, then start the run:
 
@@ -249,7 +251,7 @@ A headless run has no chat. The orchestrator works from a brief in a file.
    belay run belay-spec.json
    ```
 
-The console stays quiet while the run works. With a budget set, the first line is a note about Codex and budgets, whether or not the run uses Codex. No run id is printed at the start. During the run, `belay status` shows it on its `run:` line, and `belay stop <run-id>` stops the run early.
+The console stays quiet while the run works, and prints a line if the run pauses. With a budget set, the first line is a note about Codex and budgets, whether or not the run uses Codex. No run id is printed at the start. During the run, `belay status` shows it on its `run:` line, and `belay stop <run-id>` stops the run early.
 
 At the end belay prints its receipt, starting with `run_id: <run-id>`. The orchestrator's closing report, with the command that lands the work, is in its transcript:
 
@@ -297,11 +299,19 @@ This leaves your data. Remove it by hand if you want it gone:
 
 **`surface gate failed (session): model: ...`.** The orchestrator's model changed in a way other than `/model`. Start a new run.
 
-**`surface gate failed (session): effort: ...`.** The effort changed before the orchestrator's first reply, usually through `/effort`. Start a new run and leave the effort as it is until the first reply.
+**`surface gate failed (session): effort: ...`.** The effort changed before the orchestrator's first reply, usually through `/effort`. This does not happen when `worker_surface` is `pass`. Start a new run and leave the effort as it is until the first reply.
 
-**`surface gate failed (session): permission_mode: got ..., requested auto`.** The orchestrator did not get `auto` mode. Update Claude Code. A settings file or managed setting that names `defaultMode` can also cause it.
+**`surface gate failed (session): permission_mode: got ..., requested auto`.** The interactive session began in `bypassPermissions` or `dontAsk` mode. If a setting selects it, remove it, and start a new run.
 
-**`Claude Code ... is below the floor 2.1.280`** (the orchestrator), or **`the session reported Claude Code ... and belay needs 2.1.280 or later`** (a worker). Update Claude Code. If `BELAY_CLAUDE_EXE` is set, check that it points at the new install.
+**`Claude Code ... is below the floor 2.1.354`** (the interactive orchestrator), or **`the session reported Claude Code ... and belay needs 2.1.354 or later`** (a worker or the headless orchestrator). Update Claude Code. If `BELAY_CLAUDE_EXE` is set, check that it points at the new install.
+
+**`account connector(s) outside the allowed set are in the init: claude.ai <Name>`.** A session on your own setup (`worker_surface` `pass`) showed an account connector that `workers.connectors` (or the agent type's `connectors`) does not allow. A worker's start is retried once with the name denied; the headless orchestrator's is not, and the run does not begin. To keep the connector out, add `"claude.ai <Name>"` under `mcp_servers` in `exclude` (`workers.exclude`, or `agents.orchestrator.exclude` for the orchestrator). To allow it, add it to the `connectors` list.
+
+**`MCP server(s) the user excluded are present: <name>`.** A server named in `exclude.mcp_servers` still connected. A server that a plugin brings may not be stopped by its own name (not measured): exclude the plugin. Or take the name out of `exclude`.
+
+**An MCP server or hook works in your own sessions but not in a run (`worker_surface` `pass`).** It may read a variable from your shell that belay does not pass on. Put the key itself, not `${NAME}`, in the server's own `env` entry in your user-level configuration, never in a `.mcp.json` you commit. [Known limits](docs/known-limits.md) has the other ways, and what each one exposes.
+
+**`worker_spawn: connector(s) <name> are not allowed for this worker` (`E_CONNECTOR_NOT_ALLOWED`).** The orchestrator asked for a connector that the config's list for that worker type does not include. A spawn may narrow the list, never widen it. Add the connector to that type's `connectors` if it has one, otherwise to `workers.connectors`, and start again, or have the orchestrator leave it out.
 
 **`permission_mode "..." is refused`.** A worker was asked for a mode belay does not launch. belay launches `auto`, `default`, `acceptEdits`, `plan` and `dontAsk`, and never `bypassPermissions`.
 

@@ -83,7 +83,7 @@ function takeLine(st, line, prices) {
     // a non-zero 5m or 1h split. A message with no split never sets one.
     const line = { timestamp: typeof j.timestamp === 'string' ? j.timestamp : null, uuid: typeof j.uuid === 'string' ? j.uuid : null };
     const first = id !== null && st.last && st.last.id === id ? st.last.first : line;
-    st.last = { id, model, context: u.input + u.cache_read + u.cache_creation, first };
+    st.last = { id, model, context: u.input + u.cache_read + u.cache_creation, first, effort: typeof j.effort === 'string' ? j.effort : null };
     const sp = require('./agents-derive.cjs').splitOf(j);
     if (sp) st.split = { ...sp, line };
   }
@@ -195,7 +195,7 @@ function readUsage(file, prices = PRICES, opts = {}) {
     const pricedMessages = st.messages - [...st.unpriced.values()].reduce((a, b) => a + b, 0);
     return {
       exists: true, refused: null, error: null, bytes_read, tail_only: bytes_skipped > 0, bytes_skipped, messages: st.messages,
-      model_seen: st.last ? st.last.model : null, context_tokens: st.last ? st.last.context : null,
+      model_seen: st.last ? st.last.model : null, effort_seen: st.last ? st.last.effort : null, context_tokens: st.last ? st.last.context : null,
       tokens: st.messages ? tokens : null, cost_usd: pricedMessages > 0 ? st.usd : null, cost_partial: pricedMessages > 0 && unpriced.length > 0, unpriced_models: unpriced, unpriced: unpricedDetail, last_first_line: st.last ? st.last.first : null, split: st.split, cache_write_assumed_5m: st.assumed5m,
     };
   } catch (e) {

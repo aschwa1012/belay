@@ -355,6 +355,8 @@ const MIGRATIONS = [
   'ALTER TABLE worker ADD COLUMN api_key_source TEXT',
   // The run's API-key billing facts (run-billing.cjs), JSON text { allowed, from, names, orchestrator_source | orchestrator_reported }; null unless the user opted in.
   'ALTER TABLE run ADD COLUMN api_billing TEXT',
+  // The headless run is held open only by its orchestrator's background work (run-background-hold.cjs): JSON text; null while it is not.
+  'ALTER TABLE run ADD COLUMN background_hold TEXT',
 ];
 
 // Indexes over the columns above. They run after MIGRATIONS because a store that predates a column cannot

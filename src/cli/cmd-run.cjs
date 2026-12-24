@@ -89,9 +89,10 @@ async function run(ctx) {
   // ADR 0031: the counts say what the orchestrator was actually told; the receipt never claims a cap it was not.
   // An interactive run has no timeout (refused above), so its prompt is told none (L3).
   parsed.promptWarnings = shipped ? [] : require('./run-prompt-check.cjs').checkPrompt({ promptText: parsed.promptText, promptFile: parsed.promptFile, mode, levers: parsed.levers, timeoutMs: parsed.timeout_ms }); // a stale copy of the template: a warning, never a refusal
+  const orchestratorSurface = require('../run/pass-orchestrator.cjs').modeFor(parsed.agentDefaults || null); // the same read the launch makes: it decides whether the prompt mentions auto memory
   const sub = mode === 'interactive'
-    ? substituteLevers(parsed.promptText, parsed.levers, 0, { mode: 'interactive' })
-    : substituteLevers(parsed.promptText, parsed.levers, parsed.timeout_ms, { startedAt: Date.now() }); // the rule's start and deadline (ADR 0037 amendment 7); rendered at launch, so a little before the run's own clock starts
+    ? substituteLevers(parsed.promptText, parsed.levers, 0, { mode: 'interactive', orchestratorSurface })
+    : substituteLevers(parsed.promptText, parsed.levers, parsed.timeout_ms, { startedAt: Date.now(), orchestratorSurface }); // the rule's start and deadline; rendered at launch, so a little before the run's own clock starts
   parsed.promptMarker = require('./run-prompt-check.cjs').markerVersion(parsed.promptText); // ADR 0082: the copy's version, read before the markers are stripped
   parsed.promptText = parsed.briefText !== null ? BR.appendBrief(stripMarkers(sub.text), parsed.briefText) : stripMarkers(sub.text); // the header markers were read above; the orchestrator is not shown them
   parsed.levers.substituted = sub.substituted;
@@ -157,6 +158,7 @@ async function run(ctx) {
   });
   runPauseControl = createRunPauseControl({
     runId: parsed.runId, core, hook: hookBox, stopInFlight: () => stopControl.stopping(), interactive: !!ce, afterResume: () => budget.recheck(),
+    onPaused: ce || ctx.json ? undefined : (by) => RI.printer(ctx)(`${require('./run-paused-line.cjs').pausedLine({ runId: parsed.runId, by, dataDir: ctx.dataDirGiven ? dataDir : null })}\n`), // a pause waits for the user, so the window says so; an interactive run's console is Claude Code's own screen
     // ADR 0034 decision 2: resuming an embedder-failure pause re-attempts the load; a load that still fails keeps the run paused.
     // ADR 0034 amendment 1: the operator may choose at the resume (params.embedder): keyword or off. The choice sets the run's mode here
     // and the resume goes ahead without re-loading the model; with no choice the model is re-loaded, and a load that still fails keeps
@@ -263,9 +265,11 @@ async function run(ctx) {
   // spawn names why it copied nothing (silent here: a run outside a git repository has no reviews). Not inside onAttached: its git
   // calls there would delay the attach past an early startup timeout, which then ends a run that has no attached row.
   const projectDirNow = found.found ? found.dir : C.writeDirOf(ctx.cwd);
-  require('../run/run-instructions.cjs').fixRunInstructions({ dataDir, runId: parsed.runId, projectDir: projectDirNow }); // the project's CLAUDE.md and CLAUDE.local.md as on disk now, frozen for every Claude Code agent of the run
   const WSF = require('../run/worker-surface.cjs');
-  if (WSF.anyPass(parsed.agentDefaults)) require('../run/run-instructions.cjs').fixGlobalInstructions({ dataDir, runId: parsed.runId, file: WSF.globalFile({ home: require('node:os').homedir(), env: process.env }) }); // the user's global file, frozen beside the project's, only when some agent is pass: a run whose every agent is locked reads and copies nothing
+  require('../run/run-instructions.cjs').fixRunInstructions({ dataDir, runId: parsed.runId, projectDir: projectDirNow, orchestratorPass: WSF.forType(parsed.agentDefaults, 'orchestrator') === 'pass', workersPass: WSF.anyPass(parsed.agentDefaults) }); // the project's CLAUDE.md and CLAUDE.local.md as on disk now, frozen for the run's locked Claude Code agents and its reviewers; for the other pass-mode agents Claude Code loads the files itself
+  const uncommitted = !ctx.json && ['coder', 'tester', null].some((t) => WSF.forType(parsed.agentDefaults, t) === 'pass') ? await require('../core/claude-files.cjs').uncommittedLine(projectDirNow) : null; // a locked agent loads none of these files from its tree, so it is not told
+  const hooksOff = ctx.json ? null : await require('../run/hooks-off.cjs').startLine({ defaults: parsed.agentDefaults, dir: parsed.worktree || projectDirNow, interactive: mode === 'interactive' });
+  for (const l of [uncommitted, hooksOff]) if (l) RI.printer(ctx)(`${l}\n`);
   await require('../run/trusted-instructions.cjs').fixAnchor({ dataDir, runId: parsed.runId, projectDir: projectDirNow });
   const harness = await require('./run-harness-facts.cjs').collect({ promptText: parsed.promptText, marker: parsed.promptMarker }); // ADR 0082: once, here, so the attach waits on no git call
   async function onAttached({ pid }) {
@@ -452,14 +456,15 @@ async function run(ctx) {
       thisSessionOnly: !!(attachRow && attachRow.reattached),
     }), 'the cost read', { skipped: 'the console closed first' }, () => {}).catch(() => ({ skipped: 'the read failed' }));
   const RA = require('./run-attention.cjs'); // what needs a look: the wakes' escalations and exceptions, the workers whose last turn failed, a red head at the end (not read once the console is closing)
-  const attention = await RA.attentionFor({ core, runId: parsed.runId, wakes, ce, within: RI.within });
+  const attention = await RA.attentionFor({ core, runId: parsed.runId, wakes, ce, within: RI.within, landedOn: parsed.landedOn, failedTurn: partial ? partial.failed_turn : null, endedEarly: partial ? partial.ended_early : null });
+  const goOn = partial && partial.ended_early ? require('./run-continue.cjs').blockOf({ runId: parsed.runId, argv: ctx.argv, positional: fl.rest[0], specPath, runIdGiven: parsed.runIdGiven, dataDir: ctx.dataDirGiven ? dataDir : null, left: attention.left, attention }) : null; // its orchestrator failed the run: how to go on
   const receiptPath = `${orchestratorDir}/run.json`;
   const receipt = {
     cost, attention,
     run_id: parsed.runId, mode, data_dir: dataDir, spec_path: specPath, orchestrator_dir: orchestratorDir,
     orchestrator: { ...orchestratorBlock, ...(await RID.orchestratorFacts()) }, store: storeBlock, orch_effort_requested: eff.effort, agent_settings: parsed.agentSettings, // ADR 0028 (SF3); ADR 0039 pid_created
     ended_by: endedBy, holds, polls, wakes, wakes_suppressed: wakesSuppressed, wakes_expired: wakesExpired,
-    wakes_held: wakesHeld, pauses, ...(partial && partial.stall ? { stall: partial.stall } : {}), ...(partial && partial.silence ? { orchestrator_silence: partial.silence } : {}), ...(leftovers && (leftovers.found.length || leftovers.not_taken) ? { orchestrator_leftovers: leftovers } : {}),
+    wakes_held: wakesHeld, pauses, ...(partial && partial.failed_turn ? { failed_turn: partial.failed_turn } : {}), ...(partial && partial.ended_early ? { ended_early: partial.ended_early } : {}), ...(goOn ? { continue: goOn } : {}), ...(partial && partial.stall ? { stall: partial.stall } : {}), ...(partial && partial.silence ? { orchestrator_silence: partial.silence } : {}), ...(leftovers && (leftovers.found.length || leftovers.not_taken) ? { orchestrator_leftovers: leftovers } : {}),
     stop: stopReceipt, ms: Date.now() - t0, receipt_path: null,
     ...require('./run-routing.cjs').receiptBlock(routingPin, gotRun), // the pin as the row holds it at the end, so a fallback in force is in the receipt; under --json the start-up progress lines are here
     levers: parsed.levers, ...(apiKey.on || apiKey.ignored ? { api_key_billing: apiKey } : {}), prompt_warnings: parsed.promptWarnings, on_embedder_failure_final: guard.mode(), memory_off: guard.memoryOff(), embedder: warm, dead_trees_at_start: deadTrees, ...(endedAtStart ? { ended_at_start: endedAtStart } : {}), embedder_failures: guard.events(), ...(guard.reloads().length ? { embedder_reloads: guard.reloads() } : {}), ...(embedBounds && embedBounds.length ? { embedder_bounds: embedBounds } : {}),

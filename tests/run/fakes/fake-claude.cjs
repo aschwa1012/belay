@@ -62,7 +62,7 @@ if (process.env.FAKE_ECHO_MCP_TOOL_TIMEOUT === '1') {
 // ADR 0021: the mode the session actually started in and the build's version, overridable by FAKE_PERMISSION_MODE.
 const modeAt = process.argv.indexOf('--permission-mode');
 const PERMISSION_MODE = process.env.FAKE_PERMISSION_MODE || (modeAt >= 0 ? process.argv[modeAt + 1] : 'default');
-const VERSION = process.env.FAKE_CLAUDE_CODE_VERSION || '2.1.280-fake';
+const VERSION = process.env.FAKE_CLAUDE_CODE_VERSION || '2.1.354-fake';
 // ADR 0024, build step S2: the fake follows the real binary, never the reverse (6i-2's own rule). Its
 // built-ins are exactly the comma-split `--tools` value (none if absent); its belay tools are the ones
 // it lists today, less `permit` when `--permission-prompt-tool` is on this launch (decision 7).
@@ -292,10 +292,12 @@ function answer(text, uuid) {
       },
     });
     // FAKE_ERROR_TURNS=2,4: those answers (1-based) end in an error result, subtype FAKE_ERROR_SUBTYPE, as a turn that failed on its own does.
+    // FAKE_ERROR_TEXT is that result's text; FAKE_ERROR_EXIT=<file>: the process exits 1 by itself, and its
+    // last lines reach the reader only once that file exists (a child that shares its stdout writes them), so a test can have the exit seen first.
     const failed = String(process.env.FAKE_ERROR_TURNS || '').split(',').includes(String(turn));
     say({
       type: 'result', subtype: failed ? (process.env.FAKE_ERROR_SUBTYPE || 'error_during_execution') : 'success', is_error: failed, session_id: SESSION, num_turns: turn,
-      duration_ms: 5, total_cost_usd: cumCost, result: 'echo: ' + text,
+      duration_ms: 5, total_cost_usd: cumCost, result: failed && process.env.FAKE_ERROR_TEXT ? process.env.FAKE_ERROR_TEXT : 'echo: ' + text,
       usage: { input_tokens: TURN_IN, output_tokens: TURN_OUT, cache_read_input_tokens: TURN_CACHE_READ, cache_creation_input_tokens: TURN_CACHE_CREATION },
       modelUsage: { [MODEL]: { inputTokens: cumIn, outputTokens: cumOut, cacheReadInputTokens: turn * TURN_CACHE_READ, cacheCreationInputTokens: turn * TURN_CACHE_CREATION, costUSD: cumCost, contextWindow: 200000 } },
     });
@@ -317,6 +319,12 @@ function answer(text, uuid) {
     }
     const burst = batch.join('');
     batch = null;
+    if (failed && process.env.FAKE_ERROR_EXIT) {
+      const late = require('node:child_process').spawn(process.execPath, [require('node:path').join(__dirname, 'helper-late-writer.cjs'), process.env.FAKE_ERROR_EXIT], { stdio: ['pipe', 'inherit', 'pipe'], windowsHide: true, detached: true }); // detached: Windows ends the other children of a node process with it
+      late.stderr.once('data', () => process.exit(1)); // it has the lines
+      late.stdin.end(burst);
+      return;
+    }
     process.stdout.write(burst);
   };
   const gateFile = ANSWER_GATE_FILE && GATE_ONCE ? `${ANSWER_GATE_FILE}.${turn}` : ANSWER_GATE_FILE; // ONCE: this turn's own file; nothing is deleted

@@ -44,7 +44,7 @@ function shape(key) {
     if (fieldOf(key) === AD.SURFACE_FIELD) return { type: 'enum', allowed: [...WS.MODES, null], text: `${WS.MODES.join(' | ')} | null (the top-level worker_surface)` };
     if (fieldOf(key) === AD.CODEX_EFFORT_FIELD) return { type: 'enum', allowed: [...AD.CODEX_EFFORTS, null], text: `${AD.CODEX_EFFORTS.join(' | ')} | null (no default: the Codex config decides)` };
     return fieldOf(key) === 'effort'
-      ? { type: 'enum', allowed: [...AD.EFFORT_LEVELS, null], text: `${AD.EFFORT_LEVELS.join(' | ')} | null` }
+      ? { type: 'enum', allowed: [...AD.EFFORT_LEVELS, null], text: `${AD.EFFORT_LEVELS.join(' | ')} | null${key === 'agents.orchestrator.effort' ? ' (the built-in default is for headless runs; an interactive run keeps your own level)' : ''}` }
       : { type: 'model', allowed: null, text: fieldOf(key) === AD.CODEX_FIELD ? 'a Codex model name | null (no default: the Codex config decides)' : 'a model name | null (no default)' };
   }
   const s = ML.TYPES[leverOf(key)];
@@ -61,6 +61,7 @@ function defaultOf(key) {
   if (kind === 'mod') return C.KEYS[key].default;
   if (kind === 'memory') return ML.DEFAULTS[leverOf(key)];
   if (key === 'agents.orchestrator.model') return AD.ORCHESTRATOR_MODEL;
+  if (key === 'agents.orchestrator.effort') return AD.DEFAULT_EFFORT; // a headless run's; its shape text says so
   if (fieldOf(key) === AD.DENY_FIELD) return DT.forType(null, key.split('.')[1]); // the built-in deny list
   if (fieldOf(key) === AD.TOOLS_FIELD) return [...TP.forType(null, key.split('.')[1]).tools]; // the built-in tool policy
   const built = AD.BUILTIN[key.split('.')[1]]; // the built-in roster default, which a stored null falls back to
@@ -190,7 +191,7 @@ function effective(found, key) {
     key, value: dflt, source: 'default', default: dflt, allowed: sh.allowed, type: sh.text,
     describe: kindOf(key) === 'memory' ? 'notes lever: the default every run inherits; the run spec\'s memory block overrides it key by key'
       : fieldOf(key) === AD.DENY_FIELD ? 'the built-in tools this agent type leaves out when worker_surface is pass, beside the agent and messaging tools; a spawn\'s allowed_tools cannot name them'
-      : fieldOf(key) === AD.EXCLUDE_FIELD ? 'what a pass-mode agent leaves out: tools and MCP tool names, MCP server names, plugin names, instruction-file paths; belay adds none of its own, and a list set on a type adds to workers.exclude'
+      : fieldOf(key) === AD.EXCLUDE_FIELD ? 'what a pass-mode agent leaves out: tools and MCP tool names, MCP server names, plugin names, instruction-file paths; a list set on a type adds to workers.exclude'
       : fieldOf(key) === AD.CONNECTORS_FIELD ? 'the claude.ai account connectors (mail, chat, calendar, files) a pass-mode agent may have, by name; none by default. A worker type\'s list replaces workers.connectors; a spawn can only narrow it'
       : fieldOf(key) === AD.TOOLS_FIELD ? 'the agent type\'s tools: a spawn of that type gets them, and its allowed_tools may narrow them, never widen them'
         : 'default for the agent type; an explicit model or effort always wins',
