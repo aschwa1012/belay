@@ -31,6 +31,11 @@ test('a task that needs a look is not shortened to a row: a refuted review, a fa
   assert.ok(!('settled' in out));
 });
 
+test('a finished task whose work changes instruction files says how many on its short row', async () => {
+  const out = await list([task('a', { results: { ...task('a').results, instruction_files: { paths: ['CLAUDE.md', '.mcp.json'], count: 2 } } })]);
+  assert.deepStrictEqual(out.tasks[0], { id: 'a', state: 'done', merged: true, review: 'holds', instruction_files: 2 });
+});
+
 test('40 tasks of a mixed run are well under 10 KB', async () => {
   const out = await list([...finished(12), ...open(28)]);
   assert.ok(bytes(out) < 8000, `${bytes(out)} bytes`);

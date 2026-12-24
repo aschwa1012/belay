@@ -5,7 +5,7 @@
 //    40 characters, the words of a blocked_by on a dependency repeat what depends_on says, a status sentence is cut, and the hand-back's time, the
 //    always-true executable and holds_files flags go.
 //  - collapse: a finished task that needs nothing (done and merged with a holding review, done with no branch to merge, or cancelled) is one
-//    short row: id, state, merged, review state.
+//    short row: id, state, merged, review state, and how many instruction files its work changes when it changes any.
 //  - fit: when the answer is still over the budget, the oldest finished rows are left out and named by id in `settled_left_out`, but only if
 //    that brings the answer under the budget. Otherwise rows that still need a look are cut to a stub (id, state, what holds or blocks it),
 //    marked `stub: true`, until it fits: those blocked only by a dependency first, then open unblocked ones, released and assigned last,
@@ -49,7 +49,7 @@ function settled(t) {
   return !t.integration || t.integration.state === 'merged';
 }
 
-const short = (t) => ({ id: t.id, state: t.state, ...(t.integration && t.integration.state === 'merged' ? { merged: true } : {}), ...(t.review ? { review: t.review.state } : {}) });
+const short = (t) => ({ id: t.id, state: t.state, ...(t.integration && t.integration.state === 'merged' ? { merged: true } : {}), ...(t.review ? { review: t.review.state } : {}), ...(t.results && t.results.instruction_files > 0 ? { instruction_files: t.results.instruction_files } : {}) });
 const stub = (t) => ({ id: t.id, state: t.state, stub: true, ...(t.lease && t.lease.holder ? { holder: t.lease.holder } : {}), ...(t.blocked_by && t.blocked_by.code ? { blocked_by: t.blocked_by.code } : {}), ...(t.review && typeof t.review === 'object' ? { review: t.review.state } : {}) });
 
 // Leave out the oldest finished rows (by id) while that gains bytes; null when it cannot bring `total` under the budget.
@@ -71,7 +71,7 @@ function leaveOut(rows, total, budget) {
 function collapse(answer, { budget = BUDGET } = {}) {
   if (!answer || !Array.isArray(answer.tasks)) return answer;
   const rows = answer.tasks.map((t) => (settled(t) ? { s: true, t: short(t) } : { s: false, t: bound(t), raw: t }));
-  const note = 'rows with only id, state, merged and review are finished (done or cancelled) and need nothing; task_ids gives one in full';
+  const note = 'rows with only id, state, merged, review and instruction_files are finished (done or cancelled) and need nothing; task_ids gives one in full';
   const withNote = (r) => ({ ...answer, tasks: r.map((x) => x.t), ...(r.some((x) => x.s) ? { settled: note } : {}) });
   const out = (r, gone, stubs) => ({ ...withNote(r), ...(gone ? { settled_left_out: { count: gone.length, ids: gone, how: 'finished tasks, oldest first; task_ids gives each in full' } } : {}), ...(stubs ? { stubs: `${stubs} rows are cut to id, state and what holds them (stub: true); task_ids gives each in full` } : {}) });
   const base = withNote(rows);

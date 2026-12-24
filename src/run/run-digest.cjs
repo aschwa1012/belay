@@ -126,7 +126,7 @@ const deathUid = (workerId, kind, life) => `${workerId}:${kind}:${life}`;
 function wakeUid(ev) {
   if (!ev || !ev.worker_id) return null;
   if (ev.event === 'silent') return deathUid(ev.worker_id, 'silent', ev.silent_since); // one wake a silence: the row's own start time names it
-  if ((ev.exception || ev.event === 'policy_done') && ev.key) return `${ev.worker_id}:${ev.key}`; // the done wake too
+  if ((ev.exception || ev.event === 'policy_done' || ev.event === 'instructions_changed') && ev.key) return `${ev.worker_id}:${ev.key}`; // the done wake too, and changed instruction files
   if (ev.event === 'death' || ev.event === 'stale') return deathUid(ev.worker_id, ev.event, ev.life || lifeOf(null, null));
   return null;
 }

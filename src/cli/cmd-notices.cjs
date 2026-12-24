@@ -10,6 +10,7 @@
 //   worker_stopped      a worker row in `stopped`
 //   worker_stalled      a worker mid-turn whose last event is older than the stall threshold, with its pid check
 //   merge               a merge the run made, from its integration rows (src/cli/notices-merges.cjs): one per landing, a work merged with its fix being one (`merged_with` names the fix) (branch, judged commit, merged head, whether the re-check of the head passed), and a conflict, failure, abandoned or running merge with its reason
+//   instructions_changed  a task's work changes files that steer an agent (CLAUDE.md, AGENTS.md, .mcp.json, .claude): the files, whether it is merged and its review held, the diff to read (src/cli/notices-instructions.cjs)
 //   review_verdict      a verdict check on a review task's results (ADR 0025)
 //   fix_past_default_cap  a work task whose fixes went past belay's default hard cap (5) in a run with no cap set: one per task, a fact, nothing refused
 //   step_queued         a worker that plan steps have waited behind for longer than 30 minutes (ADR 0074 amendment 21): the worker, what it is busy with, how many steps wait; derived
@@ -343,6 +344,8 @@ function summaryOf(e) {
       return require('./notices-merges.cjs').summaryOf(e);
     case 'merge_checks_changed':
       return require('./notices-checks.cjs').summaryOf(e);
+    case 'instructions_changed':
+      return require('./notices-instructions.cjs').summaryOf(e);
     case 'fix_past_default_cap':
       return `${id('task', e.task_id)} has ${e.fix_rounds_used} fix tasks, ${e.past} past belay's default of ${e.default_cap}; no cap was set for this run, so nothing was refused`;
     case 'review_verdict':
@@ -418,7 +421,7 @@ async function run(ctx) {
     const { requests } = await core.permission.list({ run_id: chosen.id, states: ['pending'] });
     const { workers } = await core.worker.list({});
     const { tasks } = await core.task.list({});
-    const { integrations } = await core.integration.list({ run_id: chosen.id }).catch((e) => { if (/no such table/i.test(String(e && e.message))) return { integrations: [] }; throw e; }); // a store from before the table has none; any other failure is the command's
+    const { integrations } = await core.integration.list({}).catch((e) => { if (/no such table/i.test(String(e && e.message))) return { integrations: [] }; throw e; }); // a store from before the table has none; any other failure is the command's
     const { events: ledger } = await core.memory.events({ run_id: chosen.id, kinds: ['wrapup', ...STAGE_KINDS, 'merge_checks'] });
     const { events: searchRows } = await core.memory.events({ run_id: chosen.id, kinds: ['search'], search_failures: true });
     const retro = retrievalEvents(chosen);
@@ -432,6 +435,7 @@ async function run(ctx) {
       ...fixCapEvents(tasks.filter((t) => t.run_id === chosen.id), chosen.id),
       ...require('./notices-merges.cjs').mergeEvents(integrations, chosen.id, { checksChanged: mcChanges.length > 0 }),
       ...mcChanges,
+      ...require('./notices-instructions.cjs').instructionEvents(tasks, integrations, chosen.id),
       ...wrapupEvents(ledger, chosen.id),
       ...stageEvents(ledger, chosen.id),
       ...unembeddedEvents(unembedded, chosen.id),

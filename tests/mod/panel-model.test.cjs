@@ -97,6 +97,13 @@ test('a review notice shows a short id once, the verdict and the reviewer', () =
   assert.strictEqual(n.taskId, id, 'the full id stays on the row for matching');
 });
 
+test('a change to instruction files is a row, with the diff command, and is unseen until the list is opened', () => {
+  const ns = M.normNotices({ events: [{ kind: 'instructions_changed', ts: 1, task_id: 'task-3', digest: 'd', paths: ['CLAUDE.md', '.mcp.json', 'web/CLAUDE.md'], count: 3, merged_into: 'main', review_held: true, command: 'git diff a b' }] });
+  assert.strictEqual(ns[0].text, 'task-3 changes CLAUDE.md, .mcp.json +1 · merged, review holds');
+  assert.strictEqual(ns[0].cmd, 'git diff a b');
+  assert.strictEqual(M.unseenNotices(ns, M.DEFAULT_UI).length, 1);
+});
+
 test('parseMemoryNotice and buildSnapshot: the no-project notice rides the settings read, survives a failed read and goes when belay stops reporting it', async () => {
   const F = await loadPanelModule('fetch');
   const notice = { title: 'Notes are on, but no project is set, so this run keeps no notes', why: 'Notes are per project.', fix: 'Add "memory": { "project": "<name>" } to belay.config.json.', config_line: '"memory": { "project": "<name>" }', short: 'set one: belay settings memory.project <name>' };
