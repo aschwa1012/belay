@@ -99,7 +99,7 @@ function mergeText(r, who = new Map()) {
   const head = p ? `integration ${r.id} into ${r.into_branch}: prepared, not merged. ${r.into_branch} did not move, because it is checked out${p.checkout ? ` at ${p.checkout}` : ''}`
     : `integration ${r.id} into ${r.into_branch} at ${r.worktree}: ${r.state}`;
   const ready = p ? [`  prepared ${p.task_ids.join(', ')} in commit ${p.sha}`] : [];
-  const land = p ? [`  to land it, run${p.checkout ? ` in ${p.checkout}` : ''}: ${p.ff_command}`] : [];
+  const land = p ? [`  to land it, run${p.checkout ? ` in ${p.checkout}` : ''}: ${p.ff_command}`, `  git refuses that line once ${r.into_branch} has moved (another merge, a commit of yours): then run this belay command again for a new one`] : [];
   const unmoved = !p && r.target === 'user' && r.state === 'evaluated' && r.applied === 'none' && r.error && r.error.message ? [`  ${r.error.message}`] : [];
   const treeLeft = [r.error && r.error.tree_not_removed, r.removal && r.removal.leftover_note].filter(Boolean).map((n) => `  the temporary tree: ${n}`);
   const merged = r.merged.map((m) => `  merged ${m.task_id} (${m.branch})${m.already ? ' already' : ''}`);
@@ -112,11 +112,22 @@ function mergeText(r, who = new Map()) {
   return [head, ...ready, ...merged, ...skippedLines(r, who), ...stop, ...missed, ...checks, ...unmoved, ...treeLeft, ...land, ''].join('\n');
 }
 
+// The folders of a tree that are still on disk: its own path, and the private name a removal gives it first (tree-aside.cjs).
+function leftAt(treePath) {
+  const { isAsideOf } = require('../core/tree-aside.cjs'), dir = path.dirname(treePath);
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { /* no folder: nothing is left */ }
+  return names.map((n) => C.fwd(path.join(dir, n))).filter((p) => p === C.fwd(treePath) || isAsideOf(p, treePath));
+}
+
 // What a removal did. Files left on disk are not a removal: the text names them and the exit is 1. belay has recorded the removal by then, so a
 // repeat finds nothing to remove and the rest is the user's to delete. A link still in the folder is named first: a recursive delete can go through it.
 function removedResult(what, row, tree, branch, tail) {
   const m = row.removal || {};
-  if (m.already) return { code: 0, text: `${what}: its worktree was already removed, through task ${m.removed_through}\n`, json: row };
+  if (m.already) {
+    const still = tree.leftover ? leftAt(tree.path) : []; // that removal left files: said here too, while they are there
+    return { code: still.length ? 1 : 0, text: `${what}: its worktree was already removed, through task ${m.removed_through}${still.length ? `, but NOT fully: files are left on disk at ${still.join(' and ')}` : ''}\n`, json: row };
+  }
   const pin = m.kept_by ? `head pinned as ${m.kept_by.ref}; ` : '';
   if (m.leftover) {
     const links = (tree.junctions || []).map((j) => j.path).filter((p) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } });

@@ -159,8 +159,12 @@ test('a merge into the checked-out branch exits 1, says the branch did not move,
   assert.strictEqual(git(repo, 'rev-parse', 'main'), head);
   assert.match(r.err, /main did not move/);
   assert.ok(r.err.includes(`review at merge: ${t.id} not reviewed`), r.err);
-  const sha = /git merge --ff-only ([0-9a-f]+)\n/.exec(r.err)[1];
-  git(repo, 'merge', '-q', '--ff-only', sha);
+  const land = (x) => git(repo, 'merge', '-q', '--ff-only', /git merge --ff-only ([0-9a-f]+)\n/.exec(x.err)[1]);
+  write(repo, 'own.txt', 'o\n');
+  commit(repo, 'a commit of the user'); // main has moved: the line is refused, and the command gives a new one, as its text says
+  assert.throws(() => land(r));
+  assert.match(r.err, /run this belay command again/);
+  land(await belay(['worktree', 'merge', t.id, '--into', 'main', '--data', data], repo));
   assert.ok(fs.existsSync(`${repo}/landed.txt`));
 });
 
@@ -180,7 +184,13 @@ test('removing a tree already removed through a task that shared it says so', as
   await orch.run.attach({ adapter_pid: process.pid, project_dir: repo }); // tree_of needs a run with a project directory
   const other = await orch.task.create({ spec: 'same tree', tree_of: t.id, acceptance: { commands: [keep] } });
   assert.strictEqual((await orch.task.evaluate({ task_id: other.id })).state, 'done');
-  assert.strictEqual((await belay(['worktree', 'remove', t.id, '--data', data], repo)).code, 0);
+  const w = other.worktree.path;
+  fs.rmSync(git(w, 'rev-parse', '--absolute-git-dir'), { recursive: true, force: true }); // so the first removal leaves the files
+  assert.strictEqual((await belay(['worktree', 'remove', t.id, '--data', data], repo)).code, 1);
+  const left = await belay(['worktree', 'remove', other.id, '--data', data], repo);
+  assert.strictEqual(left.code, 1, left.out);
+  assert.ok(left.err.includes(`left on disk at ${w}`), left.err);
+  fs.rmSync(w, { recursive: true, force: true });
   const r = await belay(['worktree', 'remove', other.id, '--data', data], repo);
   assert.strictEqual(r.code, 0, r.err);
   assert.match(r.out, new RegExp(`already removed, through task ${t.id}`));
