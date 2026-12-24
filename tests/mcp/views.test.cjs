@@ -202,6 +202,8 @@ test('task_worktree answers the task as task_create does, its tree with path, br
   assert.deepStrictEqual(skipped.worktree.junctions_skipped, [{ path: 'node_modules', reason: 'not ignored' }], 'a skipped junction is named');
   const removed = V.VIEWED.task_worktree({ ...row(), worktree: { ...wt, removed_at: 9 }, removal: { junctions_unlinked: ['x'], branch_deleted: false } });
   assert.deepStrictEqual([removed.worktree.removed_at, removed.removal], [9, { junctions_unlinked: ['x'], branch_deleted: false }]);
+  const many = V.VIEWED.task_worktree({ ...row(), worktree: { ...wt, removed_at: 9 }, removal: { links_unlinked: Array.from({ length: 3000 }, (_, i) => `l${i}`) } }).removal;
+  assert.deepStrictEqual([many.links_unlinked.length, many.links_unlinked_count], [20, 3000], 'an installed folder\'s thousands of links are counted, not listed');
 });
 
 test('one review detail shows the verdict beside its summary and findings once: the check names what the hand-back carries', () => {

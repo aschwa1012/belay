@@ -77,6 +77,16 @@ test('a clean idle integration tree is removed at the close; its branch and head
   assert.ok(entry((await sweep()).integration_removed, m2.id), 'and the next close removes it again');
 });
 
+test('a merge into a branch whose tree removal was cut is refused naming the removal that finishes it; the next clean-up finishes it', async () => {
+  const a = await doneTask(), m = await merge([a.id]), b = await doneTask();
+  const at = await core('tree-aside.cjs').park({ repo, path: m.worktree }, 'a tree', false);
+  await assert.rejects(merge([b.id]), (e) => e.code === 'E_PRECONDITION' && e.message.includes(`--integration ${m.id}`));
+  assert.ok(entry((await sweep()).integration_removed, m.id));
+  assert.ok(!fs.existsSync(at) && !fs.existsSync(m.worktree));
+  assert.strictEqual((await merge([b.id])).created_worktree, true);
+  assert.ok(entry((await sweep()).removed, b.id), 'nothing is left for the next test');
+});
+
 test('an integration tree with uncommitted work, or with HEAD off its branch, is kept with the reason', async () => {
   const a = await doneTask();
   const m = await merge([a.id]);

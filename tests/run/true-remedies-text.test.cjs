@@ -115,7 +115,7 @@ test('the prune hint names the removal for a task tree and for an integration tr
   const { pruneText } = require('../../src/cli/cmd-worktree.cjs');
   const base = { dry_run: false, removed: [], would_remove: [], kept: [], failed: [{ path: 'C:/t/i1', id: 'i1', run_id: 'r', branch: 'b', code: 'E_BUSY', error: 'held' }], runs: [{ run_id: 'r' }], pins: [], pins_dropped: [], integration_removed: [{ id: 'i0', path: 'C:/t/i0', branch: 'b', run_id: 'r', head: 'a'.repeat(40) }] };
   const t = pruneText(base);
-  assert.match(t, /the tree is then reported failed; once the process is gone, belay worktree remove <task-id> finishes a task's tree and belay worktree remove --integration <id> finishes an integration tree\./);
+  assert.match(t, /\(in_use\); once the process is gone, belay worktree remove <task-id> finishes a task's tree and belay worktree remove --integration <id> finishes an integration tree\./);
   assert.doesNotMatch(t, /finishes it once/);
   const { parse } = require('../../src/cli/cmd-worktree.cjs');
   const p = parse(['--integration', 'i1']);

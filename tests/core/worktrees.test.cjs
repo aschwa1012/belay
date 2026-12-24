@@ -147,18 +147,75 @@ test('remove with delete_branch deletes a merged branch and keeps an unmerged on
   assert.match(out.branch_kept, /refused/);
 });
 
-test('remove refuses while a live worker works in the tree, and refuses a recorded junction that is now a real directory', async () => {
+test('remove refuses while a live worker works in the tree', async () => {
   const t = await newTask();
   const w = (await orch.task.worktreeCreate({ task_id: t.id })).worktree;
   await orch.worker.write({ id: `wk-${t.id}`, substrate: 'claude-code', pid: process.pid, state: 'running', worktree: w.path });
   await rejectsCode(orch.task.worktreeRemove({ task_id: t.id }), 'E_WORKER_LIVE');
   await orch.worker.write({ id: `wk-${t.id}`, state: 'stopped', exited_at: Date.now() });
-  const link = path.join(w.path, 'node_modules');
-  fs.unlinkSync(link);
-  fs.mkdirSync(path.join(link, 'real'), { recursive: true });
-  fs.writeFileSync(path.join(link, 'real', 'keep.txt'), 'keep');
-  await rejectsCode(orch.task.worktreeRemove({ task_id: t.id, force: true }), 'E_PRECONDITION');
-  assert.ok(fs.existsSync(path.join(link, 'real', 'keep.txt')), 'nothing under it was removed');
+});
+
+test('a worker launched in the tree while git judges it keeps the tree, links and all', async (t0) => {
+  const t = await newTask();
+  const w = (await orch.task.worktreeCreate({ task_id: t.id })).worktree;
+  const G = core('git.cjs'), run = G.run;
+  t0.after(() => { G.run = run; });
+  G.run = async (cwd, args, opts) => {
+    if (args[0] === 'symbolic-ref') await orch.worker.write({ id: `wk-${t.id}`, substrate: 'claude-code', pid: process.pid, state: 'running', worktree: w.path });
+    return run(cwd, args, opts);
+  };
+  await rejectsCode(orch.task.worktreeRemove({ task_id: t.id }), 'E_WORKER_LIVE');
+  assert.ok(fs.lstatSync(path.join(w.path, 'node_modules')).isSymbolicLink(), 'nothing was unlinked');
+  await orch.worker.write({ id: `wk-${t.id}`, state: 'stopped', exited_at: Date.now() });
+});
+
+test('while links are unlinked and git deletes, no program can swap a folder of the tree by its path, so nothing outside is deleted', async (t0) => {
+  const t = await newTask();
+  const w = (await orch.task.worktreeCreate({ task_id: t.id })).worktree;
+  const nm = path.join(w.path, 'node_modules'), main = path.join(repo, 'node_modules');
+  fs.unlinkSync(nm);
+  write(nm, 'dep/index.js', 'the tree\'s own copy of a package the main checkout has too\n');
+  const G = core('git.cjs'), run = G.run, tried = [];
+  t0.after(() => { G.run = run; });
+  G.run = async (cwd, args, opts) => { // the pin falls between the search and the unlinks, the remove is git's delete
+    if (args.includes('update-ref') || args[1] === 'remove') { try { fs.renameSync(nm, path.join(dir, `moved-${t.id}`)); fs.symlinkSync(main, nm, 'junction'); tried.push('swapped'); } catch (e) { tried.push(e.code); } }
+    return run(cwd, args, opts);
+  };
+  await orch.task.worktreeRemove({ task_id: t.id });
+  assert.deepStrictEqual(tried, ['ENOENT', 'ENOENT'], 'the tree is not under its own name then');
+  assert.ok(!fs.existsSync(w.path) && fs.existsSync(path.join(main, 'dep', 'index.js')));
+});
+
+test('a tree with a submodule, which git does not move, is still removed with force', async () => {
+  const sub = makeRepo(dir), t = await newTask();
+  const w = (await orch.task.worktreeCreate({ task_id: t.id })).worktree;
+  git(w.path, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'mod');
+  commit(w.path, 'submodule');
+  await rejectsCode(orch.task.worktreeRemove({ task_id: t.id }), 'E_GIT');
+  assert.ok(fs.existsSync(path.join(w.path, 'mod', 'base', 'keep.txt')), 'refused with everything in place');
+  await orch.task.worktreeRemove({ task_id: t.id, force: true });
+  assert.ok(!fs.existsSync(w.path) && !git(repo, 'worktree', 'list').includes('.rm-'));
+});
+
+test('a tree whose node_modules an install made a real folder is removed without force; what its links lead to stays', async () => {
+  const t = await newTask();
+  const w = (await orch.task.worktreeCreate({ task_id: t.id })).worktree;
+  const outside = path.join(dir, `outside-${t.id}`), nm = path.join(w.path, 'node_modules');
+  write(outside, 'lib/deep/mine.txt', 'mine\n');
+  // npm's result: a real folder in the link's place, holding packages, a link to a folder outside, one into the main checkout's
+  // node_modules, one inside a scope folder, and a hard link to an outside file.
+  fs.unlinkSync(nm);
+  write(nm, 'dep/index.js', 'the tree\'s own copy\n');
+  fs.mkdirSync(path.join(nm, '@scope'));
+  const links = { lib: path.join(outside, 'lib'), main: path.join(repo, 'node_modules', 'dep'), '@scope/lib': path.join(outside, 'lib') };
+  for (const [name, target] of Object.entries(links)) fs.symlinkSync(target, path.join(nm, name), process.platform === 'win32' ? 'junction' : 'dir');
+  fs.linkSync(path.join(outside, 'lib', 'deep', 'mine.txt'), path.join(nm, 'hard.txt'));
+  const { removal } = await orch.task.worktreeRemove({ task_id: t.id });
+  assert.ok(!fs.existsSync(w.path), 'the tree is gone');
+  assert.strictEqual(fs.readFileSync(path.join(outside, 'lib', 'deep', 'mine.txt'), 'utf8'), 'mine\n');
+  assert.ok(fs.existsSync(path.join(repo, 'node_modules', 'dep', 'index.js')), 'the repository\'s node_modules survived');
+  assert.deepStrictEqual(removal.junctions_unlinked, []);
+  assert.deepStrictEqual(removal.links_unlinked.map((p) => p.split('/node_modules/')[1]).sort(), Object.keys(links).sort());
 });
 
 test('a failure after git made the tree rolls it back: junctions unlinked, tree removed, branch deleted, nothing recorded', async () => {
