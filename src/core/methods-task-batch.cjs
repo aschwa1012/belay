@@ -91,8 +91,8 @@ async function checkTree(top, it) {
 }
 
 // The steps of task.worktreeCreate up to and including node_modules, for a new task's tree. `made` gets the record as soon as the add
-// succeeds, so a failure after it still has the tree to remove. `copyMs`: the time the copy of node_modules may take.
-async function makeTree(E, caller, top, it, checked, made, undone, copyMs) {
+// succeeds, so a failure after it still has the tree to remove. `roomMs`: the time left for the copy of node_modules.
+async function makeTree(E, caller, top, it, checked, made, undone, roomMs) {
   const { baseSha, branch, wtPath } = checked;
   await H.mustAdd(top, ['worktree', 'add', '-b', branch, '--', wtPath, baseSha], `the worktree for task ${it.id} could not be added`, async () => {
     const r = await W.undoAdd(top, { path: wtPath, branch }, baseSha);
@@ -102,7 +102,7 @@ async function makeTree(E, caller, top, it, checked, made, undone, copyMs) {
   const rec = { repo: top, path: wtPath, branch, base_ref: it.tree, base_sha: baseSha, junctions: [], junctions_skipped: [], created_at: Date.now(), created_by: E.writtenBy(caller), removed_at: null };
   const lp = await require('./long-paths.cjs').noteFor(top, baseSha, wtPath); if (lp) rec.long_paths = lp;
   made.push({ task_id: it.id, top, rec });
-  await W.fillTree(top, wtPath, W.junctionList(undefined), rec, { copyMs });
+  await W.fillTree(top, wtPath, W.junctionList(undefined), rec, { roomMs });
   const cf = await require('./claude-files.cjs').copyInto(top, wtPath); if (cf) rec.claude_files = cf;
   return rec;
 }
@@ -216,7 +216,7 @@ async function createWithTreesOnce(E, caller, args, own, holder, opts) {
         }
         if (!later[i]) must--;
         const room = limit - elapsed - margin - must * Math.max(MARGIN_MS, slowest - slowestCopy);
-        trees[i] = await makeTree(E, caller, top, list[i], checked[i], made, undone, room < slowestCopy ? 0 : room); // a copy that cannot be done is not begun
+        trees[i] = await makeTree(E, caller, top, list[i], checked[i], made, undone, room * require('./tree-modules.cjs').COPY_SHARE < slowestCopy ? 0 : room); // a copy that cannot be done is not begun
         const took = clock() - at, copy = (trees[i].copied || trees[i].junctions).reduce((s, c) => s + (c.ms || 0), 0); // done, or tried in vain
         if (took > slowest) { slowest = took; slowestCopy = Math.min(copy, took); }
         if (seamOn() && seam.afterTree) await seam.afterTree(i, trees[i]);

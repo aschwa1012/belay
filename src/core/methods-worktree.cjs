@@ -191,6 +191,7 @@ function ownBootProbe(E) {
 const ownBoot = (E) => ownBootProbe(E)();
 
 async function worktreeCreate(E, caller, args) {
+  const t0 = Date.now();
   ownBootProbe(E);
   requireTask(E, args.task_id, 'task.worktreeCreate');
   args = present(args);
@@ -221,7 +222,7 @@ async function worktreeCreate(E, caller, args) {
     const rec = { repo: top, path: wtPath, branch, base_ref: baseRef, base_sha: baseSha, junctions: [], junctions_skipped: [], created_at: Date.now(), created_by: E.writtenBy(caller), removed_at: null };
     const lp = await require('./long-paths.cjs').noteFor(top, baseSha, wtPath); if (lp) rec.long_paths = lp;
     try {
-      await fillTree(top, wtPath, junctions, rec);
+      await fillTree(top, wtPath, junctions, rec, { roomMs: 110000 - (Date.now() - t0) }); // a slow checkout leaves less of the tool call's 120 s
       const cf = await require('./claude-files.cjs').copyInto(top, wtPath); if (cf) rec.claude_files = cf;
       const row = E.store.tx(() => {
         E.assertRunOpen(caller, 'task.worktreeCreate');

@@ -11,6 +11,7 @@ const { makeRepo, git, write } = require('./worktree-helpers.cjs');
 
 const { fillTree } = core('tree-modules.cjs');
 const COPY = core('tree-modules-copy.cjs');
+const IN = core('git-inflight.cjs');
 const linkDir = (target, at) => { fs.mkdirSync(path.dirname(at), { recursive: true }); fs.symlinkSync(target, at, process.platform === 'win32' ? 'junction' : 'dir'); };
 const leadsTo = (p) => path.relative(fs.realpathSync.native(path.dirname(path.dirname(tree))), fs.realpathSync.native(p)).split(path.sep).join('/');
 
@@ -22,6 +23,7 @@ before(() => {
   write(nm, '.pnpm/dep@1/node_modules/dep/index.js', 'dep'); linkDir(path.join(nm, '.pnpm/dep@1/node_modules/dep'), path.join(nm, 'pdep')); // pnpm's shape
   linkDir(path.join(repo, 'packages/lib'), path.join(nm, '@ws/lib')); // a workspace package
   write(dir, 'outside/o.js', 'o'); linkDir(path.join(dir, 'outside'), path.join(nm, 'outside')); // npm link
+  linkDir(repo, path.join(nm, 'self')); // link:.
   write(nm, '.cache/x', 'x');
   write(nm, '.modules.yaml', JSON.stringify({ virtualStoreDir: path.join(fs.realpathSync.native(nm), '.pnpm') }));
 });
@@ -33,7 +35,7 @@ test('the copy is the tree\'s own: its links lead into the tree, and a change in
   const rec = await fillTree(repo, newTree('own').path, ['node_modules'], { junctions: [] });
   const own = path.join(tree, 'node_modules');
   assert.deepStrictEqual([rec.junctions, rec.copied.length, rec.copied[0].left_out], [[], 1, ['.cache']]);
-  assert.deepStrictEqual(['pdep', '@ws/lib', 'outside'].map((n) => leadsTo(path.join(own, n))), ['trees/own/node_modules/.pnpm/dep@1/node_modules/dep', 'trees/own/packages/lib', 'outside']);
+  assert.deepStrictEqual(['pdep', '@ws/lib', 'self', 'outside'].map((n) => leadsTo(path.join(own, n))), ['trees/own/node_modules/.pnpm/dep@1/node_modules/dep', 'trees/own/packages/lib', 'trees/own', 'outside']);
   assert.ok(JSON.parse(fs.readFileSync(path.join(own, '.modules.yaml'), 'utf8')).virtualStoreDir.includes(`${path.sep}own${path.sep}`));
   fs.appendFileSync(path.join(own, 'dep/index.js'), 'edited in place');
   assert.strictEqual(fs.readFileSync(path.join(nm, 'dep/index.js'), 'utf8'), 'module.exports = 1;\n');
@@ -50,6 +52,10 @@ test('a copy that fails half-way, or has no time, leaves a link to the user\'s f
   assert.deepStrictEqual([rec.copied, rec.junctions.length, rec.junctions[0].reason], [undefined, 1, 'the drive is full']);
   assert.ok(fs.lstatSync(path.join(tree, 'node_modules')).isSymbolicLink() && fs.existsSync(path.join(nm, 'dep/index.js')) && !fs.existsSync(path.join(nm, 'a')));
   COPY.file = file;
-  const late = await fillTree(repo, newTree('late').path, ['node_modules'], { junctions: [] }, { copyMs: 1 });
-  assert.match(late.junctions[0].reason, /not done in/);
+  const filling = fillTree(repo, newTree('late').path, ['node_modules'], { junctions: [] }, { roomMs: 1 });
+  const seen = IN.snapshot();
+  assert.match(IN.nameOf(seen), /copy of node_modules/, 'a run that ends on its own waits for it');
+  await IN.settled(seen);
+  assert.ok(fs.lstatSync(path.join(tree, 'node_modules')).isSymbolicLink(), 'and what it waits for ends with the link made');
+  assert.match((await filling).junctions[0].reason, /not done in/);
 });

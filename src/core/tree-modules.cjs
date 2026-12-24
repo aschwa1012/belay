@@ -10,7 +10,8 @@ const { Worker } = require('node:worker_threads');
 const { err } = require('./errors.cjs');
 const G = require('./git.cjs');
 
-const COPY_MS = 90000; // inside the 120 s a tool call has, with the checkout beside it
+const ROOM_MS = 100000; // of the 120 s a tool call has: the copy, or a copy cut at its limit and the deletion of what it made
+const COPY_SHARE = 0.55; // of the room, the copy's limit: deleting a partial copy took up to 0.6 of the time spent copying it
 
 // Copies <top>/<rel> to <wtPath>/<rel>, which exists and is empty. Throws, with nothing left behind but an empty place, when it cannot.
 async function copyModules(top, wtPath, rel, ms) {
@@ -28,8 +29,11 @@ async function copyModules(top, wtPath, rel, ms) {
 }
 
 // Gives the tree each folder of `list` that the main checkout has and git ignores in the tree. `rec` ({ junctions, junctions_skipped?,
-// copied? }) is filled as each is made, so a failure part way leaves the caller's rollback a full list. `copyMs`: the time a copy may take.
-async function fillTree(top, wtPath, list, rec, { copyMs = COPY_MS } = {}) {
+// copied? }) is filled as each is made, so a failure part way leaves the caller's rollback a full list. `roomMs`: the time the call has left
+// for this. Listed as in flight until it is done, so a run that ends on its own does not cut it.
+const fillTree = (...args) => require('./git-inflight.cjs').track(['copy of node_modules'], fill(...args));
+async function fill(top, wtPath, list, rec, { roomMs = ROOM_MS } = {}) {
+  const copyMs = Math.min(roomMs, ROOM_MS) * COPY_SHARE;
   const skip = (p, reason) => { if (rec.junctions_skipped) rec.junctions_skipped.push({ path: p, reason }); };
   const ignored = async (rel) => { if ((await G.run(wtPath, ['check-ignore', '-q', '--', rel])).ok) return true; skip(rel, 'git does not ignore it here, so git status would list its contents'); return false; };
   for (const rel of list) {
@@ -44,7 +48,7 @@ async function fillTree(top, wtPath, list, rec, { copyMs = COPY_MS } = {}) {
       if (!(await ignored(rel))) { fs.rmdirSync(place); continue; }
       try {
         if (copyMs <= 0) { fs.rmdirSync(place); throw new Error('the call had no time left for a copy'); }
-        const made = await copyModules(top, wtPath, rel, Math.min(copyMs, COPY_MS));
+        const made = await copyModules(top, wtPath, rel, copyMs);
         (rec.copied = rec.copied || []).push(made);
         continue;
       } catch (e) { failed = { reason: e.message, ms: Date.now() - t0 }; }
@@ -78,4 +82,4 @@ function unlinkJunctions(junctions, inTree = () => {}) {
   return unlinked;
 }
 
-module.exports = { fillTree, stillLinks, unlinkJunctions, COPY_MS };
+module.exports = { fillTree, stillLinks, unlinkJunctions, ROOM_MS, COPY_SHARE };

@@ -15,14 +15,14 @@ const JOB = 200; // files a thread takes at a time
 const MIN_FREE = 2 * 1024 ** 3; // a copy never takes the drive's last 2 GB
 // A name in node_modules that starts with a dot belongs to a tool. These are part of the installation; any other is a cache (.cache,
 // .vite, .tmp), which the tree starts for itself.
-const KEEP = new Set(['.bin', '.prisma', '.package-lock.json', '.package-map.json', '.pnpm', '.modules.yaml', '.yarn-integrity', '.yarn-state.yml', '.store', '.bun', '.deno']);
+const KEEP = new Set(['.bin', '.prisma', '.zenstack','.package-lock.json', '.package-map.json', '.pnpm', '.modules.yaml', '.yarn-integrity', '.yarn-state.yml', '.store', '.bun', '.deno']);
 
 const stopped = (stop) => Atomics.load(stop, 0) === 1;
 
-// The place of `target` under `root`, or null when it is not under it.
+// The place of `target` in `root` ('' for `root` itself), or null when it is not in it.
 function under(root, target) {
   const rel = path.relative(root, target);
-  return rel && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel) ? rel : null;
+  return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel) ? rel : null;
 }
 
 function copyJobs({ jobs, next, stop }) {
@@ -47,12 +47,12 @@ function makeLink(from, to, w) {
   let target;
   try { target = fs.realpathSync.native(from); } catch { return false; } // broken in the user's folder too
   const inModules = under(w.src, target), inRepo = under(w.top, target);
-  if (inModules) {
+  if (inModules !== null) {
     target = path.join(w.dst, inModules);
     if (!fs.existsSync(target)) return false; // it led to a cache that was left out
-  } else if (inRepo && fs.existsSync(path.join(w.tree, inRepo))) target = path.join(w.tree, inRepo);
+  } else if (inRepo !== null && fs.existsSync(path.join(w.tree, inRepo))) target = path.join(w.tree, inRepo);
   const folder = fs.statSync(target).isDirectory();
-  if (process.platform !== 'win32') fs.symlinkSync(under(w.tree, target) ? path.relative(path.dirname(to), target) : target, to);
+  if (process.platform !== 'win32') fs.symlinkSync(under(w.tree, target) !== null ? path.relative(path.dirname(to), target) : target, to);
   else if (folder) fs.symlinkSync(target, to, 'junction');
   else fs.copyFileSync(target, to); // Windows makes no link to a file without a special right
   return true;

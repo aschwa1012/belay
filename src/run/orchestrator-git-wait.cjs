@@ -2,7 +2,7 @@
 // orchestrator-git-wait.cjs - a run that ends on its own (the idle close, a silent turn's close, the run's time bound) lets a git call of
 // belay's that is still running finish before the orchestrator's stdin is closed, so the process that follows does not end under it. The
 // store owner is this process (a run refuses to start otherwise), so the calls made through src/core/git.cjs run() are listed in
-// src/core/git-inflight.cjs: merges, worktree adds and removes, branch deletes, update-ref and the reads made through run(). Git that belay
+// src/core/git-inflight.cjs: merges, worktree adds and removes, branch deletes, update-ref and the reads made through run(); the copy of node_modules into a new tree is listed too. Git that belay
 // runs through its command runner (evaluation and review reads, the merge-tree check inside a merge, note and commit-message reads) and git on the adapter side
 // are not listed and not waited for. Each listed call is bounded by the timeout it was started with, and runCommand stops that exact
 // pid when it passes, so this wait has no bound of its own. Only the process running now is waited for, not the remaining steps of its
