@@ -26,7 +26,7 @@ function buildSpec(w, exeFor, { resume = null, prompt = null, viaStdin = false }
     });
   }
   const { command, prefixArgs } = L.resolveExe(exeFor(w.substrate));
-  const spec = { exe: command, args: [...prefixArgs, ...args], cwd: w.worktree };
+  const spec = { exe: command, args: [...prefixArgs, ...args], cwd: require('./coder-tree.cjs').cwdOf(w) };
   if (viaStdin && w.substrate === 'codex') {
     spec.prompt_via = 'stdin'; spec.prompt_chars = String(prompt).length;
     Object.defineProperty(spec, 'stdinText', { value: String(prompt), enumerable: false });
