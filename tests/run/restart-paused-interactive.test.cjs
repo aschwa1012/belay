@@ -98,6 +98,8 @@ test('while an interactive run is paused, the answers of task_create, worker_spa
     const batch = await create({ tasks: [{ id: 'b', spec: 'b', depends_on: ['a'] }] });
     const spawned = await C.spawn({ substrate: 'claude-code', worktree: r.worktree, task_id: 'a', worker_id: 'wa' });
     for (const answer of [first, batch, spawned, await status()]) assert.match(String(answer.run_paused), said);
+    await r.core.run.setPaused({ paused: true, by: 'operator:7 [budget (run, $9.50 of $10.00 reported)]' });
+    assert.match((await status()).run_paused, /with a higher limit or --over-budget/, 'the bare command is refused while the limit is reached');
     await r.core.run.setPaused({ paused: false });
     for (const answer of [await create({ id: 'c', spec: 'c' }), await status()]) assert.ok(!('run_paused' in answer));
   } finally { await r.done(); }

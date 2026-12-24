@@ -34,7 +34,7 @@ async function assertNotPaused(E, caller, args) { refuseIfPaused(E, caller, { re
 // true in every run: an interactive one still lets the orchestrator start work itself. null when the run is not paused.
 const TELLS = new Set(['task.create', 'task.assign', 'task.fixFromReview']);
 const pausedLine = (run) => (run && run.paused_at != null && run.ended_at == null
-  ? `run ${run.id} is paused by ${run.paused_by || 'an unknown caller'}: belay takes no step of a plan, parked workers stay parked and no wake reaches you until the operator resumes it (belay resume ${run.id})` : null);
+  ? `run ${run.id} is paused by ${run.paused_by || 'an unknown caller'}: belay takes no step of a plan, parked workers stay parked and no wake reaches you until the operator resumes it (belay resume ${run.id}${/\[budget [(]/.test(run.paused_by || '') ? ' with a higher limit or --over-budget: while the limit is reached, the bare command is refused and names the options' : ''})` : null);
 // `run`: the row dispatch has already read for this call.
 const told = (method, run, out) => {
   const line = TELLS.has(method) && out && typeof out === 'object' && !Array.isArray(out) ? pausedLine(run) : null;
