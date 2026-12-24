@@ -89,13 +89,11 @@ test('spawn returns the row only after ready, and every artefact is on disk', as
     assert.equal(adapterArgs[adapterArgs.indexOf('--log') + 1], dir.split(path.sep).join('/') + '/adapter.log');
     const argv = JSON.parse(fs.readFileSync(path.join(dir, 'argv.json'), 'utf8'));
     assert.equal(argv.argv_hash, row.argv_hash);
-    assert.ok(argv.spec.args.includes('--strict-mcp-config'));
-    // ADR 0024, build step S2: writeFilesFor now passes the worker's own cwd, so settings.json also
-    // carries the ancestor-exclude/auto-memory hygiene block, computed the same way here.
+    assert.ok(!argv.spec.args.includes('--strict-mcp-config'), 'the user\'s own setup loads');
+    // The whole settings file of a default launch: no plugin is switched off, auto memory is, and belay's effort level is not overruled.
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8')), {
-      enabledPlugins: { 'example-plugin@example': false, 'example-extra@example': false, 'codex@openai-codex': false, 'claude-platform@builtin': false },
-      attribution: { commit: '', pr: '' }, includeCoAuthoredBy: false,
-      ...require('../../src/run/surface.cjs').hygieneSettings(sb.worktree), hooks: { PreToolUse: [...require('../../src/run/guard.cjs').hooksBlock({ push: true }).PreToolUse] }, // the guard hook
+      attribution: { commit: '', pr: '' }, includeCoAuthoredBy: false, autoMemoryEnabled: false, autoDreamEnabled: false, env: { CLAUDE_CODE_EFFORT_LEVEL: '' },
+      hooks: { PreToolUse: [...require('../../src/run/guard.cjs').hooksBlock({ push: true }).PreToolUse] }, // the guard hook
     });
 
     // Every stream line reached stream.jsonl as it arrived: at ready only the init is there, and by
