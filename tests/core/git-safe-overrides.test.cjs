@@ -2,8 +2,7 @@
 require('../helpers/git-env.cjs'); // isolated git config for every fixture
 require('../helpers/tmp.cjs');
 // git-safe-overrides.test.cjs — the override list is read in ONE config spawn (the system keys passed back, a repository's filters and
-// merge drivers switched off), the system line-ending keys come back for a read that asks for them, git is found on PATH or the spawn
-// fails closed, and an injected GIT_CONFIG_PARAMETERS never reaches a core git call.
+// merge drivers switched off), the system line-ending keys are not among them, git is found on PATH or the spawn fails closed, and an injected GIT_CONFIG_PARAMETERS never reaches a core git call.
 
 const { test } = require('node:test');
 const assert = require('node:assert');
@@ -24,9 +23,7 @@ function fakeRun(entries) {
 }
 const ENTRIES = [
   ['system', 'filter.lfs.clean', 'git-lfs clean -- %f'],
-  ['system', 'core.autocrlf', 'true'],
   ['system', 'core.fscache', 'true'],
-  ['system', 'core.symlinks', 'false'],
   ['global', 'filter.mine.clean', 'cat'],
   ['local', 'filter.evil.clean', 'evil'],
   ['local', 'filter.evil.smudge', 'evil'],
@@ -34,30 +31,18 @@ const ENTRIES = [
 ];
 const pairs = (a) => a.filter((x) => x !== '-c');
 
-test('the overrides come from one config read; the system line-ending keys come back only for a read that hashes content', async () => {
+test('the overrides come from one config read; a system line-ending key is never one of them', async () => {
   const f = fakeRun(ENTRIES);
   const plain = await GS.filterOverrides(f.run, 'git', '.', {}, 1000);
   assert.strictEqual(f.calls.length, 1, 'one config spawn');
   assert.strictEqual(f.calls[0].system, true, 'the system config is read');
   assert.ok(pairs(plain).includes('filter.lfs.clean=git-lfs clean -- %f'), 'a system filter is passed back');
   assert.ok(pairs(plain).includes('core.fscache=true'));
-  assert.ok(!pairs(plain).some((x) => x.startsWith('core.autocrlf')), 'autocrlf only when asked');
+  const asked = new RegExp(f.calls[0].argv.at(-1));
+  for (const k of ['core.autocrlf', 'core.eol', 'core.safecrlf', 'core.symlinks']) assert.ok(!asked.test(k), `${k} as a -c would beat a submodule's own value`);
   assert.ok(pairs(plain).includes('filter.evil.clean=') && pairs(plain).includes('filter.evil.smudge=') && pairs(plain).includes('filter.evil.process='));
   assert.ok(pairs(plain).includes('merge.pwn.driver='));
   assert.ok(!pairs(plain).some((x) => x.startsWith('filter.mine.')), 'a global filter is the operator\'s own');
-  const le = await GS.filterOverrides(fakeRun(ENTRIES).run, 'git', '.', {}, 1000, { lineEndings: true });
-  assert.ok(pairs(le).includes('core.autocrlf=true'), 'status keeps the system autocrlf, so a CRLF checkout does not read dirty');
-  assert.ok(pairs(le).includes('core.symlinks=false'));
-});
-
-test('a system line-ending key is passed back only when no other scope sets it', async () => {
-  for (const key of ['core.autocrlf', 'core.eol', 'core.safecrlf', 'core.symlinks']) {
-    for (const [scope, value, back] of [[null, '', true], ['global', 'false', false], ['local', 'input', false], ['worktree', 'true', false], ['global', undefined, false]]) {
-      const entries = [['system', key, 'x'], ...(scope ? [[scope, key, value]] : [])];
-      const got = pairs(await GS.filterOverrides(fakeRun(entries).run, 'git', '.', {}, 1000, { lineEndings: true }));
-      assert.deepStrictEqual(got, back ? [`${key}=x`] : [], `${key}, ${scope} ${value}`);
-    }
-  }
 });
 
 test('git is found on PATH or the path cannot exist; there is no bare fallback', () => {
