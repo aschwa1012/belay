@@ -25,13 +25,7 @@ async function toConfirm(ui: any, action: string) {
   await ui.press({ key: KEY(action) })
   await ui.press({ key: REASON(WHY[action]!.at(-1)!) })
 }
-// the Box that holds the Button of this key
-const boxOf = (n: any, key: string, box: any = null): any => {
-  if (Array.isArray(n)) return n.map(x => boxOf(x, key, box)).find(Boolean) ?? null
-  if (!n || typeof n !== 'object') return null
-  if (n.type === 'Button' && (n.key === key || n.props?.key === key)) return box
-  return boxOf(n.children, key, n.type === 'Box' ? n : box)
-}
+const buttons = async (ui: any) => leaves(await ui.drawn()).filter(l => l.startsWith('  ▸ ')).map(l => l.slice(4))
 const drawnWords = async (ui: any) => flat(leaves(await ui.drawn()).join(' '))
 
 describe('the settle buttons', () => {
@@ -67,6 +61,11 @@ describe('the settle buttons', () => {
       expect(await drawnWords(ui)).toContain(`belay memory held settle ${NOTE_ID} --${action} --data C:/d/.belay --if-awaiting --reason then add your reason`)
       await ui.press({ key: REASON(reason) })
       expect(await drawnWords(ui)).toContain(flat(`${action[0]!.toUpperCase()}${action.slice(1)} "pid poll note" (08954ec7)? reason: ${reason}`))
+      // Claude Code keeps the mark at its place when the row changes: what a repeated Enter presses is the button at the same place.
+      // The actions and the reasons have the first three places, so the confirm must come later.
+      const order = await buttons(ui)
+      expect(order.slice(0, WHY[action]!.length + 1)).toEqual([...WHY[action]!, 'cancel'])
+      expect(order.indexOf(`${action} it`)).toBeGreaterThan(2)
       expect(wd.settled).toEqual([]) // nothing has run yet
       await ui.press({ key: COMMIT })
       await later(wd, 100)
@@ -138,7 +137,7 @@ describe('the settle buttons', () => {
     await expect(ui.press({ key: COMMIT })).rejects.toThrow()
   })
 
-  test('the confirm button is not there at the reason stage, and the reasons are not there at the confirm stage', async ($, on) => {
+  test('the confirm button is not there at the reason stage, and another reason can be picked at the confirm stage', async ($, on) => {
     const wd = await boot($, on, { notices: waiting })
     await openPane($, wd)
     const { ui } = await pane($)
@@ -146,7 +145,8 @@ describe('the settle buttons', () => {
     await ui.press({ key: KEY('archive') })
     await expect(ui.press({ key: COMMIT })).rejects.toThrow()
     await ui.press({ key: REASON('wrong') })
-    await expect(ui.press({ key: REASON('outdated') })).rejects.toThrow()
+    await ui.press({ key: REASON('outdated') })
+    expect(await drawnWords(ui)).toContain('reason: outdated')
   })
 
   test('a settle button cancels a pending review confirm', async ($, on) => {
@@ -291,9 +291,7 @@ describe('the pending stages wrap on a narrow pane', () => {
       expect(text).toContain('(08954ec7)?')
       const rows = leaves(await ui.drawn())
       expect(rows).toContain('  ▸ archive it')
-      expect(rows).toContain('  ▸ cancel')
-      expect(boxOf(await ui.drawn(), COMMIT)?.props?.flexDirection).toBe('column') // on a line of its own, not beside cancel, where a reason was
-    })
+      expect(rows).toContain('  ▸ cancel')    })
   }
 })
 

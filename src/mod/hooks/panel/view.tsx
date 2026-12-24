@@ -120,11 +120,18 @@ function SettleRow({ E, cols, n, act, open, pend, done }: { E: Els; cols: number
       </Box>
       {open && n.title ? wrapHard(`"${n.title}"`, Math.max(8, cols - 2)).map((t, i) => <Line E={E} w={cols} k={`awt-${n.id}-${i}`} segs={[{ t: `  ${t}` }]} />) : null}
       {open && n.reason ? wrapHard(n.reason, Math.max(8, cols - 2)).map((t, i) => <Line E={E} w={cols} k={`awr-${n.id}-${i}`} segs={[{ t: `  ${t}`, dim: true }]} />) : null}
-      {mine && mine.stage === 'reason' ? (
+      {/* The reasons and cancel stay in place at the confirm stage, and the confirm comes after them. Claude Code keeps the mark at its place in the Tab order when a
+          row changes; the actions and the reasons have the first three places and the confirm the fourth or fifth, so a repeated Enter, like a repeated click, picks
+          the same reason again. Only a Tab or a click of its own reaches the confirm. */}
+      {mine ? (
         <Box flexDirection="column">
           {lines(`${mine.action}: why?`, 'awy', { c: ATTN })}
           {buttonRows(SETTLE_REASONS[mine.action], cols).map((r, i) => <Box key={`aww-${n.id}-${i}`}>{r.map(why => <Button key={`why:${why}-${n.id}`} plain label={`  ▸ ${why}`} onPress={() => act.reason(why)} />)}</Box>)}
           <Button key={`cancel:${n.id}`} plain label="  ▸ cancel" onPress={act.cancel} />
+        </Box>
+      ) : null}
+      {mine && mine.stage === 'reason' ? (
+        <Box flexDirection="column">
           {own!.whole ? <Button key={`copy:${n.id}`} plain label="  ▸ own reason: copy command" onPress={act.copy} /> : lines('own reason, in a terminal:', 'awo', { dim: true })}
           {lines(own!.text, 'awc', { dim: true })}
           {lines('then add your reason in quotes', 'awr2', { dim: true })}
@@ -133,8 +140,6 @@ function SettleRow({ E, cols, n, act, open, pend, done }: { E: Els; cols: number
       {mine && mine.stage === 'confirm' ? (
         <Box flexDirection="column">
           {wrapHard(settleConfirm(mine.action, n.id, mine.reason, n.title), Math.max(8, cols - 2)).map((t, i) => <Line E={E} w={cols} k={`awq-${n.id}-${i}`} segs={[{ t: `  ${t}`, c: ATTN }]} />)}
-          <Button key={`cancel:${n.id}`} plain label="  ▸ cancel" onPress={act.cancel} />
-          {/* Under cancel, not beside it: beside it is where a reason button was, and a double press there would confirm. */}
           <Button key={`commit:${n.id}`} plain label={`  ▸ ${mine.action} it`} onPress={() => act.commit(n.id)} />
         </Box>
       ) : null}

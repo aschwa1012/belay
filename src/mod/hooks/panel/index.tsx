@@ -408,7 +408,7 @@ async function memAct($: Host, a: MemAction): Promise<void> {
 // a dialog). Four steps, each a press of a drawn element:
 //   1. a settle button of the open note (view.tsx SettleRow -> act.settle -> settleStart) starts the reason stage: a button per fixed reason, a cancel button and
 //      the command that takes a reason in the person's own words;
-//   2. a reason button (act.reason -> reasonSubmit) moves to the confirm stage, which shows the exact reason;
+//   2. a reason button (act.reason -> reasonSubmit) moves to the confirm stage, which shows the exact reason. The reason buttons stay, and pick again;
 //   3. the confirm button (act.confirm -> settlePress) is the ONLY way to the write: `belay memory held settle <id> --<action> --reason <text>`;
 //   4. cancel, closing or opening a note, the note leaving the list or a change of run clears the pending state (the settleA atom).
 // The reason is one argv element. Steps 1 and 2 and cancel run no process.
@@ -426,11 +426,11 @@ async function settleStart($: Host, action: SettleAction, id: string): Promise<v
   await update($, settleA, () => ({ id, action, stage: 'reason', reason: '', title: listed.title, run: { runId: watch.runId, dataDir: watch.dataDir, cli: watch.cli, node: watch.node } }))
 }
 
-// A reason button. Only a word listed for the pending action moves to the confirm stage. Nothing is run.
+// A reason button. Only a word listed for the pending action moves to the confirm stage, or changes the reason there. Nothing is run.
 async function reasonSubmit($: Host, reason: string): Promise<void> {
   const p = await read($, settleA)
-  if (!p || p.stage !== 'reason' || !SETTLE_REASONS[p.action].includes(reason)) { $.ui.toast('belay: no reason is being asked for.'); return }
-  await update($, settleA, s => (s && s.id === p.id && s.stage === 'reason' ? { ...s, stage: 'confirm', reason } : s))
+  if (!p || !SETTLE_REASONS[p.action].includes(reason)) { $.ui.toast('belay: no reason is being asked for.'); return }
+  await update($, settleA, s => (s && s.id === p.id && s.action === p.action ? { ...s, stage: 'confirm', reason } : s))
 }
 
 // The command for a reason in the person's own words, on one line: drawn, it wraps. A Claude Code without the call throws, which reads as not copied.
