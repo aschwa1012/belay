@@ -1,5 +1,5 @@
 'use strict';
-require('../helpers/temp-root.cjs').enforceSafeTemp(process.env); // scratch never lands in an indexed folder, even for a bare `node file`
+require('../helpers/tmp.cjs'); // every test process gets its own spawn register and tmp cleanup (tests/helpers/tmp.cjs), however it is run
 // run-temp.test.cjs — the run's close removes the workers' temp folders an adapter left behind: which go, which stay, that no link is
 // followed, and that a file a program holds open neither stops the rest nor holds the close up. The adapter cut off in its shutdown by
 // Claude Code is in run-close-e2e.test.cjs.
