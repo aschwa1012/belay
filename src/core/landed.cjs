@@ -4,8 +4,10 @@
 // any one of which says landed: the head is an ancestor of the ref; merging the head into the ref would change nothing (git
 // merge-tree gives the ref's own tree); the branch's combined patch equals one commit of the ref since the fork point, byte for
 // byte apart from line endings. They are built to err toward "not landed". The merge test runs no merge driver the repository's config
-// names (git-safe): a file with one that both sides changed reads as a conflict, so not landed. One known exception is left: a driver
-// in the user's own config does run, so one such as merge=ours can make it read landed for a change the ref overrode.
+// names (git-safe): a file with one that both sides changed reads as a conflict, so not landed. Two known exceptions are
+// left, where it can read landed for a change the ref overrode: git's built-in union merge (merge=union in .gitattributes, or
+// merge.default=union), which keeps a line the task deleted when the ref edited it, and a driver in the user's own config, which does
+// run (one such as merge=ours).
 // `git cherry` is not used: it misses every squash. belay never fetches: the user keeps the ref current.
 // Reading never writes: merge-tree writes unreachable tree objects when its result is new, so it runs against a scratch object
 // directory that has the repository's own as an alternate, and the directory is removed after the call (leftovers of a killed
@@ -76,10 +78,11 @@ async function samePatch(repo, target, sha) {
   const mb = await G.run(repo, ['merge-base', target, sha]);
   if (!mb.ok) return false;
   const fork = mb.stdout.trim();
-  const mine = await G.run(repo, ['diff', ...DIFF, fork, sha]);
+  const all = '--ignore-submodules=none'; // a moved submodule is part of the change, also where .gitmodules or the config ignores it
+  const mine = await G.run(repo, ['diff', all, ...DIFF, fork, sha]);
   if (!mine.ok || !mine.stdout.trim()) return false;
   const want = patchKey(mine.stdout);
-  const log = await G.run(repo, ['log', '-p', '--no-merges', '--no-show-signature', '--no-ext-diff', '--no-textconv', ...DIFF, '--format=commit:%H', '-n', String(MAX_COMMITS), `${fork}..${target}`]);
+  const log = await G.run(repo, ['log', '-p', '--no-merges', '--no-show-signature', '--no-ext-diff', '--no-textconv', all, ...DIFF, '--format=commit:%H', '-n', String(MAX_COMMITS), `${fork}..${target}`]);
   if (!log.ok) return false; // an unreadable or cut listing proves nothing
   return log.stdout.split(/^commit:[0-9a-f]{40}$/m).slice(1).some((body) => body.trim() && patchKey(body) === want);
 }

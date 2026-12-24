@@ -95,6 +95,22 @@ test('the check for landed work, and the search for the judged commit, run no me
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('a task that also moved an ignored submodule is not landed by a commit with only its file change', async () => {
+  const root = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-gitdrv-sub-')));
+  try {
+    const repo = mkRepo(root, 'R');
+    const mod = (digit) => sh(repo, 'update-index', '--add', '--cacheinfo', `160000,${digit.repeat(40)},mod`);
+    const file = () => { fs.writeFileSync(`${repo}/f.txt`, 'changed\n'); sh(repo, 'add', 'f.txt'); };
+    fs.writeFileSync(`${repo}/.gitmodules`, '[submodule "mod"]\n\tpath = mod\n\turl = ./mod\n\tignore = all\n');
+    sh(repo, 'add', '.gitmodules'); mod('1'); sh(repo, 'commit', '-qm', 'submodule');
+    sh(repo, 'branch', 'ref');
+    file(); mod('2'); sh(repo, 'commit', '-qm', 'the task');
+    const task = sh(repo, 'rev-parse', 'HEAD');
+    sh(repo, 'checkout', '-q', 'ref'); file(); sh(repo, 'commit', '-qm', 'the file only');
+    assert.deepStrictEqual(await require('../../src/core/landed.cjs').landed(repo, 'ref', task), { landed: false });
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('a clean merge still gives expectedTree its tree', async () => {
   const root = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-gitdrv-ok-')));
   try {
