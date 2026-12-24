@@ -220,7 +220,7 @@ function markExpected(checks, found, dataDir) {
   return { state: noStore ? 'ready' : 'in_use', blocking: [] };
 }
 
-const BLOCKS_RUN = new Set(['config-parses', 'config-data-dir', 'claude-binary', 'mcp-adapter', 'embedder', 'prices', 'repository']);
+const BLOCKS_RUN = new Set(['config-parses', 'config-data-dir', 'claude-binary', 'mcp-adapter', 'embedder', 'prices', 'run-config', 'repository']);
 
 const STATE_LINE = {
   not_set_up: () => 'not set up here yet: run `belay init`',
@@ -236,14 +236,38 @@ function pricesChecks(found) {
   return [r.error ? row('prices', ERROR, `${r.error}; belay run refuses to start until it is fixed (belay settings shows the table in force)`, { path: found.path, fix: 'edit the prices block of belay.config.json' }) : row('prices', OK, `${r.models.length} model${r.models.length === 1 ? '' : 's'} priced in belay.config.json, merged over the built-in table`, { path: found.path })];
 }
 
-// belay cuts each worker's tree from a commit: a repository with none fails at the first tree. Read from .git's files; no git process.
-function repositoryCheck(found, cwd) {
+// The config, and belay-spec.json when there is one, parsed as `belay run --interactive` parses them here: what is refused there is refused
+// here, with the same reason. { rows, parsed }: `parsed` is null when there is nothing to parse, or it was refused.
+function runConfigCheck(found, cwd) {
+  if (!found.found || found.parse_error) return { rows: [], parsed: null };
+  const chosen = require('./run-default-spec.cjs').resolveSpec([], true, cwd, found);
+  const parsed = require('./run-spec.cjs').parseSpec(chosen.specPath, cwd, { found, defaultSpec: chosen.defaultSpec, interactive: true });
+  const read = chosen.specPath ? `${found.path} and ${chosen.specPath}` : found.path;
+  if (parsed.error) return { rows: [row('run-config', ERROR, `${parsed.error}; belay run refuses to start until it is fixed`, { path: found.path })], parsed: null };
+  return { rows: [row('run-config', OK, `belay run accepts the settings in ${read}`, { path: found.path })], parsed };
+}
+
+// belay cuts each worker's tree from a commit: with no repository, or one with no commit, the plan's first build fails. A project whose plan
+// is off can run without git. `parsed` is the run's own parse (its worktree is the folder a run uses), or null. Read from .git's files; no git process.
+function repositoryCheck(found, cwd, parsed) {
   const R = require('./repo-state.cjs');
-  const dir = found.found ? found.dir : C.writeDirOf(cwd);
+  const dir = parsed ? parsed.worktree : found.found ? found.dir : C.writeDirOf(cwd);
   const r = R.repoState(dir);
   if (r.state === 'no_commit') return row('repository', ERROR, `${R.NO_COMMIT_MESSAGE}`, { path: dir, fix: R.FIRST_COMMIT.join(' && '), state: r.state });
-  const what = { no_git: 'not a git repository: a run works, with no worker trees', detached: `HEAD is detached at ${(r.sha || '').slice(0, 12)}: trees are cut from that commit`, branch: `on ${r.ref}, which has a commit`, unknown: 'the repository layout is not one doctor reads; belay will find out when it cuts a tree' }[r.state];
+  if (r.state === 'no_git' && !(parsed && !parsed.levers.policy_default)) {
+    const steps = ['git init', 'belay init --gitignore', ...R.FIRST_COMMIT]; // the second keeps the run store out of the commit
+    return row('repository', ERROR, `${dir} is not in a git repository: belay builds each task in its own worktree, cut from a commit. Run ${steps.map((c) => `\`${c}\``).join(', then ')}`, { path: dir, fix: steps.join(' && '), state: r.state });
+  }
+  const what = { no_git: 'not a git repository: this project has the plan off, so a run works, with no worker trees', detached: `HEAD is detached at ${(r.sha || '').slice(0, 12)}: trees are cut from that commit`, branch: `on ${r.ref}, which has a commit`, unknown: 'the repository layout is not one doctor reads; belay will find out when it cuts a tree' }[r.state];
   return row('repository', OK, what, { path: dir, state: r.state });
+}
+
+// The commits and merges of a run need a name and an email. `missing` and never blocking: without running git, doctor cannot prove that a commit fails.
+function identityCheck(found, cwd, parsed) {
+  const I = require('./git-identity.cjs');
+  const { state } = I.gitIdentity(parsed ? parsed.worktree : found.found ? found.dir : C.writeDirOf(cwd));
+  if (state === 'not_set') return row('git-identity', MISSING, `no name and email for git in its configuration files, so the commits and merges of a run can fail. Run ${I.FIX.map((c) => `\`${c}\``).join(', then ')}`, { fix: I.FIX.join(' && '), state });
+  return row('git-identity', OK, state === 'set' ? 'git has a name and an email for commits' : 'not established: git was not found on PATH, or its configuration includes other files, which doctor does not follow (`git var GIT_COMMITTER_IDENT` shows what git uses)', { state });
 }
 
 async function run(ctx) {
@@ -260,7 +284,8 @@ async function run(ctx) {
   // A data_dir the config may not name is a failed check, and the store is looked at where --data or the default puts it.
   const refused = C.effective(found, 'data_dir', { dataDirOverride: C.overrideOf(ctx) }).refused;
   const dataDir = refused ? C.dataDirOf(found, { ...ctx, dataDir: `${found.dir}/${C.KEYS.data_dir.default}`, dataDirGiven: true }) : C.dataDirOf(found, ctx);
-  const checks = [...configChecks(found), ...pricesChecks(found), repositoryCheck(found, ctx.cwd), ...(refused ? [row('config-data-dir', ERROR, refused, { path: found.path })] : []), ...storeChecks(dataDir), ...substrateChecks(found), ...embedderChecks(found), await memoryIndexCheck(dataDir), memoryProjectCheck(found), spawnRegisterCheck()];
+  const { rows: runConfig, parsed } = runConfigCheck(found, ctx.cwd);
+  const checks = [...configChecks(found), ...pricesChecks(found), ...runConfig, repositoryCheck(found, ctx.cwd, parsed), identityCheck(found, ctx.cwd, parsed),...(refused ? [row('config-data-dir', ERROR, refused, { path: found.path })] : []), ...storeChecks(dataDir), ...substrateChecks(found), ...embedderChecks(found), await memoryIndexCheck(dataDir), memoryProjectCheck(found), spawnRegisterCheck()];
 
   const { state, blocking } = markExpected(checks, found, dataDir);
   const fixed = ctx.fix ? applyFix(checks) : [];
@@ -285,8 +310,9 @@ async function run(ctx) {
 
   const width = Math.max(...checks.map((c) => c.check.length));
   const notYet = checks.filter((c) => c.expected && c.verdict === MISSING).length;
+  const top = [STATE_LINE[state](blocking), checks.some((c) => c.check === 'git-identity' && c.verdict !== OK) ? 'check first: git-identity (see below)' : null].filter(Boolean);
   const lines = [
-    ...(STATE_LINE[state](blocking) ? [STATE_LINE[state](blocking), ''] : []),
+    ...(top.length ? [...top, ''] : []),
     found.found ? `config: ${found.path}` : 'config: none found',
     `store:  ${dataDir}`,
     `mode:   ${payload.mode}`,
