@@ -11,12 +11,13 @@
 // `cause` is one of the fixed words below, read from that message and the HTTP status. The message itself is never kept: it can
 // hold account details. A message no rule knows gives no cause. A 429 alone is no usage limit: a short rate limit is one too.
 const WORDS = { usage_limit: 'usage limit', sign_in: 'sign-in failed', overloaded: 'Claude overloaded', api_error: 'API error' };
-const USAGE = /\byou['’]ve (?:hit|reached) your\b.{0,60}\b(?:limit|budget)\b|\b(?:usage|session|weekly|spend) limit reached\b|\bout of usage credits\b|\busage credits ran out\b|\bcredit balance is too low\b/i;
+const USAGE = /\byou['’]ve (?:hit|reached) your\b.{0,60}\b(?:limit|budget)\b|\b(?:usage|session|weekly|spend) limit reached\b|\bout of (?:extra )?usage\b|\busage credits ran out\b|\bcredit balance (?:is )?too low\b/i;
 const SIGN_IN = /\bnot logged in\b|\brun \/login\b|\binvalid api key\b|\binvalid auth token\b|\blogin expired\b|\bauthentication required\b|\bfailed to authenticate\b|\bcould not resolve authentication\b/i;
 const OVERLOADED = /\boverloaded\b|\bexperiencing high load\b|\btemporarily limiting requests\b/i;
 
 function causeOf(e) {
-  const text = String((e.subtype === 'success' ? e.text : e.error_text) || ''); // an error subtype's `result` could be the worker's own words
+  if (e.subtype !== 'success') return null; // an error subtype says it itself, and its `errors` are a diagnostic list, not the turn's message
+  const text = String(e.text || '');
   const status = Number.isInteger(e.api_error_status) ? e.api_error_status : null;
   if (USAGE.test(text)) return 'usage_limit';
   if (status === 401 || SIGN_IN.test(text)) return 'sign_in';

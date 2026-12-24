@@ -42,7 +42,9 @@ test('a turn that failed on the API names the cause in belay\'s own words, never
   };
   const said = (why) => `belay: worker w1 ended turn 3 in an error${why}.`;
   assert.strictEqual(wakeOf('You\'ve hit your session limit · resets 3pm (someone@example.com)', { api_error_status: 429 }), said(' (usage limit)'));
-  assert.strictEqual(wakeOf('Not logged in · Please run /login'), said(' (sign-in failed)'));
+  for (const m of ['You\'re out of extra usage', 'Your org is out of usage', 'Credit balance too low']) assert.strictEqual(wakeOf(m, { api_error_status: 429 }), said(' (usage limit)'));
+  assert.strictEqual(wakeOf(undefined, { subtype: 'error_during_execution', errors: ['[ede_diagnostic] x', 'Error: Authentication required'] }), said(' (error_during_execution)'), 'an error subtype keeps its own word');
+  assert.strictEqual(wakeOf('Not logged in· Please run /login'), said(' (sign-in failed)'));
   assert.strictEqual(wakeOf('API Error: Repeated 529 Overloaded errors'), said(' (Claude overloaded)'));
   assert.strictEqual(wakeOf('Request rejected (429)', { api_error_status: 429 }), said(' (API error)'), 'a 429 alone is not called a usage limit');
   assert.strictEqual(wakeOf('something new'), said(''));
