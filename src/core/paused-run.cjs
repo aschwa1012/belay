@@ -29,4 +29,16 @@ const gate = (fn) => (E, caller, args) => {
 // `restart: true` (a restart's relaunch) is refused in a paused run whether or not the run is gated.
 async function assertNotPaused(E, caller, args) { refuseIfPaused(E, caller, { restart: !!(args && args.restart === true) }); return { paused: false }; }
 
-module.exports = { refuseIfPaused, gate, pausedMessage, assertNotPaused };
+// The orchestrator is told of a run pause by the answers it plans on: a task made, assigned or fixed (and a spawn on a task, which assigns), and
+// `status`. An interactive orchestrator is not interrupted by the pause, and otherwise hears of it only at the resume. The line says what is
+// true in every run: an interactive one still lets the orchestrator start work itself. null when the run is not paused.
+const TELLS = new Set(['task.create', 'task.assign', 'task.fixFromReview']);
+const pausedLine = (run) => (run && run.paused_at != null && run.ended_at == null
+  ? `run ${run.id} is paused by ${run.paused_by || 'an unknown caller'}: belay takes no step of a plan, parked workers stay parked and no wake reaches you until the operator resumes it (belay resume ${run.id})` : null);
+// `run`: the row dispatch has already read for this call.
+const told = (method, run, out) => {
+  const line = TELLS.has(method) && out && typeof out === 'object' && !Array.isArray(out) ? pausedLine(run) : null;
+  return line ? { ...out, run_paused: line } : out;
+};
+
+module.exports = { pausedLine, told, refuseIfPaused, gate, pausedMessage, assertNotPaused };

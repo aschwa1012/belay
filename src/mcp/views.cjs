@@ -226,6 +226,8 @@ function statusView(answer, facts = null, args = null) {
   if (args && args.done_full === true) return require('../run/done-read.cjs').closingAnswer(answer, facts && facts.call, args).then((a) => (a && a.closing_report ? a : statusView(a, facts))); // a run that is done now: the closing report, composed from the rows at this read (done-read.cjs); otherwise the whole status
   const h = answer && typeof answer === 'object' ? answer.notes_held : null;
   let out = !h || typeof h !== 'object' || h.total > 0 || h.malformed > 0 ? answer : (({ notes_held, ...rest }) => rest)(answer);
+  const paused = out && out.run ? require('../core/paused-run.cjs').pausedLine(out.run) : null; // the row is in the answer; this says what the pause means
+  if (paused) out = { run_paused: paused, ...out };
   if (facts && facts.runId != null && out && Array.isArray(out.workers)) out = { ...out, workers: ofRun(out.workers, facts.runId) };
   return facts && facts.dataDir ? require('./status-context.cjs').add(out, facts.dataDir, facts.runId) : out; // the orchestrator's status adds each worker's role and context (status-context.cjs)
 }

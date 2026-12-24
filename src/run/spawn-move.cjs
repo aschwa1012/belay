@@ -32,6 +32,7 @@ async function recheck(w, ctx) {
 async function move(w, ctx) {
   let head = '';
   const assigned = await (w.assignCore || ctx.core).task.assign({ task_id: w.taskId, worker_id: w.id }); // a policy step's spawn assigns through its stamped view
+  w.runPaused = (assigned && assigned.run_paused) || null; // the spawn's answer carries it (core paused-run.cjs)
   if (assigned && assigned.review) w.review = assigned.review; // a review spawn's answer carries the reviewed tree, as task_assign's does
   const SD = require('./stand-down.cjs');
   const old = SD.supersededWorker(assigned && assigned.old_lease, w.id); // the task was held by a live worker: it stands down before this one is sent anything
