@@ -128,7 +128,7 @@ belay run --interactive
 Each agent of a run launches on the run's worker surface, `locked` or `pass`. Set it with `worker_surface` in `belay.config.json`, at the top level or per agent type as `agents.<type>.worker_surface`; the orchestrator's is `agents.orchestrator.worker_surface`.
 
 - `locked`: the agent sees only the tools, instructions and settings belay gives it. None of your settings, plugins, skills, other MCP servers, account connectors, global `CLAUDE.md` or auto memory. Your project's own `CLAUDE.md` and `CLAUDE.local.md` are passed in as they were when the run started.
-- `pass`: the agent runs on your own Claude Code setup (settings, plugins, skills, hooks, MCP servers, built-in tools), with a copy of your global `CLAUDE.md` frozen at the run's start. Reviewers, and any worker on a review task, read only your user-level settings, so nothing from the tree they judge loads. Codex workers and belay's stage jobs always launch locked.
+- `pass`: the agent runs on your own Claude Code setup (settings, plugins, skills, hooks, MCP servers, built-in tools). A worker gets a copy of your global `CLAUDE.md` frozen at the run's start; an orchestrator loads your instruction files itself, as your own session does. Reviewers, and any worker on a review task, read only your user-level settings, so nothing from the tree they judge loads. Codex workers and belay's stage jobs always launch locked.
 
 What you can change for pass-mode agents:
 

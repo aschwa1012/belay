@@ -69,7 +69,7 @@ test('interactive prompt: says what the mode is', () => {
     '  no wake came for a worker you expected, check with `mcp__belay__status`: it shows a worker that is',
     '  idle without a task. If the worker is still working, end your',
     '  turn again. Never call `mcp__belay__status` in a loop.',
-    '- In a run where tasks carry a plan, a wake names an exception, and the tail of a wake line after `| belay did:` is the steps',
+    '- In a run where tasks carry a plan, a wake names an exception or another event listed under Plans, and the tail of a wake line after `| belay did:` is the steps',
     '  belay took since the last wake, with a count of any it left out. Each step is shown once; it is belay\'s record, not a request.',
     '- A worker whose turn has ended without what you waited for is idle, not working. Instead call',
     '  `mcp__belay__worker_message` to tell it what is missing: that starts a turn. Then end your turn.',
