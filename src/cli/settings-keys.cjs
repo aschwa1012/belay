@@ -44,7 +44,7 @@ function shape(key) {
     if (fieldOf(key) === AD.SURFACE_FIELD) return { type: 'enum', allowed: [...WS.MODES, null], text: `${WS.MODES.join(' | ')} | null (the top-level worker_surface)` };
     if (fieldOf(key) === AD.CODEX_EFFORT_FIELD) return { type: 'enum', allowed: [...AD.CODEX_EFFORTS, null], text: `${AD.CODEX_EFFORTS.join(' | ')} | null (no default: the Codex config decides)` };
     return fieldOf(key) === 'effort'
-      ? { type: 'enum', allowed: [...AD.EFFORT_LEVELS, null], text: `${AD.EFFORT_LEVELS.join(' | ')} | null` }
+      ? { type: 'enum', allowed: [...AD.EFFORT_LEVELS, null], text: `${AD.EFFORT_LEVELS.join(' | ')} | null${key === 'agents.orchestrator.effort' ? ' (the built-in default is for headless runs; an interactive run keeps your own level)' : ''}` }
       : { type: 'model', allowed: null, text: fieldOf(key) === AD.CODEX_FIELD ? 'a Codex model name | null (no default: the Codex config decides)' : 'a model name | null (no default)' };
   }
   const s = ML.TYPES[leverOf(key)];
@@ -61,6 +61,7 @@ function defaultOf(key) {
   if (kind === 'mod') return C.KEYS[key].default;
   if (kind === 'memory') return ML.DEFAULTS[leverOf(key)];
   if (key === 'agents.orchestrator.model') return AD.ORCHESTRATOR_MODEL;
+  if (key === 'agents.orchestrator.effort') return AD.DEFAULT_EFFORT; // a headless run's; its shape text says so
   if (fieldOf(key) === AD.DENY_FIELD) return DT.forType(null, key.split('.')[1]); // the built-in deny list
   if (fieldOf(key) === AD.TOOLS_FIELD) return [...TP.forType(null, key.split('.')[1]).tools]; // the built-in tool policy
   const built = AD.BUILTIN[key.split('.')[1]]; // the built-in roster default, which a stored null falls back to

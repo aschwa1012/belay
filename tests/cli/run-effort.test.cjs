@@ -41,7 +41,7 @@ function argvEffort(orchDir) {
   return i >= 0 ? a[i + 1] : null;
 }
 
-test('run: --effort reaches the orchestrator argv, the run row and the receipt, and a later flagless run on the same run id records null', () => {
+test('run: --effort reaches the orchestrator argv, the run row and the receipt, and a later flagless run on the same run id is at medium', () => {
   const dir = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-run-effort-')));
   try {
     const dataDir = `${dir}/.belay`;
@@ -63,11 +63,11 @@ test('run: --effort reaches the orchestrator argv, the run row and the receipt, 
     assert.ok(one.rows.length >= 2 && one.rows.every((r) => r.orch_effort_requested === 'low'), JSON.stringify(one.rows));
 
     const two = go('orch2', ['--continue']);
-    assert.strictEqual(two.argv, null, 'no flag, no --effort on the argv');
-    assert.strictEqual(two.receipt.orch_effort_requested, null);
+    assert.strictEqual(two.argv, 'medium', 'no flag: the built-in level, not the earlier run\'s');
+    assert.strictEqual(two.receipt.orch_effort_requested, 'medium');
     const secondEpoch = two.rows.filter((r) => r.epoch === 2);
     assert.ok(secondEpoch.length >= 2, JSON.stringify(two.rows));
-    assert.ok(secondEpoch.every((r) => r.orch_effort_requested === null), `the second epoch inherited: ${JSON.stringify(two.rows)}`);
+    assert.ok(secondEpoch.every((r) => r.orch_effort_requested === 'medium'), `the second epoch inherited: ${JSON.stringify(two.rows)}`);
 
     const three = go('orch3', ['--effort=high', '--continue']);
     assert.strictEqual(three.argv, 'high');
