@@ -20,10 +20,11 @@ const PASS = { commands: [{ argv: [process.execPath, '-e', 'process.exit(0)'], t
 // A sandbox whose git-safe calls see a system config of core.autocrlf=true, whatever the machine's own says.
 function withSystem(t) {
   const dir = sandbox();
-  const home = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
+  const home = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, GIT_CONFIG_SYSTEM: process.env.GIT_CONFIG_SYSTEM };
   process.env.HOME = process.env.XDG_CONFIG_HOME = dir; // the developer's own ~/.gitconfig may set autocrlf, which wins over the system's
   const system = `${dir}/system-gitconfig`;
   fs.writeFileSync(system, '[core]\n\tautocrlf = true\n');
+  process.env.GIT_CONFIG_SYSTEM = system; // for the test's own git and belay's writing calls (a task's tree)
   const real = EV.runCommand;
   const seen = { reads: 0 };
   EV.runCommand = (argv, cwd, ms, o = {}) => {
@@ -61,6 +62,52 @@ test('a new CRLF file judged uncommitted and then committed merges, with a syste
     assert.deepStrictEqual([row.merged.map((m) => m.task_id), row.left_out], [[made.id], null]);
     assert.ok(seen.reads > 0, 'the system config was read through this test\'s file');
   } finally { store.close(); }
+});
+
+// A repository with no line-ending setting of its own, so its trees are checked out as the system says, and its file touched: git then
+// compares the content, as it does by itself in a tree that was just made.
+const touch = (file) => { const later = new Date(Date.now() + 5000); fs.utimesSync(file, later, later); };
+function plainRepo(dir) {
+  const repo = makeRepo(dir);
+  write(repo, 'stored-crlf.txt', 'one\r\ntwo\r\n'); // stored with CRLF: the repository's autocrlf=false is still on
+  commit(repo, 'a file stored with CRLF');
+  git(repo, 'config', '--unset', 'core.autocrlf');
+  return repo;
+}
+
+test('files_within_owned: files checked out with the system\'s CRLF are not the task\'s changes; a stored change of line endings outside is', async (t) => {
+  const { dir } = withSystem(t);
+  const store = new Store(`${dir}/memory.db`);
+  try {
+    const repo = plainRepo(dir);
+    const E = new Engine({ dataDir: dir, store, getEmbedder: null, owner: null, establishedBy: 'test' });
+    const call = (method, args, caller = callerFor('orchestrator')) => E.handle(method, { caller, ...args });
+    await call('run.attach', { adapter_pid: process.pid, project_dir: repo }, callerFor('operator'));
+    const made = await call('task.create', { spec: 'write src/new.js', files_owned: ['src'], acceptance: { files_within_owned: true } });
+    const tree = (await call('task.worktreeCreate', { task_id: made.id })).worktree.path;
+    assert.strictEqual(fs.readFileSync(`${tree}/base/keep.txt`, 'utf8'), 'base\r\n', 'checked out as the system says');
+    touch(`${tree}/base/keep.txt`);
+    write(tree, 'src/new.js', 'x\r\n');
+    write(tree, 'stored-crlf.txt', 'one\ntwo\n');
+    const bad = await call('task.evaluate', { task_id: made.id });
+    assert.deepStrictEqual([bad.results.passed, bad.results.checks[0].detail.outside], [false, ['stored-crlf.txt']]);
+    write(tree, 'stored-crlf.txt', 'one\r\ntwo\r\n');
+    const good = await call('task.evaluate', { task_id: made.id });
+    assert.deepStrictEqual([good.state, good.results.checks[0].detail.changed], ['done', ['src/new.js']]);
+  } finally { store.close(); }
+});
+
+test('the other statuses belay reads say nothing changed either: note paths, tree snapshots, belay\'s own checkout', async (t) => {
+  const { dir, system } = withSystem(t);
+  const repo = plainRepo(dir), file = `${repo}/base/keep.txt`;
+  fs.rmSync(file);
+  const out = spawnSync('git', ['checkout', '--', 'base/keep.txt'], { cwd: repo, windowsHide: true, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_SYSTEM: system } });
+  assert.strictEqual(out.status, 0, out.stderr);
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), 'base\r\n');
+  touch(file);
+  assert.deepStrictEqual((await core('note-paths.cjs').workerDiff(repo, git(repo, 'rev-parse', 'HEAD'))).paths, []);
+  assert.deepStrictEqual((await core('review-tree.cjs').snapshot(repo)).entries, {});
+  assert.strictEqual(await require('../../src/cli/run-harness-facts.cjs').dirtyOf(repo), false);
 });
 
 test('an unchanged submodule checked out with the system\'s CRLF is clean, though the repository\'s own config says autocrlf=false', async (t) => {

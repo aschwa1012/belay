@@ -59,7 +59,7 @@ test('pass: a researcher launches in pass mode with commands and without the edi
     await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-empty', agent_type: 'researcher', allowed_tools: ['Bash'] });
     await m.stop({ worker_id: 'w-res', mode: 'kill', timeout_ms: 8000 });
     await m.stop({ worker_id: 'w-empty', mode: 'kill', timeout_ms: 8000 });
-    c = mgr(sb, core, { types: {}, path: null, surface: null });
+    c = mgr(sb, core, { types: {}, path: null, surface: 'locked' });
     await c.restart({ worker_id: 'w-res', first_turn_timeout_ms: 30000 });
     assert.equal(after(argvOf(sb, 'w-res'), '--tools'), RES);
     await assert.rejects(() => c.restart({ worker_id: 'w-empty', first_turn_timeout_ms: 30000 }), (e) => e.code === 'E_ARGS' && /Bash/.test(e.message));
@@ -101,7 +101,7 @@ test('pass: a spawn narrows the built-ins with --tools, any name, kept across a 
     // a locked launch of a narrowed pass worker uses the intersection of the narrowing and its type's locked list: never Edit, Write or Bash here
     await a.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-nf', allowed_tools: ['Read', 'NotebookEdit'] });
     await a.stop({ worker_id: 'w-nf', mode: 'kill', timeout_ms: 8000 });
-    d = mgr(sb, core, { types: {}, path: null, surface: null });
+    d = mgr(sb, core, { types: {}, path: null, surface: 'locked' });
     await d.restart({ worker_id: 'w-nf', first_turn_timeout_ms: 30000 });
     assert.equal(after(argvOf(sb, 'w-nf'), '--tools'), 'Read');
     assert.doesNotMatch(require('../../src/run/task-body.cjs').toolsLine(d._worker('w-nf')), /Edit|Bash/, 'the first message names what it launches with');

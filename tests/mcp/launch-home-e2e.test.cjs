@@ -2,7 +2,7 @@
 require('../helpers/tmp.cjs');
 // launch-home-e2e.test.cjs — proposed ADR 0089 piece 1 through the real adapter (tests/mcp/rpc.cjs, the exact live call), the real run manager and the real
 // plan executor, over the fake Claude Code executable (no real session: see the proposed amendment for what is not measured). A planned task is built by a
-// worker belay started in a home folder, never in a task tree; the test plays the worker's hands (it writes and commits in the task's tree by absolute path and
+// worker whose row names a home folder, never a task tree; the test plays the worker's hands (it writes and commits in the task's tree by absolute path and
 // hands the lease back through the core), the hand-back is evaluated in the TASK's tree, the review and the merge follow. The same worker is then handed a second
 // task in another tree and works it; a second worker asking for the tree it holds is refused.
 
@@ -69,7 +69,7 @@ test('a planned task is built by a home-launched worker, evaluated in its tree, 
     return tree;
   };
 
-  // ---- 1. the plan builds ha-1 with a worker that starts in its home
+  // ---- 1. the plan builds ha-1 with a worker whose folder on record is its home
   const made = await a.call('task_create', { tasks: [{ id: 'ha-1', spec: 'write a.txt', acceptance: needs('a.txt'), files_owned: ['a.txt'], worktree: true, policy: PLAN }] }, 120000);
   assert.strictEqual(made.isError, false, JSON.stringify(made.structuredContent));
   const tree1 = (await row('ha-1')).worktree.path;
@@ -78,7 +78,7 @@ test('a planned task is built by a home-launched worker, evaluated in its tree, 
   assert.ok(same(builder.worktree, home), `the builder's row names its home as its folder: ${builder.worktree}`);
   assert.ok(!fwd(builder.worktree).startsWith(fwd(path.dirname(tree1)) + '/'), 'and the home is in no tree');
   const spec = JSON.parse(fs.readFileSync(`${data}/workers/${builder.id}/argv.json`, 'utf8')).spec;
-  assert.ok(same(spec.cwd, home), `it was launched in its home: ${spec.cwd}`);
+  assert.ok(same(spec.cwd, tree1), `it was started in its task's tree, as every coder on the default surface is: ${spec.cwd}`);
   assert.ok(same(spec.args[spec.args.indexOf('--add-dir') + 1], path.dirname(tree1)), 'with the folder that holds the trees added');
   assert.ok(fs.readFileSync(recv, 'utf8').includes(tree1), "its task names the tree's absolute path");
   assert.ok((await row('ha-1')).lease.holder === builder.id, 'it holds the task');

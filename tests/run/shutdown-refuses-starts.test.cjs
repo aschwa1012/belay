@@ -50,7 +50,8 @@ async function rig(tcx, tag, ids = ['w1', 'w2'], { noBind = false } = {}) { // n
   const stall = { armed: null, hit: deferred() };
   const view = { ...h, worker: new Proxy(h.worker, { get: (o, k) => (k === 'get' ? async (a) => { if (stall.armed && a && a.worker_id === 'w1') { const d = stall.armed; stall.armed = null; stall.hit.resolve(); await d.promise; } return o.get(a); } : o[k]) }) };
   if (noBind) view.bindOpen = undefined;
-  const m = createRunManager({ core: view, dataDir: dir, runId, paths: { claudeExe: FAKE, codexExe: FAKE, userSettings: USER_SETTINGS } });
+  const agentDefaults = noBind ? { types: {}, path: null, surface: 'locked' } : null; // that test stalls the copy of the instructions, which a pass coder is not given
+  const m = createRunManager({ core: view, dataDir: dir, runId, agentDefaults, paths: { claudeExe: FAKE, codexExe: FAKE, userSettings: USER_SETTINGS } });
   const wt = path.join(dir, 'wt'); fs.mkdirSync(wt, { recursive: true });
   const spawn = async (id) => { await m.spawn({ substrate: 'claude-code', worktree: fwd(wt), prompt: 'go', worker_id: id }); await m._waitTurn(id, 20000); };
   for (const id of ids) await spawn(id);

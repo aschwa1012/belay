@@ -3,14 +3,15 @@ import { test } from './support'
 import { T0, RUN, NOTE_ID, FULL_RUNFILE, START, boot, cmd, later, pane, openPane, words, leaves, band } from './support'
 
 // The settle flow inside the pane (the interactive orchestrator has no AskUserQuestion, so there is no dialog): a settle button of the open
-// note shows a reason Input, Enter shows the exact reason with a confirm button, and only that button runs `belay memory held settle`.
-// The reason is one argv element.
+// note shows a button per fixed reason, one of them shows that reason with a confirm button, and only that button runs `belay memory held settle`.
+// The reason is one argv element. Nothing is typed in the panel.
 const held = { kind: 'notes_held', ts: T0, run_id: RUN, count: 1, unsupported: 0, by_project: { acme: 1 }, by_ground: { reported: 1 }, awaiting_operator: 1, oldest_age_runs: 0, command: 'belay memory review' }
 const notices = (...events: unknown[]) => ({ run_id: RUN, events })
 const waiting = notices(held)
 const KEY = (a: string) => `${a}-${NOTE_ID}`
 const OPEN = `note:${NOTE_ID}`
-const INPUT = `reason:${NOTE_ID}`
+const WHY: Record<string, string[]> = { archive: ['wrong', 'outdated', 'duplicate'], release: ['still true', 'not a duplicate'], reoffer: ['not sure', 'facts changed'] }
+const REASON = (word: string) => `why:${word}-${NOTE_ID}`
 const COMMIT = `commit:${NOTE_ID}`
 const CANCEL = `cancel:${NOTE_ID}`
 const flat = (s: string) => s.replace(/\s+/g, ' ')
@@ -18,12 +19,13 @@ const flat = (s: string) => s.replace(/\s+/g, ' ')
 const OUT: Record<string, string> = { archive: 'archived', release: 'released', reoffer: 'reoffered' }
 const ok = (action: string, outcome = OUT[action]!) => ({ exitCode: 0, stdout: JSON.stringify({ id: NOTE_ID, action, outcome, receipt: 'held-settle:abc@1' }), stderr: '' })
 
-// open the note, press the action, type the reason in the Input and press Enter: the confirm stage
-async function toConfirm(ui: any, action: string, reason: string) {
+// open the note, press the action, press one of its reasons (the last): the confirm stage
+async function toConfirm(ui: any, action: string) {
   await ui.press({ key: OPEN })
   await ui.press({ key: KEY(action) })
-  await ui.input({ key: INPUT, text: reason })
+  await ui.press({ key: REASON(WHY[action]!.at(-1)!) })
 }
+const buttons = async (ui: any) => leaves(await ui.drawn()).filter(l => l.startsWith('  ▸ ')).map(l => l.slice(4))
 const drawnWords = async (ui: any) => flat(leaves(await ui.drawn()).join(' '))
 
 describe('the settle buttons', () => {
@@ -47,13 +49,23 @@ describe('the settle buttons', () => {
   })
 
   for (const action of ['archive', 'release', 'reoffer'] as const) {
-    test(`${action}: reason, confirm, then one command with the reason as a single argv element, and the proof is toasted`, async ($, on) => {
-      const reason = `it's "wrong"  -x --archive  two  spaces`
-      const wd = await boot($, on, { notices: waiting, settleOut: ok(action) })
+    test(`${action}: its reasons and the command to paste, confirm, then one command with the reason as a single argv element, and the proof is toasted`, async ($, on) => {
+      const reason = WHY[action]!.at(-1)!
+      const wd = await boot($, on, { file: true, notices: waiting, settleOut: ok(action) })
       await openPane($, wd)
       const { ui } = await pane($)
-      await toConfirm(ui, action, reason)
+      await ui.press({ key: OPEN })
+      await ui.press({ key: KEY(action) })
+      const row = leaves(await ui.drawn())
+      expect(Object.values(WHY).flat().filter(w => row.includes(`  ▸ ${w}`))).toEqual(WHY[action]!) // this action's words and no other's
+      expect(await drawnWords(ui)).toContain(`belay memory held settle ${NOTE_ID} --${action} --data C:/d/.belay --if-awaiting --reason then add your reason`)
+      await ui.press({ key: REASON(reason) })
       expect(await drawnWords(ui)).toContain(flat(`${action[0]!.toUpperCase()}${action.slice(1)} "pid poll note" (08954ec7)? reason: ${reason}`))
+      // Claude Code keeps the mark at its place when the row changes: what a repeated Enter presses is the button at the same place.
+      // The actions and the reasons have the first three places, so the confirm must come later.
+      const order = await buttons(ui)
+      expect(order.slice(0, WHY[action]!.length + 1)).toEqual([...WHY[action]!, 'cancel'])
+      expect(order.indexOf(`${action} it`)).toBeGreaterThan(2)
       expect(wd.settled).toEqual([]) // nothing has run yet
       await ui.press({ key: COMMIT })
       await later(wd, 100)
@@ -68,15 +80,32 @@ describe('the settle buttons', () => {
     })
   }
 
-  test('typing and Enter in the reason Input, and every button before the confirm, run no process at all', async ($, on) => {
+  for (const [answer, copy, said] of [['copied', undefined, 'command copied'], ['refused', { isCopied: false, reason: 'no-clipboard' }, 'was NOT copied'], ['missing', 'throws', 'was NOT copied']] as const) {
+    test(`the copy button puts the whole command on one line; the clipboard call ${answer}: the toast says so and the command stays`, async ($, on) => {
+      const wd = await boot($, on, { file: true, runFile: { ...FULL_RUNFILE, data_dir: 'C:/a long folder/with a space/.belay' }, notices: waiting, copy })
+      await openPane($, wd)
+      const { ui } = await pane($, 'terminal', 40)
+      await ui.press({ key: OPEN })
+      await ui.press({ key: KEY('release') })
+      await ui.press({ key: `copy:${NOTE_ID}` })
+      await later(wd, 50)
+      const cmd = `belay memory held settle ${NOTE_ID} --release --data "C:/a long folder/with a space/.belay" --if-awaiting --reason`
+      expect(wd.copies).toEqual([`${cmd} `])
+      expect(wd.toasts.at(-1)).toContain(said)
+      expect(await drawnWords(ui)).toContain(cmd)
+      expect(wd.writes).toEqual([]) // nothing reaches the prompt
+      expect(wd.settled).toEqual([])
+    })
+  }
+
+  test('a reason button, and every button before the confirm, run no process at all', async ($, on) => {
     const wd = await boot($, on, { notices: waiting })
     await openPane($, wd)
     const { ui } = await pane($)
     await ui.press({ key: OPEN })
     const ran = wd.ran.length
     await ui.press({ key: KEY('archive') })
-    await ui.input({ key: INPUT, text: 'because', kind: 'change' })
-    await ui.input({ key: INPUT, text: 'because' })
+    await ui.press({ key: REASON('wrong') })
     await wd.clock.settle()
     expect(wd.ran.length).toBe(ran)
     expect(wd.settled).toEqual([])
@@ -84,7 +113,7 @@ describe('the settle buttons', () => {
     expect(wd.writes).toEqual([])
   })
 
-  test('cancel at the reason stage runs nothing and takes the Input away', async ($, on) => {
+  test('cancel at the reason stage runs nothing and takes the reasons away', async ($, on) => {
     const wd = await boot($, on, { notices: waiting })
     await openPane($, wd)
     const { ui } = await pane($)
@@ -94,29 +123,30 @@ describe('the settle buttons', () => {
     await later(wd, 100)
     expect(wd.settled).toEqual([])
     expect(words(await ui.drawn())).toContain('▸ archive') // the three buttons are back
-    await expect(ui.input({ key: INPUT, text: 'x' })).rejects.toThrow()
+    await expect(ui.press({ key: REASON('wrong') })).rejects.toThrow()
   })
 
   test('cancel at the confirm stage runs nothing and a later confirm press is impossible', async ($, on) => {
     const wd = await boot($, on, { notices: waiting })
     await openPane($, wd)
     const { ui } = await pane($)
-    await toConfirm(ui, 'archive', 'because')
+    await toConfirm(ui, 'archive')
     await ui.press({ key: CANCEL })
     await later(wd, 100)
     expect(wd.settled).toEqual([])
     await expect(ui.press({ key: COMMIT })).rejects.toThrow()
   })
 
-  test('the confirm button is not there at the reason stage, and the Input is not there at the confirm stage', async ($, on) => {
+  test('the confirm button is not there at the reason stage, and another reason can be picked at the confirm stage', async ($, on) => {
     const wd = await boot($, on, { notices: waiting })
     await openPane($, wd)
     const { ui } = await pane($)
     await ui.press({ key: OPEN })
     await ui.press({ key: KEY('archive') })
     await expect(ui.press({ key: COMMIT })).rejects.toThrow()
-    await ui.input({ key: INPUT, text: 'because' })
-    await expect(ui.input({ key: INPUT, text: 'again' })).rejects.toThrow()
+    await ui.press({ key: REASON('wrong') })
+    await ui.press({ key: REASON('outdated') })
+    expect(await drawnWords(ui)).toContain('reason: outdated')
   })
 
   test('a settle button cancels a pending review confirm', async ($, on) => {
@@ -124,10 +154,25 @@ describe('the settle buttons', () => {
     await openPane($, wd)
     const { ui } = await pane($)
     await ui.press({ key: OPEN })
-    await ui.press({ key: 'review' }) // asks
+    await ui.press({ key: 'review-ask' }) // asks
     await ui.press({ key: KEY('archive') }) // any other press cancels
-    await ui.press({ key: 'review' }) // so this asks again, it does not dispatch
+    await expect(ui.press({ key: 'review' })).rejects.toThrow() // so there is nothing to start
     await later(wd, 100)
+    expect(wd.spawned).toEqual([])
+  })
+
+  test('every press of the settle takes the review question back: the row closes after them, and the mark can move onto the start button', async ($, on) => {
+    const wd = await boot($, on, { notices: waiting, settleReject: 'timed out' }) // an unknown outcome, so that the re-check button is drawn too
+    await openPane($, wd)
+    const { ui } = await pane($)
+    await ui.press({ key: OPEN })
+    for (const key of [KEY('archive'), `copy:${NOTE_ID}`, CANCEL, KEY('archive'), REASON('wrong'), REASON('outdated'), COMMIT, `recheck:${NOTE_ID}`]) {
+      await ui.press({ key: 'review-ask' })
+      await ui.press({ key })
+      await later(wd, 50)
+      await expect(ui.press({ key: 'review' })).rejects.toThrow()
+    }
+    expect(wd.settled.length).toBe(1)
     expect(wd.spawned).toEqual([])
   })
 
@@ -136,7 +181,7 @@ describe('the settle buttons', () => {
     const wd = await boot($, on, { notices: waiting, settleOut: { exitCode: 1, stdout: '', stderr: JSON.stringify(err, null, 2) } })
     await openPane($, wd)
     const { ui } = await pane($)
-    await toConfirm(ui, 'release', 'because')
+    await toConfirm(ui, 'release')
     await ui.press({ key: COMMIT })
     await later(wd, 100)
     expect(wd.settled.length).toBe(1)
@@ -163,7 +208,7 @@ describe('the outcome of a write that may have committed is unknown, never "not 
       const wd = await boot($, on, { notices: waiting, settleOut: { exitCode: 1, stdout: '', stderr: JSON.stringify(body, null, 2) } })
       await openPane($, wd)
       const { ui } = await pane($)
-      await toConfirm(ui, 'archive', 'because')
+      await toConfirm(ui, 'archive')
       await ui.press({ key: COMMIT })
       await later(wd, 100)
       expect(wd.toasts.at(-1)).toBe(`belay: outcome unknown: re-read with belay memory held (${code})`)
@@ -173,7 +218,7 @@ describe('the outcome of a write that may have committed is unknown, never "not 
     const wd = await boot($, on, { notices: waiting, settleReject: 'timed out' })
     await openPane($, wd)
     const { ui } = await pane($)
-    await toConfirm(ui, 'archive', 'because')
+    await toConfirm(ui, 'archive')
     await ui.press({ key: COMMIT })
     await later(wd, 100)
     expect(wd.settled.length).toBe(1)
@@ -186,7 +231,7 @@ describe('what is checked around the flow', () => {
     const wd = await boot($, on, { notices: waiting })
     await openPane($, wd)
     const { ui } = await pane($)
-    await toConfirm(ui, 'archive', 'because')
+    await toConfirm(ui, 'archive')
     wd.w.notices = notices({ ...held, awaiting_operator: 0 })
     await later(wd, 6000) // the panel reads belay again meanwhile
     expect(wd.settled).toEqual([])
@@ -198,7 +243,7 @@ describe('what is checked around the flow', () => {
     const wd = await boot($, on, { notices: waiting })
     await openPane($, wd)
     const { ui } = await pane($)
-    await toConfirm(ui, 'archive', 'because')
+    await toConfirm(ui, 'archive')
     await cmd($, 'belay', 'watch r-other')
     await later(wd, 6000)
     expect(wd.settled).toEqual([])
@@ -211,7 +256,7 @@ describe('what is checked around the flow', () => {
       const wd = await boot($, on, { file: true, notices: waiting })
       await openPane($, wd)
       const { ui } = await pane($)
-      await toConfirm(ui, 'archive', 'because')
+      await toConfirm(ui, 'archive')
       wd.w.runFile = { ...FULL_RUNFILE, [field]: value } // the same run, bound to another store, CLI or node
       await $.session.start(START)
       await later(wd, 6000)
@@ -231,67 +276,6 @@ describe('what is checked around the flow', () => {
     await later(wd, 100)
     expect(wd.settled).toEqual([])
   })
-
-  test('a reason over 160 characters is refused with a toast and the Input stays', async ($, on) => {
-    const wd = await boot($, on, { notices: waiting })
-    await openPane($, wd)
-    const { ui } = await pane($)
-    await toConfirm(ui, 'archive', 'x'.repeat(161))
-    expect(wd.settled).toEqual([])
-    expect(wd.toasts.at(-1)).toContain('161 characters; at most 160')
-    await ui.input({ key: INPUT, text: 'a good reason' }) // still there
-    await ui.press({ key: COMMIT })
-    await later(wd, 100)
-    expect(wd.settled.length).toBe(1)
-  })
-
-  test('a reason of exactly 160 characters is sent whole and shown whole in the confirm', async ($, on) => {
-    const reason = `a  b "c" ${'z'.repeat(160)}`.slice(0, 160)
-    const wd = await boot($, on, { notices: waiting })
-    await openPane($, wd)
-    const { ui } = await pane($, 'terminal', 200)
-    await toConfirm(ui, 'archive', reason)
-    expect(await drawnWords(ui)).toContain(flat(`Archive "pid poll note" (08954ec7)? reason: ${reason}`))
-    await ui.press({ key: COMMIT })
-    await later(wd, 100)
-    expect(wd.settled[0]!.includes(reason)).toBe(true)
-  })
-
-  for (const [name, text] of [['blank', '   '], ['empty', '']] as const) {
-    test(`a ${name} reason is refused with a toast and the Input stays`, async ($, on) => {
-      const wd = await boot($, on, { notices: waiting })
-      await openPane($, wd)
-      const { ui } = await pane($)
-      await toConfirm(ui, 'archive', text)
-      expect(wd.toasts.at(-1)).toBe('belay: type a reason first, or press cancel.')
-      await ui.input({ key: INPUT, text: 'ok now' })
-    })
-  }
-
-  for (const flag of ['--json', '--fix', '--data', '--help', '-h']) {
-    test(`a reason that is exactly ${flag} is refused with a toast and the Input stays`, async ($, on) => {
-      const wd = await boot($, on, { notices: waiting })
-      await openPane($, wd)
-      const { ui } = await pane($)
-      await toConfirm(ui, 'archive', flag)
-      expect(wd.settled).toEqual([])
-      expect(wd.toasts.at(-1)).toContain(`a reason cannot be exactly ${flag}`)
-      await ui.input({ key: INPUT, text: `${flag} and a word` }) // still asking
-    })
-  }
-
-  test('a reason with leading dashes, quotes and spaces is one argv element', async ($, on) => {
-    const reason = `--archive "it's" -x  and  more`
-    const wd = await boot($, on, { notices: waiting })
-    await openPane($, wd)
-    const { ui } = await pane($)
-    await toConfirm(ui, 'release', reason)
-    await ui.press({ key: COMMIT })
-    await later(wd, 100)
-    const argv = wd.settled[0]!
-    expect(argv[argv.indexOf('--reason') + 1]).toBe(reason)
-    expect(argv.filter(a => a === '--archive').length).toBe(0)
-  })
 })
 
 describe('the held line keeps what the operator must act on', () => {
@@ -306,72 +290,24 @@ describe('the held line keeps what the operator must act on', () => {
 })
 
 describe('the pending stages wrap on a narrow pane', () => {
-  const LONG = 'a reason that is long enough to need more than one line on a narrow pane'
   for (const cols of [30, 40, 72]) {
-    test(`the Input stage and the confirm stage are whole at ${cols} columns`, async ($, on) => {
+    test(`the reason stage and the confirm stage are whole at ${cols} columns`, async ($, on) => {
       const wd = await boot($, on, { notices: waiting })
       await openPane($, wd)
       const { ui } = await pane($, 'terminal', cols)
       await ui.press({ key: OPEN })
       await ui.press({ key: KEY('archive') })
-      expect(leaves(await ui.drawn())).toContain('▸ cancel')
-      await ui.input({ key: INPUT, text: LONG })
+      const why = leaves(await ui.drawn())
+      for (const w of [...WHY.archive!, 'cancel']) expect(why).toContain(`  ▸ ${w}`)
+      expect(why.map(l => l.trim()).join('')).toContain(NOTE_ID) // the id of the command is whole, over its lines
+      await ui.press({ key: REASON('outdated') })
       const text = await drawnWords(ui)
-      expect(text).toContain(flat(LONG)) // every word of the reason
+      expect(text).toContain('reason: outdated')
       expect(text).toContain('(08954ec7)?')
       const rows = leaves(await ui.drawn())
       expect(rows).toContain('  ▸ archive it')
-      expect(rows).toContain('  ▸ cancel')
-    })
+      expect(rows).toContain('  ▸ cancel')    })
   }
-})
-
-describe('the keyboard goes to the reason Input', () => {
-  // The docked pane is asked for the keys once (ui.open with focus puts the ring on the autoFocus Input). A second $.ui.focus on it is denied as
-  // redundant, so none is made, and no refusal ever toasts: the dim hint line is the signal.
-  test('starting a settle asks the docked pane for the keys once and toasts nothing about focus', async ($, on) => {
-    const wd = await boot($, on, { notices: waiting })
-    await openPane($, wd)
-    const { ui } = await pane($)
-    await ui.press({ key: OPEN })
-    const before = wd.openArgs.length
-    await ui.press({ key: KEY('archive') })
-    await later(wd, 50)
-    expect(wd.openArgs.slice(before).filter(a => a.id === 'belay' && a.focus === true).length).toBe(1)
-    expect(wd.toasts.some(t => t.includes('ctrl+x') || t.includes('keys'))).toBe(false)
-  })
-
-  test('the hint is drawn while the pane is not focused, and gone once it is', async ($, on) => {
-    const wd = await boot($, on, { notices: waiting })
-    await openPane($, wd)
-    const { ui } = await pane($, 'terminal', 200, false)
-    await ui.press({ key: OPEN })
-    await ui.press({ key: KEY('archive') })
-    expect(await drawnWords(ui)).toContain('press ctrl+x tab to type the reason (Esc gives the keys back)')
-  })
-  test('no hint when the pane has the keys', async ($, on) => {
-    const wd = await boot($, on, { notices: waiting })
-    await openPane($, wd)
-    const { ui } = await pane($, 'terminal', 200, true)
-    await ui.press({ key: OPEN })
-    await ui.press({ key: KEY('archive') })
-    expect(await drawnWords(ui)).not.toContain('ctrl+x tab')
-  })
-
-  test('the commit button never takes the focus on its own, and the Input is not re-seeded by a redraw', async ($, on) => {
-    const wd = await boot($, on, { notices: waiting })
-    await openPane($, wd)
-    const { ui } = await pane($)
-    await ui.press({ key: OPEN })
-    await ui.press({ key: KEY('archive') })
-    await later(wd, 6000) // several redraws and reads
-    const tree = JSON.stringify(await ui.drawn())
-    await ui.input({ key: INPUT, text: 'because' })
-    expect(JSON.stringify(await ui.drawn())).not.toContain('autoFocus') // at the confirm stage nothing asks for the focus: two Enters never commit
-    expect(tree).not.toContain('autoFocus":true,"label":"  ▸')
-    const input = tree.slice(tree.indexOf(INPUT) - 80, tree.indexOf(INPUT) + 400)
-    expect(input).not.toContain('"value"') // no value prop: the person's typing stands between redraws
-  })
 })
 
 describe('the rechecks inside the write are real, not just hidden by the UI', () => {
@@ -383,7 +319,7 @@ describe('the rechecks inside the write are real, not just hidden by the UI', ()
     const wd = await boot($, on, { notices: waiting, settleGate: gate })
     await openPane($, wd)
     const { ui } = await pane($)
-    await toConfirm(ui, 'archive', 'because')
+    await toConfirm(ui, 'archive')
     const pressed = ui.press({ key: COMMIT })
     await later(wd, 50)
     await cmd($, 'belay', 'watch r-other')
@@ -399,7 +335,7 @@ describe('the rechecks inside the write are real, not just hidden by the UI', ()
     const wd = await boot($, on, { notices: waiting, settleGate: gate })
     await openPane($, wd)
     const { ui } = await pane($)
-    await toConfirm(ui, 'archive', 'because')
+    await toConfirm(ui, 'archive')
     const pressed = ui.press({ key: COMMIT })
     await later(wd, 50)
     wd.w.notices = notices({ ...held, awaiting_operator: 0 })
@@ -417,7 +353,7 @@ describe('a pending settle is dropped when the panel closes or the run changes',
     const wd = await boot($, on, { notices: waiting })
     await openPane($, wd)
     const { ui } = await pane($)
-    await toConfirm(ui, 'archive', 'because')
+    await toConfirm(ui, 'archive')
     await ui.press({ key: 'close' })
     await later(wd, 100)
     await cmd($, 'orch') // reopen
@@ -429,7 +365,7 @@ describe('a pending settle is dropped when the panel closes or the run changes',
     const wd = await boot($, on, { notices: waiting })
     await openPane($, wd)
     const { ui } = await pane($)
-    await toConfirm(ui, 'archive', 'because')
+    await toConfirm(ui, 'archive')
     const b = await band($)
     await b.ui.press({ key: 'open' }) // the band's toggle button closes the panel
     await later(wd, 100)
@@ -441,7 +377,7 @@ describe('a pending settle is dropped when the panel closes or the run changes',
     const wd = await boot($, on, { notices: waiting })
     await openPane($, wd)
     const { ui } = await pane($)
-    await toConfirm(ui, 'archive', 'because')
+    await toConfirm(ui, 'archive')
     await cmd($, 'orch') // closes the panel
     await later(wd, 100)
     await cmd($, 'orch') // and opens it again
@@ -452,7 +388,7 @@ describe('a pending settle is dropped when the panel closes or the run changes',
     const wd = await boot($, on, { notices: waiting })
     await openPane($, wd)
     const { ui } = await pane($)
-    await toConfirm(ui, 'archive', 'because')
+    await toConfirm(ui, 'archive')
     await cmd($, 'belay', 'watch r-other')
     expect(wd.toasts.some(t => t === 'belay: the watched run changed, so the settle was cleared.')).toBe(true)
     expect(wd.settled).toEqual([])
@@ -464,7 +400,7 @@ describe('a settled note is hidden and refused until a read taken after the sett
     const wd = await boot($, on, { notices: waiting, settleOut: ok('reoffer') })
     await openPane($, wd)
     const { ui } = await pane($)
-    await toConfirm(ui, 'reoffer', 'because')
+    await toConfirm(ui, 'reoffer')
     await ui.press({ key: COMMIT })
     await later(wd, 20) // not long enough for another read
     expect(wd.settled.length).toBe(1)
@@ -476,7 +412,7 @@ describe('a settled note is hidden and refused until a read taken after the sett
     const wd = await boot($, on, { notices: waiting, settleReject: 'timed out' })
     await openPane($, wd)
     const { ui } = await pane($)
-    await toConfirm(ui, 'archive', 'because')
+    await toConfirm(ui, 'archive')
     await ui.press({ key: COMMIT })
     await later(wd, 20)
     expect(await drawnWords(ui)).toContain('outcome unknown')
@@ -487,7 +423,7 @@ describe('a settled note is hidden and refused until a read taken after the sett
     const wd = await boot($, on, { notices: waiting, settleOut: { exitCode: 1, stdout: '', stderr: JSON.stringify(err) } })
     await openPane($, wd)
     const { ui } = await pane($)
-    await toConfirm(ui, 'archive', 'because')
+    await toConfirm(ui, 'archive')
     await ui.press({ key: COMMIT })
     await later(wd, 20)
     expect(await drawnWords(ui)).toContain('not settled')
@@ -497,7 +433,7 @@ describe('a settled note is hidden and refused until a read taken after the sett
     const wd = await boot($, on, { notices: waiting, settleOut: ok('reoffer') })
     await openPane($, wd)
     const { ui } = await pane($)
-    await toConfirm(ui, 'reoffer', 'because')
+    await toConfirm(ui, 'reoffer')
     await ui.press({ key: COMMIT })
     await later(wd, 6000) // a fresh read follows, taken after the settle, and lists it again
     expect(await drawnWords(ui)).not.toContain('settled: reoffered')
@@ -507,7 +443,7 @@ describe('a settled note is hidden and refused until a read taken after the sett
     const wd = await boot($, on, { notices: waiting, settleOut: ok('archive') })
     await openPane($, wd)
     const { ui } = await pane($)
-    await toConfirm(ui, 'archive', 'because')
+    await toConfirm(ui, 'archive')
     await ui.press({ key: COMMIT })
     wd.w.notices = notices({ ...held, awaiting_operator: 0 })
     await later(wd, 6000)
@@ -518,7 +454,7 @@ describe('a settled note is hidden and refused until a read taken after the sett
     const wd = await boot($, on, { notices: waiting, settleOut: ok('reoffer') })
     await openPane($, wd)
     const { ui } = await pane($)
-    await toConfirm(ui, 'reoffer', 'one')
+    await toConfirm(ui, 'reoffer')
     await ui.press({ key: COMMIT })
     await later(wd, 20)
     await ui.press({ key: OPEN }).catch(() => undefined) // closing and opening again does not bring the buttons back
@@ -533,7 +469,7 @@ describe('an unknown outcome keeps the row refused', () => {
     const wd = await boot($, on, { notices: waiting, settleReject: 'timed out' })
     await openPane($, wd)
     const { ui } = await pane($)
-    await toConfirm(ui, 'archive', 'because')
+    await toConfirm(ui, 'archive')
     await ui.press({ key: COMMIT })
     await later(wd, 6000) // reads follow, taken after the settle, and still list the note
     expect(await drawnWords(ui)).toContain('outcome unknown')
@@ -550,7 +486,7 @@ describe('an unknown outcome keeps the row refused', () => {
     const wd = await boot($, on, { notices: waiting, settleReject: 'timed out' })
     await openPane($, wd)
     const { ui } = await pane($)
-    await toConfirm(ui, 'archive', 'because')
+    await toConfirm(ui, 'archive')
     await ui.press({ key: COMMIT })
     wd.w.notices = notices({ ...held, awaiting_operator: 0 })
     await later(wd, 6000)
@@ -562,7 +498,7 @@ describe('an unknown outcome keeps the row refused', () => {
     const wd = await boot($, on, { notices: waiting, settleHold: hold, settleOut: ok('archive') })
     await openPane($, wd)
     const { ui } = await pane($)
-    await toConfirm(ui, 'archive', 'because')
+    await toConfirm(ui, 'archive')
     const pressed = ui.press({ key: COMMIT })
     await later(wd, 50) // the process is in flight
     expect(await drawnWords(ui)).toContain('settling…')
@@ -577,18 +513,6 @@ describe('an unknown outcome keeps the row refused', () => {
   })
 })
 
-describe('the hint on the inline band', () => {
-  test('a pending reason shows the hint while focus was not confirmed moved', async ($, on) => {
-    const wd = await boot($, on, { notices: waiting, mod: { pane: 'above-prompt' } })
-    await openPane($, wd)
-    const b = await band($, 'terminal', 100)
-    await b.ui.press({ key: OPEN })
-    await b.ui.press({ key: KEY('archive') })
-    await later(wd, 50) // the kit cannot move a ring: the inline focus is not confirmed
-    expect(flat(words(await b.ui.drawn()))).toContain('press ctrl+x tab to type the reason')
-  })
-})
-
 describe('re-check is careful', () => {
   test('a settle dropped by a reload (pending past the launcher bound) reads as unknown and can be re-checked', async ($, on) => {
     let release!: () => void
@@ -596,7 +520,7 @@ describe('re-check is careful', () => {
     const wd = await boot($, on, { notices: waiting, settleHold: hold, settleOut: ok('archive') })
     await openPane($, wd)
     const { ui } = await pane($)
-    await toConfirm(ui, 'archive', 'because')
+    await toConfirm(ui, 'archive')
     const pressed = ui.press({ key: COMMIT })
     await later(wd, 50000) // the process never answers within the bound
     expect(await drawnWords(ui)).toContain('outcome unknown')
@@ -609,7 +533,7 @@ describe('re-check is careful', () => {
     const wd = await boot($, on, { notices: waiting, settleReject: 'timed out' })
     await openPane($, wd)
     const { ui } = await pane($)
-    await toConfirm(ui, 'archive', 'because')
+    await toConfirm(ui, 'archive')
     await ui.press({ key: COMMIT })
     await later(wd, 1500) // the read the settle itself asked for has been made
     const before = wd.ran.length
