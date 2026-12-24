@@ -5,18 +5,24 @@
 // the embedder guard write the reason; run-pause.cjs doPause).
 
 const { argOf, pathArgOf } = require('./shell-arg.cjs'); // what may stand in a command the user pastes
+const { SOFT_THRESHOLD } = require('../core/run-budget.cjs');
 
-function pausedLine({ runId, by, dataDir = null }) {
+// `budget` is the run's budget as `status.get` gives it, null for a run that has no limit now, undefined when it is not known.
+// A run budget whose limit is no longer reached (raised or removed in the spec before --continue) resumes plainly: budget-guard.cjs.
+const isUnderNow = (budget) => budget === null || (!!budget && (budget.state === 'overridden' || budget.spent_usd < SOFT_THRESHOLD * budget.limit_usd));
+
+function pausedLine({ runId, by, dataDir = null, budget }) {
   const folder = dataDir ? pathArgOf(dataDir) : null;
-  const line = lineOf(runId, String(by || ''), folder ? ` --data ${folder}` : ''); // the run was started with --data: the resume needs it too
+  const line = lineOf(runId, String(by || ''), folder ? ` --data ${folder}` : '', isUnderNow(budget)); // the run was started with --data: the resume needs it too
   return dataDir && !folder ? `${line} (add --data and the data folder the run was started with)` : line;
 }
 
-function lineOf(runId, text, data) {
+function lineOf(runId, text, data, underNow) {
   const resume = `belay resume ${runId}`;
   const budget = /\[budget \((?:run|task ([^]+)), ([^,]*)\)\]$/.exec(text); // a task id is free text and may hold a comma; the amount never does
   if (budget) {
     const [, task, amount] = budget;
+    if (!task && underNow) return `belay: run ${runId} is paused: it reached its budget (${amount}), and the limit it has now is not reached. Resume it: ${resume}${data}`;
     const arg = task ? argOf(task) : null;
     const over = `${resume} --over-budget${data}`;
     const how = task && arg === null ? `with no limit (its id has characters that are not safe in a pasted command, so none is given to raise its own limit): ${over}`
@@ -28,4 +34,7 @@ function lineOf(runId, text, data) {
   return `belay: run ${runId} is paused by belay pause (${text || 'unknown'}). Resume it: ${resume}${data}`;
 }
 
-module.exports = { pausedLine };
+// A parked worker of a run started again with --continue that could not be brought back (src/run/carried-pause.cjs).
+const leftLine = (workerId, why) => `belay: worker ${workerId} is still parked, and holds the run open: it could not be relaunched after the pause (${why}). Try again: belay resume ${workerId}`;
+
+module.exports = { pausedLine, leftLine };

@@ -134,6 +134,12 @@ function attachOnce(c) {
         ATTACH = att;
         // A plan-first orchestrator's first turn may call no worker tool, so nothing would open the run manager and its policy executor: open them now.
         if (opts.role === 'orchestrator' && att && att.run && att.run.policy_default) setImmediate(() => !closing && openRunManagerOnce().catch((e) => wlog('!!', `policy executor start: ${e && e.message}`)));
+        // Workers an earlier process of this run left parked can only be brought back through this adapter's pipe, which opens with the run manager.
+        else if (opts.role === 'orchestrator' && c.worker && typeof c.worker.list === 'function') {
+          Promise.resolve().then(() => c.worker.list({ states: ['paused'] })).then((l) => {
+            if (!closing && l && (l.workers || []).some((w) => w.run_id === opts.runId)) return openRunManagerOnce();
+          }).catch((e) => wlog('!!', `worker pipe start for parked workers: ${e && e.message}`));
+        }
         const dead = (att && att.workers_marked_dead) || [];
         const line = `run.attach epoch=${att && att.epoch} reattached=${att && att.reattached} `
           + `workers_marked_dead=${dead.length}${dead.length ? ` [${dead.join(', ')}]` : ''}`;

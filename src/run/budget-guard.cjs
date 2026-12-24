@@ -42,7 +42,7 @@ function wakeTextOf({ runId, scope, taskId, spent, limit, unknown, interactive =
   return forms.find((t) => Buffer.byteLength(t, 'utf8') <= max) || forms[forms.length - 1];
 }
 
-function createBudgetGuard({ core, runId, runLimit = null, source = null, pauseRun, interactive = false, record = null, warn = null, countInFlight = false, tickMs = TICK_MS, dataDir = null, orchestratorEstimate = null }) {
+function createBudgetGuard({ core, runId, runLimit = null, source = null, pauseRun, interactive = false, record = null, warn = null, countInFlight = false, tickMs = TICK_MS, dataDir = null, orchestratorEstimate = null, awaitAttach = false }) {
   let limit = runLimit;
   const taskLimits = new Map();
   const overrides = { run: false, tasks: new Set() };
@@ -87,7 +87,10 @@ function createBudgetGuard({ core, runId, runLimit = null, source = null, pauseR
   }
   const ownPause = (row) => isBudgetPause(row && row.paused_by);
 
-  async function flush() { await core.run.setBudget({ budget: rec }); }
+  // Until the row this process attached over is loaded, `rec` is empty while the run row may carry an earlier life's spend, limits and
+  // overrides: nothing is checked and nothing is written. Only `belay run` attaches (`awaitAttach`).
+  let loaded = !awaitAttach;
+  async function flush() { if (loaded) await core.run.setBudget({ budget: rec }); }
   if (limit != null && typeof warn === 'function') warn('belay: this run has a budget. Codex turns report no dollars, so they count as unknown (shown as "at least"), never as free; the run budget cannot bind a Codex-only run.\n');
 
   // A re-attach of the same life: what an earlier run process recorded (a raised limit, overrides, task limits) is kept, not reset.
@@ -95,11 +98,12 @@ function createBudgetGuard({ core, runId, runLimit = null, source = null, pauseR
   // ledger is on; the run row's budget record is applied on top and wins, as the live limit (status and the record read it).
   async function loadAttach(runRow) {
     if (!runRow || typeof runRow !== 'object') return;
+    if (runRow.paused_at != null && ownPause(runRow)) open = carriedPause(runRow); // paused by an earlier life's breach: nothing to check until its resume
     if (require('../core/run-budget.cjs').ledgerOn(runRow)) {
       try { for (const t of ((await core.task.list({})) || {}).tasks || []) if (t.run_id === runId && t.budget_usd > 0) taskLimits.set(t.id, t.budget_usd); } catch { /* the record below still applies */ }
     }
     const b = runRow.budget && typeof runRow.budget === 'object' ? runRow.budget : null;
-    if (!b) { if (countInFlight) await flush().catch(() => {}); return; } // the lever is part of the record status reads
+    if (!b) { loaded = true; if (countInFlight) await flush().catch(() => {}); return; } // the lever is part of the record status reads
     const stale = !!(b.in_flight_workers || (b.orchestrator && b.orchestrator.in_flight_usd));
     Object.assign(rec, b);
     rec.counts_in_flight = countInFlight; // this life's lever, not a record from an earlier one
@@ -109,6 +113,7 @@ function createBudgetGuard({ core, runId, runLimit = null, source = null, pauseR
     if (runRow.budget_usd != null) limit = runRow.budget_usd;
     if (b.overrides) { overrides.run = !!b.overrides.run; for (const t of b.overrides.tasks || []) overrides.tasks.add(t); }
     for (const [id, v] of Object.entries(b.tasks || {})) taskLimits.set(id, v);
+    loaded = true;
     if (countInFlight || stale) await flush().catch(() => {});
   }
 
@@ -149,7 +154,7 @@ function createBudgetGuard({ core, runId, runLimit = null, source = null, pauseR
   }
 
   function schedule(taskId) {
-    if (!active()) return undefined;
+    if (!loaded || !active()) return undefined;
     const p = chain.then(() => check(taskId)).catch(() => {});
     chain = p;
     pending.add(p);
@@ -236,12 +241,23 @@ function createBudgetGuard({ core, runId, runLimit = null, source = null, pauseR
     return null;
   }
 
+  // Whether a breach still stands under the limit now in force: the user may have raised or removed the run's limit in the spec before the
+  // run was started again. A task whose limit is not known counts as still breached.
+  async function stillBreached(b) {
+    if (b.scope === 'task') return !overrides.tasks.has(b.task_id) && !(taskLimits.has(b.task_id) && (await core.usage.spend({ task_id: b.task_id })).usd < SOFT_THRESHOLD * taskLimits.get(b.task_id));
+    return limit != null && !overrides.run && (await runSpent()).total >= SOFT_THRESHOLD * limit;
+  }
+
   // run-pause's beforeResume: a budget pause resumes only with a raised limit for what was breached, or an override. Recorded on the row.
+  // With neither it resumes only when the limit is no longer reached (the paused line and `belay status` say so: run-paused-line.cjs).
   async function authorizeResume(row, params) {
+    if (!loaded) throw Object.assign(new Error(`run ${runId} is still starting; try again in a moment`), { code: 'E_BUSY' });
     if (!ownPause(row)) { open = null; lastAuth = null; return null; }
     const p = params || {};
+    if (!open && !lastAuth) open = carriedPause(row) || { scope: 'run', task_id: null }; // a carried breach is this guard's own from here: the check after a refused resume must not record and tell it again
+    if (p.budget == null && p.task_budget == null && p.over_budget !== true && !(await stillBreached(open || lastAuth))) { open = null; lastAuth = null; return null; }
     const who = `${(p.caller && p.caller.role) || 'operator'}:${(p.caller && p.caller.pid) || '?'}`;
-    const b = open || lastAuth || carriedPause(row) || { scope: 'run', task_id: null };
+    const b = open || lastAuth;
     const sameScope = (e) => e.scope === b.scope && (e.task_id || null) === (b.task_id || null);
     const hint = b.scope === 'task' ? `belay resume ${runId} --task-budget ${b.task_id} <usd>` : `belay resume ${runId} --budget <usd>`;
     const given = [p.budget != null, p.task_budget != null, p.over_budget === true].filter(Boolean).length;

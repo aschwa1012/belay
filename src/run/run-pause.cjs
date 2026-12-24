@@ -8,25 +8,31 @@
 // resume }` object orchestrator.cjs hands `stopControl.attach()`.
 
 const { classifyResumeSet, buildParks } = require('./resume-set.cjs');
+const CP = require('./carried-pause.cjs'); // a pause that an earlier run process died under
 
 // `interactive` (ADR 0023 amendment 5): the orchestrator is the operator's live session, so the run pause neither
 // interrupts it nor writes it a resume line; it parks and relaunches the run's workers and records the same row.
 // The wake an interactive session gets when its run resumes (no resume line exists there): belay's own words, ids and
 // facts only, at most 220 bytes (the mod's cap is 221 for the plugin name `belay`).
-function resumeWakeText(by, resumed, left, held) {
+function resumeWakeText(by, resumed, left, held, late = []) {
   const list = (ids, max) => (ids.length <= max ? ids.join(', ') || 'none' : `${ids.slice(0, max).join(', ')} and ${ids.length - max} more`);
-  const build = (max) => `belay: run resumed by ${by}: relaunched ${list(resumed, max)}${left.length ? `; left parked ${list(left, max)}` : ''}; ${held} held event${held === 1 ? '' : 's'} follow.`;
+  const build = (max) => `belay: run resumed by ${by}: relaunched ${list(resumed, max)}${late.length ? `; relaunching ${list(late, max)} at your next belay call` : ''}${left.length ? `; left parked ${list(left, max)}` : ''}; ${held} held event${held === 1 ? '' : 's'} follow.`;
   for (const max of [4, 2, 1, 0]) { const t = build(max); if (Buffer.byteLength(t) <= 220) return t; }
   return build(0).slice(0, 220);
 }
 
-function createRunPauseControl({ runId, core, hook, pauseWorker, resumeWorker, stopInFlight, beforeResume, afterResume, onPaused, interactive = false }) {
+function createRunPauseControl({ runId, core, hook, pauseWorker, resumeWorker, stopInFlight, beforeResume, afterResume, onPaused, onLeft, interactive = false }) {
   let inFlight = null; // { op: 'pause'|'resume', promise }
   let untold = null; // `by` of a pause that took hold and was not yet handed to onPaused
   // ADR 0037 wave 2 fix: an interactive run has no run-hold, so this process's own memory is the ground truth for
-  // "paused" (a stale paused_at carried across a reattach does not count) and the wake publisher's hold.
+  // "paused" (a paused_at on the row that this process did not write or adopt does not count) and the wake publisher's hold.
   let interactivePaused = false;
   let lastResume = null; // interactive: what the wake publisher needs to announce a resume (taken once)
+  let attached = false; // adopt() has run: this process knows whether the row it attached over was paused
+  let carried = false; // the pause in force was recorded by an earlier run process
+  const isHeld = () => (interactive ? interactivePaused : typeof hook.isPaused === 'function' && hook.isPaused());
+  const isEnding = () => (typeof stopInFlight === 'function' && stopInFlight()) || (typeof hook.finishing === 'function' && hook.finishing()) || !!(typeof hook.exited === 'function' && hook.exited());
+  const late = CP.createLateRelaunch({ core, resumeWorker, ended: isEnding, held: () => !!inFlight || isHeld(), onLeft });
 
   // The orchestrator-facing halves of a pause and a resume: the only two steps an interactive run skips.
   async function interruptOrchestrator(by) { return interactive ? { interrupt: null, timeout: null } : hook.pause(by); }
@@ -98,11 +104,31 @@ function createRunPauseControl({ runId, core, hook, pauseWorker, resumeWorker, s
   // Fix round (finding 1b): ground truth for "is this run already paused" is this process's own
   // in-memory state (`hook.isPaused`, run-hold.cjs), never the row alone — `run.attach` carries
   // `paused_at`/`paused_by` forward across a reattach (ADR 0023 amendment 3 decision 4.1), so a fresh
-  // epoch's row can read paused while nothing here is holding anything. Falls back to the row only for
+  // epoch's row reads paused before this process holds anything; `adopt` below makes the two agree. Falls back to the row only for
   // a hook that exposes no `isPaused` (s4's own fake hook).
   function isActuallyPaused(run) {
-    if (interactive) return interactivePaused;
-    return typeof hook.isPaused === 'function' ? hook.isPaused() : run.paused_at != null;
+    if (interactive || typeof hook.isPaused === 'function') return isHeld();
+    return run.paused_at != null;
+  }
+
+  // Between the start of this process and `adopt`, a paused row is an earlier process's and not held here yet: a pause would replace its
+  // reason and a resume has nothing to resume, so both are asked to try again. Before the orchestrator is spawned the hook is empty, so
+  // the row alone never counts as held here (a hook with a pause and no isPaused is a test's own).
+  function refuseIfNotAdopted(run) {
+    if (attached || run.paused_at == null || isHeld() || (!interactive && typeof hook.pause === 'function' && typeof hook.isPaused !== 'function')) return null;
+    return refused('E_BUSY', `run ${runId} is paused and its process is still starting; try again in a moment`, { run_id: runId, phase: 'starting' });
+  }
+
+  // `row` is the run row this process attached over. A pause on it was recorded by an earlier run process, and this one holds it from here:
+  // in a headless run the orchestrator's prompt waits for the resume (run-hold.cjs `begin`), so call this before the orchestrator starts
+  // and with nothing awaited in between. Whatever its cause, the pause stays until a resume, and it is told through onPaused.
+  function adopt(row) {
+    attached = true;
+    if (!row || row.paused_at == null || row.ended_at != null) return;
+    carried = true;
+    if (interactive) interactivePaused = true; else hook.adopt(row.paused_by);
+    untold = row.paused_by;
+    tell();
   }
 
   // ADR 0023 amendment 3 decision 4: mark + write the row, stop the clock, interrupt, then park.
@@ -112,6 +138,8 @@ function createRunPauseControl({ runId, core, hook, pauseWorker, resumeWorker, s
   async function doPause(params, reason) {
     const run = await currentRun();
     if (!run) return refused('E_NOT_FOUND', `no run row exists for ${runId}`, { run_id: runId });
+    const early = refuseIfNotAdopted(run);
+    if (early) return early;
     if (!interactive && typeof hook.pause !== 'function') return refused('E_NOT_FOUND', 'the run has no orchestrator to pause yet', { phase: 'before-spawn' });
     const exited = refuseIfExited();
     if (exited) return exited;
@@ -182,6 +210,8 @@ function createRunPauseControl({ runId, core, hook, pauseWorker, resumeWorker, s
     if (!run) return refused('E_NOT_FOUND', `no run row exists for ${runId}`, { run_id: runId });
     const exited = refuseIfExited();
     if (exited) return exited;
+    const early = refuseIfNotAdopted(run);
+    if (early) return early;
     if (!isActuallyPaused(run)) return refused('E_ARGS', `run ${runId} is not paused`, { run_id: runId });
     // ADR 0034 decision 2: an injected check (the embedder re-load) that may refuse the resume; the run stays paused.
     if (typeof beforeResume === 'function') await beforeResume(run, params);
@@ -197,9 +227,12 @@ function createRunPauseControl({ runId, core, hook, pauseWorker, resumeWorker, s
     const workers_resumed = [];
     const left_parked = [];
     for (const c of classified.left_parked) left_parked.push({ worker_id: c.worker_id, paused_by: c.paused_by, [c.reason]: true });
+    const relaunch_pending = []; // a carried pause: this run's worker adapter is not up yet, so these are relaunched as soon as it is
     for (const id of classified.resume) {
+      if (relaunch_pending.length) { relaunch_pending.push(id); continue; }
       const receipt = await resumeWorker(id, params.caller);
       if (receipt.success) { workers_resumed.push({ worker_id: id, receipt }); continue; }
+      if (carried && CP.adapterNotUp(receipt)) { relaunch_pending.push(id); continue; }
       const error = receipt.error || { code: 'E_INTERNAL', message: receipt.reason };
       left_parked.push({ worker_id: id, paused_by: byId.get(id).paused_by, error });
     }
@@ -207,19 +240,21 @@ function createRunPauseControl({ runId, core, hook, pauseWorker, resumeWorker, s
     const span_ms = Date.now() - run.paused_at;
     const beyond = (list) => (list.length > 10 ? `${list.slice(0, 10).map((w) => w.worker_id).join(', ')} and ${list.length - 10} more` : list.map((w) => w.worker_id).join(', ') || 'none');
     const pauser = /embedder-failure [(]/.test(run.paused_by || '') ? `an embedder failure paused this run (${String(run.paused_by).replace(/^[^[]*\[|\]$/g, '')})` : (/\[budget [(]/.test(run.paused_by || '') ? `a budget paused this run (${String(run.paused_by).replace(/^[^[]*\[|\]$/g, '')})` : 'the operator paused this run');
-    const line = `belay: ${pauser} ${span_ms} ms ago and has been resumed now; resumed [${beyond(workers_resumed)}]; left parked [${beyond(left_parked)}].`;
+    const line = `belay: ${pauser} ${span_ms} ms ago and has been resumed now; resumed [${beyond(workers_resumed)}]; left parked [${beyond(left_parked)}]${relaunch_pending.length ? `; relaunching [${beyond(relaunch_pending.map((id) => ({ worker_id: id })))}] once you make your first belay call, so leave their tasks with them` : ''}.`;
 
     const result = await resumeOrchestrator(by, line);
     const runRow = await core.run.setPaused({ paused: false });
     if (interactive) {
       lastResume = {
-        id: `${runId}:resume:${run.paused_at}`, parks: ((pauseParks && pauseParks.parked) || []).filter((p) => workers_resumed.some((x) => x.worker_id === p.worker_id)),
-        text: (n) => resumeWakeText(by, workers_resumed.map((x) => x.worker_id), left_parked.map((x) => x.worker_id), n),
+        id: `${runId}:resume:${run.paused_at}`, parks: ((pauseParks && pauseParks.parked) || []).filter((p) => workers_resumed.some((x) => x.worker_id === p.worker_id) || relaunch_pending.includes(p.worker_id)),
+        text: (n) => resumeWakeText(by, workers_resumed.map((x) => x.worker_id), left_parked.map((x) => x.worker_id), n, relaunch_pending),
       };
       interactivePaused = false;
     } // the held wakes are released, in order, at the publisher's next poll
+    carried = false;
+    late.add(relaunch_pending, params.caller);
     return {
-      resumed: true, run: runRow, span_ms, workers_resumed, left_parked,
+      resumed: true, run: runRow, span_ms, workers_resumed, left_parked, ...(relaunch_pending.length ? { relaunch_pending } : {}),
       held_wakes: result.held, line: result.line, timeout: result.timeout,
     };
   }
@@ -239,8 +274,7 @@ function createRunPauseControl({ runId, core, hook, pauseWorker, resumeWorker, s
   function tell() {
     const by = untold;
     untold = null;
-    if (by === null || typeof onPaused !== 'function') return;
-    if ((typeof stopInFlight === 'function' && stopInFlight()) || (typeof hook.finishing === 'function' && hook.finishing())) return;
+    if (by === null || typeof onPaused !== 'function' || isEnding()) return;
     try { onPaused(by); } catch { /* the caller's hook never fails a pause */ }
   }
 
@@ -280,7 +314,7 @@ function createRunPauseControl({ runId, core, hook, pauseWorker, resumeWorker, s
     return inFlight ? inFlight.promise.then(() => null, () => null) : Promise.resolve(null);
   }
 
-  return { pause, resume, settled, isPaused: () => interactivePaused, takeResume: () => { const r = lastResume; lastResume = null; return r; } };
+  return { pause, resume, adopt, settled, isPaused: () => interactivePaused, takeResume: () => { const r = lastResume; lastResume = null; return r; } };
 }
 
 module.exports = { createRunPauseControl };

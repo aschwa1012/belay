@@ -156,9 +156,12 @@ async function run(ctx) {
     runId: parsed.runId, core, closeGraceMs: parsed.close_grace_ms,
     pauseSettled: () => runPauseControl.settled(),
   });
+  const PL = require('./run-paused-line.cjs'), givenDir = ctx.dataDirGiven ? dataDir : null;
+  const say = ce || ctx.json ? undefined : (line) => RI.printer(ctx)(`${line}\n`);
   runPauseControl = createRunPauseControl({
     runId: parsed.runId, core, hook: hookBox, stopInFlight: () => stopControl.stopping(), interactive: !!ce, afterResume: () => budget.recheck(),
-    onPaused: ce || ctx.json ? undefined : (by) => RI.printer(ctx)(`${require('./run-paused-line.cjs').pausedLine({ runId: parsed.runId, by, dataDir: ctx.dataDirGiven ? dataDir : null })}\n`), // a pause waits for the user, so the window says so; an interactive run's console is Claude Code's own screen
+    onLeft: say && ((id, why) => say(PL.leftLine(id, why))),
+    onPaused: say && ((by) => core.status.get({}).then((s) => s.run.budget || null).catch(() => undefined).then((budget) => say(PL.pausedLine({ runId: parsed.runId, by, dataDir: givenDir, budget })))), // a pause waits for the user, so the window says so; an interactive run's console is Claude Code's own screen
     // ADR 0034 decision 2: resuming an embedder-failure pause re-attempts the load; a load that still fails keeps the run paused.
     // ADR 0034 amendment 1: the operator may choose at the resume (params.embedder): keyword or off. The choice sets the run's mode here
     // and the resume goes ahead without re-loading the model; with no choice the model is re-loaded, and a load that still fails keeps
@@ -196,7 +199,7 @@ async function run(ctx) {
     mode: parsed.levers.on_embedder_failure, stopRun, interactive: !!ce, // an interactive run is never ended by an embedder failure: it pauses (ADR 0034 amendment 2)
     pauseRun: (why) => runPauseControl.pause({ run_id: parsed.runId, caller: opCaller }, why),
   });
-  budget = require('../run/budget-guard.cjs').createBudgetGuard({ dataDir, core, runId: parsed.runId, runLimit: parsed.levers.budget_usd || null, source: parsed.levers.budget_source || null, countInFlight: parsed.levers.budget_counts_in_flight === true, interactive: !!ce, orchestratorEstimate: ce ? require('./run-orch-cost.cjs').createEstimator({ core, runId: parsed.runId, orchestratorDir }) : null, warn: ctx.json ? null : (m) => process.stderr.write(m), pauseRun: (why) => runPauseControl.pause({ run_id: parsed.runId, caller: opCaller }, why) });
+  budget = require('../run/budget-guard.cjs').createBudgetGuard({ awaitAttach: true, dataDir, core, runId: parsed.runId, runLimit: parsed.levers.budget_usd || null, source: parsed.levers.budget_source || null, countInFlight: parsed.levers.budget_counts_in_flight === true, interactive: !!ce, orchestratorEstimate: ce ? require('./run-orch-cost.cjs').createEstimator({ core, runId: parsed.runId, orchestratorDir }) : null, warn: ctx.json ? null : (m) => process.stderr.write(m), pauseRun: (why) => runPauseControl.pause({ run_id: parsed.runId, caller: opCaller }, why) });
   if (ce && ctx.interactiveDeps && ctx.interactiveDeps.onGuard) ctx.interactiveDeps.onGuard(guard); // test seam
   const attachHook = { attach: (h) => { stopControl.attach(h); runWire.attach(h); } };
 
@@ -282,6 +285,7 @@ async function run(ctx) {
       try {
         routingPin = await require('./run-routing.cjs').pinAtStart(core, { levers: parsed.levers, write: ctx.json ? null : (m) => process.stderr.write(m) }); // as the memory notice: under --json stderr carries failure receipts, so the progress goes into the receipt's retrieval block instead
       } catch (e) { return { ok: false, stage: 'pin', error: (e && e.message) || String(e) }; } // the attach landed; the pin is what failed
+      runPauseControl.adopt(attachRow.run); // the last step, with nothing awaited after it: a pause an earlier process of this run died under is held from here
       return { ok: true, attach: attachRow };
     } catch (e) {
       return { ok: false, error: (e && e.message) || String(e) };

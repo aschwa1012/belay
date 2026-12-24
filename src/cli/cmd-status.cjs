@@ -27,7 +27,7 @@ function parseArgs(argv) {
   return { runId: arg };
 }
 
-function renderText(receipt) {
+function renderText(receipt, dataDir = null) { // dataDir: only when --data was given, for the command that resumes a paused run
   const lines = receipt.rungs.map(r => `${r.rung}  ${r.established ? 'established' : 'not established'}  ${r.by}`);
   lines.push(`verdict: ${receipt.verdict}`);
   lines.push(`established_by: ${receipt.established_by}`);
@@ -48,6 +48,7 @@ function renderText(receipt) {
     if (r.index_bounds) lines.push(`index: ${r.index_bounds} first-message index${r.index_bounds === 1 ? '' : 'es'} hit the index bound (E_INDEX_BOUND): refused under on_embedder_failure required, or built without its vector lists otherwise; fix the embedder (belay doctor checks it)`);
     if (r.budget) lines.push(`budget: ${require('../core/run-budget.cjs').textOf(r.budget)}`);
     if (r.paused_at != null && r.ended_at == null) lines.push(`run paused at ${new Date(r.paused_at).toISOString()} by ${r.paused_by}${/embedder-failure [(]/.test(r.paused_by || '') ? ` (an embedder failure, on_embedder_failure required: fix the embedder and belay resume, or choose: belay resume ${r.id} --embedder keyword | --embedder off, which also saves the choice; belay settings memory.on_embedder_failure keyword | off saves it for later runs; or leave it paused)` : ''}`);
+    if (r.alive && r.paused_at != null && r.ended_at == null && !/embedder-failure [(]/.test(r.paused_by || '')) lines.push(require('./run-paused-line.cjs').pausedLine({ runId: r.id, by: r.paused_by, dataDir, budget: r.budget || null }).replace(/^belay: /, '')); // the command that resumes it; the embedder line above has its own
   }
   if (receipt.run && receipt.run.orch_model_fallback) lines.push(require('../core/model-switch.cjs').line('orchestrator', receipt.run.orch_model_fallback));
   for (const w of receipt.workers || []) if (w.model_fallback) lines.push(require('../core/model-switch.cjs').line(`worker ${w.id}`, w.model_fallback));
@@ -122,7 +123,7 @@ async function run(ctx) {
     const instructions = require('../core/frozen-instructions-view.cjs').summary(dataDir, runId); // read-only: the frozen record's two small files
     const receipt = { ...st, ...(instructions ? { instructions } : {}), belay: runRow ? bf.jsonOf(await bf.factsOf(core, runRow, dataDir), runRow) : undefined, run_id_source: runIdSource, ...(flakes.length ? { check_flake: flakes, check_flake_total: flaked.total } : {}), ...(notice ? { memory_notice: notice } : {}), ...(retrieval ? { retrieval } : {}) };
     // Exit 0 whenever the ladder was read, whatever the verdict: a dead system is a valid answer.
-    return { code: 0, text: renderText(receipt), json: receipt };
+    return { code: 0, text: renderText(receipt, ctx.dataDirGiven ? dataDir : null), json: receipt };
    });
   } catch (e) {
     const detail = { code: e.code || 'E_INTERNAL', message: e.message };
