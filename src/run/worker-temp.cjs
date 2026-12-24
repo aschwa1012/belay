@@ -123,7 +123,7 @@ function owners(dir, name) {
       if (!st.isFile() || st.size >= 4096) return null;
       const m = JSON.parse(fs.readFileSync(p, 'utf8'));
       if (!m || m.run_id !== name || !Number.isInteger(m.pid) || ownerFile(m.pid) !== n) return null;
-      out.push({ pid: m.pid, mtimeMs: st.mtimeMs });
+      out.push({ pid: m.pid, mtimeMs: st.mtimeMs, dataDir: m.data_dir });
     }
     return out;
   } catch { return null; }
@@ -160,10 +160,12 @@ function sweep({ root = base(), idleMs = SWEEP_IDLE_MS, now = Date.now(), skipRu
 // The run's end: every worker's folder goes, except those the shutdown left alone because the worker may still run or be resumed
 // (`left_parked`, `left_stale`, `stop_failed`). This adapter's owner file goes with them; the run folder goes when nothing else is in it
 // but owner files of adapters that are gone. Returns `res` with a `worker_temp` block.
-function closeRun(workers, runId, res, { root = base() } = {}) {
+// With `dataDir`, nothing goes when an owner file names another data directory: a project whose run has the same id may own the folder.
+function closeRun(workers, runId, res, { root = base(), dataDir = null } = {}) {
   const keep = new Set([...((res && res.left_parked) || []), ...((res && res.left_stale) || []), ...(((res && res.stop_failed) || []).map((s) => s && s.worker_id))]);
   const out = { removed: 0, bytes: 0, failed: [], kept: [...keep].filter(Boolean), swept };
-  if (seg(runId)) {
+  const shared = !!dataDir && seg(runId) && (owners(runDirOf(runId, root), runId) || []).some((o) => typeof o.dataDir === 'string' && norm(o.dataDir) !== norm(dataDir));
+  if (seg(runId) && !shared) {
     for (const w of workers.values()) if (w && w.id && !keep.has(w.id) && seg(w.id)) removeDir(dirFor(runId, w.id, root), out, w.id);
     dropRunDir(runDirOf(runId, root));
   }
@@ -183,43 +185,68 @@ function dropRunDir(run) {
   } catch { /* left; the sweep takes it */ }
 }
 
-// Removes what it can under `p`, one entry at a time: an entry that cannot go (a file a program has open) is passed over, a link is
-// unlinked and never followed, and `stop()` true ends it before the next entry. True when `p` is gone.
-async function clear(p, stop, note) {
-  if (stop()) { note.cut = true; return false; }
-  try {
-    const st = await fs.promises.lstat(p);
-    if (st.isSymbolicLink()) { try { await fs.promises.unlink(p); } catch { await fs.promises.rmdir(p); } return true; }
-    if (!st.isDirectory()) { await fs.promises.unlink(p); note.bytes += st.size; return true; }
-    let all = true;
-    for (const n of await fs.promises.readdir(p)) all = await clear(path.join(p, n), stop, note) && all;
-    if (all) await fs.promises.rmdir(p);
-    return all;
-  } catch (e) {
-    if (e && e.code === 'ENOENT') return true;
-    note.code = (e && e.code) || String(e);
-    return false;
-  }
+// At most `n` calls at once. The call asked for last goes first, so a tree is walked depth first and only a small part of it is held in memory.
+function slots(n) {
+  let free = n; const waiting = [];
+  return async (fn) => {
+    if (free > 0) free -= 1; else await new Promise((r) => { waiting.push(r); });
+    try { return await fn(); } finally { const next = waiting.pop(); if (next) next(); else free += 1; }
+  };
+}
+// Removes what it can under `p`, many entries at a time (one by one took over 30 s for a folder with an installed package tree): an entry
+// that cannot go (a file a program has open) is passed over, a link is unlinked and never followed, and `stop()` true ends it before the
+// next entry. `kind` is p's directory entry (or its lstat). True when `p` is gone.
+async function clear(p, kind, stop, note, slot) {
+  const step = async (fn) => {
+    if (stop()) { note.cut = true; return false; }
+    try { return await fn(); } catch (e) {
+      if (e && e.code === 'ENOENT') return true;
+      note.code = (e && e.code) || String(e);
+      return false;
+    }
+  };
+  if (kind.isSymbolicLink()) return slot(() => step(async () => { try { await fs.promises.unlink(p); } catch { await fs.promises.rmdir(p); } return true; }));
+  if (!kind.isDirectory()) return slot(() => step(async () => { await fs.promises.unlink(p); note.files += 1; return true; }));
+  const list = await slot(() => step(() => fs.promises.readdir(p, { withFileTypes: true })));
+  if (!Array.isArray(list)) return list;
+  const gone = await Promise.all(list.map((e) => clear(path.join(p, e.name), e, stop, note, slot)));
+  return gone.every(Boolean) && slot(() => step(async () => { await fs.promises.rmdir(p); return true; }));
+}
+
+// Why the folders of a run may not be this project's to remove, or null. <base>/belay/<run id> is shared by every project, and a spec may
+// name its run id, so two projects can meet in one folder. Its owner files must all be readable and name this data directory, and no other
+// process that is alive (a pid another program has taken since counts as alive: the folder waits for a later sweep).
+function notOurs(run, runId, dataDir) {
+  const list = owners(run, runId);
+  if (!list) return 'its owner files could not be read';
+  if (!dataDir || list.some((o) => typeof o.dataDir !== 'string' || norm(o.dataDir) !== norm(dataDir))) return 'another project has a run with this id';
+  return list.some((o) => o.pid !== process.pid && alive(o.pid)) ? 'a process that started workers of this run may still be alive' : null;
 }
 
 // The run process's own pass at the run's end (src/cli/run-temp.cjs), after the adapter and the workers are gone: Claude Code ends the
 // adapter a few hundred ms after its session, usually before closeRun above is through, and an adapter that crashed never got to it.
-// `ended` holds the ids of the workers whose folders may go; every other folder is kept. What failed is tried once more after `retryMs`.
-async function removeRun(runId, ended, { root = base(), stop = () => false, retryMs = 250 } = {}) {
-  const out = { removed: 0, bytes: 0, failed: [], kept: [], cut: false };
+// `ended` holds the ids of the workers whose folders may go; every other folder is kept, and all of them when the run folder may not be
+// this project's alone (`why`). What failed is tried once more after `retryMs`.
+async function removeRun(runId, ended, { dataDir = null, root = base(), stop = () => false, retryMs = 250 } = {}) {
+  const out = { removed: 0, files: 0, failed: [], kept: [], cut: false };
   const run = runDirOf(runId, root);
   if (!seg(runId) || !realDir(path.join(root, ROOT)) || !realDir(run)) return out;
   const names = fs.readdirSync(run).filter((n) => !OWNER_RE.test(n));
+  const why = names.length ? notOurs(run, runId, dataDir) : null;
+  if (why) return { ...out, kept: names, why };
+  const slot = slots(32);
   out.kept = names.filter((n) => !ended.has(n));
   let todo = names.filter((n) => ended.has(n));
   for (let pass = 0; todo.length && pass < 2 && !out.cut; pass += 1) {
     if (pass) await new Promise((r) => setTimeout(r, retryMs));
     out.failed = [];
     for (const n of todo) {
-      const note = { bytes: 0, code: null, cut: false };
-      if (await clear(path.join(run, n), stop, note)) out.removed += 1;
+      const note = { files: 0, code: null, cut: false };
+      const p = path.join(run, n);
+      const st = fs.lstatSync(p, { throwIfNoEntry: false });
+      if (!st || await clear(p, st, stop, note, slot)) out.removed += 1;
       else out.failed.push({ worker_id: n, code: note.code });
-      out.bytes += note.bytes; out.cut = out.cut || note.cut;
+      out.files += note.files; out.cut = out.cut || note.cut;
     }
     todo = out.failed.map((f) => f.worker_id);
   }

@@ -390,7 +390,7 @@ async function run(ctx) {
       }
       // The adapter has closed and run.end has settled the rows; this process still owns the store.
       memoryEnd = await memoryRunEnd({ core, runId: parsed.runId, levers: parsed.levers, ce, late: (m) => { postFailure = chain(postFailure, 'fast close', m); } }); treesClosed = await require('./run-trees.cjs').closeTrees({ core, runId: parsed.runId, keep: parsed.levers.keep_task_worktrees === true, landedOn: parsed.landedOn, endedRow, closed, ce, late, say: ctx.json ? undefined : (m) => RI.printer(ctx)(`${m}\n`), deps: process.env.BELAY_TEST_MODE === '1' ? ctx.treesDeps : undefined }); taskChecks = await require('./run-checks.cjs').collect({ core, runId: parsed.runId, startedAt: gotRun && gotRun.run ? gotRun.run.started_at : null }); // ADR 0065: the clean task trees, before the review wait; ADR 0069: each task's checks
-      workerTemp = await require('./run-temp.cjs').closeTemp({ core, runId: parsed.runId, endedRow, closed, ce }); // the workers' temp folders, those of an earlier process of this run included
+      workerTemp = await require('./run-temp.cjs').closeTemp({ core, runId: parsed.runId, dataDir, endedRow, closed, ce, say: ctx.json ? null : (m) => RI.printer(ctx)(`${m}\n`) }); // the workers' temp folders, those of an earlier process of this run included
     }
   } finally {
     // shutdownOwner() on every path this far, because becomeOwner's owner: true still stands.
