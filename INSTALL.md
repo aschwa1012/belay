@@ -77,7 +77,7 @@ git add -A
 git commit -m "first commit"
 ```
 
-Commit anything you want the workers to see. Uncommitted changes are not in their worktrees, and belay does not warn you about them.
+Commit anything you want the workers to see. Uncommitted changes are not in their worktrees, and belay does not warn you about them (except for Claude Code files such as `CLAUDE.md`, when coders run on your own setup).
 
 ## 6. belay init
 
