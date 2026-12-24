@@ -41,6 +41,24 @@ test('the copy is the tree\'s own: its links lead into the tree, and a change in
   assert.strictEqual(fs.readFileSync(path.join(nm, 'dep/index.js'), 'utf8'), 'module.exports = 1;\n');
 });
 
+test('a workspace package whose build output git ignores is named once to the orchestrator, and to a worker until it is built', async () => {
+  const amendedView = require('../../src/mcp/views.cjs').VIEWED.task_create, { treeLine } = require('../../src/run/tree-line.cjs');
+  const pkgs = { built: { exports: { '.': { types: './src/i.ts', default: './dist/i.js' } } }, plain: { main: './i.js' }, gone: { main: 'lost.js' } };
+  for (const [n, p] of Object.entries(pkgs)) { write(repo, `packages/${n}/package.json`, JSON.stringify({ name: `@ws/${n}`, ...p })); linkDir(path.join(repo, 'packages', n), path.join(nm, '@ws', n)); }
+  write(repo, 'packages/plain/i.js', '1'); write(repo, 'packages/built/.gitignore', 'dist/\n');
+  git(repo, 'add', '-A'); git(repo, 'commit', '-qm', 'packages');
+  write(repo, 'packages/built/dist/i.js', 'the user\'s build');
+  const at = newTree('ws'), { copied } = await fillTree(repo, at.path, ['node_modules'], at);
+  assert.deepStrictEqual(copied[0].unbuilt, [{ name: '@ws/built', dir: 'packages/built', entry: './dist/i.js' }]);
+  const row = { id: 't', state: 'open', spec: 's', worktree: at };
+  const batch = amendedView({ tasks: [row, { ...row, id: 'u' }] });
+  assert.match(batch.build_first, /: @ws\/built\. /);
+  assert.deepStrictEqual([amendedView(row).build_first, batch.tasks.some((r) => r.build_first)], [batch.build_first, false]);
+  assert.match(treeLine(row, 'codex'), /not built .*@ws\/built/);
+  write(at.path, 'packages/built/dist/i.js', 'built');
+  assert.strictEqual(treeLine(row, 'codex'), '');
+});
+
 test('a copy that fails half-way, or has no time, leaves a link to the user\'s folder with the reason, and the folder whole', async (t) => {
   const file = COPY.file, half = path.join(dir, 'half.cjs');
   t.after(() => { COPY.file = file; });

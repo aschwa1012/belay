@@ -26,11 +26,11 @@ function whereLine(p, ownFiles) {
   return `\n\nThis task is worked in its tree at ${p} (absolute path). Read, edit, run commands and commit there by absolute path (for example \`git -C ${p} status\`), not in your current folder.`;
 }
 
-// '' or where the task is worked, then the shared node_modules line. `substrate` is the worker's ('codex' reads only the latter); null (unknown) is told as Claude Code.
+// '' or where the task is worked, then the shared node_modules line and the packages to build first. `substrate` is the worker's ('codex' reads only the latter two); null (unknown) is told as Claude Code.
 function treeLine(task, substrate, ownFiles = false) {
   const p = treePath(task);
   if (!p || (task.acceptance && task.acceptance.verdict === true)) return ''; // a reviewer reads the reviewed tree from its own line (review-scratch.cjs)
-  return (substrate === 'codex' ? '' : whereLine(p, ownFiles)) + sharedModulesLine(p);
+  return (substrate === 'codex' ? '' : whereLine(p, ownFiles)) + sharedModulesLine(p) + require('../core/unbuilt-packages.cjs').workerLine(task.worktree);
 }
 
 module.exports = { treeLine, treePath };

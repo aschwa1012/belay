@@ -50,6 +50,7 @@ async function fill(top, wtPath, list, rec, { roomMs = ROOM_MS } = {}) {
         if (copyMs <= 0) { fs.rmdirSync(place); throw new Error('the call had no time left for a copy'); }
         const made = await copyModules(top, wtPath, rel, copyMs);
         (rec.copied = rec.copied || []).push(made);
+        if (made.unbuilt) { made.unbuilt = await require('./unbuilt-packages.cjs').ignored(wtPath, made.unbuilt); if (!made.unbuilt.length) delete made.unbuilt; }
         continue;
       } catch (e) { failed = { reason: e.message, ms: Date.now() - t0 }; }
     }

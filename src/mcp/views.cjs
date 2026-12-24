@@ -245,7 +245,7 @@ function created(row) {
 // so the old acceptance is not read as the current one.
 function amendedView(row) {
   if (row && row.preview === true) return row; // a preview is not a task row: it is answered as it is (task-preview.cjs)
-  if (row && Array.isArray(row.tasks)) return { ...row, tasks: row.tasks.map(amendedView) }; // a batch, ADR 0062: every top-level fact the core or the adapter added (agents, merge_checks, ...) stays; only the rows are viewed
+  if (row && Array.isArray(row.tasks)) return { ...row, ...buildFirst(row.tasks), tasks: row.tasks.map((r) => { const { build_first, ...one } = amendedView(r); return one; }) }; // a batch, ADR 0062: every top-level fact the core or the adapter added (agents, merge_checks, ...) stays; only the rows are viewed
   if (row && row.worktree && row.worktree.path && !row.worktree.inherited_from && !row.worktree.removed_at) return taskWorktree(row); // a tree this call made
   const out = created(row);
   if (!out || typeof out !== 'object' || !Array.isArray(row.amended) || !row.amended.length) return out;
@@ -267,13 +267,18 @@ const removalOf = (r) => (r && Array.isArray(r.links_unlinked) && r.links_unlink
 
 // task_worktree: the task as task_create answers it, its tree (path, branch, base, any junction skipped, any ignored Claude Code
 // file left out of a tree that stands) and a removal's receipt.
+// `build_first`: the workspace packages to build in the new trees (unbuilt-packages.cjs), once in the answer that makes them.
+function buildFirst(list) {
+  const line = require('../core/unbuilt-packages.cjs').orchestratorLine(list.filter((r) => r && r.worktree && !r.worktree.inherited_from && !(Array.isArray(r.amended) && r.amended.length)).map((r) => r.worktree));
+  return line ? { build_first: line } : {};
+}
 function taskWorktree(row) {
   if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
   const w = row.worktree && typeof row.worktree === 'object' ? row.worktree : null;
   const left = w && w.claude_files && !w.removed_at ? require('../core/claude-files.cjs').leftOut(w.claude_files) : null;
   const shared = w && !w.removed_at ? (w.junctions || []).find((j) => j.reason) : null; // no copy could be made: installs in the tree can reach the user's folder
   const tree = w ? { ...worktreeOf(w), base_sha: w.base_sha, ...(shared ? { node_modules_shared: `a link to the user's own, not a copy: ${shared.reason}` } : {}),...(Array.isArray(w.junctions_skipped) && w.junctions_skipped.length ? { junctions_skipped: w.junctions_skipped } : {}), ...(left ? { claude_files_left_out: left } : {}),...(w.long_paths ? { long_paths: w.long_paths } : {}) } : w;
-  return { ...created(row), worktree: tree, ...(row.removal !== undefined ? { removal: removalOf(row.removal) } : {}) };
+  return { ...created(row), worktree: tree, ...buildFirst([row]), ...(row.removal !== undefined ? { removal: removalOf(row.removal) } : {}) };
 }
 
 // git_read: belay's fixed argv is a receipt, not an answer; the output and its facts stay.

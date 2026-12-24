@@ -1,7 +1,7 @@
 'use strict';
 // tree-modules-copy.cjs — the copying behind tree-modules.cjs, in threads of its own so the store owner keeps answering. The first
 // thread walks the user's node_modules, makes the folders, starts the copying threads and makes the links; it posts one answer:
-// { files, links, left_out } or { error }. `stop` is shared: set, every thread ends at its next file.
+// { files, links, left_out, unbuilt? } or { error }. `stop` is shared: set, every thread ends at its next file.
 // Files are copied, never hard-linked: a hard link shares its content, and patch-package, ts-patch, `>>` and most editors' plain
 // writes change a file in place, which would change the user's. Where the file system can clone a file, the copy costs no space.
 
@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
+const { look } = require('./unbuilt-packages.cjs');
 
 const THREADS = Math.min(8, os.availableParallelism());
 const JOB = 200; // files a thread takes at a time
@@ -52,6 +53,7 @@ function makeLink(from, to, w) {
     if (!fs.existsSync(target)) return false; // it led to a cache that was left out
   } else if (inRepo !== null && fs.existsSync(path.join(w.tree, inRepo))) target = path.join(w.tree, inRepo);
   const folder = fs.statSync(target).isDirectory();
+  if (folder && inModules === null && inRepo !== null && under(w.tree, target) !== null) w.packages.add(inRepo);
   if (process.platform !== 'win32') fs.symlinkSync(under(w.tree, target) !== null ? path.relative(path.dirname(to), target) : target, to);
   else if (folder) fs.symlinkSync(target, to, 'junction');
   else fs.copyFileSync(target, to); // Windows makes no link to a file without a special right
@@ -59,7 +61,7 @@ function makeLink(from, to, w) {
 }
 
 async function copyAll({ top, tree, rel, stop }) {
-  const w = { src: fs.realpathSync.native(path.join(top, rel)), dst: path.join(tree, rel), top: fs.realpathSync.native(top), tree };
+  const w = { src: fs.realpathSync.native(path.join(top, rel)), dst: path.join(tree, rel), top: fs.realpathSync.native(top), tree, packages: new Set() };
   const jobs = [], links = [], leftOut = [];
   let files = 0;
   const walk = (from, to, first) => {
@@ -85,7 +87,8 @@ async function copyAll({ top, tree, rel, stop }) {
     const esc = (s) => JSON.stringify(s).slice(1, -1);
     fs.writeFileSync(record, fs.readFileSync(record, 'utf8').replaceAll(esc(w.src), esc(path.resolve(w.dst))));
   }
-  return { files, links: made, left_out: leftOut };
+  const unbuilt = [...w.packages].map((dir) => look(tree, dir)).filter(Boolean);
+  return { files, links: made, left_out: leftOut, ...(unbuilt.length ? { unbuilt } : {}) };
 }
 
 if (!isMainThread) {
