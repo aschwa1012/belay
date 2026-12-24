@@ -40,6 +40,14 @@ function secretName(name) {
 const looseName = (name) => /^(?:key|auth)$/i.test(name);
 // A value that looks generated: 10 or more token characters with letters and digits.
 const randomish = (v) => /^[A-Za-z0-9_+\/=.-]{10,}$/.test(v) && /[A-Za-z]/.test(v) && /\d/.test(v);
+// A stricter form, for a value in the middle of a sentence (`log in with password: x`), where prose, model names, versions and type names
+// also follow a colon: one unbroken run of 10 or more letters and digits that changes between the two at least three times. `sha256hashed`,
+// `OAuth2Client`, `claude-opus-5-6` and a short commit id are left. After a password's own name, where names of code are rare, so is a run of 10 or
+// more of any characters but a dot or a slash, with a letter and a digit, that changes between upper, lower, digit and symbol for 0.45 of its length.
+const generated = (v) => (v.match(/[A-Za-z0-9]{10,}/g) || []).some((run) => (run.match(/[A-Za-z](?=\d)|\d(?=[A-Za-z])/g) || []).length >= 3);
+const passName = (name) => /pass(?:word|wd|phrase)?\d*$|pwd\d*$/i.test(name);
+const mixed = (v) => (v.match(/[^\s./]{10,}/g) || []).some((run) => /[A-Za-z]/.test(run) && /\d/.test(run) &&
+  (run.match(/[a-z](?![a-z])|[A-Z](?![A-Z])|\d(?!\d)|[^A-Za-z0-9](?![^A-Za-z0-9])/g) || []).length - 1 >= 0.45 * (run.length - 1));
 const marker = (kind) => `[REDACTED:${kind}]`;
 const isMarker = (v) => /^\[REDACTED:[a-z_]+\]$/.test(v);
 
@@ -101,6 +109,13 @@ const RULES = [
   simple('google_api_key', new RegExp(`${NOT_BEFORE}AIza[0-9A-Za-z_-]{35}${REST}`, 'g'), (t) => t.includes('AIza')),
   simple('npm_token', new RegExp(`${NOT_BEFORE}npm_[A-Za-z0-9]{36}${REST}`, 'g'), (t) => t.includes('npm_')),
   simple('slack_token', new RegExp(`${NOT_BEFORE}xox[abprs]-[A-Za-z0-9-]{20,}${REST}`, 'g'), (t) => t.includes('xox')),
+  // Secret and restricted keys and webhook secrets; a publishable `pk_` key is public by design.
+  simple('stripe_key', new RegExp(`${NOT_BEFORE}(?:[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9+/=]{20,})${REST}`, 'g'),
+    (t) => t.includes('k_live_') || t.includes('k_test_') || t.includes('whsec_')),
+  // Personal, deploy, runner, CI job, trigger, feed, OAuth and agent tokens, with the dotted tail of the newer routable form. Words alone are a name.
+  simple('gitlab_token', new RegExp(`${NOT_BEFORE}gl(?:pat|dt|rt|rtr|cbt|ptt|ft|imt|agent|soat|oas|ffct)-[${TOK}]{20,}(?:\\.[0-9a-z]{2}\\.[0-9a-z]{9})?`, 'g'),
+    (t) => t.includes('gl'), (m) => /[\dA-Z]/.test(m)),
+  simple('huggingface_token', new RegExp(`${NOT_BEFORE}hf_[A-Za-z0-9]{30,}${REST}`, 'g'), (t) => t.includes('hf_')),
   simple('jwt', new RegExp(`${NOT_BEFORE}eyJ[${TOK}]{5,}\\.[${TOK}]*\\.[${TOK}]{5,}(?:\\.[${TOK}]+){0,2}`, 'g'), (t) => t.includes('eyJ')),
   {
     kind: 'pem_private_key',
@@ -186,7 +201,7 @@ const quoteChar = (ch) => ch === '"' || ch === "'" || ch === '`';
 // A head is `name =`, `name :` (also fullwidth), or `name ` before a space-separated
 // value. The name may be quoted, escape-quoted (`\"name\"`) or a subscript
 // (`["name"]`). The value is parsed by hand from the end of a secret head.
-const HEAD = /(?<![A-Za-z0-9_.])(\\?["']|)([A-Za-z_][A-Za-z0-9_.-]*)\1(\]?)(?:[ \t\u00a0\u3000]*([=:\uff1d\uff1a])|(?=[ \t\u00a0\u3000]))/g;
+const HEAD = /(?<![A-Za-z0-9_.])(\\?["']|)([A-Za-z_][A-Za-z0-9_.-]*)\1(\]?)(?:(?:\*\*?|`)(?=[ \t]*[:\uff1a]))?(?:[ \t\u00a0\u3000]*([=:\uff1d\uff1a])|(?=[ \t\u00a0\u3000]))/g;
 const SCALAR = /[|>][+-]?\d?[+-]?[ \t]*(?:\r?\n|\r?$)/y;
 const KEYWORDS = new Set(['True', 'False', 'None', 'null', 'NULL', 'true', 'false', 'undefined', 'nil', 'yes', 'no', 'on', 'off']);
 const REFERENCE = /^\$(?:\{\{[^}\n]*\}\}|\{[^}\n]*\}|\([^)\n]*\)|[A-Z_][A-Z0-9_]*)$/;
@@ -318,6 +333,25 @@ function valueAt(text, v0, mode) {
   return bareValue(text, v0, mode.stop, mode.colon, mode.literal);
 }
 
+// A value in the middle of a sentence: quoted, or up to the next space without the sentence's own punctuation. It is judged on a bounded prefix, so a
+// refused one is never scanned to its end (linear); one that is taken is taken whole. A bare `key` counts after a word that makes it a secret one.
+const INLINE_MAX = 200;
+const spacedKey = (text, at) => /(?:^|[^A-Za-z0-9])(?:api|access|secret|private|signing|encryption|master|client)[ \t]$/i.test(text.slice(Math.max(0, at - 14), at));
+function inlineValue(text, v0, name) {
+  const line = /^[^\r\n]*/.exec(text.slice(v0, v0 + INLINE_MAX))[0];
+  const open = /^(?:\*\*?[ \t]*)?(\\?["'`])?/.exec(line);
+  const close = open[1] ? line.indexOf(open[1], open[0].length) : -1;
+  const v = close === -1 ? /^\S*/.exec(line.slice(open[0].length))[0] : line.slice(open[0].length, close);
+  if (!(generated(v) || (passName(name) && mixed(v))) || codeKind(v, line.slice(open[0].length), true, false)) return null;
+  const start = v0 + open[0].length;
+  let end = start + v.length;
+  if (close === -1) {
+    while (end < text.length && !/\s/.test(text[end])) end++;
+    while (/[.,;:!?)\]}"'`*\\]/.test(text[end - 1])) end--;
+  }
+  return { start, end, rep: marker('env_secret') };
+}
+
 // `name:` with nothing after it on the line, or a YAML block scalar (`|`, `>`): the
 // value is on the following, deeper-indented lines (YAML, pretty-printed JSON). A
 // nested mapping or list there is not a value.
@@ -386,19 +420,21 @@ function assignments(text, hit) {
     let v0 = after;
     while (ws(text[v0])) v0++;
     const colon = sep === ':' || sep === '\uff1a';
-    let v = null, shout = false;
+    let v = null, shout = false, inline = false;
     if (sep === undefined) {
       // Space-separated: a flag, fish's `set -x`, or a quoted value (SQL's PASSWORD 'v').
       const quoted = quoteChar(text[v0]) || text[v0] === '\\';
       if (ctx.flag || ctx.fish || quoted) v = valueAt(text, v0, { stop: (ch) => eol(ch) || /[\s;)`]/.test(ch), colon: false });
     } else if (colon) {
-      // Mid-line, only an env-shaped name (SECRET_KEY_BASE: v) is an assignment.
+      // Mid-line, an env-shaped name (SECRET_KEY_BASE: v) is an assignment; any other secret name only when its value is a generated one on the same line.
       shout = !quote && !(ctx.block || ctx.flow || ctx.str) && /^[A-Z][A-Z0-9]*_[A-Z0-9_]+$/.test(m[2]);
-      if (!quote && !(ctx.block || ctx.flow || ctx.str || shout)) continue;
+      inline = !quote && !(ctx.block || ctx.flow || ctx.str || shout);
+      if (inline && !strict && !spacedKey(text, m.index)) continue;
       if (!quote && ctx.block && !ws(text[after]) && !eol(text[after])) continue;
       SCALAR.lastIndex = v0;
       const scalar = SCALAR.test(text);
-      if (scalar || eol(text[v0])) v = nextLineValue(text, lineStart, v0, scalar);
+      if (inline) v = inlineValue(text, v0, m[2]);
+      else if (scalar || eol(text[v0])) v = nextLineValue(text, lineStart, v0, scalar);
       else if (ctx.str) v = valueAt(text, v0, { stop: (ch) => eol(ch) || ch === ctx.str, colon: false });
       else if (ctx.block) v = valueAt(text, v0, { stop: eol, colon: true });
       else v = valueAt(text, v0, { stop: (ch) => eol(ch) || (shout ? /[\s,;]/.test(ch) : ',}]'.includes(ch)), colon: true });
@@ -411,7 +447,7 @@ function assignments(text, hit) {
     }
     if (!v) continue;
     // A bare `key` or `auth` is a secret only when its value looks generated.
-    if ((!strict || (shout && !quoteChar(text[v.start]))) && !randomish(text.slice(v.start, v.end).replace(/^\\?["'`]|\\?["'`]$/g, ''))) continue;
+    if (!inline && (!strict || (shout && !quoteChar(text[v.start]))) && !randomish(text.slice(v.start, v.end).replace(/^\\?["'`]|\\?["'`]$/g, ''))) continue;
     out += text.slice(last, v.start) + v.rep;
     hit();
     last = v.end;
@@ -453,45 +489,4 @@ function redact(text) {
   return { text: out, redactions };
 }
 
-// Strings anywhere inside plain objects and arrays are redacted, and a string under
-// a secret-named key (secretName, an Authorization header, or a bare key or auth
-// holding a random-looking value) is replaced whole, since the key is its context.
-// The walk is iterative, so depth costs no stack; a cycle is refused with E_ARGS.
-const secretKey = (key, v) => secretName(key) || /^(?:proxy-)?authorization$/i.test(key) || (looseName(key) && randomish(v));
-
-function redactDeep(value) {
-  const redactions = {};
-  const count = (kind, n) => { redactions[kind] = (redactions[kind] || 0) + n; };
-  const leaf = (v, key) => {
-    if (typeof v !== 'string') return v;
-    if (key !== undefined && v !== '' && !isMarker(v) && secretKey(key, v)) { count('env_secret', 1); return marker('env_secret'); }
-    const r = redact(v);
-    for (const [k, n] of Object.entries(r.redactions)) count(k, n);
-    return r.text;
-  };
-  // Only plain objects and arrays are walked; a Date, Map or Buffer passes through.
-  const walked = (v) => Array.isArray(v) || (v !== null && typeof v === 'object' &&
-    (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null));
-  const stack = [];
-  const open = new Set();
-  const enter = (src) => {
-    if (open.has(src)) throw Object.assign(new TypeError('redactDeep: the value contains a cycle'), { code: 'E_ARGS' });
-    open.add(src);
-    const dst = Array.isArray(src) ? new Array(src.length) : {};
-    stack.push({ src, dst, keys: Object.keys(src), i: 0 });
-    return dst;
-  };
-  if (!walked(value)) return { value: leaf(value), redactions };
-  const root = enter(value);
-  while (stack.length > 0) {
-    const f = stack[stack.length - 1];
-    if (f.i === f.keys.length) { open.delete(f.src); stack.pop(); continue; }
-    const k = f.keys[f.i++];
-    const v = f.src[k];
-    // defineProperty keeps an own `__proto__` key as data instead of a prototype.
-    Object.defineProperty(f.dst, k, { value: walked(v) ? enter(v) : leaf(v, k), enumerable: true, writable: true, configurable: true });
-  }
-  return { value: root, redactions };
-}
-
-module.exports = { redact, redactDeep, KINDS };
+module.exports = { redact, KINDS, secretName, looseName, randomish, marker, isMarker }; // the last five for redact-deep.cjs

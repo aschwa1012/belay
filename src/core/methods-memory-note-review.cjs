@@ -145,9 +145,8 @@ function reportByReview(E, caller, route, v, n) {
     const live = loadNote(E, n.id);
     if (!live || live.type !== 'note' || live.namespace !== `project/${project}`) throw bad(`note ${n.id} left project ${project} while this verdict was being checked`, { id: n.id });
     const lv = require('./methods-memory-notes.cjs').notesLevers(E, caller);
-    const why = require('./redact.cjs').redact(v.reason).text;
     const rep = require('./note-report-in.cjs').reportIn(E, caller, {
-      note: n.id, project, by: `worker:${route.reviewer}`, worker_id: route.reviewer, task_id: route.ref, run_id: caller.run_id || n.run_id, why, replaced_by: null, cites: v.cites.slice(0, 5),
+      note: n.id, project, by: `worker:${route.reviewer}`, worker_id: route.reviewer, task_id: route.ref, run_id: caller.run_id || n.run_id, why: v.reason, replaced_by: null, cites: v.cites.slice(0, 5),
       threshold: lv ? lv.notes_match_threshold : require('./memory-levers.cjs').DEFAULTS.notes_match_threshold, headSha: RV.headOf(E, route.ref), refused: 'so this verdict is refused',
     });
     if (rep.held.skipped) throw bad(`note ${n.id} could not be held (${rep.held.skipped}), so the verdict is refused`, { id: n.id, reason: rep.held.skipped });
@@ -216,9 +215,12 @@ async function noteVerdicts(E, caller, args) {
       const chk = v.cites.length === 0 ? { ok: true } : await CC.checkTaskCites(E, n.task_id, v.cites, { title: n.title, when: parse(n.body).when, text: n.text, evidence: parse(n.body).evidence });
       if (!chk.ok) throw err('E_CITATION', `note ${n.id}: ${chk.failures.length} of ${v.cites.length} cites are not in the evidence task ${n.task_id} recorded; the verdict is dropped (${chk.failures.map((f) => `cites[${f.index}] ${f.where}: ${f.reason}`).join(' | ')})`.slice(0, 600), { id: n.id, failures: chk.failures });
       E.assertRunOpen(caller, 'memory.noteVerdicts'); // the citation check awaited a file; a run that ended meanwhile takes no verdict (audit D42)
-      const advice = adviceOnHold(E, caller, route, v, n);
+      // The quotes were checked word for word above; what is stored of them, and of the reason, is redacted like the note itself.
+      const { reason, cites } = require('./lifecycle-common.cjs').redactEntry({ reason: v.reason, cites: v.cites });
+      const kept = { ...v, reason, cites };
+      const advice = adviceOnHold(E, caller, route, kept, n);
       if (advice && advice.already) { out.already.push({ id: v.id, event_id: advice.event_id }); continue; }
-      const got = advice || (v.verdict === 'unsupported' ? require('./note-unsupported.cjs').queueUnsupported(E, caller, route, v, n) : v.verdict === 'refuted' ? reportByReview(E, caller, route, v, n) : applyOne(E, caller, route, v, n));
+      const got = advice || (v.verdict === 'unsupported' ? require('./note-unsupported.cjs').queueUnsupported(E, caller, route, kept, n) : v.verdict === 'refuted' ? reportByReview(E, caller, route, kept, n) : applyOne(E, caller, route, kept, n));
       if (got.already) { out.already.push({ id: v.id, event_id: got.event_id }); continue; }
       out.applied.push(got);
     } catch (e) { if (e && e.detail && e.detail.run_ended) throw e; refuse(e, n); } // an ended run is not a refused verdict: nothing more is written

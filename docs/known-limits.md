@@ -166,6 +166,7 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
 ## Notes
 
 - **Nothing measures whether notes help.** No study shows that notes make runs better, faster or cheaper.
+- **Redaction of notes goes by patterns.** It knows common key formats and values given to a name such as `password` or `api_key`. In the middle of a sentence, a value after such a name and a colon is removed only when it is 10 characters or longer and changes often between letters, digits and symbols. A password made of a word and a year stays there, and so do some random ones: after `password` about one in six of 12 characters and one in ten of 16, after other names such as `token` nearly half of 12 characters and one in ten of 24. A password written without a colon ("the password is ...") is not recognised.
 - **Notes need a project name and redaction**, both on by default: a run that names no project takes one from the git remote `origin`, or the folder name.
 - **A note reaches a later worker at the start only by its text.** belay offers at most five notes, within 1,600 bytes, and only those whose text is close in meaning to the task's. A note matched only by a file path or a subject is not offered. A note helps only if it is worded like the task that would trip on it.
 - **The start-of-task notes need the default embedding model.** With another embedding model, or with keyword search only, no note qualifies, and the worker is told it can search instead. The relevance bar is provisional, set on the default model.

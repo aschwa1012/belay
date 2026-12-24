@@ -126,6 +126,19 @@ test('R2: a refuted verdict is a report: the note is held, its status is left, n
   assert.strictEqual(hold[0].b.note_verdicts[0].verdict, 'refuted');
 });
 
+test('R2b: a quote is checked word for word and stored redacted, on the note, on the hold and in the receipt', async () => {
+  const secret = 'gh' + 'p_' + 'x7'.repeat(18); // made up, joined from parts
+  for (const [i, v] of ['confirmed', 'refuted'].entries()) {
+    const w = await written(`w-s${i}`, `K6${i}`, `the loader printed ${secret} at the start\n`);
+    const rt = await review(`rev-s${i}`, w.task, [verdict(w.note, v, [cite(`printed ${secret} at the start`)], `it printed ${secret}`)]);
+    const out = await apply(rt);
+    assert.strictEqual(out.applied.length, 1, JSON.stringify(out.refused.map((r) => r.code)));
+    const stored = JSON.stringify([store.p('SELECT text, title, body FROM memory_entries').all(), store.p('SELECT message FROM memory_event').all()]);
+    assert.ok(!stored.includes(secret), v);
+    assert.ok(stored.includes('printed [REDACTED:github_token] at the start'), v);
+  }
+});
+
 test('R3: a cite whose quote is not in the recorded evidence is E_CITATION; nothing changes', async () => {
   const w = await written('w-c', 'K3');
   const rt = await review('rev-c', w.task, [verdict(w.note, 'refuted', [cite('a line the worker never saw anywhere')])]);
