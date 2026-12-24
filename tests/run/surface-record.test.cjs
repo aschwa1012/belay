@@ -45,7 +45,7 @@ test('the row says what the session had: init lists, launch facts, names only fr
   assert.ok(s.tools.n > 0 && /^[0-9a-f]{12}$/.test(s.tools.hash), 'tool count and hash');
   assert.ok(s.servers.list.some((x) => x.name === 'belay' && x.status === 'connected'), 'servers with status');
   assert.deepStrictEqual([s.skills.n, s.agents.n, s.slash_commands, s.messaging_socket], [2, 1, 3, true]);
-  assert.deepStrictEqual([s.setting_sources, s.denied, s.exclusions], [[], [], []]);
+  assert.deepStrictEqual([s.setting_sources, s.denied, s.exclusions], [['default'], require('../../src/run/pass-argv.cjs').SUBAGENT_TOOLS, []]);
   assert.deepStrictEqual(s.user_settings, { hook_events: ['PreToolUse'], env_keys: ['MY_TOKEN'] });
   assert.ok(s.first_call_tokens > 0);
   assert.ok(!JSON.stringify(s).includes(SECRET), 'no value of a setting or env key is stored');

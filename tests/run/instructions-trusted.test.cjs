@@ -1,5 +1,6 @@
 'use strict';
 require('../helpers/tmp.cjs'); // a plain `node --test` of this file keeps its temp dirs out of the real temp dir
+require('../helpers/locked-default.cjs'); // about the locked launch: a pass coder is given no copy
 // instructions-trusted.test.cjs — a reviewer's spawn-time CLAUDE.md copy is never a worker-authored one, and a symlinked
 // CLAUDE.md is refused. Real git repositories in OS temp, the fake executable for the launch; no Claude Code.
 

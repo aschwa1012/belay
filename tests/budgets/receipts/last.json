@@ -2,139 +2,294 @@
   "help_usage_error": {
     "gate": "help_usage_error",
     "floor": {
-      "min": 313,
-      "median": 366
+      "min": 41,
+      "median": 42
     },
     "commands": {
       "help": {
-        "min": 351,
-        "median": 383,
-        "over_floor_ms": 38
+        "min": 42,
+        "median": 45,
+        "over_floor_ms": 1
       },
       "usage_error": {
-        "min": 253,
-        "median": 348,
-        "over_floor_ms": -60
+        "min": 42,
+        "median": 44,
+        "over_floor_ms": 1
       }
     }
   },
   "cold_start": {
     "gate": "cold_start",
     "floor": {
-      "min": 252,
-      "median": 324
+      "min": 39,
+      "median": 41
     },
     "commands": {
       "config_path": {
-        "min": 226,
-        "median": 350,
-        "over_floor_ms": -26
+        "min": 45,
+        "median": 45,
+        "over_floor_ms": 6
       },
       "settings": {
-        "min": 299,
-        "median": 350,
-        "over_floor_ms": 47
+        "min": 53,
+        "median": 55,
+        "over_floor_ms": 14
       },
       "doctor": {
-        "min": 306,
-        "median": 387,
-        "over_floor_ms": 54
+        "min": 61,
+        "median": 62,
+        "over_floor_ms": 22
       }
     }
   },
   "reads_dead_store": {
     "gate": "reads_dead_store",
     "floor": {
-      "min": 160,
-      "median": 169
+      "min": 41,
+      "median": 43
     },
     "commands": {
       "status": {
-        "min": 224,
-        "median": 262,
-        "over_floor_ms": 64
+        "min": 102,
+        "median": 109,
+        "over_floor_ms": 61
       },
       "tasks": {
-        "min": 224,
-        "median": 239,
-        "over_floor_ms": 64
+        "min": 95,
+        "median": 98,
+        "over_floor_ms": 54
       },
       "receipts": {
-        "min": 236,
-        "median": 254,
-        "over_floor_ms": 76
+        "min": 112,
+        "median": 117,
+        "over_floor_ms": 71
       },
       "memory_stats": {
-        "min": 224,
-        "median": 257,
-        "over_floor_ms": 64
+        "min": 88,
+        "median": 93,
+        "over_floor_ms": 47
+      },
+      "memory_search_keyword": {
+        "min": 93,
+        "median": 95,
+        "over_floor_ms": 52
+      },
+      "memory_search_hybrid": {
+        "min": 94,
+        "median": 96,
+        "over_floor_ms": 53
+      },
+      "memory_list": {
+        "min": 91,
+        "median": 93,
+        "over_floor_ms": 50
+      },
+      "memory_show": {
+        "min": 88,
+        "median": 89,
+        "over_floor_ms": 47
+      },
+      "memory_timeline": {
+        "min": 87,
+        "median": 90,
+        "over_floor_ms": 46
+      },
+      "memory_held_awaiting": {
+        "min": 86,
+        "median": 89,
+        "over_floor_ms": 45
+      },
+      "memory_export": {
+        "min": 97,
+        "median": 100,
+        "over_floor_ms": 56
       },
       "logs": {
-        "min": 222,
-        "median": 232,
-        "over_floor_ms": 62
+        "min": 83,
+        "median": 88,
+        "over_floor_ms": 42
+      },
+      "logs_memory": {
+        "min": 92,
+        "median": 102,
+        "over_floor_ms": 51
+      },
+      "memory_menu": {
+        "min": 147,
+        "median": 163,
+        "over_floor_ms": 106
+      },
+      "memory_menu_badge": {
+        "min": 138,
+        "median": 151,
+        "over_floor_ms": 97
+      }
+    }
+  },
+  "reads_live_streams": {
+    "gate": "reads_live_streams",
+    "floor": {
+      "min": 46,
+      "median": 82
+    },
+    "commands": {
+      "status": {
+        "min": 112,
+        "median": 211,
+        "over_floor_ms": 66
+      },
+      "agents": {
+        "min": 125,
+        "median": 236,
+        "over_floor_ms": 79
+      },
+      "receipts": {
+        "min": 121,
+        "median": 230,
+        "over_floor_ms": 75
+      }
+    }
+  },
+  "reads_unpublished_streams": {
+    "gate": "reads_unpublished_streams",
+    "floor": {
+      "min": 44,
+      "median": 81
+    },
+    "commands": {
+      "status": {
+        "min": 117,
+        "median": 224,
+        "over_floor_ms": 73
+      },
+      "agents": {
+        "min": 126,
+        "median": 225,
+        "over_floor_ms": 82
+      },
+      "receipts": {
+        "min": 123,
+        "median": 132,
+        "over_floor_ms": 79
+      }
+    }
+  },
+  "reads_policy_steps": {
+    "gate": "reads_policy_steps",
+    "floor": {
+      "min": 42,
+      "median": 47
+    },
+    "commands": {
+      "status": {
+        "min": 113,
+        "median": 115,
+        "over_floor_ms": 71
+      },
+      "receipts": {
+        "min": 126,
+        "median": 141,
+        "over_floor_ms": 84
       }
     }
   },
   "panel_reads_dead_store": {
     "gate": "panel_reads_dead_store",
     "floor": {
-      "min": 161,
-      "median": 170
+      "min": 89,
+      "median": 95
     },
     "commands": {
       "transcript": {
-        "min": 250,
-        "median": 264,
-        "over_floor_ms": 89
+        "min": 227,
+        "median": 252,
+        "over_floor_ms": 138
       },
       "notices": {
-        "min": 244,
-        "median": 261,
-        "over_floor_ms": 83
+        "min": 257,
+        "median": 295,
+        "over_floor_ms": 168
       },
       "agents": {
         "min": 259,
-        "median": 267,
-        "over_floor_ms": 98
+        "median": 281,
+        "over_floor_ms": 170
+      },
+      "panel_read": {
+        "min": 331,
+        "median": 365,
+        "over_floor_ms": 242
       },
       "wake_stream": {
-        "min": 185,
-        "median": 191,
-        "over_floor_ms": 24
+        "min": 123,
+        "median": 127,
+        "over_floor_ms": 34
+      }
+    }
+  },
+  "agents_interactive_transcript": {
+    "gate": "agents_interactive_transcript",
+    "floor": {
+      "min": 90,
+      "median": 92
+    },
+    "commands": {
+      "agents_transcript": {
+        "min": 268,
+        "median": 297,
+        "over_floor_ms": 178
+      }
+    }
+  },
+  "receipts_interactive_transcript": {
+    "gate": "receipts_interactive_transcript",
+    "floor": {
+      "min": 81,
+      "median": 94
+    },
+    "commands": {
+      "receipts_transcript": {
+        "min": 310,
+        "median": 328,
+        "over_floor_ms": 229
       }
     }
   },
   "controls_no_owner": {
     "gate": "controls_no_owner",
     "floor": {
-      "min": 163,
-      "median": 173
+      "min": 90,
+      "median": 93
     },
     "commands": {
       "take_control": {
-        "min": 226,
-        "median": 230,
-        "over_floor_ms": 63
+        "min": 206,
+        "median": 225,
+        "over_floor_ms": 116
       },
       "task_assign": {
-        "min": 212,
-        "median": 231,
-        "over_floor_ms": 49
+        "min": 205,
+        "median": 218,
+        "over_floor_ms": 115
       }
     }
   },
   "reads_no_store": {
     "gate": "reads_no_store",
     "floor": {
-      "min": 163,
-      "median": 173
+      "min": 88,
+      "median": 92
     },
     "commands": {
       "status": {
-        "min": 230,
-        "median": 287,
-        "over_floor_ms": 67
+        "min": 262,
+        "median": 277,
+        "over_floor_ms": 174
+      },
+      "agents": {
+        "min": 216,
+        "median": 235,
+        "over_floor_ms": 128
       }
     }
   }

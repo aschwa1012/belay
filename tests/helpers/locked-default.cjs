@@ -1,23 +1,22 @@
 'use strict';
-// tests/helpers/locked-default.cjs - loaded by tests/helpers/tmp.cjs into every test-file process, and by the node children a test
-// starts (tmp.cjs adds it to NODE_OPTIONS).
+// tests/helpers/locked-default.cjs - required by a test file that is about the fixed (`locked`) launch, before anything of belay's.
 //
-// belay's `worker_surface` default is `pass` (src/core/surface-default.cjs). Most of the suite was written against the fixed (`locked`)
-// launch and tests what that launch does: its argv, its start check, its files. Those tests state the setting here, once, instead of in
-// every fixture: this file puts `locked` in the module cache as the value of that one file, so the product's own code runs unchanged
-// on a `locked` default. A setting a test gives (`worker_surface: "pass"` or `"locked"`, top level or per type) still decides, as in
-// the product. A test of the real default deletes the cache entry before it requires anything of belay's (tests/run/surface-default.test.cjs).
-// An adapter that a test starts itself does not load this file: that test names the setting where it builds the adapter's defaults.
+// The suite runs on the product's own `worker_surface` default, `pass` (src/core/surface-default.cjs). A file that tests what the
+// locked launch does (its argv, its start check, its files) and names no setting in its fixtures requires this one: it puts `locked`
+// in the module cache as the value of that one file, so the product's own code runs unchanged on a `locked` default, here and in the
+// node children the file starts. A setting a test gives (`worker_surface`, top level or per type) still decides, as in the product.
 
 const Module = require('node:module');
 const path = require('node:path');
 
 const file = path.join(__dirname, '../../src/core/surface-default.cjs');
+if (require.cache[file] && require.cache[file].exports !== 'locked') throw new Error('tests/helpers/locked-default.cjs must be required before anything of belay\'s: the default was already read');
 if (!require.cache[file]) {
   const m = new Module(file, module);
   m.filename = file;
-  m.paths = Module._nodeModulePaths(path.dirname(file));
   m.exports = 'locked';
   m.loaded = true;
   require.cache[file] = m;
 }
+const flag = `--require ${JSON.stringify(__filename.replace(/\\/g, '/'))}`;
+if (!(process.env.NODE_OPTIONS || '').includes(flag)) process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS || ''} ${flag}`.trim();

@@ -132,4 +132,12 @@ async function withRun(t, fn) {
   return fn(dir);
 }
 
-module.exports = { FAKE, MARKER, makeSpec, fakeGate, fakeArgv, encodeCwd, start, sleeper, withRun };
+// A project folder whose config sets the `locked` surface: the cwd of a run whose start check ends the session for what it loaded.
+function lockedProject(dir) {
+  const p = `${dir}/locked-project`;
+  fs.mkdirSync(p, { recursive: true });
+  fs.writeFileSync(`${p}/belay.config.json`, JSON.stringify({ worker_surface: 'locked' }));
+  return p;
+}
+
+module.exports = { FAKE, MARKER, makeSpec, fakeGate, fakeArgv, encodeCwd, start, sleeper, withRun, lockedProject };

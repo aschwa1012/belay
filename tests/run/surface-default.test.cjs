@@ -2,17 +2,13 @@
 require('../helpers/temp-root.cjs').enforceSafeTemp(process.env);
 // surface-default.test.cjs - the worker_surface default. With no setting a Claude Code worker, the headless orchestrator and the
 // interactive orchestrator (both read PO.modeFor) resolve to pass; `locked` restores the fixed launch; a stage job is locked either way,
-// and takes belay's copy of the project's instructions. The suite's helper (tests/helpers/locked-default.cjs) makes the
-// default read `locked` for every other test by caching that one value; this file removes it before it loads anything of belay's.
+// and takes belay's copy of the project's instructions.
 
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-
-delete require.cache[path.join(__dirname, '../../src/core/surface-default.cjs')]; // the product's own default, for this file
-assert.equal(require('../../src/core/surface-default.cjs'), 'pass');
 
 const PA = require('../../src/run/pass-argv.cjs');
 const PO = require('../../src/run/pass-orchestrator.cjs');
@@ -50,11 +46,13 @@ test('a worker whose row records a locked launch stays locked while the config s
   assert.equal(await mode({ types: {}, surface: 'pass' }, 'coder', 'w-3', 'claude-code', row), 'pass', 'a setting in the config always decides');
 });
 
-test('through the run manager with no setting: a coder is launched in pass mode with no copy of the instructions, a stage job locked with the project\'s', async () => {
+test('through the run manager with no setting: a coder is launched in pass mode with no copy of the instructions, a stage job locked with the project\'s, and a coder from a locked launch stays locked', async () => {
   const fwd = (p) => String(p).replace(/\\/g, '/');
   const FAKE = fwd(path.join(__dirname, 'fakes', 'fake-claude.cjs'));
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-surface-default-'));
-  const m = createRunManager({ core: createFakeCore(), dataDir: fwd(path.join(d, 'run')), runId: 'run-d', agentDefaults: null, paths: { claudeExe: FAKE, codexExe: FAKE, userSettings: fwd(path.join(__dirname, 'fixtures', 'user-settings.json')) } });
+  const core = createFakeCore();
+  const mgr = (agentDefaults) => createRunManager({ core, dataDir: fwd(path.join(d, 'run')), runId: 'run-d', agentDefaults, paths: { claudeExe: FAKE, codexExe: FAKE, userSettings: fwd(path.join(__dirname, 'fixtures', 'user-settings.json')) } });
+  const m = mgr(null); const old = mgr({ types: {}, path: null, surface: 'locked' });
   try {
     const main = path.join(d, 'main'); const tree = path.join(d, 'tree');
     fs.mkdirSync(main); fs.mkdirSync(tree);
@@ -73,5 +71,10 @@ test('through the run manager with no setting: a coder is launched in pass mode 
     const job = launched('scrub-r1');
     assert.ok(job.args.includes('--setting-sources='), 'a stage job keeps the locked launch');
     assert.match(job.text, /project rules/);
-  } finally { await m.shutdown().catch(() => {}); try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* temp dir */ } }
+    // A run carried on after an upgrade: a coder that a locked launch wrote is adopted and restarted by a manager with no setting.
+    await old.spawn({ substrate: 'claude-code', worktree: fwd(tree), prompt: 'go', worker_id: 'w-old', agent_type: 'coder' });
+    await old.stop({ worker_id: 'w-old', mode: 'kill', timeout_ms: 8000 });
+    await m.restart({ worker_id: 'w-old', first_turn_timeout_ms: 30000 });
+    assert.ok(launched('w-old').args.includes('--setting-sources='), 'it stays locked');
+  } finally { await old.shutdown().catch(() => {}); await m.shutdown().catch(() => {}); try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* temp dir */ } }
 });
