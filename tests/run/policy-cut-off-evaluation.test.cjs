@@ -1,7 +1,6 @@
 'use strict';
 require('../helpers/tmp.cjs');
-// policy-cut-off-evaluation.test.cjs - a hand-back is evaluated when its worker's turn ends. When the worker ended first (the run crashed, or the worker
-// died after its hand-back), the plan makes the evaluation up, once, and never while the worker may still run. Real core and executor.
+// policy-cut-off-evaluation.test.cjs - a hand-back is evaluated when its worker's turn ends. When the run crashed first, the plan makes the evaluation up, once, and never while the worker may still run. Real core and executor.
 
 const { test: nodeTest } = require('node:test');
 const assert = require('node:assert');
@@ -50,6 +49,20 @@ test('nothing is evaluated while the worker may still run, or while the run mana
     await end(e, 'b1');
     assert.deepStrictEqual(names(await x.tick()), [], 'its evaluation runs on after its death');
     assert.strictEqual(latest(e, 'task', id).state, 'released');
+  } finally { await e.close(); }
+});
+
+test('a worker that died under this run manager: the plan waits until the manager\'s own look for its hand-back has ended', async () => {
+  const e = await env('cut-look');
+  try {
+    await handedBack(e);
+    await end(e, 'b1');
+    const record = { settled: true, settledState: 'dead', launches: 1, lateHandback: { launches: 1, done: false } };
+    const x = e.exec({ recordOf: () => record });
+    assert.deepStrictEqual(names(await x.tick()), []);
+    record.lateHandback.done = true;
+    await x.tick(); await x.settle();
+    assert.deepStrictEqual(stepRows(e).map((s) => s.step).slice(0, 1), ['rerun_eval']);
   } finally { await e.close(); }
 });
 

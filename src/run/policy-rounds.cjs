@@ -301,8 +301,8 @@ async function readFailures(core, runId, tasks = null, inHand = null) {
 // A hand-back that no evaluation has read and that has no failure record.
 const unreadHand = (t, fails) => t.state === 'released' && !!t.handoff && !t.handoff.stood_down && !(t.results && Number(t.results.evaluated_at) >= Number(t.handoff.at))
   && !fails.some((f) => f.task_id === t.id && Number(f.written_at) >= Number(t.handoff.at));
-// The run manager evaluates a hand-back when its worker's turn ends. A worker whose process is gone has no turn end to come (the run crashed, or the worker died after its
-// hand-back), so nothing would. `unread`: such hand-backs; `inHand(workerId)`: whether this process still evaluates for that worker. -> one entry
+// The run manager evaluates a hand-back when its worker's turn ends. When the run ended or crashed before that, no turn end comes and nothing would. (A worker that
+// dies within the run is looked after by the run manager itself, late-handback.cjs.) `unread`: such hand-backs; `inHand(workerId)`: whether this process still evaluates for that worker. -> one entry
 // each, in the shape of a release_failed event, `cut: true`. A worker that may still run (any other state, a paused one, or no row) is waited for, and one that
 // the user or the orchestrator stopped is theirs: belay starts nothing on its work.
 const gone = (w) => w.state === 'dead' || (w.state === 'stopped' && w.stopped_by === 'run_close');
