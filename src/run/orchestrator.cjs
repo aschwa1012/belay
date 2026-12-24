@@ -75,7 +75,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
     startupTimeoutMs, timeoutMs, mcpToolTimeoutMs, pollMs, closeGraceMs, effort = null,
   } = spec;
 
-  const mcpPath = L.mcpServerPath(); const PO = require('./pass-orchestrator.cjs'), passMode = PO.modeFor(spec.agentDefaults || null), pass = PO.options({ mode: passMode, dataDir, runId, defaults: spec.agentDefaults || null, effort }); // worker_surface pass: the user's own setup (pass-orchestrator.cjs)
+  const mcpPath = L.mcpServerPath(); const PO = require('./pass-orchestrator.cjs'), passMode = PO.modeFor(spec.agentDefaults || null), pass = PO.options({ mode: passMode, defaults: spec.agentDefaults || null, effort }); // worker_surface pass: the user's own setup (pass-orchestrator.cjs)
   const bind = await require('./bind-launch.cjs').bindOrchestrator(core, runId); // ADR 0045 decision 2: the owner is this process's own, so the bind is in process
   const written = L.writeOrchestratorFiles({
     dir: orchestratorDir, runId, dataDir, mcpPath, settingsPath: L.userSettingsPath(), cwd: worktree, // ADR 0024
@@ -83,7 +83,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
   });
   fs.writeFileSync(path.join(written.dir, 'prompt.txt'), promptText);
 
-  const instructions = require('./run-instructions.cjs').forOrchestrator({ dataDir, runId, worktree, dir: written.dir, surface: require('./worker-surface.cjs').forType(spec.agentDefaults || null, 'orchestrator') }); // ADR 0024 amendment 1: at spawn; the run's frozen project files when there are any
+  const instructions = require('./run-instructions.cjs').forOrchestrator({ dataDir, runId, worktree, dir: written.dir, pass: !!pass }); // ADR 0024 amendment 1: at spawn; the run's frozen project files when there are any; none for a pass launch
   // The one mode this launch asks for: checked against the list, passed to the launch, and held against the mode the session reports.
   const permissionMode = L.DEFAULT_PERMISSION_MODE;
   require('./permission-modes.cjs').checkRequested(permissionMode);
