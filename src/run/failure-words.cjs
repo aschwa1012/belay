@@ -63,4 +63,14 @@ function whyFailed(bad, max) {
 // The short cause the cap's wake carries: the last output, else what stopped or failed.
 const lastWord = (bad) => lastOutput(bad) || limitLine(bad) || bad.map(checkName).join(', ') || 'no executable check ran';
 
-module.exports = { checkName, pathList, whyFailed, lastWord };
+// The whole sentence a fix round opens with. When belay's own limit is the only thing that stood in the way, no fault is known, so none is to be fixed. Every
+// release runs every check again under the same limit, so one with nothing changed would spend the rounds for nothing: it goes to the orchestrator, whose
+// answer an escalation waits for (policy-wakes.cjs), because the checks are not the builder's to change.
+const onlyLimit = (bad) => bad.length > 0 && bad.every((c) => limited(c) && !failedBefore(c));
+function sentBack(taskId, bad, max) {
+  const why = whyFailed(bad, max);
+  if (!onlyLimit(bad)) return `belay: your hand-back of task ${taskId} failed belay's own evaluation (${why}). Fix it in your worktree, commit, and release the task again.`;
+  return `belay: the checks of your hand-back of task ${taskId} did not finish (${why}). No fault is known. If your change made the checks slow, make them faster, commit, and release the task again. If not, the same limit would stop them again: release the task with "escalate": { "kind": "blocked", "reason": "the checks need longer than belay's limit" } in the result, and the orchestrator decides.`;
+}
+
+module.exports = { checkName, pathList, sentBack, lastWord };

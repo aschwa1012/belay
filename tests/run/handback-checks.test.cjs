@@ -71,6 +71,10 @@ test('checks belay cut at its own time limit are not told as failed tests; a rea
   assert.match(text, /its own 9 minute limit/);
   assert.match(text, /no test is known to have failed/);
   assert.doesNotMatch(text, /exit 1/, 'the exit code of a process belay ended says nothing');
+  assert.match(text, /No fault is known.*, commit, and release the task again\. .*"escalate": \{ "kind": "blocked"/, 'not told to fix; a release with nothing changed goes to the orchestrator');
+  assert.doesNotMatch(text, /Fix it|failed belay/);
+  const strayed = { kind: 'files_within_owned', executable: true, passed: false, detail: { outside: ['a.js'] } };
+  assert.match(told([cut, strayed]), /Fix it in your worktree/, 'a file outside the owned paths is still to be fixed');
   const mixed = told([run('unit', { stderr_tail: 'expected 3 to equal 4' }), cut]);
   assert.match(mixed, /its own 9 minute limit.*npm run unit exit 1.*"expected 3 to equal 4"/);
   assert.doesNotMatch(mixed, /no test is known/);

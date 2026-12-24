@@ -112,7 +112,7 @@ function action(x, P, rf) {
     }
     if (P.fix !== 'builder') return null;
     if (failing(r).some((c) => beside(c) > 0) && !since('rerun_alone').length) return othersEvaluating(x, rf, r.evaluated_at) ? { wait: true } : { step: 'rerun_alone', worker: handBy(x) };
-    return round('fix_eval', 'tests red', `belay: your hand-back of task ${x.id} failed belay's own evaluation (${FW.whyFailed(failing(r), 420)}). Fix it in your worktree, commit, and release the task again.`, FW.lastWord(failing(r)));
+    return round('fix_eval', 'tests red', FW.sentBack(x.id, failing(r), 420),FW.lastWord(failing(r)));
   }
   // belay could not commit the hand-back (Codex cannot): never re-evaluate it, which would judge uncommitted work. A failing commit hook is the worker's to fix
   // (a round with the hook's output); every other cause (a secret, HEAD, a lock, the time bound, identity, signing) is the orchestrator's: null, which raises E5.
