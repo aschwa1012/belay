@@ -122,7 +122,8 @@ async function forCommands(store, commands, previous = null) {
   if (!commands.length) return null;
   try {
     let timer;
-    const r = await Promise.race([capture(commands, { salt: saltOf(store), previous }), new Promise((done) => { timer = setTimeout(() => done(null), CAPTURE_MS); })]).finally(() => clearTimeout(timer));
+    const salt = saltOf(store), inCheckEnv = require('./check-bash.cjs').checkEnv().then(({ env }) => capture(commands, { salt, previous, env })); // the PATH the check itself gets
+    const r = await Promise.race([inCheckEnv, new Promise((done) => { timer = setTimeout(() => done(null), CAPTURE_MS); })]).finally(() => clearTimeout(timer));
     if (!r) return null;
     return { env_fp: r.env_fp, facts: r.facts, inputs: r.inputs, ...(r.changed ? { changed: r.changed } : {}) };
   } catch { return null; }
