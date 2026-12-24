@@ -52,10 +52,10 @@ async function orchestrate(knob) {
   try {
     const result = await runOrchestrator({
       core, runId: 'run-pass-orch', dataDir,
-      spec: { worktree: `${d}/wt`, promptText: 'hello', orchestratorDir: `${d}/orch`, model: 'claude-sonnet-5', allowedTools: null, startupTimeoutMs: 8000, timeoutMs: 0, mcpToolTimeoutMs: 60000, pollMs: 100, closeGraceMs: 3000, agentDefaults: ORCH_PASS },
+      spec: { worktree: `${d}/wt`, promptText: 'hello', orchestratorDir: `${d}/orch`, model: 'claude-sonnet-5', allowedTools: null, startupTimeoutMs: 8000, timeoutMs: 0, mcpToolTimeoutMs: 60000, pollMs: 100, closeGraceMs: 3000, agentDefaults: ORCH_PASS, effort: 'high' },
       onAttached: async () => ({ ok: true }),
     });
-    return { result, argv: JSON.parse(fs.readFileSync(`${d}/orch/argv.json`, 'utf8')).spec.args };
+    return { result, argv: JSON.parse(fs.readFileSync(`${d}/orch/argv.json`, 'utf8')).spec.args, settings: JSON.parse(fs.readFileSync(`${d}/orch/settings.json`, 'utf8')) };
   } finally {
     if (saved === undefined) delete process.env.BELAY_CLAUDE_EXE; else process.env.BELAY_CLAUDE_EXE = saved;
     delete process.env.FAKE_SURFACE;
@@ -74,7 +74,8 @@ test('pass: a session that reports a memory folder is accepted and recorded as a
 });
 
 test('pass: the start check accepts the user\'s server and the agent tools, records the session, and refuses belay tools that are not the adapter\'s own', async () => {
-  const { result, argv } = await orchestrate('pass-subagents');
+  const { result, argv, settings } = await orchestrate('pass-subagents');
+  assert.deepStrictEqual(settings.env, { CLAUDE_CODE_EFFORT_LEVEL: '' }, 'the user\'s variable is cancelled, so --effort decides');
   assert.doesNotMatch(String(result.ended_by), /surface|belay denied|adapter/, `the pass init is accepted: ${result.ended_by}`);
   const rec = result.orchestrator.surface_record;
   assert.ok(rec.tools.builtin.includes('Agent') && rec.servers.list.some((s) => s.name === 'user_srv'), JSON.stringify(rec));

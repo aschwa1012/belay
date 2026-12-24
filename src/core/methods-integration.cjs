@@ -14,7 +14,7 @@ const { isPathId } = require('./path-id.cjs');
 const J = require('./judged.cjs');
 const H = require('./git-hooks.cjs');
 const { mergeMessage, subjectsOf } = require('./merge-message.cjs');
-const { runCommand, outputTails, DEFAULT_COMMAND_TIMEOUT_MS, ACCEPTANCE_BUDGET_MS } = require('./evaluate.cjs');
+const { outputTails, DEFAULT_COMMAND_TIMEOUT_MS, ACCEPTANCE_BUDGET_MS } = require('./evaluate.cjs');
 const { notMerged, stale, checkName } = require('./integration-state.cjs');
 const { pidAlive } = require('./lock.cjs');
 const INC = require('./integration-incremental.cjs');
@@ -247,7 +247,7 @@ async function rerun(tasks, tree, reuse, head, beside = null, extra = [], until 
     const t0 = Date.now();
     if (until - t0 <= 0) { checks.push({ argv: c.argv, cwd: c.cwd, timeout_ms: c.timeout_ms, task_ids: c.task_ids, ...mark, executable: false, exit_code: null, ms: 0, timed_out: false, passed: null, not_finished: true, not_run: `the call's commands share a budget of ${spanMs} ms and it was spent` }); continue; }
     const allowed = Math.min(c.timeout_ms, until - t0);
-    const r = await runCommand(c.argv, c.cwd, allowed, { keep: 'ends', register: 'check', activity: true }); // the ends and the failure section, as task.evaluate keeps
+    const r = await require('./check-bash.cjs').runCheck(c.argv, c.cwd, allowed, { keep: 'ends', register: 'check', activity: true }); // the ends and the failure section, as task.evaluate keeps
     const concurrent = beside ? beside(t0, Date.now()) : [];
     const killedByBudget = r.timed_out && allowed < c.timeout_ms; // the call's budget ended it, not its own timeout: it did not finish, which is not a failure
     checks.push({

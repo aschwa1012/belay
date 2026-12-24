@@ -129,6 +129,7 @@ function checkSessionFile(text, requested = {}) {
   const efforts = [...new Set(entries.filter((e) => e.type === 'assistant' && e.effort).map((e) => e.effort))];
   if (efforts.length) facts.effort = efforts[0];
   if (!requested.effort) checks.push(pass('effort', 'none requested'));
+  else if (requested.record && rows.length) checks.push(pass('effort', `recorded: ${efforts.join(', ') || 'none named'} (requested ${requested.effort})`)); // a pass launch: the user's own level (CLAUDE_CODE_EFFORT_LEVEL, /effort) is a fact, not a failure
   else if (!efforts.length) checks.push(absent('effort', '"effort":"<level>" on an assistant entry'));
   else checks.push(efforts.length === 1 && efforts[0] === requested.effort
     ? pass('effort', efforts[0])

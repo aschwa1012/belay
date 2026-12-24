@@ -30,7 +30,7 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
 - **Permission mode.** belay starts the orchestrator and every worker in Claude Code's `auto` permission mode. If Claude Code gives the orchestrator another mode, belay ends the session and says which mode it got.
 - **`/model` and `/effort` are checked at the first reply only.**
   - A `/model` typed before the orchestrator's first reply is recorded, and the run still ends normally.
-  - If you started the run with an effort (`--effort` or `agents.orchestrator.effort`), an `/effort` change before the first reply makes the run end as failed.
+  - If you started the run with an effort (`--effort` or `agents.orchestrator.effort`), an `/effort` change before the first reply makes the run end as failed. With `worker_surface` set to `pass` it does not: an `/effort` typed in the session, or `CLAUDE_CODE_EFFORT_LEVEL` in your settings or shell, is kept, and the receipt names it. A level you saved earlier with `/effort` gives way to the one you gave belay.
   - Nothing after the first reply is checked.
 - **The trust prompt.** If Claude Code asks whether to trust the folder, answer yes. Declining ends the run.
 - **A session's raw stream keeps what its record leaves out.** The surface record keeps names only, but each worker's `stream.jsonl` and the orchestrator's hold the session's whole start message: plugin paths, the auto memory folder, the working directory and the messaging socket path. The streams stay after the run closes or is killed.
@@ -56,6 +56,7 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
 - **Checks run without a shell.**
   - `npm` and `npx` start only when npm is installed beside the Node that runs belay, as the standard Node.js installer does.
   - Pipes, `&&` and other `.cmd` tools do not work.
+  - `bash` in a check, or in an npm script a check runs, is Git's bash when the first `bash` on your PATH is Windows' Linux launcher. A program that starts `bash` itself without searching PATH first, as Python's `subprocess` does, still gets the launcher. To run a check in Linux, write `wsl bash -c "..."`. If your Git comes without `bin/bash.exe`, the launcher still runs, and a check it fails says so.
   - A test command such as `node --test` always starts.
 - **A worker's background command keeps it busy only for a while.** It counts while the worker still holds its task, and for at most 30 minutes from the command's start. After that, or once the worker has handed back, the worker looks idle to the stall check and the idle close.
 - **belay reports commits that break a convention, but does not enforce one.** It reports long subjects and missing bodies. Spell your convention out in the brief.

@@ -207,6 +207,7 @@ async function runInteractiveOrchestrator({ core, runId, dataDir, spec, onAttach
   // are headless). An explicit CLAUDE_CODE_NO_FLICKER in belay's own environment wins.
   // buildEnv scrubs the variable (a worker must not inherit it from claude's env), so an explicit value is put back here.
   env.CLAUDE_CODE_NO_FLICKER = process.env.CLAUDE_CODE_NO_FLICKER !== undefined ? process.env.CLAUDE_CODE_NO_FLICKER : (fullscreen ? '1' : '0');
+  if (pass && process.env.CLAUDE_CODE_EFFORT_LEVEL !== undefined) env.CLAUDE_CODE_EFFORT_LEVEL = process.env.CLAUDE_CODE_EFFORT_LEVEL; // the user's own session keeps their shell's level; a worker's buildEnv scrubs it again
   const altScreen = /^(1|true)$/i.test(String(env.CLAUDE_CODE_NO_FLICKER));
 
   let surfaceModule = null;
