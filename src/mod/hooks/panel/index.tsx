@@ -6,8 +6,8 @@
 // The one exception, at the operator's request (2026-10-15): the memory line's button runs `belay memory review --project <p> --start`,
 // which launches the Opus archive reviewer DETACHED and returns once the review's claim shows in the store. The review writes the store and
 // spends money. It is narrowly scoped: exactly that one command; reachable ONLY from the button's onPress (view.tsx Held -> act.review ->
-// reviewPress -> dispatchReview), never from a command, a hook, a notice, a tool call, a model or a message; and it needs two presses (the
-// first only asks). The launcher is short, so a hot reload of this panel (which ends what the panel spawned) cannot end the review: the
+// reviewPress -> dispatchReview), never from a command, a hook, a notice, a tool call, a model or a message; and it needs two presses, of two
+// buttons (the first only asks, and only then is the second drawn). The launcher is short, so a hot reload of this panel (which ends what the panel spawned) cannot end the review: the
 // detached belay CLI is the parent of the Opus child (invariant 1), holds the review's claim in the store, and is read back through belay's
 // notices (review_running, review_ended), so a reloaded panel still shows it and offers no second dispatch.
 //
@@ -305,20 +305,24 @@ async function dispatchReview($: Host, project: string): Promise<void> {
 
 const firstLine = (s: string): string => (s.split('\n').map(l => l.trim()).find(l => l !== '') ?? '').slice(0, 200)
 
-// The review button. First press: ask (the memory line turns into a confirm). Second press inside CONFIRM_MS, for the same project:
-// dispatch. The confirm is cleared either way. Any other press clears it too (calm below), and a timeout ends it (the line checks the age).
-async function reviewPress($: Host): Promise<void> {
-  const ui = await read($, uiA)
-  const snap = await read($, snapA)
-  const project = reviewProject(snap?.held ?? null)
-  if (!project) return
+// The review takes two buttons, so that a repeat of one press does not start it. askReview: the button that is always drawn asks, and pressed again takes the question
+// back. reviewPress: the start button, drawn after it only while the question stands (CONFIRM_MS, for the same project), dispatches. Any other press clears
+// the question too (calm below).
+async function reviewAsked($: Host): Promise<{ project: string | null; asked: boolean; now: number }> {
+  const c = (await read($, uiA)).confirm
+  const project = reviewProject((await read($, snapA))?.held ?? null)
   const now = await $.clock.now()
-  if (ui.confirm && ui.confirm.project === project && now - ui.confirm.at <= CONFIRM_MS) {
-    await update($, uiA, u => ({ ...u, confirm: null }))
-    await dispatchReview($, project)
-    return
-  }
-  await update($, uiA, u => ({ ...u, confirm: { project, at: now } }))
+  return { project, asked: !!c && c.project === project && now - c.at <= CONFIRM_MS, now }
+}
+async function askReview($: Host): Promise<void> {
+  const { project, asked, now } = await reviewAsked($)
+  if (project) await update($, uiA, u => ({ ...u, confirm: asked ? null : { project, at: now } }))
+}
+async function reviewPress($: Host): Promise<void> {
+  const { project, asked } = await reviewAsked($)
+  if (!project || !asked) return
+  await update($, uiA, u => ({ ...u, confirm: null }))
+  await dispatchReview($, project)
 }
 
 // ---- the Memory menu: tabs and routing picks change what is drawn; a write needs two presses and goes through belay's own commands -------------------
@@ -428,6 +432,7 @@ async function settleStart($: Host, action: SettleAction, id: string): Promise<v
 
 // A reason button. Only a word listed for the pending action moves to the confirm stage, or changes the reason there. Nothing is run.
 async function reasonSubmit($: Host, reason: string): Promise<void> {
+  await update($, uiA, calm)
   const p = await read($, settleA)
   if (!p || !SETTLE_REASONS[p.action].includes(reason)) { $.ui.toast('belay: no reason is being asked for.'); return }
   await update($, settleA, s => (s && s.id === p.id && s.action === p.action ? { ...s, stage: 'confirm', reason } : s))
@@ -435,6 +440,7 @@ async function reasonSubmit($: Host, reason: string): Promise<void> {
 
 // The command for a reason in the person's own words, on one line: drawn, it wraps. A Claude Code without the call throws, which reads as not copied.
 async function copyCommand($: Host): Promise<void> {
+  await update($, uiA, calm)
   const p = await read($, settleA)
   const cmd = p && p.stage === 'reason' ? settleCommand(p.action, p.id, p.run.dataDir) : null
   if (!cmd || !cmd.whole) return
@@ -444,6 +450,7 @@ async function copyCommand($: Host): Promise<void> {
 }
 
 async function settlePress($: Host, pressed: string): Promise<void> {
+  await update($, uiA, calm) // the row closes after this press, and the mark can come to stand where the review's start button is while a question stands
   const p = await read($, settleA)
   if (!p || p.stage !== 'confirm' || p.id !== pressed) { $.ui.toast('belay: no settle is waiting for a confirm.'); return }
   const { action, id, reason } = p
@@ -479,6 +486,7 @@ async function settlePress($: Host, pressed: string): Promise<void> {
 // The operator looked (belay memory held) after an unknown outcome. The row is not opened at once: it is marked re-checking, stamped now, so only a read started after
 // this decides whether the note is still there; and not while a settle of it is still running.
 async function recheckNote($: Host, id: string): Promise<void> {
+  await update($, uiA, calm)
   if (settling.has(id)) { $.ui.toast(`belay: note ${shortId(id)} is being settled; wait for it to finish.`); return }
   const at = await $.clock.now()
   await update($, settledA, m => (m[id] && (m[id]!.pending !== true || at - m[id]!.at > PENDING_STALE_MS) ? { ...m, [id]: { label: 're-checking', at } } : m))
@@ -517,12 +525,13 @@ function acts($: Host): Act {
     seen: key => { void update($, uiA, u => (u.seen.includes(key) && !u.confirm ? u : { ...calm(u), seen: u.seen.includes(key) ? u.seen : [...u.seen, key].slice(-200) })) },
     close: () => { void update($, settleA, () => null); void update($, uiA, calm).then(() => setOpen($, false)) },
     toggle: () => { void update($, settleA, () => null); void update($, uiA, calm).then(() => read($, uiA)).then(u => setOpen($, !u.open)) },
+    ask: () => { void askReview($) },
     review: () => { void reviewPress($) },
     mem: a => { void memAct($, a) },
     settle: (action, id) => { void settleStart($, action, id) },
     reason: value => { void reasonSubmit($, value) },
     copy: () => { void copyCommand($) },
-    cancel: () => { void update($, settleA, () => null) },
+    cancel: () => { void update($, uiA, calm); void update($, settleA, () => null) },
     recheck: id => { void recheckNote($, id) },
     commit: id => { void settlePress($, id) },
     note: id => { void update($, settleA, () => null); void update($, uiA, u => ({ ...calm(u), openNote: u.openNote === id ? null : id })) }, // opening, switching or closing a note drops a pending settle

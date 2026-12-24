@@ -180,9 +180,9 @@ describe('what a note press may do', () => {
     const wd = await boot($, on, world(3))
     await openPane($, wd)
     const { ui } = await pane($)
-    await ui.press({ key: 'review' }) // asks
+    await ui.press({ key: 'review-ask' }) // asks
     await ui.press({ key: key(1) }) // any other press cancels
-    await ui.press({ key: 'review' }) // so this asks again, it does not dispatch
+    await expect(ui.press({ key: 'review' })).rejects.toThrow() // so there is nothing to start
     await later(wd, 100)
     expect(wd.spawned).toEqual([])
   })

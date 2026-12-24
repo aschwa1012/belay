@@ -151,9 +151,10 @@ function SettleRow({ E, cols, n, act, open, pend, done }: { E: Els; cols: number
 }
 
 // The memory section. Its heading carries the summary (how many are held, how many await the operator); under it the review lines,
-// the detail line, the awaiting notes with their buttons and the one review button. The first press of the review button turns the
-// line into a confirm; the second press (inside CONFIRM_MS) dispatches; the timeout or any other press cancels. This Button is the ONLY
-// caller of act.review, and act.review is the only way to the dispatch (index.tsx).
+// the detail line, the awaiting notes with their buttons and the review button. Pressed, that button asks: it becomes "cancel" at the same place, and the
+// question and the start button come under it. Claude Code keeps the mark at its place in the Tab order when a row changes, so a repeated or held Enter only
+// asks and cancels; the start takes a Tab or a click of its own (unless a row above leaves meanwhile: docs/known-limits.md). The timeout or any other press cancels too. The start Button is the ONLY caller of
+// act.review, and act.review is the only way to the dispatch (index.tsx).
 function Held({ E, snap, ui, now, act, cols, pend, settled }: Ctx) {
   const { Button } = E
   const hd = snap.held
@@ -182,11 +183,13 @@ function Held({ E, snap, ui, now, act, cols, pend, settled }: Ctx) {
         const bad = r.state === 'failed' // a review cut off (its claimant gone) is finished, so dim; only a failed one with a reason is red
         return wrapHard(reviewLine(r, now), Math.max(8, inner - 2)).map((t, j) => <Line E={E} w={inner} k={`hr${i}-${j}`} segs={[{ t: j === 0 ? '◇ ' : '  ', c: bad ? ERR : undefined, dim: !bad }, { t, c: bad ? ERR : undefined }]} />)
       })}
-      {hd && hd.count > 0 && wrapHard(asking && project ? confirmLine(hd, project, snap.runState === 'paused') : heldDetail(hd, now), Math.max(8, inner)).map((t, i) => <Line E={E} w={inner} k={`hl${i}`} segs={[{ t, c: asking ? ATTN : undefined, dim: !asking }]} />)}
+      {hd && hd.count > 0 && wrapHard(heldDetail(hd, now), Math.max(8, inner)).map((t, i) => <Line E={E} w={inner} k={`hl${i}`} segs={[{ t, dim: true }]} />)}
       {notes.map(n => <SettleRow E={E} cols={inner} n={n} act={act} open={n.id === openId} pend={pend} done={settledActive(settled[n.id], snap, n.id) ? settleEntryView(settled[n.id]!, now) : null} />)}
       {carriedAt !== null && <Line E={E} w={inner} k="awc" segs={[{ t: `list from ${hhmm(carriedAt)}`, dim: true }]} />}
       {more > 0 && wrapHard(`+${more} more · belay memory held --awaiting`, inner).map((t, i) => <Line E={E} w={inner} k={`awm${i}`} segs={[{ t, dim: true }]} />)}
-      {hd && project !== null && !busy && <Button key="review" plain label={asking ? '  ▸ press again to dispatch · any other press cancels' : `  ▸ review the held notes${Object.keys(hd.byProject).length > 1 ? ` (${project} first)` : ''}`} onPress={act.review} />}
+      {hd && project !== null && !busy && <Button key="review-ask" plain label={asking ? '  ▸ cancel' : `  ▸ review the held notes${Object.keys(hd.byProject).length > 1 ? ` (${project} first)` : ''}`} onPress={act.ask} />}
+      {hd && project !== null && asking && wrapHard(confirmLine(hd, project, snap.runState === 'paused'), Math.max(8, inner - 2)).map((t, i) => <Line E={E} w={inner} k={`hq${i}`} segs={[{ t: `  ${t}`, c: ATTN }]} />)}
+      {asking && <Button key="review" plain label="  ▸ start the review" onPress={act.review} />}
     </Section>
   )
 }

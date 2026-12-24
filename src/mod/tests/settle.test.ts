@@ -154,10 +154,25 @@ describe('the settle buttons', () => {
     await openPane($, wd)
     const { ui } = await pane($)
     await ui.press({ key: OPEN })
-    await ui.press({ key: 'review' }) // asks
+    await ui.press({ key: 'review-ask' }) // asks
     await ui.press({ key: KEY('archive') }) // any other press cancels
-    await ui.press({ key: 'review' }) // so this asks again, it does not dispatch
+    await expect(ui.press({ key: 'review' })).rejects.toThrow() // so there is nothing to start
     await later(wd, 100)
+    expect(wd.spawned).toEqual([])
+  })
+
+  test('every press of the settle takes the review question back: the row closes after them, and the mark can move onto the start button', async ($, on) => {
+    const wd = await boot($, on, { notices: waiting, settleReject: 'timed out' }) // an unknown outcome, so that the re-check button is drawn too
+    await openPane($, wd)
+    const { ui } = await pane($)
+    await ui.press({ key: OPEN })
+    for (const key of [KEY('archive'), `copy:${NOTE_ID}`, CANCEL, KEY('archive'), REASON('wrong'), REASON('outdated'), COMMIT, `recheck:${NOTE_ID}`]) {
+      await ui.press({ key: 'review-ask' })
+      await ui.press({ key })
+      await later(wd, 50)
+      await expect(ui.press({ key: 'review' })).rejects.toThrow()
+    }
+    expect(wd.settled.length).toBe(1)
     expect(wd.spawned).toEqual([])
   })
 

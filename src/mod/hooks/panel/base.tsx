@@ -17,7 +17,9 @@ export type Act = {
   seen: (key: string) => void
   close: () => void
   toggle: () => void
-  /** The memory line's one write action: the first press asks, the second dispatches (index.tsx). */
+  /** Ask whether to start the archive review, or take the question back. UI state only; it runs no process. */
+  ask: () => void
+  /** The memory line's one write action: the start button, drawn only while the question stands (index.tsx). */
   review: () => void
   /** A held note that waits on the operator: ask for a reason, confirm, then settle it (index.tsx). */
   /** A settle button of the open note: starts the reason stage. UI state only; it runs no process. */
