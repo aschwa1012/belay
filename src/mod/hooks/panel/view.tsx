@@ -127,15 +127,15 @@ function SettleRow({ E, cols, n, act, open, pend, done }: { E: Els; cols: number
           <Button key={`cancel:${n.id}`} plain label="  ▸ cancel" onPress={act.cancel} />
           {own!.whole ? <Button key={`copy:${n.id}`} plain label="  ▸ own reason: copy command" onPress={act.copy} /> : lines('own reason, in a terminal:', 'awo', { dim: true })}
           {lines(own!.text, 'awc', { dim: true })}
+          {lines('then add your reason in quotes', 'awr2', { dim: true })}
         </Box>
       ) : null}
       {mine && mine.stage === 'confirm' ? (
         <Box flexDirection="column">
           {wrapHard(settleConfirm(mine.action, n.id, mine.reason, n.title), Math.max(8, cols - 2)).map((t, i) => <Line E={E} w={cols} k={`awq-${n.id}-${i}`} segs={[{ t: `  ${t}`, c: ATTN }]} />)}
-          <Box>
-            <Button key={`cancel:${n.id}`} plain label="  ▸ cancel" onPress={act.cancel} />
-            <Button key={`commit:${n.id}`} plain label={`  ▸ ${mine.action} it`} onPress={() => act.commit(n.id)} />
-          </Box>
+          <Button key={`cancel:${n.id}`} plain label="  ▸ cancel" onPress={act.cancel} />
+          {/* Under cancel, not beside it: beside it is where a reason button was, and a double press there would confirm. */}
+          <Button key={`commit:${n.id}`} plain label={`  ▸ ${mine.action} it`} onPress={() => act.commit(n.id)} />
         </Box>
       ) : null}
       {open && done ? <Line E={E} w={cols} k={`awd-${n.id}`} segs={[{ t: `  ${done.label}`, dim: true }]} /> : null}

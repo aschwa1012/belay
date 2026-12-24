@@ -25,6 +25,13 @@ async function toConfirm(ui: any, action: string) {
   await ui.press({ key: KEY(action) })
   await ui.press({ key: REASON(WHY[action]!.at(-1)!) })
 }
+// the Box that holds the Button of this key
+const boxOf = (n: any, key: string, box: any = null): any => {
+  if (Array.isArray(n)) return n.map(x => boxOf(x, key, box)).find(Boolean) ?? null
+  if (!n || typeof n !== 'object') return null
+  if (n.type === 'Button' && (n.key === key || n.props?.key === key)) return box
+  return boxOf(n.children, key, n.type === 'Box' ? n : box)
+}
 const drawnWords = async (ui: any) => flat(leaves(await ui.drawn()).join(' '))
 
 describe('the settle buttons', () => {
@@ -57,7 +64,7 @@ describe('the settle buttons', () => {
       await ui.press({ key: KEY(action) })
       const row = leaves(await ui.drawn())
       expect(Object.values(WHY).flat().filter(w => row.includes(`  ▸ ${w}`))).toEqual(WHY[action]!) // this action's words and no other's
-      expect(await drawnWords(ui)).toContain(`belay memory held settle ${NOTE_ID} --${action} --data C:/d/.belay --reason "..."`)
+      expect(await drawnWords(ui)).toContain(`belay memory held settle ${NOTE_ID} --${action} --data C:/d/.belay --if-awaiting --reason then add your reason`)
       await ui.press({ key: REASON(reason) })
       expect(await drawnWords(ui)).toContain(flat(`${action[0]!.toUpperCase()}${action.slice(1)} "pid poll note" (08954ec7)? reason: ${reason}`))
       expect(wd.settled).toEqual([]) // nothing has run yet
@@ -83,8 +90,8 @@ describe('the settle buttons', () => {
       await ui.press({ key: KEY('release') })
       await ui.press({ key: `copy:${NOTE_ID}` })
       await later(wd, 50)
-      const cmd = `belay memory held settle ${NOTE_ID} --release --data "C:/a long folder/with a space/.belay" --reason "..."`
-      expect(wd.copies).toEqual([cmd])
+      const cmd = `belay memory held settle ${NOTE_ID} --release --data "C:/a long folder/with a space/.belay" --if-awaiting --reason`
+      expect(wd.copies).toEqual([`${cmd} `])
       expect(wd.toasts.at(-1)).toContain(said)
       expect(await drawnWords(ui)).toContain(cmd)
       expect(wd.writes).toEqual([]) // nothing reaches the prompt
@@ -285,6 +292,7 @@ describe('the pending stages wrap on a narrow pane', () => {
       const rows = leaves(await ui.drawn())
       expect(rows).toContain('  ▸ archive it')
       expect(rows).toContain('  ▸ cancel')
+      expect(boxOf(await ui.drawn(), COMMIT)?.props?.flexDirection).toBe('column') // on a line of its own, not beside cancel, where a reason was
     })
   }
 })

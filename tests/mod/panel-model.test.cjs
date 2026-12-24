@@ -208,11 +208,11 @@ test('settleCommand: safe to paste, by the rule of shell-arg.cjs, with the data 
   for (const v of ['n1', 'C:/a b/.belay', 'a,b', '-x', '', 'a"b', 'a\u201db', 'a;b', 'a$b', 'a`b', 'a%b', 'a&b', 'a\nb', '/home/x']) {
     assert.deepStrictEqual([M.pasteArg(v), M.pastePath(v)], [S.argOf(v), S.pathArgOf(v)], JSON.stringify(v));
   }
-  assert.deepStrictEqual(M.settleCommand('archive', 'n1', 'C:\\my work\\.belay'), { text: 'belay memory held settle n1 --archive --data "C:/my work/.belay" --reason "..."', whole: true });
-  assert.deepStrictEqual(M.settleCommand('release', 'n1', null), { text: 'belay memory held settle n1 --release --reason "..."', whole: true });
+  assert.deepStrictEqual(M.settleCommand('archive', 'n1', 'C:\\my work\\.belay'), { text: 'belay memory held settle n1 --archive --data "C:/my work/.belay" --if-awaiting --reason', whole: true });
+  assert.deepStrictEqual(M.settleCommand('release', 'n1', null), { text: 'belay memory held settle n1 --release --if-awaiting --reason', whole: true });
   const cut = M.settleCommand('reoffer', 'n1', 'C:/a$b');
   assert.strictEqual(cut.whole, false, 'a command that lacks the folder is not offered for copying');
-  assert.match(cut.text, /--reoffer --reason "\.\.\." \(add --data/);
+  assert.match(cut.text, /--reoffer --if-awaiting --reason \(add --data/);
 });
 
 test('launcherLine reads the error the real CLI prints to stderr', async () => {

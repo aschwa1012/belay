@@ -439,8 +439,8 @@ async function copyCommand($: Host): Promise<void> {
   const cmd = p && p.stage === 'reason' ? settleCommand(p.action, p.id, p.run.dataDir) : null
   if (!cmd || !cmd.whole) return
   let copied = false
-  try { copied = (await $.ui.copy({ text: cmd.text })).isCopied } catch { /* not copied */ }
-  $.ui.toast(copied ? 'belay: command copied. Paste it in a terminal and put your reason in place of the dots.' : 'belay: the command was NOT copied. It is in the panel, under the button.')
+  try { copied = (await $.ui.copy({ text: `${cmd.text} ` })).isCopied } catch { /* not copied */ }
+  $.ui.toast(copied ? 'belay: command copied. Paste it in a terminal and add your reason in quotes.' : 'belay: the command was NOT copied. It is in the panel, under the button.')
 }
 
 async function settlePress($: Host, pressed: string): Promise<void> {

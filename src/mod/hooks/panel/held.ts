@@ -183,12 +183,13 @@ const quoted = (v: string): string => (/[ ,]/.test(v) ? `"${v}"` : v)
 export const pasteArg = (v: string): string | null => (/^[A-Za-z0-9][A-Za-z0-9 .,_-]*$/.test(v) ? quoted(v) : null)
 export const pastePath = (p: string): string | null => (/^[A-Za-z0-9][A-Za-z0-9 .,_:/-]*$/.test(p) ? quoted(p) : null)
 
-// The same settle with a reason in the person's own words, to run in a terminal. --reason comes last: a line pasted only in part has no reason and is refused.
+// The same settle with a reason in the person's own words, to run in a terminal, --if-awaiting included as in settleArgs. It ends in --reason with no value: pasted
+// and run as it is, or pasted only in part, belay refuses it for want of a reason.
 // `whole` is false when a value is not safe to paste: the command then lacks it, the line says so, and it is not offered for copying.
 export function settleCommand(action: SettleAction, id: string, dataDir: string | null): { text: string; whole: boolean } {
   const note = pasteArg(id)
   const dir = dataDir ? pastePath(dataDir.replace(/\\/g, '/')) : null
-  const text = `belay memory held settle ${note ?? '<note-id>'} --${action}${dir ? ` --data ${dir}` : ''} --reason "..."`
+  const text = `belay memory held settle ${note ?? '<note-id>'} --${action}${dir ? ` --data ${dir}` : ''} --if-awaiting --reason`
   if (dataDir && !dir) return { text: `${text} (add --data and the run's data folder)`, whole: false }
   return { text, whole: note !== null }
 }
