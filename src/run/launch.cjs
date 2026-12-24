@@ -9,7 +9,7 @@ const path = require('node:path');
 const os = require('node:os');
 
 // Where the Claude Code and Codex CLI executables are found: exe-discovery.cjs (env, then config, then PATH).
-// belay needs Claude Code 2.1.280 or later (ready.cjs MIN_CLAUDE_CODE_VERSION). The executable itself, not
+// belay needs Claude Code 2.1.354 or later (ready.cjs MIN_CLAUDE_CODE_VERSION). The executable itself, not
 // the npm `claude.cmd` shim, since Node spawns no .cmd without a shell.
 const ED = require('./exe-discovery.cjs');
 const { isPathId, pathIdMessage } = require('../core/path-id.cjs'); // pure

@@ -122,7 +122,7 @@ function checkSessionFile(text, requested = {}) {
   else {
     facts.version = versioned.version;
     checks.push(compareVersions(facts.version, floor) < 0
-      ? fail('version', `Claude Code ${facts.version} is below the floor ${floor}`)
+      ? fail('version', `Claude Code ${facts.version} is below the floor ${floor}; update Claude Code`)
       : pass('version', facts.version));
   }
 

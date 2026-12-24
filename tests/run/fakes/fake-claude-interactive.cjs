@@ -6,7 +6,7 @@
 // Steering (FAKE_*): FAKE_HOLD_MS (default 1000), FAKE_EXIT_CODE (default 0), FAKE_LEAK=1 (a surface that
 // loads an instruction file, skills and a second MCP server), FAKE_NEVER_EXIT=1, FAKE_ORPHAN=1 (a grandchild
 // that outlives nothing it should), FAKE_NO_SESSION=1 (never writes the session file), FAKE_SESSION_DELAY_MS
-// (default 200), FAKE_RECORD_FILE (default: stub-record.json beside the debug file), FAKE_VERSION (2.1.293),
+// (default 200), FAKE_RECORD_FILE (default: stub-record.json beside the debug file), FAKE_VERSION (2.1.354),
 // FAKE_NO_FIRST=1 (no first message anywhere: no session file either), FAKE_NO_ASSISTANT=1 (a first message, no reply), FAKE_LATE_LEAK=1,
 // FAKE_NO_ORIGIN=1 (the user entry carries no origin or promptSource), FAKE_NO_DEBUG_PROMPT=1 (no cc_prompt_index line),
 // FAKE_NO_DEBUG_FILE=1 (never writes the debug file), FAKE_EMPTY_DEBUG=1 (writes it empty),
@@ -29,7 +29,7 @@ const model = arg('--model');
 const permissionMode = arg('--permission-mode');
 const effort = arg('--effort');
 const pluginDir = arg('--plugin-dir');
-const version = process.env.FAKE_VERSION || '2.1.293';
+const version = process.env.FAKE_VERSION || '2.1.354';
 const iso = () => new Date().toISOString();
 const encodeCwd = (cwd) => cwd.replace(/[^a-zA-Z0-9]/g, '-');
 

@@ -14,7 +14,8 @@
 //
 // The 300 ms cold-start budget (command table §5) is why nothing here spawns. A substrate binary is
 // checked by stat, and the evidence says so in as many words: this establishes that a file is on
-// disk at the path the launch table names, not that it runs.
+// disk at the path the launch table names, not that it runs. Claude Code's version is read from the
+// file itself (exe-version.cjs); where it cannot be read, the row says that it was not established.
 
 const fs = require('node:fs');
 
@@ -73,6 +74,17 @@ function storeChecks(dataDir) {
   return out;
 }
 
+// The Claude Code file that is there: too old is an error, since a run would be stopped at its launch check.
+function claudeRow(check, r, st, from) {
+  const { MIN_CLAUDE_CODE_VERSION: floor, compareVersions } = require('../run/ready.cjs');
+  const version = require('../run/exe-version.cjs').claudeVersion(r.path);
+  const extra = { path: r.path, source: r.source, bytes: st.size, version };
+  const file = `a file of ${st.size} bytes is at ${r.path} (${from})`;
+  if (!version) return row(check, OK, `${file}; stat only, so this does not establish that it runs or its version (belay needs Claude Code ${floor} or later: run that file with --version to check)`, extra);
+  if (compareVersions(version, floor) < 0) return row(check, ERROR, `Claude Code ${version} is at ${r.path} (${from}), and belay needs ${floor} or later: update Claude Code, or set BELAY_CLAUDE_EXE to a newer install`, extra);
+  return row(check, OK, `${file}; it says it is Claude Code ${version} (belay needs ${floor} or later). It was read, not started, so this does not establish that it runs`, extra);
+}
+
 function substrateChecks(found) {
   const L = require('../run/launch.cjs');
   const ED = require('../run/exe-discovery.cjs');
@@ -83,6 +95,7 @@ function substrateChecks(found) {
     if (!r.path) { out.push(row(check, MISSING, r.error, { path: null })); continue; }
     const st = statOf(r.path);
     const from = r.source === 'config' ? `configured in ${eff.source}` : r.source === 'env' ? `from ${ED.SPECS[which].env}` : 'found on PATH';
+    if (st && which === 'claude') { out.push(claudeRow(check, r, st, from)); continue; }
     out.push(st
       ? row(check, OK, `a file of ${st.size} bytes is at ${r.path} (${from}); stat only, so this does not establish that it runs`, { path: r.path, source: r.source, bytes: st.size })
       : row(check, MISSING, `nothing at ${r.path} (${from})`, { path: r.path, source: r.source }));
