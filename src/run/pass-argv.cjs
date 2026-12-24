@@ -8,7 +8,7 @@
 // settings file, its adapter by `--mcp-config` (the last MCP flag), the permission mode, the effort, the model, the instructions
 // file, and a denied list for the tools that start other agents or message other sessions (off unless the config allows them).
 // Account connectors are off by environment. A reviewer and a worker on a review task also get `--setting-sources user`. Stage jobs and
-// Codex stay on today's launch. A type's `deny_tools` (the researcher's command-running tools by default) join the denied list; a spawn's
+// Codex stay on today's launch. A type's `deny_tools` (the researcher's edit tools by default) join the denied list; a spawn's
 // narrowing is the one `--tools` (deny-tools.cjs).
 
 const WS = require('./worker-surface.cjs'); // pure

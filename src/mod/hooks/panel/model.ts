@@ -189,6 +189,12 @@ export function normNotices(json: unknown): BelayNotice[] {
       const more = (num(e.count) ?? paths.length) - Math.min(2, paths.length)
       const merged = !str(e.merged_into) ? 'not merged' : e.review_held === true ? 'merged, review holds' : e.review_held === false ? 'merged, no review holds' : 'merged'
       mk('changed', `${t}:${str(e.digest) ?? ''}`, `${t.slice(0, 8)} changes ${paths.slice(0, 2).map(p => clean(p, 60)).join(', ')}${more > 0 ? ` +${more}` : ''} · ${merged}`, '', str(e.command), w, t)
+    } else if (kind === 'researcher_changed') {
+      const paths = arr(e.paths).map(p => str(p)).filter((p): p is string => !!p)
+      if (!paths.length) continue
+      const n = num(e.count) ?? paths.length, many = arr(e.workers).length, more = n - Math.min(2, paths.length)
+      const where = e.own === true ? `in researcher ${w ?? '?'}'s own tree` : many > 1 ? `while ${many} researchers ran commands` : `while researcher ${w ?? '?'} ran a command`
+      mk('changed', w ?? '?', `${n} file${n === 1 ? '' : 's'} changed ${where} · ${paths.slice(0, 2).map(p => clean(p, 60)).join(', ')}${more > 0 ? ` +${more}` : ''}`, '', str(e.command))
     } else if (kind === 'run_paused') {
       mk('paused', str(e.run_id) ?? '?', `run paused${str(e.paused_by) ? ` by ${str(e.paused_by)}` : ''}`, str(e.run_id) ?? '', null, null)
     } else if (kind === 'notes_unembedded') {

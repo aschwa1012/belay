@@ -133,7 +133,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
   }
   const launch = (w, o) => require('./bind-launch.cjs').launchBound({ core, runId, root, mcpPath, writeRow, shutdownFlags }, w, () => launchNow(w, o)); // ADR 0045: one launch of a worker at a time, its bind opened first
   async function launchNow(w, { resume = null, prompt = null, path = 'spawn' } = {}) { // `path` ('spawn', 'message', 'restart') shapes the advice of an oversized-line refusal
-    const moved = PA.refresh(w, { defaults: agentDefaults, core }); if (moved && await moved) writeFilesFor(w); // the mode follows the worker's current type and task; a change rewrites its launch files. A run with no pass setting gets false, and no await
+    const moved = PA.refresh(w, { defaults: agentDefaults, core }); if (moved && await moved) writeFilesFor(w); require('./researcher-watch.cjs').begin(w, ctx); // the mode follows the worker's current type and task; a change rewrites its launch files. A run with no pass setting gets false, and no await
     try { GD.checkLaunch(w); } catch (e) { await GD.refuseLaunch(ctx, w, e, () => PI.pidLive(w)); } // sync and first (Codex's check-then-spawn stays one tick); only a refusal awaits
     const spec = LS.buildChecked(w, exeFor, { resume, prompt }, (sp) => AL.checkCommandLine(sp.exe, sp.args, { workerId: w.id, path })); // before any state change: an oversized line is refused, not thrown by spawn; a Codex prompt that does not fit goes on stdin
     w.argvHash = L.writeArgvJson(w.dir, spec);
@@ -476,7 +476,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
       const w = workers.get(worker_id);
       if (!w || !task_id) return false;
       if (scratch && w.substrate === 'codex') w.scratchDir = scratch; // a review given by task_assign: the folder the text names must be writable on the next turn; never cleared by a later task (it is the worker's own, removed at run close)
-      require('./lost-tasks.cjs').noteWorked(w); w.taskId = task_id; w.taskSpec = typeof spec === 'string' ? spec : ''; w.review = review || null; w.handbackRule = rule || ''; w.treeSentence = require('./tree-line.cjs').treeLine(task, w.substrate); LSET.add(w, lease_id, task_id, task);
+      require('./lost-tasks.cjs').noteWorked(w); w.taskId = task_id; w.taskSpec = typeof spec === 'string' ? spec : ''; w.review = review || null; w.handbackRule = rule || ''; w.treeSentence = require('./tree-line.cjs').treeLine(task, w.substrate); LSET.add(w, lease_id, task_id, task); require('./researcher-watch.cjs').begin(w, ctx);
       return true;
     },
     // The note-review brief for a verdict task assigned to this live worker (task_assign appends it, as a spawn does).
