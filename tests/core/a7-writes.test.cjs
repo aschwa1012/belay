@@ -66,7 +66,7 @@ test('two client processes x 100 stores: acked equals rows, and integrity is ok'
     // With the owner gone the file is quiescent, so integrity is checkable directly on the sandbox.
     const s = new Store(path.join(dir, 'memory.db'));
     try {
-      assert.deepStrictEqual(s.integrity(), ['ok']);
+      assert.strictEqual(s.p('PRAGMA integrity_check').get().integrity_check, 'ok');
       assert.strictEqual(s.count(), 2 * N);
     } finally { s.close(); }
   } finally {
