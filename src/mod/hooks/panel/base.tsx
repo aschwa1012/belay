@@ -4,7 +4,7 @@ import type { Elements } from 'claude-code'
 import type { BelayPanelMenu, BelayPanelSettle, BelayPanelSettled, BelayPanelSnap, BelayPanelUi } from '../../types/index'
 import { fitSegs, type Seg } from './model'
 import { cells, clipCells } from './wrap'
-import type { SettleAction } from './held'
+import type { AskKind, SettleAction } from './held'
 import type { MemAction } from './memory'
 import { headSeg } from './theme'
 
@@ -34,6 +34,10 @@ export type Act = {
   recheck: (id: string) => void
   /** The confirm button of the pending settle: the only way to the write (index.tsx). */
   commit: (id: string) => void
+  /** Ask whether to give a note to the orchestrator, or to take its decision back; pressed again, take the question back. UI state only: runs no process. */
+  askNote: (kind: AskKind, id: string) => void
+  /** The confirm of that question, the last button of the NOTES section: the only way to those two writes (index.tsx). */
+  confirmNote: () => void
   /** Open an awaiting note's line (its reason and buttons), or close it when it is the open one. UI state only: runs no process. */
   note: (id: string) => void
   /** The Memory menu's actions: tabs, routing picks and the confirmed writes (index.tsx memPress). */

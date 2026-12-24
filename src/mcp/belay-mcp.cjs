@@ -304,6 +304,7 @@ async function callTool(name, args) {
     if (action !== 'remove' && row && row.base == null && row.worktree && row.worktree.base_sha) return { ...row, base: row.worktree.base_sha };
     return row;
   }
+  if (name === 'memory_held_note' && args && (args.decision !== undefined || args.reason !== undefined)) return callCore('memory.heldDecide', args); // one tool: a decision writes, no decision reads
   if (name === 'worker_spawn') args = await spawnWorktree(args);
   if (route.via === 'core') {
     const row = require('./store-reply.cjs').explain(route.method, withDataNotice(route.method, await callCore(route.method, args)));

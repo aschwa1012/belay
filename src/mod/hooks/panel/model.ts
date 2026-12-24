@@ -21,7 +21,7 @@ export const DEFAULT_SETTINGS: BelaySettings = {
 export const DEFAULT_UI: BelayPanelUi = { open: false, selected: null, legend: false, foldOpen: false, noticesFold: false, groups: [], placed: false, seen: [], confirm: null, memTab: null, memConfirm: null, memNote: null, routeDraft: null }
 
 // Every press that is not the review button cancels a pending confirm.
-export const calm = (u: BelayPanelUi): BelayPanelUi => (u.confirm || u.memConfirm ? { ...u, confirm: null, memConfirm: null } : u)
+export const calm = (u: BelayPanelUi): BelayPanelUi => (u.confirm || u.memConfirm || u.ask ? { ...u, confirm: null, memConfirm: null, ask: null } : u)
 
 export const num = (x: unknown): number | null => (typeof x === 'number' && Number.isFinite(x) ? x : null)
 export const str = (x: unknown): string | null => (typeof x === 'string' && x !== '' ? x : null)

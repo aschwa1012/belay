@@ -95,16 +95,26 @@ async function restore(core, parsed) {
 
 // belay memory held [--project p] [--awaiting]: one line per held note (a read). belay memory held settle <id> ... [--if-awaiting]: the operator's settle (a write);
 // --if-awaiting settles only a hold that awaits the operator, checked in the write's own transaction (the panel always passes it).
+// settle --orchestrator hands the note to the running orchestrator; undo <id> takes back what it then decided.
 async function held(core, parsed) {
   const o = parsed.opts;
+  if (parsed.positional[0] === 'undo') {
+    const res = await core.memory.heldUndo({ id: parsed.positional[1], ...(o.reason === undefined ? {} : { reason: o.reason }) });
+    return { code: 0, text: `undone: the orchestrator's decision to ${res.decision} ${res.id}  receipt: ${res.receipt}\n  the note is held again, as before you handed it over\n`, json: res };
+  }
   if (parsed.positional[0] === 'settle') {
-    const res = await core.memory.heldSettle({ id: parsed.positional[1], action: o.action, reason: o.reason, ...(o.ifAwaiting ? { if_awaiting: true } : {}) });
+    const res = await core.memory.heldSettle({ id: parsed.positional[1], action: o.action, ...(o.reason === undefined ? {} : { reason: o.reason }), ...(o.ifAwaiting ? { if_awaiting: true } : {}) });
+    if (o.action === 'orchestrator') return { code: 0, text: `handed ${res.id} to the orchestrator of run ${res.run_id}  receipt: ${res.receipt}\n  ${res.run_paused ? 'the run is paused: it is told when the run resumes' : 'it is told now'}; the note stays held until it decides, and you can still settle it yourself\n`, json: res };
     const changed = [`hold ${res.held_row}: ${res.held ? res.held.body.state : '?'}`, `note ${res.id}: ${res.row ? res.row.namespace : '?'}`];
     const extra = res.settled ? ` (${res.settled.count} report${res.settled.count === 1 ? '' : 's'} settled, the note not verified)` : '';
     return { code: 0, text: `${res.action} ${res.id}: ${res.outcome}${extra}  receipt: ${res.receipt}\n  ${changed.join('\n  ')}\n`, json: res };
   }
   const res = await core.memory.held({ list: true, ...(o.project ? { project: o.project } : {}), ...(o.awaiting ? { awaiting: true } : {}) });
-  const lines = res.entries.map((e) => `${e.note_id}  ${e.state || 'held'}  ${e.kind}/${e.ground || 'none'}  rev ${e.rev}  ${e.reports} report${e.reports === 1 ? '' : 's'}${e.self_report ? ' (self)' : ''}  held ${e.runs_waited} run${e.runs_waited === 1 ? '' : 's'}${e.awaiting_operator ? `  AWAITS YOU: ${one(e.undecided && e.undecided.reason)}` : ''}  [${e.project}]  ${one(e.title)}`);
+  const lines = res.entries.map((e) => `${e.note_id}  ${e.state || 'held'}  ${e.kind}/${e.ground || 'none'}  rev ${e.rev}  ${e.reports} report${e.reports === 1 ? '' : 's'}${e.self_report ? ' (self)' : ''}  held ${e.runs_waited} run${e.runs_waited === 1 ? '' : 's'}${e.handed_over && e.handed_over.open ? `  WITH THE ORCHESTRATOR of run ${e.handed_over.run_id}` : e.awaiting_operator ? `  AWAITS YOU: ${one(e.undecided && e.undecided.reason)}` : ''}${e.handed_over && !e.handed_over.open ? `  back with you: ${one(e.handed_over.why)}` : ''}  [${e.project}]  ${one(e.title)}`);
+  if ((res.decided || []).length) {
+    lines.push('', 'decided by the orchestrator (to take one back: belay memory held undo <note-id>):');
+    for (const d of res.decided) lines.push(`${d.note_id}  ${d.decision === 'drop' ? 'dropped' : 'kept'}  ${when(d.at)}  run ${d.run_id}  reason: ${one(d.reason)}  [${d.project}]  ${one(d.title)}`);
+  }
   const head = `${res.total - (res.queued || 0)} held${res.queued ? `, ${res.queued} queued` : ''}, ${res.awaiting_operator || 0} awaiting the operator${res.truncated ? ' (first 200 listed)' : ''}`;
   return { code: 0, text: `${head}\n${lines.join('\n')}${lines.length ? '\n' : ''}`, json: res };
 }
@@ -128,7 +138,7 @@ async function archive(core, parsed) {
   return { code: 0, text, json: res };
 }
 
-const WRITES = { held: p => p.positional[0] === 'settle', restore: p => !p.opts.candidates, report: () => true, archive: () => true, promote: () => true, scrub: () => true, review: () => true, resolve: () => true };
+const WRITES = { held: p => p.positional[0] === 'settle' || p.positional[0] === 'undo', restore: p => !p.opts.candidates, report: () => true, archive: () => true, promote: () => true, scrub: () => true, review: () => true, resolve: () => true };
 const writes = parsed => !!(WRITES[parsed.sub] && WRITES[parsed.sub](parsed));
 
 module.exports = { VERB_FN: { proposals, held, restore, report, archive, promote, ...require('./cmd-memory-stages.cjs').VERB_FN }, writes };

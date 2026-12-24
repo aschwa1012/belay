@@ -1,12 +1,13 @@
 // The panel's drawing: the band, the pane and a plain fallback. Colours are theme keys only. Nothing
 // here fetches, writes or submits: a press only calls one of the `Act` handlers the caller passes.
 
-import type { BelayAwaitingNote, BelayEntry, BelayMemoryNotice, BelayPanelSettle, BelayPanelSnap } from '../../types/index'
+import type { BelayAwaitingNote, BelayEntry, BelayMemoryNotice, BelayPanelSettle, BelayPanelSnap, BelayPanelUi } from '../../types/index'
 import {
   bandLines, cacheSegs, ctxSegs, isBusy, isLive, markSeg, money, rowName, runLine, TONE,
   memoryTitleSegs, memoryFallbackSegs, staleLine, type Seg,
 } from './model'
 import { CONFIRM_MS, confirmLine, heldCount, heldDetail, heldLine, reviewLine, reviewProject, runningReview, SETTLE_ACTIONS, SETTLE_REASONS, settleCommand, settleConfirm, settleEntryView, settledActive, shortId } from './held'
+import { askLine, askOpen } from './held'
 import { cells, wordWrap, wrapHard } from './wrap'
 import { clip, INDENT, Line, Section, shortModel, type Act, type Ctx, type Els } from './base'
 import { Table } from './table'
@@ -97,7 +98,9 @@ function buttonRows<T extends string>(words: readonly T[], cols: number): T[][] 
 // A note waiting on the operator, one line: a mark, its short id, the title and why the review could not decide. A press opens it (state
 // only, nothing runs): the whole title and the whole reason on their own lines, then archive / release / reoffer. Only an open note has buttons.
 // One of the three asks why: a button per reason, cancel, and the command that takes a reason in the person's own words.
-function SettleRow({ E, cols, n, act, open, pend, done }: { E: Els; cols: number; n: BelayAwaitingNote; act: Act; open: boolean; pend: BelayPanelSettle | null; done: { label: string; unknown: boolean; pending: boolean } | null }) {
+// The fourth button gives the note to the orchestrator: pressed, it becomes "cancel" at the same place, and the confirm is the last button of the section
+// (Held). `ask` is that question when it is about this note.
+function SettleRow({ E, cols, n, act, open, pend, ask, done }: { E: Els; cols: number; n: BelayAwaitingNote; act: Act; open: boolean; pend: BelayPanelSettle | null; ask: BelayPanelUi['ask']; done: { label: string; unknown: boolean; pending: boolean } | null }) {
   const { Box, Text, Button } = E
   const mine = open && pend && pend.id === n.id ? pend : null // this note's settle in progress: the reason, then the confirm
   const own = mine ? settleCommand(mine.action, n.id, mine.run.dataDir) : null
@@ -120,6 +123,8 @@ function SettleRow({ E, cols, n, act, open, pend, done }: { E: Els; cols: number
       </Box>
       {open && n.title ? wrapHard(`"${n.title}"`, Math.max(8, cols - 2)).map((t, i) => <Line E={E} w={cols} k={`awt-${n.id}-${i}`} segs={[{ t: `  ${t}` }]} />) : null}
       {open && n.reason ? wrapHard(n.reason, Math.max(8, cols - 2)).map((t, i) => <Line E={E} w={cols} k={`awr-${n.id}-${i}`} segs={[{ t: `  ${t}`, dim: true }]} />) : null}
+      {open && n.givenTo !== undefined ? lines(`with the orchestrator of run ${shortId(n.givenTo)}; you can still settle it yourself`, 'awg', { dim: true }) : null}
+      {open && n.back ? lines(`back with you: ${n.back}`, 'awg', { dim: true }) : null}
       {/* The reasons and cancel stay in place at the confirm stage, and the confirm comes after them. Claude Code keeps the mark at its place in the Tab order when a
           row changes; the actions and the reasons have the first three places and the confirm the fourth or fifth, so a repeated Enter, like a repeated click, picks
           the same reason again. Only a Tab or a click of its own reaches the confirm. */}
@@ -144,8 +149,10 @@ function SettleRow({ E, cols, n, act, open, pend, done }: { E: Els; cols: number
         </Box>
       ) : null}
       {open && done ? <Line E={E} w={cols} k={`awd-${n.id}`} segs={[{ t: `  ${done.label}`, dim: true }]} /> : null}
-      {open && done && done.unknown ? <Button key={`recheck:${n.id}`} plain label="  ▸ re-check (after belay memory held)" onPress={() => act.recheck(n.id)} /> : null}
-      {open && !mine && !done && buttonRows(SETTLE_ACTIONS, cols).map((r, i) => <Box key={`awb-${n.id}-${i}`}>{r.map(a => <Button key={`${a}-${n.id}`} plain label={`  ▸ ${a}`} onPress={() => act.settle(a, n.id)} />)}</Box>)}
+      {open && done && done.unknown && !ask ? <Button key={`recheck:${n.id}`} plain label="  ▸ re-check (after belay memory held)" onPress={() => act.recheck(n.id)} /> : null}
+      {/* Once this note's question was confirmed the buttons stay (they refuse until the next read), so the confirm keeps its place in the Tab order. */}
+      {open && !mine && (!done || ask) && buttonRows(SETTLE_ACTIONS, cols).map((r, i) => <Box key={`awb-${n.id}-${i}`}>{r.map(a => <Button key={`${a}-${n.id}`} plain label={`  ▸ ${a}`} onPress={() => act.settle(a, n.id)} />)}</Box>)}
+      {open && !mine && (!done || ask) && <Button key={`orchestrator-${n.id}`} plain label={ask && !ask.sent ? '  ▸ cancel · asked below' : n.givenTo !== undefined ? '  ▸ with the orchestrator' : '  ▸ let the orchestrator decide'} onPress={() => act.askNote('orchestrator', n.id)} />}
     </Box>
   )
 }
@@ -156,7 +163,7 @@ function SettleRow({ E, cols, n, act, open, pend, done }: { E: Els; cols: number
 // asks and cancels; the start takes a Tab or a click of its own (unless a row above leaves meanwhile: docs/known-limits.md). The timeout or any other press cancels too. The start Button is the ONLY caller of
 // act.review, and act.review is the only way to the dispatch (index.tsx).
 function Held({ E, snap, ui, now, act, cols, pend, settled }: Ctx) {
-  const { Button } = E
+  const { Box, Button } = E
   const hd = snap.held
   const off = snap.memoryNotice
   if (!hd && !off) return null
@@ -171,6 +178,13 @@ function Held({ E, snap, ui, now, act, cols, pend, settled }: Ctx) {
   // The "+N more" count is the list's own: its total less the rows shown, from the one read. A list kept from an earlier round says when it was read instead.
   const more = list && !list.carried ? Math.max(0, list.total - notes.length) : 0
   const carriedAt = list?.carried && notes.length ? list.at : null
+  const ask = askOpen(ui, now)
+  const askOf = (kind: 'orchestrator' | 'undo', id: string) => (ask && ask.kind === kind && ask.id === id ? ask : null)
+  // The orchestrator's decisions. One just taken back keeps its row while the confirm's place is kept, so that place does not move up; the note's own row
+  // among those that wait does the same once it is listed.
+  const listed = hd?.decidedNotes ?? []
+  const decided = ask?.sent && ask.row && ![...listed, ...notes].some(d => d.id === ask.id) ? [...listed, ask.row] : listed
+  const moreDecided = Math.max(0, (hd?.decided ?? 0) - listed.length)
   const summary: Seg[] = [
     ...(off ? [{ t: 'off', c: ATTN } as Seg, ...(hd ? [{ t: ' · ', dim: true } as Seg] : [])] : []),
     ...(hd ? [{ t: hd.count > 0 ? heldCount(hd) : 'none held', dim: true } as Seg] : []),
@@ -184,12 +198,27 @@ function Held({ E, snap, ui, now, act, cols, pend, settled }: Ctx) {
         return wrapHard(reviewLine(r, now), Math.max(8, inner - 2)).map((t, j) => <Line E={E} w={inner} k={`hr${i}-${j}`} segs={[{ t: j === 0 ? '◇ ' : '  ', c: bad ? ERR : undefined, dim: !bad }, { t, c: bad ? ERR : undefined }]} />)
       })}
       {hd && hd.count > 0 && wrapHard(heldDetail(hd, now), Math.max(8, inner)).map((t, i) => <Line E={E} w={inner} k={`hl${i}`} segs={[{ t, dim: true }]} />)}
-      {notes.map(n => <SettleRow E={E} cols={inner} n={n} act={act} open={n.id === openId} pend={pend} done={settledActive(settled[n.id], snap, n.id) ? settleEntryView(settled[n.id]!, now) : null} />)}
+      {notes.map(n => <SettleRow E={E} cols={inner} n={n} act={act} open={n.id === openId} pend={pend} ask={askOf('orchestrator', n.id)} done={settledActive(settled[n.id], snap, n.id) ? settleEntryView(settled[n.id]!, now) : null} />)}
       {carriedAt !== null && <Line E={E} w={inner} k="awc" segs={[{ t: `list from ${hhmm(carriedAt)}`, dim: true }]} />}
+      {decided.map(d => {
+        const q = askOf('undo', d.id)
+        const said = settledActive(settled[d.id], snap, d.id) ? settleEntryView(settled[d.id]!, now).label : null
+        return (
+          <Box flexDirection="column" key={`dc-${d.id}`}>
+            {wrapHard(`orchestrator ${d.decision} ${shortId(d.id)}${d.title ? ` "${clip(d.title, 60)}"` : ''}: ${d.reason}`, Math.max(8, inner - 2)).map((t, i) => <Line E={E} w={inner} k={`dcl-${d.id}-${i}`} segs={[{ t: i === 0 ? '◇ ' : '  ', dim: true }, { t }]} />)}
+            {said ? <Line E={E} w={inner} k={`dcd-${d.id}`} segs={[{ t: `  ${said}`, dim: true }]} /> : null}
+            <Button key={`undo:${d.id}`} plain label={q && !q.sent ? '  ▸ cancel · asked below' : '  ▸ undo'} onPress={() => act.askNote('undo', d.id)} />
+          </Box>
+        )
+      })}
+      {moreDecided > 0 && wrapHard(`+${moreDecided} more decided by the orchestrator · belay memory held`, inner).map((t, i) => <Line E={E} w={inner} k={`dcm${i}`} segs={[{ t, dim: true }]} />)}
       {more > 0 && wrapHard(`+${more} more · belay memory held --awaiting`, inner).map((t, i) => <Line E={E} w={inner} k={`awm${i}`} segs={[{ t, dim: true }]} />)}
       {hd && project !== null && !busy && <Button key="review-ask" plain label={asking ? '  ▸ cancel' : `  ▸ review the held notes${Object.keys(hd.byProject).length > 1 ? ` (${project} first)` : ''}`} onPress={act.ask} />}
       {hd && project !== null && asking && wrapHard(confirmLine(hd, project, snap.runState === 'paused'), Math.max(8, inner - 2)).map((t, i) => <Line E={E} w={inner} k={`hq${i}`} segs={[{ t: `  ${t}`, c: ATTN }]} />)}
       {asking && <Button key="review" plain label="  ▸ start the review" onPress={act.review} />}
+      {/* Last in the section: opening or dropping this question moves no button that can ask it. */}
+      {ask && wrapHard(askLine(ask), Math.max(8, inner)).map((t, i) => <Line E={E} w={inner} k={`akq${i}`} segs={[{ t, c: ask.sent ? undefined : ATTN, dim: !!ask.sent }]} />)}
+      {ask && <Button key="confirm-note" plain label={ask.sent ? '  ▸ sent' : `  ▸ yes, ${ask.kind === 'undo' ? 'undo' : 'give'} ${shortId(ask.id)}`} onPress={act.confirmNote} />}
     </Section>
   )
 }
@@ -330,6 +359,7 @@ export function Fallback(c: Ctx) {
   if (snap.memoryNotice) lines.push(memoryFallbackSegs(snap.memoryNotice))
   if (snap.held) { // plain text: the review button is the terminal pane's alone
     for (const r of snap.held.reviews) lines.push([{ t: `◇ ${reviewLine(r)}`, c: WARN }])
+    if (snap.held.decided) lines.push([{ t: `◇ the orchestrator decided ${snap.held.decided} held note${snap.held.decided === 1 ? '' : 's'} · belay memory held` }])
     if (snap.held.count > 0) lines.push([{ t: `◇ ${heldLine(snap.held, now)}`, c: WARN }])
   }
   for (const n of snap.notices) lines.push([{ t: `${TONE[n.tone].glyph} ${n.text}`, c: TONE[n.tone].color, dim: ui.seen.includes(n.key) }])

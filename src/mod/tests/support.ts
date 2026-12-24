@@ -168,7 +168,7 @@ export function world(on: any, w: World) {
   on('ui.toast', ($: any, e: any) => { toasts.push(e.text); return { value: undefined } })
   on('process.run', async ($: any, e: any) => {
     if (e.argv.includes('panel-read')) return panelRead(e)
-    if (e.argv.includes('settle')) {
+    if (e.argv.includes('settle') || e.argv.includes('undo')) {
       settled.push([...e.argv])
       if (w.settleHold) await w.settleHold
       if (w.settleReject) return { deny: w.settleReject }
@@ -292,7 +292,7 @@ export function world(on: any, w: World) {
     parts.notices = await part('notices', 'notices', runArg, e.init?.cwd)
     if (parts.notices.timedOut) return done()
     const held = ((parts.notices.json?.events ?? []) as any[]).filter(x => x.kind === 'notes_held').at(-1)
-    if (held && Math.min(Number(held.count) || 0, Number(held.awaiting_operator) || 0) > 0) {
+    if (held && Math.min(Number(held.count) || 0, Number(held.awaiting_operator) || 0) + (Number(held.decided) || 0) > 0) {
       parts.awaiting = await part('memory held --awaiting', 'awaiting', [], e.init?.cwd)
       if (parts.awaiting.timedOut) return done()
     }
