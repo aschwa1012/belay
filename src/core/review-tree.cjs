@@ -175,7 +175,7 @@ async function snapshot(worktree, opts = {}) {
   sigs.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   out.count = sigs.length;
   out.hash = crypto.createHash('sha256').update(JSON.stringify(sigs)).digest('hex');
-  out.entries = sigs.length <= ENTRIES_MAX ? Object.fromEntries(sigs) : null;
+  out.entries = sigs.length <= (opts.entries_max || ENTRIES_MAX) ? Object.fromEntries(sigs) : null;
   if (opts.blobs) {
     const keep = sigs.length <= ENTRIES_MAX;
     out.blobs = keep ? await blobsOf(worktree, named, prepared, { deadline: dl }) : null; out.index = keep ? await indexOf(worktree, named, prepared, dl) : null;

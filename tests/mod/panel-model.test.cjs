@@ -104,6 +104,12 @@ test('a change to instruction files is a row, with the diff command, and is unse
   assert.strictEqual(M.unseenNotices(ns, M.DEFAULT_UI).length, 1);
 });
 
+test('files that changed while a researcher ran a command are a row, unseen until the list is opened', () => {
+  const ns = M.normNotices({ events: [{ kind: 'researcher_changed', ts: 1, worker_id: 'res-1', workers: ['res-1'], paths: ['a.js', 'b.js', 'c.js'], count: 3 }] });
+  assert.strictEqual(ns[0].text, '3 files changed while researcher res-1 ran a command · a.js, b.js +1');
+  assert.strictEqual(M.unseenNotices(ns, M.DEFAULT_UI).length, 1);
+});
+
 test('parseMemoryNotice and buildSnapshot: the no-project notice rides the settings read, survives a failed read and goes when belay stops reporting it', async () => {
   const F = await loadPanelModule('fetch');
   const notice = { title: 'Notes are on, but no project is set, so this run keeps no notes', why: 'Notes are per project.', fix: 'Add "memory": { "project": "<name>" } to belay.config.json.', config_line: '"memory": { "project": "<name>" }', short: 'set one: belay settings memory.project <name>' };

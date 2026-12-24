@@ -353,6 +353,7 @@ async function onTurnEnd(w, e, ctx) {
   for (const r of w.turnWaiters.splice(0)) {
     r({ usage: e.usage, checkpoint_id: checkpointId, is_error: e.is_error, paused: afterInterrupt, subtype: e.subtype });
   }
+  if (w.watch) await require('./researcher-watch.cjs').turnEnd(w, ctx); // files that changed while a researcher ran commands: recorded before the row that wakes
   // 6e-5 item 3: no row is written here while a park is under way — the exit handler's own write is the
   // only one a park ever produces, so the store never claims a non-live state for a still-live process.
   // Nor while a stop is under way: a turn ending after doStop's `stopping` row must not restate `running` over it
@@ -421,6 +422,7 @@ function attach(w, child, ctx) {
         const r = w.controlWaiters.get(e.request_id);
         if (r) { w.controlWaiters.delete(e.request_id); r(e); }
       }
+      if (w.watch) require('./researcher-watch.cjs').note(w, e); // when a researcher's commands ran
     }
     if (events.length) refreshRow(w, ctx);
   };

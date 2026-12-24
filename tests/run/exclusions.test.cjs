@@ -72,7 +72,7 @@ test('exclusions: from the config file through the agent-defaults file, a pass l
     await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-res', agent_type: 'researcher' }); // a researcher and a reviewer launch in pass mode too: one flag, no repeated name
     const ra = argvOf('w-res'); const rl = ra[ra.indexOf('--disallowedTools') + 1].split(',');
     assert.equal(ra.filter((a) => a === '--disallowedTools').length, 1);
-    assert.ok(rl.length === new Set(rl).size && rl.includes('PowerShell') && rl.includes('NotebookEdit') && rl.includes('Agent'), 'agent tools, the type\'s deny list and the exclusions in one value');
+    assert.ok(rl.length === new Set(rl).size && rl.includes('Write') && rl.includes('NotebookEdit') && rl.includes('Agent'), 'agent tools, the type\'s deny list and the exclusions in one value');
     await assert.rejects(() => m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-narrow', allowed_tools: ['Read', 'notebookedit'] }), (e) => e.code === 'E_ARGS' && /notebookedit/.test(e.message), 'a spawn cannot allow a tool the user excluded, in any letter case');
     const PO = require('../../src/run/pass-orchestrator.cjs'); // the headless orchestrator takes the same lists (the top level plus agents.orchestrator.exclude)
     const po = PO.options({ mode: 'pass', defaults });

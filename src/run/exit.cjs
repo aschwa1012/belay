@@ -76,7 +76,7 @@ function settle(w, code, signal, establishedBy, ctx) {
   w.exitCode = code;
   w.exitSignal = signal;
   require('./cost-carry.cjs').noteExit(w); // a clean exit saved the session total (cost-carry.cjs)
-  w.settled = true;
+  w.settled = true; if (w.watch) require('./researcher-watch.cjs').ended(w); // no command of a researcher runs past its process
   const child = w.child; // captured before clearing: the deferred close listener below still needs it
   // fix round (verifier failure 1, manager.test.cjs regression): named so worker.cjs's own exit handler
   // can still recognise this same child's later 'exit' event as this record's once `w.child` reads null

@@ -31,7 +31,7 @@ const PASS = { types: {}, path: null, surface: 'pass' };
 const argvOf = (sb, id) => JSON.parse(fs.readFileSync(path.join(sb.data, 'workers', id, 'argv.json'), 'utf8')).spec.args;
 const after = (args, flag) => args[args.indexOf(flag) + 1];
 
-test('pass: a researcher launches in pass mode with both shells denied, and its start check refuses one in the init', async () => {
+test('pass: a researcher launches in pass mode with commands and without the edit tools, is told to change nothing, and its start check refuses an edit tool in the init', async () => {
   const sb = sandbox();
   const core = createFakeCore(); const m = mgr(sb, core, PASS); let c = null;
   const RES = 'Read,Glob,Grep,WebFetch,WebSearch'; // the researcher's locked list
@@ -40,9 +40,10 @@ test('pass: a researcher launches in pass mode with both shells denied, and its 
     const check = () => {
       const args = argvOf(sb, 'w-res');
       assert.ok(!args.includes('--tools') && !args.includes('--strict-mcp-config'), 'a researcher is no longer locked in pass mode');
-      assert.equal(after(args, '--disallowedTools'), [...PA.SUBAGENT_TOOLS, 'Bash', 'PowerShell', 'Monitor'].join(','));
+      assert.equal(after(args, '--disallowedTools'), [...PA.SUBAGENT_TOOLS, 'Edit', 'Write', 'NotebookEdit'].join(','));
     };
     check();
+    assert.match(m._worker('w-res').firstMessage, /change nothing in the project/);
     await m.restart({ worker_id: 'w-res' });
     check(); // a relaunch computes it again
     // a researcher on a review task is still pass mode, and launches on the user source only, with its deny list and no --tools
@@ -52,20 +53,20 @@ test('pass: a researcher launches in pass mode with both shells denied, and its 
     await m.restart({ worker_id: 'w-flip', first_turn_timeout_ms: 30000 });
     const flip = argvOf(sb, 'w-flip');
     assert.equal(after(flip, '--setting-sources'), 'user');
-    assert.ok(!flip.includes('--tools') && /Monitor/.test(after(flip, '--disallowedTools')));
+    assert.ok(!flip.includes('--tools') && /NotebookEdit/.test(after(flip, '--disallowedTools')));
     // a launch by an adapter whose config is locked (the one way left to a locked launch of a pass worker) uses the researcher's locked
     // list, never the six; a narrowing with nothing in that list refuses the launch
-    await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-empty', agent_type: 'researcher', allowed_tools: ['Edit'] });
+    await m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-empty', agent_type: 'researcher', allowed_tools: ['Bash'] });
     await m.stop({ worker_id: 'w-res', mode: 'kill', timeout_ms: 8000 });
     await m.stop({ worker_id: 'w-empty', mode: 'kill', timeout_ms: 8000 });
     c = mgr(sb, core, { types: {}, path: null, surface: null });
     await c.restart({ worker_id: 'w-res', first_turn_timeout_ms: 30000 });
     assert.equal(after(argvOf(sb, 'w-res'), '--tools'), RES);
-    await assert.rejects(() => c.restart({ worker_id: 'w-empty', first_turn_timeout_ms: 30000 }), (e) => e.code === 'E_ARGS' && /Edit/.test(e.message));
-    process.env.FAKE_SURFACE = 'pass-extras'; // lists PowerShell
+    await assert.rejects(() => c.restart({ worker_id: 'w-empty', first_turn_timeout_ms: 30000 }), (e) => e.code === 'E_ARGS' && /Bash/.test(e.message));
+    process.env.FAKE_SURFACE = 'six-tools'; // lists Edit
     await assert.rejects(
       () => m.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-res2', agent_type: 'researcher' }),
-      (e) => e.code === 'E_NO_READY' && /PowerShell/.test(e.detail.reason),
+      (e) => e.code === 'E_NO_READY' && /Edit/.test(e.detail.reason),
     );
     delete process.env.FAKE_SURFACE;
     assert.deepStrictEqual(AD.parseAgentsBlock({ researcher: { deny_tools: [] }, coder: { deny_tools: ['NotebookEdit'] } }).value, { researcher: { deny_tools: [] }, coder: { deny_tools: ['NotebookEdit'] } });
@@ -96,7 +97,7 @@ test('pass: a spawn narrows the built-ins with --tools, any name, kept across a 
     await a.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-all' });
     assert.ok(!argvOf(sb, 'w-all').includes('--tools'), 'no narrowing, no --tools');
     await assert.rejects(() => a.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-bad', allowed_tools: ['Read', 'Agent'] }), (e) => e.code === 'E_ARGS' && /denies/.test(e.message));
-    await assert.rejects(() => a.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-bad2', agent_type: 'researcher', allowed_tools: ['bash'] }), (e) => e.code === 'E_ARGS' && /bash/.test(e.message), 'a denied name in another case is refused too');
+    await assert.rejects(() => a.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-bad2', agent_type: 'researcher', allowed_tools: ['edit'] }), (e) => e.code === 'E_ARGS' && /edit/.test(e.message), 'a denied name in another case is refused too');
     // a locked launch of a narrowed pass worker uses the intersection of the narrowing and its type's locked list: never Edit, Write or Bash here
     await a.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-nf', allowed_tools: ['Read', 'NotebookEdit'] });
     await a.stop({ worker_id: 'w-nf', mode: 'kill', timeout_ms: 8000 });

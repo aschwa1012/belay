@@ -11,11 +11,11 @@
 const TP = require('./tool-policy.cjs'); // pure
 
 const FIELD = 'deny_tools';
-// What a type leaves out when the config says nothing. The researcher is denied the built-in tools that run commands or open network
-// connections: in a live run it reached the web through Bash with spoofed headers; PowerShell is a second shell, and Monitor runs a
-// shell command and opens WebSockets. A user's own MCP tool that runs commands is not named here (this list names built-ins only).
+// What a type leaves out when the config says nothing. The researcher is denied the tools that edit files: it looks, runs commands
+// and tests, and reports. That is no fence, since a command can write anything: its first message asks it not to (task-body.cjs), and belay
+// says when files changed while its commands ran (researcher-watch.cjs).
 // Every other type denies nothing beyond the agent and messaging tools.
-const BUILTIN = Object.freeze({ researcher: Object.freeze(['Bash', 'PowerShell', 'Monitor']) });
+const BUILTIN = Object.freeze({ researcher: Object.freeze(['Edit', 'Write', 'NotebookEdit']) });
 
 // The shape of a built-in tool name. A name that starts with `mcp__` is an MCP tool: not a built-in, so not this module's.
 const isName = (t) => typeof t === 'string' && /^[A-Za-z][A-Za-z0-9]*$/.test(t);

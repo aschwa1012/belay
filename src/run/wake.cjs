@@ -174,7 +174,10 @@ function wakeBody(event) {
   // ADR 0058: the hand-back's evaluation, as facts, sized so the whole text fits the interactive wake budget.
   const te = event.turn_error; // the substrate's own word for the error, never worker output; the head is never cut, the clause after it is
   const head = te ? `belay: worker ${event.worker_id} ended turn ${event.turn} in an error${te.subtype ? ` (${te.subtype})` : ''}.` : `belay: worker ${event.worker_id} finished turn ${event.turn}.`;
-  return require('./release-eval.cjs').turnEndText(head, '', event.evaluated, event.evaluating);
+  const RE = require('./release-eval.cjs'), whole = RE.turnEndText(head, '', event.evaluated, event.evaluating), f = event.files_changed;
+  if (!f) return whole;
+  const { tail } = require('../core/researcher-changes.cjs'), room = RE.WAKE_TEXT_MAX - Buffer.byteLength(whole, 'utf8'), t = tail(f, room); // files that changed while a researcher ran commands
+  return Buffer.byteLength(t, 'utf8') <= room ? whole + t : RE.turnEndText(head, t, event.evaluated, event.evaluating); // no room beside the evaluation: that gives way to the count
 }
 
 // A worker this run manager (via the orchestrator's own adapter) launched is mid-turn on the store's

@@ -447,7 +447,7 @@ async function enrichWakes(core, runId, events, seen, { holdMs = 0, now = Date.n
     const seq = Math.max(...evs.map((e) => Number(seen.get(e.task_id)) || Number(e.seq) || 0));
     out.push({ event: 'evaluated', worker_id: `eval:${evs[0].task_id}`, turn: 0, seq, task_id: evs[0].task_id, ...(evs.length > 1 ? { task_ids: evs.map((e) => e.task_id) } : {}), text });
   }
-  return out;
+  return require('../core/researcher-changes.cjs').onTurnEnds(core, runId, out, workers); // a researcher's turn end says which files changed while it ran commands
 }
 
 // The receipt of a settled forecast: a ledger event (kind release_forecast), once per forecast, whether or not a wake carried it.
