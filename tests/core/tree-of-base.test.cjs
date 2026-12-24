@@ -66,14 +66,13 @@ test('a task in the tree of merged work passes on its own change, made alone or 
   assert.strictEqual(tasks[0].base, w.judged, 'nothing reviewed or merged the second task yet, so the start is still the merged work');
 });
 
-test('work a review refused is not charged to the new task, and the merge still refuses to take it', async () => {
+test('work whose review is cancelled after the new task is made stays charged to it, so it cannot be merged unseen', async () => {
   const w = await first();
-  await review(w.id, 'refuted');
+  const r = await orch.task.create({ spec: 'review the first', depends_on: [w.id], acceptance: { verdict: true } });
   const t = await second(w);
-  const done = await build(t, w.tree);
-  assert.strictEqual(done.state, 'done', JSON.stringify(done.results.checks));
-  const e = await rejectsCode(orch.integration.merge({ task_ids: [t.id] }), 'E_PRECONDITION');
-  assert.strictEqual(e.detail.sharer_task_id, w.id);
+  await orch.task.cancel({ task_id: r.id });
+  assert.deepStrictEqual(outsideOf(await build(t, w.tree)), [w.file]);
+  await rejectsCode(orch.integration.merge({ task_ids: [t.id] }), 'E_PRECONDITION');
 });
 
 test('unreviewed work, a cancelled task\'s commits and uncommitted files stay charged to the new task', async () => {

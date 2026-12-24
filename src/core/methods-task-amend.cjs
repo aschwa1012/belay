@@ -113,8 +113,8 @@ function treeOf(E, id, runTop, caller) {
 
 // Where a task made with `tree_of` and no `base` starts: the newest commit in the tree that finished work on its branch was judged on, so that work's files
 // are not charged to the new task. Never the head itself: a cancelled task's commits, or commits nobody judged, stay the new task's to answer for, since
-// its merge takes them. Finished work with no review, no plan and no merge is not a start either: the merge would take it with nobody having looked at it.
-// Work whose review or plan holds it back is a start, since the merge itself refuses it (sharer-held.cjs). -> the arguments, with `base` when one is found.
+// its merge takes them. Finished work is a start only when it is merged or its review holds: neither can be taken back. A review still open or refuted, or a
+// plan, can be withdrawn after the new task is made, and its merge would then take work nobody looked at. -> the arguments, with `base` when one is found.
 // A task a policy step makes states its own base or keeps the tree's, and a review is judged on its verdict: both are left as they are.
 async function withBase(E, caller, args) {
   if (typeof args.tree_of !== 'string' || args.base != null || (args.acceptance && args.acceptance.verdict === true)) return args;
@@ -122,12 +122,12 @@ async function withBase(E, caller, args) {
   const src = rows.current(E.store, 'task', args.tree_of);
   const rec = src && require('./methods-worktree.cjs').active(src);
   if (!rec || !rec.branch || !rec.base_sha) return args;
-  const J = require('./judged.cjs'), TD = require('./task-derived.cjs'), SH = require('./sharer-held.cjs');
+  const J = require('./judged.cjs'), TD = require('./task-derived.cjs');
   const ctx = TD.context(E);
   const settled = J.onBranch(E, src).filter((t) => {
     if (t.acceptance && t.acceptance.verdict === true) return false;
     const d = TD.of(t, ctx);
-    return !!d.review || (d.integration && d.integration.state === 'merged') || !!SH.planOf(E, t, ctx);
+    return (d.review && d.review.state === 'holds') || (d.integration && d.integration.state === 'merged');
   }).map(J.judgedOf);
   if (!settled.length) return args;
   const trees = new Set(settled.map((j) => j.tree).filter(Boolean)), heads = new Set(settled.filter((j) => !j.tree).map((j) => j.head)); // as judged.cjs commitOf: the content, or an old row's head
