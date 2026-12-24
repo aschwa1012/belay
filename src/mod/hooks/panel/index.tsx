@@ -418,7 +418,7 @@ async function memAct($: Host, a: MemAction): Promise<void> {
 //   2. a reason button (act.reason -> reasonSubmit) moves to the confirm stage, which shows the exact reason. The reason buttons stay, and pick again;
 //   3. the confirm button (act.confirm -> settlePress) is the ONLY way to the write: `belay memory held settle <id> --<action> --reason <text>`;
 //   4. cancel, closing or opening a note, the note leaving the list or a change of run clears the pending state (the settleA atom).
-// The reason is one argv element. Steps 1 and 2 and cancel run no process. A note can also be given to the orchestrator: askNote and confirmNote, below.
+// The reason is one argv element. Steps 1 and 2 and cancel run no process. A note can also be given to the orchestrator: askNote and askPress, below.
 const settling = new Set<string>() // note ids whose settle is running
 
 async function settleStart($: Host, action: SettleAction, id: string): Promise<void> {
@@ -470,13 +470,13 @@ async function settlePress($: Host, pressed: string): Promise<void> {
     if (!(now?.held?.awaitingNotes ?? []).some(n => n.id === id)) { $.ui.toast(`belay: note ${shortId(id)} no longer awaits you, so it was not settled.`); return }
     const r = await resolveCli($, watch)
     if ('error' in r) { $.ui.toast(`belay: the note was not settled: ${r.error}`); return }
-    await writeNote($, watch, r.cli, id, 'settle', settleArgs(action, id, reason))
+    await writeNote($, watch, r.cli, id, null, settleArgs(action, id, reason))
   } finally { settling.delete(id) }
 }
 
-// Run one write on a held note and say how it ended. Called from settlePress and confirmNote, with the note's id in `settling`, and from nowhere else.
-// Returns the outcome as the row's own word.
-async function writeNote($: Host, watch: BelayPanelWatch, cli: string[], id: string, what: 'settle' | AskKind, args: string[]): Promise<string> {
+// Run one write on a held note and say how it ended. Called from settlePress and askPress, with the note's id in `settling`, and from nowhere else.
+// Returns the outcome as the row's own word. `asked`: the question askPress answered; null for a settle.
+async function writeNote($: Host, watch: BelayPanelWatch, cli: string[], id: string, asked: AskKind | null, args: string[]): Promise<string> {
   // Written BEFORE the process runs: a hot reload that drops this function mid-settle leaves the note refused, as an unknown outcome, not open to a second settle.
   const t0 = await $.clock.now()
   await update($, settledA, m => ({ ...m, [id]: { label: 'settling…', at: t0, pending: true as const } }))
@@ -484,7 +484,7 @@ async function writeNote($: Host, watch: BelayPanelWatch, cli: string[], id: str
   let line = SETTLE_UNKNOWN // the command was started and did not answer (a timeout included): it may have written
   try {
     const res = await $.process.run(argvFor(cli, args, watch.dataDir), { timeoutMs: START_TIMEOUT_MS, ...(cwd ? { cwd } : {}) })
-    line = settleLine(res.exitCode, res.stdout, res.stderr, what)
+    line = settleLine(res.exitCode, res.stdout, res.stderr, asked)
   } catch { /* unknown */ }
   $.ui.toast(line)
   await markSettled($, id, line)
@@ -492,7 +492,7 @@ async function writeNote($: Host, watch: BelayPanelWatch, cli: string[], id: str
 }
 
 // Giving a note to the orchestrator, and taking its decision back. Two buttons, so that no repeat of one press can write: askNote (the note's own button)
-// asks and, pressed again, takes the question back; confirmNote (the last button of the section, drawn only while the question stands) writes. After the
+// asks and, pressed again, takes the question back; askPress (the last button of the section, drawn only while the question stands) writes. After the
 // write a button that does nothing keeps that place, so a repeated Enter there does not move on to the button below it.
 async function askNote($: Host, kind: AskKind, id: string): Promise<void> {
   const now = await $.clock.now()
@@ -509,7 +509,7 @@ async function askNote($: Host, kind: AskKind, id: string): Promise<void> {
   await update($, uiA, u => ({ ...calm(u), ask: { kind, id, title: about.title, at: now, ...(kind === 'undo' && row ? { row } : {}) } }))
 }
 
-async function confirmNote($: Host): Promise<void> {
+async function askPress($: Host): Promise<void> {
   const now = await $.clock.now()
   const ask = askOpen(await read($, uiA), now)
   if (!ask) return
@@ -582,7 +582,7 @@ function acts($: Host): Act {
     recheck: id => { void recheckNote($, id) },
     commit: id => { void settlePress($, id) },
     askNote: (kind, id) => { void askNote($, kind, id) },
-    confirmNote: () => { void confirmNote($) },
+    confirmNote: () => { void askPress($) },
     note: id => { void update($, settleA, () => null); void update($, uiA, u => ({ ...calm(u), openNote: u.openNote === id ? null : id })) }, // opening, switching or closing a note drops a pending settle
   }
 }

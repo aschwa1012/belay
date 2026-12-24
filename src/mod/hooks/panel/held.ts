@@ -296,13 +296,13 @@ export const SETTLE_UNKNOWN = 'belay: outcome unknown: re-read with belay memory
 
 // What `belay memory held settle --json` printed, as one toast line. Only a definite refusal says "not settled": a timeout, a lost owner,
 // anything that may have committed, or output that is not a receipt says the outcome is unknown (a write lost after it was sent is not re-run).
-const REFUSED: Record<'settle' | AskKind, string> = { settle: 'note was not settled', orchestrator: 'note was not given to the orchestrator', undo: 'decision was not undone' }
-export function settleLine(exitCode: number, stdout: string, stderr: string, what: 'settle' | AskKind = 'settle'): string {
+const REFUSED: Record<AskKind, string> = { orchestrator: 'note was not given to the orchestrator', undo: 'decision was not undone' }
+export function settleLine(exitCode: number, stdout: string, stderr: string, asked: AskKind | null = null): string {
   let j: Record<string, unknown> | null = null
   try { j = obj(JSON.parse(stdout)) } catch { /* not a receipt */ }
   if (exitCode === 0 && j && str(j.id) && j.outcome === 'handed_over') return `belay: note ${shortId(String(j.id))}: ${GIVEN}${j.run_paused === true ? ' · the run is paused: it is told when the run resumes' : ''}`
   if (exitCode === 0 && j && str(j.id) && str(j.outcome)) return `belay: ${clean(String(j.action ?? 'settled'), 20)} ${shortId(String(j.id))}: ${clean(String(j.outcome), 40)}${str(j.receipt) ? ` · receipt ${clean(String(j.receipt), 80)}` : ''}`
   const err = cliError(stdout, stderr)
-  if (exitCode !== 0 && err && !err.unknown) return `belay: the ${REFUSED[what]} (exit ${exitCode}): ${err.code ? `${err.code}: ` : ''}${err.message}`
+  if (exitCode !== 0 && err && !err.unknown) return `belay: the ${asked ? REFUSED[asked] : 'note was not settled'} (exit ${exitCode}): ${err.code ? `${err.code}: ` : ''}${err.message}`
   return `${SETTLE_UNKNOWN}${err?.code ? ` (${err.code})` : ` (exit ${exitCode})`}`
 }
