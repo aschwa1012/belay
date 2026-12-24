@@ -246,9 +246,10 @@ function created(row) {
 function amendedView(row) {
   if (row && row.preview === true) return row; // a preview is not a task row: it is answered as it is (task-preview.cjs)
   if (row && Array.isArray(row.tasks)) return { ...row, tasks: row.tasks.map(amendedView) }; // a batch, ADR 0062: every top-level fact the core or the adapter added (agents, merge_checks, ...) stays; only the rows are viewed
-  if (row && row.worktree && row.worktree.path && !row.worktree.inherited_from && !row.worktree.removed_at) return taskWorktree(row); // a tree this call made
+  const amends = !!row && Array.isArray(row.amended) && row.amended.length > 0;
+  if (!amends && row && row.worktree && row.worktree.path && !row.worktree.inherited_from && !row.worktree.removed_at) return taskWorktree(row); // a tree this call made
   const out = created(row);
-  if (!out || typeof out !== 'object' || !Array.isArray(row.amended) || !row.amended.length) return out;
+  if (!amends) return out;
   const { amended, ...rest } = out;
   return { ...rest, acceptance: row.acceptance, replaced: amended };
 }
