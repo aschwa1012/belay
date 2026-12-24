@@ -169,7 +169,7 @@ function fakeCore(over = {}) {
   const core = {
     calls,
     closed: false,
-    run: { list: rec('run.list', { runs: [{ id: 'run-z', alive: true }] }) },
+    run: { list: rec('run.list', { runs: [{ id: 'run-z', alive: true }, { id: 'run-q', alive: false }] }) },
     memory: {
       search: rec('memory.search', { warning: null, results: [], scanned: 0, model: null, dim: null, modes_run: ['keyword'], modes_failed: [], absence_established: false }),
       list: rec('memory.list', { rows: [] }),
@@ -237,6 +237,22 @@ test('memory list with no --namespace covers what search covers: the project not
     assert.strictEqual(r.json.scope, scope);
     assert.match(r.text, text);
   }
+});
+
+test('memory search, list and export refuse a run id with no run row; a --namespace decides without one, and a run list that cannot be read claims nothing about the run', async () => {
+  for (const argv of [['search', 'loader', 'run-typo'], ['list', 'run-typo'], ['export', 'run-typo']]) {
+    const r = await runMem(argv, fakeCore());
+    assert.strictEqual(r.code, 1);
+    assert.match(r.text, new RegExp(`belay memory ${argv[0]}: no run row exists for run-typo`));
+  }
+  const named = await runMem(['list', 'run-typo', '--namespace', 'run/run-typo'], fakeCore());
+  assert.strictEqual(named.code, 0);
+  const unread = fakeCore();
+  unread.run.list = async () => { throw new Error('unreadable'); };
+  const u = await runMem(['list', 'run-typo'], unread);
+  assert.strictEqual(u.code, 0);
+  assert.match(u.text, /run list could not be read/);
+  assert.doesNotMatch(u.text, /lever is off/);
 });
 
 test('memory list says which part of the whole it shows when the page is cut', () => {

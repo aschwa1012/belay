@@ -37,7 +37,7 @@ function fakeCore(seedRows = []) {
   let n = 0;
   const core = {
     rows, calls,
-    run: { list: async () => ({ runs: [] }) },
+    run: { list: async () => ({ runs: [{ id: 'r1', alive: false }] }) },
     memory: {
       store: async (a) => {
         calls.store.push(a);
@@ -356,6 +356,26 @@ test('REAL export: a dead store is read from its copy, creating nothing, and the
   } finally { cleanup(dir); }
 });
 
+test('REAL export of a project says how many records of the run it leaves out: on stderr beside clean lines, in the receipt and in the JSON', async () => {
+  const dir = sandbox();
+  const dataDir = `${dir}/.belay`;
+  try {
+    const core = await openCore({ dataDir, caller: { role: 'orchestrator', run_id: 'run-p', pid: process.pid } });
+    try {
+      await core.run.attach({ adapter_pid: process.pid, project: 'acme', memory_levers: JSON.stringify({ project: 'acme', notes: true }) });
+      await core.memory.store({ namespace: 'run/run-p', text: 'decision: keep the old port', type: 'decision', embed: false });
+    } finally { await core.shutdownOwner(); await core.close(); }
+    const cli = (...a) => spawnSync(process.execPath, [CLI, 'memory', 'export', ...a, '--data', dataDir], { cwd: ROOT, windowsHide: true, encoding: 'utf8' });
+    const said = /1 record of run run-p .*belay memory export --namespace run\/run-p/;
+    const plain = cli();
+    assert.strictEqual(lines(plain.stdout).length, 1, 'only the header: the project has no rows');
+    assert.match(plain.stderr, said);
+    assert.match(cli('--out', `${dir}/x.jsonl`).stdout, said);
+    assert.strictEqual(JSON.parse(cli('--json').stdout).run_records_left_out, 1);
+    assert.strictEqual(cli('--namespace', 'run/run-p').stderr, '');
+  } finally { cleanup(dir); }
+});
+
 test('REAL import: an exported file round trips into another data dir through the real memory.store', async () => {
   const dir = sandbox();
   try {
@@ -472,7 +492,7 @@ test('REAL export then import: superseded and refuted rows do not come back live
     } finally { await c.shutdownOwner(); await c.close(); }
     assert.deepStrictEqual(await lasting(src), { index: 1 });
     for (const [file, extra] of [['live.jsonl', []], ['all.jsonl', ['--all']]]) {
-      const out = spawnSync(process.execPath, [CLI, 'memory', 'export', 'run-q', '--out', `${dir}/${file}`, '--data', src, ...extra], { cwd: ROOT, windowsHide: true, encoding: 'utf8' });
+      const out = spawnSync(process.execPath, [CLI, 'memory', 'export', '--namespace', 'run/run-q', '--out', `${dir}/${file}`, '--data', src, ...extra], { cwd: ROOT, windowsHide: true, encoding: 'utf8' });
       assert.strictEqual(out.status, 0, out.stderr);
     }
     assert.strictEqual(lines(fs.readFileSync(`${dir}/live.jsonl`, 'utf8')).length - 1, 1, 'only the live decision is exported');
