@@ -27,7 +27,7 @@ async function markStale(integrations, { createdOf = PROC.createdOf, ownerInfo =
   let owner = null;
   try { owner = ownerInfo ? ownerInfo() : null; } catch { owner = null; }
   let ownerCreated = owner && Number.isFinite(owner.created) ? Number(owner.created) : null;
-  if (owner && ownerCreated == null && owner.pid === process.pid && ownCreated) { try { ownerCreated = Number(await ownCreated()); } catch { ownerCreated = null; } }
+  if (owner && ownerCreated == null && owner.pid === process.pid && ownCreated) { try { const c = await ownCreated(); ownerCreated = c == null ? null : Number(c); /* a time that could not be read proves nothing */ } catch { ownerCreated = null; } }
   const stale = new Set(unproven);
   const t = now();
   for (const i of open) {

@@ -32,8 +32,8 @@ function rowOf(E, r, trig) {
   return null;
 }
 
-// -> { effect, partial, in_flight?, ended? }. `effect`: the merge has a result, and the step is done. `partial`: it has none; with `in_flight` the live store owner still
-// runs it. `ended`: the merge has a result, and the step ends on it as it would have in the live run (run/policy-merge-batch.cjs): { outcome, error, row_ref? }.
+// -> { effect, partial, in_flight?, ended? }. `effect`: the merge has a result, and the step is done. `partial`: it has none; with `in_flight` its pid is the live store
+// owner's (a read takes no process snapshot, so the executor's sweep tells a reused pid by its creation time, run/policy-stale.cjs). `ended`: the merge has a result, and the step ends on it as it would have in the live run (run/policy-merge-batch.cjs): { outcome, error, row_ref? }.
 function mergeEffect(E, r, trig) {
   const found = rowOf(E, r, trig);
   if (!found || !found.row) return NONE;
