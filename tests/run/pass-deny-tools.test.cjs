@@ -98,6 +98,7 @@ test('pass: a spawn narrows the built-ins with --tools, any name, kept across a 
     assert.ok(!argvOf(sb, 'w-all').includes('--tools'), 'no narrowing, no --tools');
     await assert.rejects(() => a.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-bad', allowed_tools: ['Read', 'Agent'] }), (e) => e.code === 'E_ARGS' && /denies/.test(e.message));
     await assert.rejects(() => a.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-bad2', agent_type: 'researcher', allowed_tools: ['edit'] }), (e) => e.code === 'E_ARGS' && /edit/.test(e.message), 'a denied name in another case is refused too');
+    await assert.rejects(() => a.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-bad3', allowed_tools: ['Read', '--setting-sources=user'] }), (e) => e.code === 'E_ARGS' && /not a built-in tool name/.test(e.message), 'a Claude Code option is refused, never passed on');
     // a locked launch of a narrowed pass worker uses the intersection of the narrowing and its type's locked list: never Edit, Write or Bash here
     await a.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-nf', allowed_tools: ['Read', 'NotebookEdit'] });
     await a.stop({ worker_id: 'w-nf', mode: 'kill', timeout_ms: 8000 });

@@ -2,7 +2,8 @@
 require('../helpers/tmp.cjs');
 // second-review-real.test.cjs -- what the orchestrator reads, through the real adapter (the fake executable stands in for Claude Code; no real
 // session starts), when a second review it made of the work has not answered and a fix has since been reviewed and held: task_list shows the work
-// `pending` with the review named and the panel counting it, not `holds`; once that review is cancelled the same read says `holds`.
+// `pending` with the review named and the panel counting it, not `holds`; once that review is cancelled the same read says `holds`, in the
+// short row of a finished task.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -61,7 +62,7 @@ test('a second review that has not answered keeps the work pending in task_list,
   assert.deepStrictEqual(before.panel, { of: 2, holds: 1, pending: 1 }, 'the lean view counts the pending reviews');
   const c = await ad.call('task_cancel', { task_id: R2, reason: 'not wanted' });
   assert.notStrictEqual(c.isError, true, JSON.stringify(c.structuredContent || c.content));
-  const after = (await rowOf(ad, X)).review;
-  assert.strictEqual(after.state, 'holds', JSON.stringify(after));
-  assert.strictEqual(after.id, R3);
+  assert.deepStrictEqual(await rowOf(ad, X), { id: X, state: 'done', review: 'holds' }, 'nothing is left to do on the work, so its row is the short one');
+  const whole = (await ad.call('task_list', { task_ids: [X] })).structuredContent.tasks[0].review;
+  assert.strictEqual(whole.id, R3, `the review that holds is named in the whole row: ${JSON.stringify(whole)}`);
 });

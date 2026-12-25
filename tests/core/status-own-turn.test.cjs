@@ -19,7 +19,7 @@ test('an open turn the row does not know about still raises degraded; a finished
     const file = path.join(dir, 'workers', 'w9', 'stream.jsonl');
     const call = JSON.stringify({ type: 'assistant', timestamp: new Date(Date.now() - 600000).toISOString(), message: { id: 'm', model: 'm', content: [{ type: 'tool_use', id: 't', name: 'Bash', input: { command: 'sleep 999' } }] } });
     fs.writeFileSync(file, `${call}\n`);
-    const old = new Date(Date.now() - 120000); fs.utimesSync(file, old, old);
+    const old = new Date(Date.now() - 400000); fs.utimesSync(file, old, old);
     let st = await c.status.get({});
     const by = (n) => st.rungs.find((r) => r.rung === n);
     assert.strictEqual(by('worker-responsive').established, false, 'a quiet stream with an open turn is a stall even when the row says mid_turn clear');

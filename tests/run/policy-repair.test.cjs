@@ -50,7 +50,7 @@ async function handBackFix(e, fixId) {
   return M.evaluate(e, fixId, true);
 }
 
-for (const by of ['retire', 'idle_stop']) {
+for (const by of ['retire', 'idle_stop', 'run_close']) {
   test(`the original scenario: two merged tasks, the merged head red, the red task's builder stopped by belay (${by}): it is restarted and fix_checks runs, no E8`, async () => {
     const e = await M.env({ label: `repair-stopped-${by}` });
     try {
@@ -85,7 +85,7 @@ test('a belay-stopped builder that cannot be restarted is replaced by a fresh co
 });
 
 // Every other stopper, and a row from before the column (null), is not undone; the exception names the stopper and the way out.
-for (const by of ['orchestrator', 'operator', 'pause', 'restart', 'run_close', 'unattributed', null]) {
+for (const by of ['orchestrator', 'operator', 'pause', 'restart', 'unattributed', null]) {
   test(`a builder stopped by ${by === null ? 'no recorded stopper (a row from before the column)' : by} is not revived: the exception names who and what the orchestrator can do`, async () => {
     const e = await M.env({ label: `repair-deliberate-${by}` });
     try {

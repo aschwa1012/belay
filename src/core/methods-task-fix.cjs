@@ -9,7 +9,7 @@ const rows = require('./rows.cjs');
 const RV = require('./review-verdicts.cjs');
 const PS = require('./policy-stamp.cjs');
 
-const SPEC_FINDINGS_MAX = 2000; // bytes of findings quoted into the default spec
+const { quoteFindings } = require('./finding-quote.cjs');
 
 function verdictDetail(review) {
   const checks = review.results && Array.isArray(review.results.checks) ? review.results.checks : [];
@@ -47,20 +47,18 @@ const inFull = (task) => (typeof task.spec === 'string' && task.spec.trim() ? `\
 // The work as first specified (the original task's spec, never a fix's, which would quote an earlier round) and the findings of
 // the refutations this fix answers, all of them current (ADR 0060 decision 5): a fix of a fix carries no earlier round's spec or
 // findings, and the spec does not grow with the rounds. Plain text: the ask in a line naming its task, then each review's summary
-// and its findings one to a line. The findings share one byte cap.
+// and its findings one to a line. The findings share one byte cap (finding-quote.cjs).
 function defaultSpec(refs, judged, original, E) {
-  const room = Math.floor(SPEC_FINDINGS_MAX / refs.length);
-  const said = refs.map((r) => {
+  const NL = '\n';
+  const FS = require('./finding-scope.cjs');
+  // A review that judged several tasks speaks about all of them: this task gets the findings that concern it (finding-scope.cjs), and is told so.
+  const given = refs.map((r) => {
     const detail = verdictDetail(r);
-    const NL = '\n';
-    // A review that judged several tasks speaks about all of them: this task gets the findings that concern it (finding-scope.cjs), and is told so.
-    const FS = require('./finding-scope.cjs');
     const covered = (Array.isArray(r.depends_on) ? r.depends_on : []).map((id) => rows.current(E.store, 'task', id)).filter(Boolean);
-    const sc = FS.scope(detail.findings, covered, judged, !!detail.scoped_to);
-    let lines = sc.findings.map(findingLine).filter(Boolean).map((l) => `- ${l}`).join(NL);
-    if (Buffer.byteLength(lines, 'utf8') > room) lines = `${Buffer.from(lines, 'utf8').subarray(0, room).toString('utf8')}...`;
-    return `${refs.length > 1 ? `Review ${r.id} said` : 'The reviewer said'}: ${detail.summary || '(no summary)'}${NL}${FS.header(r, covered, judged, sc)}${lines ? `Findings:${NL}${lines}` : ''}`.replace(/\n+$/, '');
+    return { r, detail, covered, sc: FS.scope(detail.findings, covered, judged, !!detail.scoped_to) };
   });
+  const quotes = quoteFindings(given.map((g) => ({ review_id: g.r.id, findings: g.sc.findings })), findingLine);
+  const said = given.map(({ r, detail, covered, sc }, i) => `${refs.length > 1 ? `Review ${r.id} said` : 'The reviewer said'}: ${detail.summary || '(no summary)'}${NL}${FS.header(r, covered, judged, sc)}${quotes[i] ? `Findings:${NL}${quotes[i]}` : ''}`.replace(/\n+$/, ''));
   const ask = `original ask, task ${original.id}, quoted in full below`;
   const work = original.id === judged.id ? `(${ask})` : `(a fix of task ${original.id}; ${ask})`;
   return `Fix the blocking findings of review ${refs.map((r) => r.id).join(', ')} on task ${judged.id} ${work}.\n${said.join('\n')}${inFull(original)}`;

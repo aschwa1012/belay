@@ -110,6 +110,15 @@ test('a review notice shows a short id once, the verdict and the reviewer', () =
   assert.strictEqual(n.taskId, id, 'the full id stays on the row for matching');
 });
 
+test('a verdict belay did not accept is no "holds" and no "refuted", and says why; a named task keeps its name', () => {
+  for (const verdict of ['holds', 'refuted']) {
+    const [n] = M.normNotices({ events: [{ kind: 'review_verdict', ts: 1, task_id: 'review-login-form', executable: false, passed: false, verdict, judged_by: 'rev-1', reason: 'worker rev-1 cannot judge its own work' }] });
+    assert.deepStrictEqual([n.tone, n.ids], ['changed', 'review-login-form']);
+    assert.match(n.text, /not accepted · rev-1 · worker rev-1 cannot judge/);
+  }
+  assert.deepStrictEqual(M.normNotices({ events: [{ kind: 'review_verdict', ts: 1, task_id: 't', executable: false, passed: false, verdict: null, reason: 'no handoff' }] }), [], 'a review with no verdict yet is not a notice');
+});
+
 test('a change to instruction files is a row, with the diff command, and is unseen until the list is opened', () => {
   const ns = M.normNotices({ events: [{ kind: 'instructions_changed', ts: 1, task_id: 'task-3', digest: 'd', paths: ['CLAUDE.md', '.mcp.json', 'web/CLAUDE.md'], count: 3, merged_into: 'main', review_held: true, command: 'git diff a b' }] });
   assert.strictEqual(ns[0].text, 'task-3 changes CLAUDE.md, .mcp.json +1 · merged, review holds');

@@ -32,8 +32,8 @@ test('a run that ends on a failed turn exits 1, names the cause and the open tas
     assert.match(text, /\nto continue: /);
 
     // The command as printed, without the folders: a temp folder's short name (~) is not safe to paste, so belay may leave it out.
-    assert.match(lineOf({ ...receipt.continue, command: null }, runId), /, with --continue/, 'the spec names its run id');
-    const again = spawnSync(process.execPath, [CLI, 'run', specPath, '--continue', '--data', dataDir, '--json'], { cwd: ROOT, encoding: 'utf8', windowsHide: true, timeout: 90000, env: { ...process.env, BELAY_CLAUDE_EXE: FAKE_CLAUDE } });
+    assert.ok(lineOf({ ...receipt.continue, command: null }, runId).includes(`, with --continue ${runId}`));
+    const again = spawnSync(process.execPath, [CLI, 'run', specPath, '--continue', runId, '--data', dataDir, '--json'], { cwd: ROOT, encoding: 'utf8', windowsHide: true, timeout: 90000, env: { ...process.env, BELAY_CLAUDE_EXE: FAKE_CLAUDE } });
     assert.strictEqual(again.status, 0, again.stderr);
     assert.strictEqual(JSON.parse(again.stdout).run_id, runId);
   } finally {
@@ -46,23 +46,30 @@ test('a run that ends on a failed turn exits 1, names the cause and the open tas
 
 const task = (id, over = {}) => ({ id, run_id: 'r1', state: 'done', policy: { review: { worker: 'rv' }, integrate: 'on_hold' }, depends_on: [], review: { state: 'holds', review_id: `${id}-review` }, integration: { state: 'merged', into: 'belay/integrate/r1' }, ...over });
 const left = (tasks) => leftOf({ task: { list: async () => ({ tasks }) } }, 'r1');
-const args = { runId: 'r1', argv: ['my spec.json', '--continue', '--effort', 'high'], positional: 'my spec.json', specPath: 'C:/p/my spec.json', runIdGiven: false };
+const args = { runId: 'r1', argv: ['my spec.json', '--effort', 'high'], positional: 'my spec.json', specPath: 'C:/p/my spec.json' };
 
-test('with every task done the line claims no more than that, names what is not reviewed or not merged, and gives no command', async () => {
+test('with every task done the line claims no more than that and names what is not reviewed or not merged', async () => {
   const say = async (tasks) => lineOf(blockOf({ ...args, left: await left(tasks) }), 'r1');
   const research = await say([task('research', { policy: null, review: null, integration: null })]); // the failed turn may have been the one that makes the build tasks
   assert.match(research, /Every task made so far is done; belay cannot tell whether more was planned\. Look first at research \(not reviewed\)\./);
   const noPlan = await say([task('a'), task('b', { policy: null, review: null, integration: { state: 'not_merged', into: null } })]);
   assert.match(noPlan, /Look first at b \(not reviewed, not merged\)\. Merged work is on belay\/integrate\/r1\./);
-  for (const line of [research, noPlan]) assert.doesNotMatch(line, /complete|closing report|belay run/);
+  for (const line of [research, noPlan]) assert.doesNotMatch(line, /complete|closing report/);
 });
 
-test('work that is refuted or not reviewed is unfinished, and the command is a plain new run, left out when a part is not safe to paste', async () => {
+test('a merge still waiting for the user\'s approval at the end is told, though every task is done and merged', async () => {
+  const l = await left([task('a')]);
+  const end = (expired) => attentionBlock({ wakes: [], left: l, expired });
+  assert.strictEqual(end(0).left, undefined, 'nothing left: no line');
+  const attention = end(1);
+  assert.match(lineOf(blockOf({ ...args, left: attention.left, attention }), 'r1'), /for your approval expired.*--continue r1/);
+});
+
+test('work that is refuted or not reviewed is unfinished, and the command carries the same run on, left out when a part is not safe to paste', async () => {
   const l = await left([task('a'), task('bad', { review: { state: 'refuted', review_id: 'x' } }), task('new', { review: null, integration: { state: 'not_merged', into: null } }), task('new-review', { state: 'open', acceptance: { verdict: true }, depends_on: ['new'] })]);
   assert.deepStrictEqual(l.unfinished, [{ task: 'bad', why: 'refuted' }, { task: 'new', why: 'not reviewed' }]);
   const c = blockOf({ ...args, left: l });
-  assert.strictEqual(c.command, 'belay run "C:/p/my spec.json" --effort high');
-  assert.match(lineOf(c, 'r1'), /a new run: .*name run r1 in its brief.*belay\/integrate\/r1/);
-  assert.match(lineOf(blockOf({ ...args, specPath: 'C:/p & q/my spec.json', left: l }), 'r1'), /the same belay run command as before \(/);
+  assert.strictEqual(c.command, 'belay run "C:/p/my spec.json" --effort high --continue r1');
+  assert.match(lineOf(blockOf({ ...args, specPath: 'C:/p & q/my spec.json', left: l }), 'r1'), /the same belay run command as before, with --continue r1 \(/);
   assert.match(attentionLine(attentionBlock({ wakes: [], endedEarly: 'exited', left: l })), /^needs a look: the orchestrator exited on its own, 2 unfinished tasks \(bad, new\)/);
 });

@@ -20,22 +20,22 @@ const codeOf = (e) => (e && e.code) || String(e);
 // measured there (the receipt's bytes are of what was moved, never of a path that could be swapped before the remove), and
 // removed only if the renamed entry is still a real directory with that identity. Otherwise it is renamed back if it can be,
 // and left alone. `{ removed, bytes, files, error? }`.
-function removeChecked(dataDir, dir, id) {
+function removeChecked(dataDir, dir, id, until = 0) {
   const root = SD.rootDir(dataDir);
   if (!root || !id) return { removed: false, bytes: 0, files: 0, error: 'not a real directory under a real scratch folder, so it was left alone' };
   const gone = path.join(root, SD.goneName(id, crypto.randomUUID()));
-  const moved = renameRetry(dir, gone);
+  const moved = renameRetry(dir, gone, until);
   if (moved !== true) return { removed: false, bytes: 0, files: 0, error: `it could not be moved aside (${moved}), so it was left alone` };
   return removeGone(gone, id, dir);
 }
 
 // An open handle (an editor, an indexer, a scanner) makes a rename fail for a moment on Windows: a few short tries, then the
-// code. True when it moved.
+// code. True when it moved. `until` (a time) goes on trying up to then: a reviewer's last command can outlive it by a second or two.
 const RENAME_TRIES = 3, RENAME_WAIT_MS = 100, BUSY = new Set(['EPERM', 'EBUSY', 'EACCES']);
-function renameRetry(from, to) {
+function renameRetry(from, to, until = 0) {
   for (let i = 1; ; i += 1) {
     try { fs.renameSync(from, to); return true; } catch (e) {
-      if (i >= RENAME_TRIES || !BUSY.has(e && e.code)) return codeOf(e);
+      if ((i >= RENAME_TRIES && Date.now() >= until) || !BUSY.has(e && e.code)) return codeOf(e);
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RENAME_WAIT_MS);
     }
   }
@@ -90,7 +90,7 @@ function ensure(dataDir, workerId, runId) {
 function isLink(p) { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } }
 
 // The first message's line naming the folder.
-const firstLine = (dir) => `\n\nYour scratch folder, outside the tree under review: ${dir}. Write probes and scratch files only there.`;
+const firstLine = (dir) => `\n\nYour scratch folder, outside the tree under review: ${dir}. Write probes and scratch files only there, and delete copies of the project when you are done with them.`;
 
 // The line naming the tree a review judges when the reviewer's working directory is another: a reused reviewer, or one spawned
 // elsewhere, would otherwise read and run in its own cwd. `review` is the core's assign answer block ({ tree, cwd }).
@@ -107,8 +107,11 @@ const treeLine1 = (review) => review && review.tree && review.cwd && !sameDir(re
 
 // Run close: remove every scratch folder this run made, or keep them with the lever, after sweeping `.gone-` leftovers. The
 // receipt's `review_scratch` block, or {} when there was nothing. A folder that fails a check is never touched; it is named.
-// The run's own (empty) folder is removed when every folder in it went; a non-empty one is never removed.
-function closeRun(dataDir, runId, levers) {
+// The run's own (empty) folder is removed when every folder in it went; a non-empty one is never removed. `waitMs`: how long, for all
+// folders together, a folder in use is tried again.
+const KEEP = '.keep'; // a file in the folder of a run with keep_review_scratch: a later run's start leaves that folder alone
+function closeRun(dataDir, runId, levers, { waitMs = 0 } = {}) {
+  const until = Date.now() + waitMs;
   const keep = !!(levers && levers.keep_review_scratch === true);
   const swept = sweep(dataDir);
   const rd = SD.runDir(dataDir, runId);
@@ -119,7 +122,8 @@ function closeRun(dataDir, runId, levers) {
     if (near) return { review_scratch: { kept: !!(levers && levers.keep_review_scratch === true), folders: [], removed_folders: 0, removed_bytes: 0, error: `the scratch folder "${near}" differs from the run id "${runId}" only by case, so it was left alone` } };
   }
   let ids = [];
-  if (rd) { try { ids = fs.readdirSync(rd).filter(SD.segment); } catch { ids = []; } }
+  if (rd) { try { ids = fs.readdirSync(rd).filter((n) => SD.segment(n) && n !== KEEP); } catch { ids = []; } }
+  if (rd && (!keep || !ids.length)) dropKeep(rd, !ids.length);
   if (!ids.length && !swept.length) return {};
   const folders = [];
   for (const id of ids.sort()) {
@@ -127,19 +131,73 @@ function closeRun(dataDir, runId, levers) {
     const dir = SD.scratchDir(dataDir, runId, id);
     if (!dir) { folders.push({ worker_id: id, path: SD.scratchOf(dataDir, runId, id), bytes: 0, files: 0, removed: false, error: 'not a real directory under the scratch folder of the data directory, so it was left alone' }); continue; }
     if (keep) { folders.push({ worker_id: id, path: dir, ...(SD.measure(dir) || { bytes: 0, files: 0 }), removed: false }); continue; }
-    folders.push({ worker_id: id, path: dir, ...removeChecked(dataDir, dir, id0) });
+    folders.push({ worker_id: id, path: dir, ...removeChecked(dataDir, dir, id0, until) });
   }
   if (!keep && folders.every((f) => f.removed)) { try { if (SD.runDir(dataDir, runId)) fs.rmdirSync(rd); } catch { /* not empty, or gone: left */ } }
   const gone = folders.filter((f) => f.removed);
+  // The mark is written again: without it the next run would remove what this receipt calls kept.
+  const unmarked = keep && ids.length ? mark(dataDir, runId) : null;
+  if (unmarked) return { review_scratch: { kept: false, error: `${ids.length} folder(s) are still in ${SD.scratchRoot(dataDir).split(path.sep).join('/')}/${runId}, but they could not be marked as kept (${unmarked}): copy away what you need, since a later run without keep_review_scratch removes them`, folders, removed_folders: 0, removed_bytes: 0 } };
   return { review_scratch: { kept: keep, folders, removed_folders: gone.length, removed_bytes: gone.reduce((n, f) => n + f.bytes, 0), ...(swept.length ? { swept } : {}) } };
 }
 
-// The text receipt's line, when the run made scratch folders.
+function dropKeep(rd, empty) { try { fs.rmSync(path.join(rd, KEEP), { force: true }); if (empty) fs.rmdirSync(rd); } catch { /* not empty, or gone: left */ } }
+
+// Writes the mark into the run's folder. Null when it is there, else why it is not.
+function mark(dataDir, runId) {
+  const rd = SD.runDir(dataDir, runId);
+  if (!rd) return 'not a real directory';
+  try { fs.writeFileSync(path.join(rd, KEEP), ''); return null; } catch (e) { return codeOf(e); }
+}
+
+// The start of a run, before any worker exists: the scratch of runs that have ended goes (a crash left it, or a program had a file in it
+// open), and this run's folder is marked when its own is to be kept. `ended` holds the ids of the runs whose end is recorded, `busy` the ids
+// of the workers that are not over (a parked reviewer, a process that still answers): a folder of any other run or worker is left.
+// `before(n)` is called with the number of runs whose scratch goes, before anything is removed. Returns { removed, bytes, left }.
+function startRun(dataDir, runId, levers, { ended = [], busy = [], before = () => {} } = {}) {
+  const out = { removed: 0, bytes: 0, left: [] };
+  const mine = path.join(SD.scratchRoot(dataDir), String(runId));
+  if (levers && levers.keep_review_scratch === true && SD.segment(runId)) {
+    try {
+      fs.mkdirSync(SD.scratchRoot(dataDir), { recursive: true });
+      if (SD.rootDir(dataDir)) { if (!isLink(mine)) fs.mkdirSync(mine, { recursive: true }); mark(dataDir, runId); }
+    } catch { /* not marked: this run's own close writes the mark again, or says that it could not */ }
+  }
+  const over = new Set(ended); over.delete(runId);
+  const waits = new Set(busy);
+  let names = [];
+  try { names = SD.rootDir(dataDir) ? fs.readdirSync(SD.rootDir(dataDir)) : []; } catch { return out; }
+  const note = (r, p) => { if (r.removed) { out.removed += 1; out.bytes += r.bytes; } else out.left.push({ path: p, error: r.error }); };
+  for (const s of sweep(dataDir)) note(s, SD.scratchRoot(dataDir).split(path.sep).join('/') + '/' + s.entry);
+  if (levers && levers.keep_review_scratch === true) return out; // the user keeps scratch: an older belay left no mark on what it kept, so no ended run's folder is judged
+  const todo = [];
+  for (const name of names.filter((n) => over.has(n))) {
+    const rd = SD.runDir(dataDir, name);
+    let ids = [];
+    try { ids = rd ? fs.readdirSync(rd) : []; } catch { continue; }
+    if (rd && !ids.includes(KEEP)) todo.push({ name, rd, ids: ids.filter((x) => SD.segment(x) && !waits.has(x)) });
+  }
+  const runs = todo.filter((t) => t.ids.length).length;
+  if (runs) before(runs);
+  for (const { name, rd, ids } of todo) {
+    for (const id of ids) {
+      const id0 = SD.identity(path.join(rd, id)); // taken BEFORE the check, as at a close
+      const dir = SD.scratchDir(dataDir, name, id);
+      if (dir) note(removeChecked(dataDir, dir, id0), dir);
+    }
+    try { if (SD.runDir(dataDir, name)) fs.rmdirSync(rd); } catch { /* not empty: left */ }
+  }
+  return out;
+}
+
+// The text receipt's lines, when the run made scratch folders: the summary, then each folder that should have gone and did not.
 function lines(receipt) {
   const s = receipt && receipt.review_scratch;
   if (!s) return [];
   if (s.error) return [`review scratch: ${s.error}`];
-  return [s.kept ? `review scratch: kept ${s.folders.length} folder(s) (keep_review_scratch)` : `review scratch: removed ${s.removed_folders} folder(s), ${s.removed_bytes} bytes`];
+  if (s.kept) return [`review scratch: kept ${s.folders.length} folder(s) (keep_review_scratch)`];
+  return [`review scratch: removed ${s.removed_folders} folder(s), ${s.removed_bytes} bytes`, ...leftLines(s.folders.filter((f) => !f.removed))];
 }
+const leftLines = (list) => list.map((f) => `review scratch not removed: ${f.path} (${f.error || 'a file in it is in use'}); the next run in this project tries again`);
 
-module.exports = { ensure, firstLine, treeLine, closeRun, lines, removeChecked, renameRetry, sweep, scratchOf: SD.scratchOf };
+module.exports = { ensure, startRun, leftLines, firstLine, treeLine, closeRun, lines, removeChecked, renameRetry, sweep, scratchOf: SD.scratchOf };

@@ -228,9 +228,9 @@ test('no signal: the newest notes, source newest', async () => {
   assert.strictEqual(r.candidates.total, 1);
 });
 
-// ---- the sinking seam ----
+// ---- notes_sink ----
 
-test('sinkFactor is a no-op: the ranking and the bytes are identical for notes_sink off, record and penalty, whatever was recorded', async () => {
+test('the ranking and the bytes are identical for notes_sink off, record and penalty, whatever was recorded', async () => {
   const space = fresh();
   const older = note(space, 'equal claim a gadget', [1, 0, 0], { created_at: 10 });
   const newer = note(space, 'equal claim a gadget too', [1, 0, 0], { created_at: 20 });
@@ -246,5 +246,4 @@ test('sinkFactor is a no-op: the ranking and the bytes are identical for notes_s
     assert.strictEqual(r.text, base.text, `notes_sink ${k}`);
     assert.deepStrictEqual(r.row_ids, base.row_ids);
   }
-  assert.strictEqual(R.sinkFactor({ id: newer, b: {} }, { lv: LEVERS.penalty, runId: 'x' }), 1);
 });

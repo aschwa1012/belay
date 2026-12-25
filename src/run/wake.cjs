@@ -162,18 +162,21 @@ function wakeText(event) {
   return event.rider ? text + '\n' + event.rider.text : text;
 }
 function wakeBody(event) {
-  if (event.event === 'note_refuted' || event.event === 'scrub_alarm' || event.event === 'evaluated' || event.event === 'pre_close' || event.event === 'budget_pause' || event.event === 'policy_digest' || event.event === 'policy_done' || event.event === 'instructions_changed' || event.event === 'time_bound' || event.event === 'stalled' || event.event === 'read_outage') return event.text; // evaluated: release-eval.cjs, facts, and for a review its quoted words (review-wake.cjs) // note-wake.cjs: belay's own record, built from the core's facts
+  if (event.event === 'note_refuted' || event.event === 'scrub_alarm' || event.event === 'held_handed_over' || event.event === 'evaluated' || event.event === 'pre_close' || event.event === 'budget_pause' || event.event === 'policy_digest' || event.event === 'policy_done' || event.event === 'instructions_changed' || event.event === 'time_bound' || event.event === 'stalled' || event.event === 'read_outage') return event.text; // evaluated: release-eval.cjs, facts, and for a review its quoted words (review-wake.cjs) // note-wake.cjs: belay's own record, built from the core's facts
   if (event.event === 'death') return deathText(event);
   if (event.event === 'operator_stop') return `belay: worker ${event.worker_id} was stopped by the operator after ${event.turn} finished turns; it takes no more turns unless restarted.`;
   if (event.event === 'silent') return require('./silent-wake.cjs').textOf(event); // ADR 0074 amendment 17
   // build step 6f, decision 3's own words, ids and facts only (ADR 0015 §2): no worker output.
   if (event.event === 'paused') {
-    return `belay: worker ${event.worker_id} was paused by ${event.paused_by} during turn ${event.turn}; ` +
-      `its process is parked and its session kept, and it takes no turn until the operator resumes it.`;
+    // The orchestrator lifts its own pause (pause-owner.cjs), the operator every other. That is said within the wake budget even with the longest id;
+    // a run pause's cause (`operator:<pid> [budget (...)]`) can be long, so it comes last, where a cut takes it.
+    const who = require('./pause-owner.cjs').isOrchestratorsPause(event.paused_by) ? 'you resume it (worker_resume)' : 'the operator resumes it';
+    const [, by, cause] = /^(\S+) \[([^]*)\]$/.exec(event.paused_by || '') || [null, event.paused_by, null];
+    return `belay: worker ${event.worker_id} was paused by ${by} during turn ${event.turn}; its session is kept, and it takes no turn until ${who}.${cause ? ` Cause: ${cause}.` : ''}`;
   }
   // ADR 0058: the hand-back's evaluation, as facts, sized so the whole text fits the interactive wake budget.
-  const te = event.turn_error; // the substrate's own word for the error, never worker output; the head is never cut, the clause after it is
-  const head = te ? `belay: worker ${event.worker_id} ended turn ${event.turn} in an error${te.subtype ? ` (${te.subtype})` : ''}.` : `belay: worker ${event.worker_id} finished turn ${event.turn}.`;
+  const te = event.turn_error, why = te && require('./turn-error.cjs').wordsOf(te); // belay's word for the cause or the substrate's own for the error, never worker output; the head is never cut, the clause after it is
+  const head = te ? `belay: worker ${event.worker_id} ended turn ${event.turn} in an error${why ? ` (${why})` : ''}.` : `belay: worker ${event.worker_id} finished turn ${event.turn}.`;
   const RE = require('./release-eval.cjs'), whole = RE.turnEndText(head, '', event.evaluated, event.evaluating), f = event.files_changed;
   if (!f) return whole;
   const { tail } = require('../core/researcher-changes.cjs'), room = RE.WAKE_TEXT_MAX - Buffer.byteLength(whole, 'utf8'), t = tail(f, room); // files that changed while a researcher ran commands

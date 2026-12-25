@@ -10,7 +10,7 @@ const path = require('node:path');
 const AD = require('../run/agent-defaults.cjs'); // pure; checks the --agent-defaults file
 
 const VALUE_FLAGS = new Set(['--role', '--run', '--data', '--worker-id', '--log', '--permit-wait-ms', '--worktree', '--agent-defaults', '--bind']);
-const BOOL_FLAGS = new Set(['--no-embed', '--experimental-worker-wait', '--permit', '--notes', '--stop-idle-on-done']);
+const BOOL_FLAGS = new Set(['--no-embed', '--permit', '--notes', '--stop-idle-on-done']);
 
 function die(reason) {
   process.stderr.write(`belay-mcp: ${reason}\n`);
@@ -46,9 +46,6 @@ function parseArgv(argv) {
         + 'See src/run/launch.cjs orchestratorLaunchArgv');
     }
     if (a === '--no-embed') { out.embed = false; continue; }
-    // Accepted and ignored. It gated a wait tool in an earlier probe, and the tool has since been retired (the orchestrator waits by the wake). Kept so older probe drivers
-    // that pass it still run against this adapter unchanged.
-    if (a === '--experimental-worker-wait') continue;
     // --permit is a worker adapter's flag; the role check runs once argv is fully parsed.
     if (a === '--permit') { out.permit = true; continue; }
     // --notes (ADR 0047): the run has the notes lever on, so this worker adapter lists the notes fields. The run manager

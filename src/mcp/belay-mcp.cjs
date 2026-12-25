@@ -28,7 +28,7 @@ const { withDataNotice } = require('./data-notice.cjs'); // invariant 8: a resul
 const { parseArgv, die } = require('./argv.cjs'); // identity from argv only; moved out to keep this file short
 
 const SERVER_NAME = 'belay';
-const SERVER_VERSION = '0.6.1';
+const SERVER_VERSION = '0.7.0';
 const DEFAULT_PROTOCOL = '2025-06-18';
 
 const opts = parseArgv(process.argv.slice(2));
@@ -304,6 +304,7 @@ async function callTool(name, args) {
     if (action !== 'remove' && row && row.base == null && row.worktree && row.worktree.base_sha) return { ...row, base: row.worktree.base_sha };
     return row;
   }
+  if (name === 'memory_held_note' && args && (args.decision !== undefined || args.reason !== undefined)) return callCore('memory.heldDecide', args); // one tool: a decision writes, no decision reads
   if (name === 'worker_spawn') args = await spawnWorktree(args);
   if (route.via === 'core') {
     const row = require('./store-reply.cjs').explain(route.method, withDataNotice(route.method, await callCore(route.method, args)));
@@ -380,7 +381,7 @@ async function handle(msg) {
       return send({ jsonrpc: '2.0', id, result });
     }
     try {
-      const row = await require('./call-budget.cjs').withinBudget(name, args, (async () => opts.role === 'orchestrator' && require('./views.cjs').isViewed(name) ? await require('./views.cjs').viewed(name, args, (a) => callTool(name, a), { call: callCore, dataDir: opts.dataDir, runId: opts.runId }) : (opts.role === 'worker' && name === 'lease_release' ? require('./views.cjs').leaseRelease(await callTool(name, args), args) : await callTool(name, args)))(), process.env, opts.role === 'orchestrator' ? require('./call-hooks.cjs').callHooks(callCore) : null); // ADR 0058 amendment 3: compact unless view debug; a worker's lease_release answer is compact too // call-budget.cjs: integrate and task_evaluate answer before the client's tool timeout
+      const row = await require('./call-budget.cjs').withinBudget(name, args, (async () => opts.role === 'orchestrator' && require('./views.cjs').isViewed(name) ? await require('./views.cjs').viewed(name, args, (a) => callTool(name, a), { call: callCore, dataDir: opts.dataDir, runId: opts.runId }) : opts.role === 'worker' && name === 'task_list' ? await require('./views-worker.cjs').call(args, (a) => callTool(name, a), { me: opts.workerId, runId: opts.runId }) : (opts.role === 'worker' && name === 'lease_release' ? require('./views.cjs').leaseRelease(await callTool(name, args), args) : await callTool(name, args)))(), process.env, opts.role === 'orchestrator' ? require('./call-hooks.cjs').callHooks(callCore) : null); // ADR 0058 amendment 3: compact unless view debug; a worker's lease_release answer is compact too // call-budget.cjs: integrate and task_evaluate answer before the client's tool timeout
       return send({ jsonrpc: '2.0', id, result: okResult(row) });
     } catch (e) {
       return send({ jsonrpc: '2.0', id, result: errResult(e) });

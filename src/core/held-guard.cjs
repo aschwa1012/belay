@@ -8,13 +8,15 @@
 // row of any kind, an unsupported queue row included) and the call has no authority for it.
 //
 // Authority is the call's context, carried by AsyncLocalStorage: the engine runs every write method inside `runAs(caller, ...)`, so it follows
-// the method across its awaits and never leaks into another call. Two authorities, nothing else:
+// the method across its awaits and never leaks into another call. Three authorities, nothing else:
 //   - the explicit operator: role operator and not the harness channel (the test memory.notePromote already uses). The human's own CLI command.
 //     The run's close stages run as the operator on the harness channel and get no blanket authority;
 //   - the archive review, one note at a time: `grant(kind, noteId, fn)` wraps ONE synchronous transaction of methods-memory-review.cjs, after
 //     its cites and bindings were checked, and covers ops on that one note. The token expires when the wrapper returns: a timer or an
 //     unawaited promise created inside it inherits the context but finds the token dead, so it has no authority (it cannot reuse one).
-// A caller with neither, or no context at all (a store used directly), is refused. A hostile process of the same user can still run the
+//   - the orchestrator's decision on a note the operator handed to it (held-hand-over.cjs): the same one-note, one-transaction grant, given after the
+//     hand-over on the hold was checked.
+// A caller with none of these, or no context at all (a store used directly), is refused. A hostile process of the same user can still run the
 // operator's own commands; belay's identity is the process's.
 
 const { AsyncLocalStorage } = require('node:async_hooks');

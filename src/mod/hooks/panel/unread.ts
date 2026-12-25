@@ -3,13 +3,20 @@
 
 import type { BelayNoticesUnread, BelayPanelSnap } from '../../types/index'
 import type { Ran } from './fetch'
-import { clean, obj, str } from './model'
+import { arr, clean, obj, str } from './model'
 
 const AGAIN = 'The panel reads again by itself; belay notices in a terminal shows the whole answer'
+
+// The kinds of notice a read left out because the panel asked for it without the notes (`--without-notes`); null for a full read.
+export const leftOutKinds = (json: unknown): string[] | null => {
+  const l = obj(obj(json)?.left_out)
+  return l ? arr(l.kinds).filter((k): k is string => typeof k === 'string') : null
+}
 
 // `part` is this round's notices read; null: the round ended before it. `prev` says whether an earlier round ever read them.
 export function noticesUnread(part: Ran | null, prev: BelayPanelSnap | null): BelayNoticesUnread | null {
   if (part && 'json' in part) {
+    if (leftOutKinds(part.json)) return prev?.noticesUnread ?? null // the notes were left out on purpose: what the last full read said of them stands
     const g = obj(obj(part.json)?.not_read)
     return g ? { gap: 'notes', why: clean(`Missing: ${str(g.what) ?? 'notes'}. ${str(g.why) ?? 'Reason not recorded'}`, 450), fix: clean(str(g.do) ?? AGAIN, 500) } : null
   }

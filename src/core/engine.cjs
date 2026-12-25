@@ -109,6 +109,10 @@ const METHODS = {
   'memory.held': { roles: ALL, kind: 'read', fn: lazy('./notes-held.cjs', 'held') },
   // The operator's own settlement of a held note (`belay memory held settle`): archive, release (reports settled, note not verified) or re-offer. The explicit operator only.
   'memory.heldSettle': { roles: ['operator'], kind: 'write', fn: lazy('./methods-memory-held-settle.cjs', 'heldSettle') },
+  // A held note the operator handed to the orchestrator (heldSettle, action orchestrator): what was handed over, the orchestrator's decision, and the operator's undo of it.
+  'memory.heldHandedOver': { roles: ORCH_OR_OPERATOR, kind: 'read', fn: lazy('./held-hand-over.cjs', 'heldHandedOver') },
+  'memory.heldDecide': { roles: ORCH, kind: 'write', fn: lazy('./held-hand-over.cjs', 'heldDecide') },
+  'memory.heldUndo': { roles: ['operator'], kind: 'write', fn: lazy('./held-undo.cjs', 'heldUndo') },
   // A report that a note is wrong, by the operator (`belay memory report`) or the orchestrator (`memory_report`): marked on the note and held for the archive review in one transaction, as a worker's report is. Never a worker.
   'memory.noteReport': { roles: ORCH_OR_OPERATOR, kind: 'write', fn: lazy('./methods-memory-note-report.cjs', 'noteReport') },
   // `belay memory embed --reembed`: which notes have a vector made from another template, and which of those can be rebuilt (a read).
@@ -213,7 +217,7 @@ const METHODS = {
   'policy.finish': { roles: ORCH_OR_OPERATOR, kind: 'write', fn: lazy('./policy-steps.cjs', 'finish') },
   'policy.list': { roles: ALL, kind: 'read', fn: lazy('./policy-steps.cjs', 'list') },
   'policy.log': { roles: ORCH_OR_OPERATOR, kind: 'read', fn: lazy('./policy-log.cjs', 'list') }, // the step log with each turn's cost, newest N
-  'policy.revisions': { roles: ORCH_OR_OPERATOR, kind: 'read', fn: lazy('./policy-revisions.cjs', 'revisions') }, // ADR 0073: the plan revision of each task version, for an amend's lift of a halt
+  'policy.revisions': { roles: ALL, kind: 'read', fn: lazy('./policy-revisions.cjs', 'revisions') }, // ADR 0073: the plan revision of each task version, for an amend's lift of a halt; the method refuses a run's worker
 };
 
 // The methods that read or write memory rows and are refused when the run's memory is off.
@@ -368,6 +372,7 @@ class Engine {
     if (run && run.ended_at != null) {
       throw err('E_ARGS', `${method}: run ${caller.run_id} has already ended, so a ${caller.role} launched for it writes nothing; nothing was written`, { method, run_id: caller.run_id, ended_at: run.ended_at, role: caller.role, run_ended: true });
     }
+    return run; // read for every such write, so dispatch can say that the run is paused (paused-run.cjs) without another read
   }
 
   async handle(method, params) {
@@ -388,7 +393,7 @@ class Engine {
     const args = { ...p };
     delete args.caller;
     if (method.startsWith('memory.')) require('./memory-reach.cjs').normalizeArgs(args); // one spelling per namespace before any routing or reach check
-    if (spec.kind === 'write' && !ENDED_RUN_EXEMPT.has(method)) this.assertRunOpen(caller, method);
+    const run = spec.kind === 'write' && !ENDED_RUN_EXEMPT.has(method) ? this.assertRunOpen(caller, method) : null;
     // ADR 0072 decision 3: a call made for a policy step is made under an open claim, whatever the method: a finished or foreign claim stamps nothing.
     if (spec.kind === 'write') require('./policy-stamp.cjs').openClaim(this, caller);
     const off = this.memoryOff(method);
@@ -399,6 +404,7 @@ class Engine {
     const out = spec.kind === 'write' ? await require('./held-guard.cjs').runAs(caller, () => spec.fn(this, caller, args)) : await spec.fn(this, caller, args);
     // ADR 0050 decision 4: a row written in a run whose pinned routing has heavy embedders is embedded by each of them before the call returns.
     if (spec.kind === 'write' && this.owner && this.owner.stopped !== true) { const HN = require('./heavy-notes.cjs'); if (HN.feeds(method)) await HN.afterWrite(this, caller, method, undefined, t0); }
+    if (run && run.paused_at != null) return require('./paused-run.cjs').told(method, run, out);
     return out;
   }
 }

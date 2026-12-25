@@ -140,6 +140,7 @@ describe('the Profiles tab', () => {
     expect(m.wd.menuWrites).toEqual([])
     expect(await m.text()).toContain('? set memory.profile to gpu-rerank: press the same button again to do it')
     const reads = m.wd.menuReads.length
+    await later(m.wd, 1000)
     await m.ui.press({ key: 'set:memory.profile:gpu-rerank' })
     await later(m.wd, 1500)
     expect(m.wd.menuWrites[0]!.slice(m.wd.menuWrites[0]!.indexOf('settings'), m.wd.menuWrites[0]!.indexOf('settings') + 3)).toEqual(['settings', 'memory.profile', 'gpu-rerank'])
@@ -152,6 +153,7 @@ describe('the Profiles tab', () => {
   test('with a live run, the profile toast names it and says it keeps the profile it started with', async ($, on) => {
     const m = await menuPane($, on, { menu: MENU({ live_runs: ['r-live-1'] }) })
     await m.ui.press({ key: 'set:memory.profile:gpu-rerank' })
+    await later(m.wd, 1000)
     await m.ui.press({ key: 'set:memory.profile:gpu-rerank' })
     await later(m.wd, 1500)
     expect(m.wd.toasts).toContain(`belay: memory.profile set to gpu-rerank (was "cpu-fast"); live runs keep theirs; next run only, spec overrides`)
@@ -180,6 +182,7 @@ describe('the Profiles tab', () => {
     const writeResult = () => ({ exitCode: 2, stdout: JSON.stringify({ error: 'memory.rerank_depth must be an integer from 1 to 200; nothing was written', usage: 'u' }), stderr: '' })
     const m = await menuPane($, on, { writeResult })
     await m.ui.press({ key: 'set:memory.rerank_depth:200' })
+    await later(m.wd, 1000)
     await m.ui.press({ key: 'set:memory.rerank_depth:200' })
     await later(m.wd, 10)
     expect(m.wd.toasts).toContain('belay: memory.rerank_depth was not written: memory.rerank_depth must be an integer from 1 to 200; nothing was written')
@@ -188,7 +191,7 @@ describe('the Profiles tab', () => {
 })
 
 describe('the Routing tab', () => {
-  const press = async (m: any, key: string, n = 1) => { for (let i = 0; i < n; i += 1) { await m.ui.press({ key }); await later(m.wd, 5) } }
+  const press = async (m: any, key: string, n = 1, gap = 5) => { for (let i = 0; i < n; i += 1) { await m.ui.press({ key }); await later(m.wd, gap) } }
 
   test('a row for the orchestrator, reviewer and coder with a GPU pick and a CPU-only pick, the other agent types under advanced, and the summed VRAM', async ($, on) => {
     const m = await menuPane($, on)
@@ -236,7 +239,7 @@ describe('the Routing tab', () => {
     await press(m, 'route:gpu:reviewer', 5)
     await press(m, 'route:cpu:reviewer', 3)
     expect(await m.text()).toContain('▸ save routing')
-    await press(m, 'route:save', 1)
+    await press(m, 'route:save', 1, 1000)
     expect(await m.text()).toContain('▸ press again to save the routing')
     expect(m.wd.menuWrites).toEqual([])
     await press(m, 'route:save', 1)
@@ -254,7 +257,7 @@ describe('the Routing tab', () => {
     expect(await m.text()).toContain('GPU gpu-rerank ▸')
     await press(m, 'route:gpu:reviewer', 3) // gpu-rerank is the sixth of eight options: three more presses wrap to run default
     await press(m, 'route:cpu:reviewer', 1) // cpu-rerank is the last CPU option: one more wraps to run default
-    await press(m, 'route:save', 2)
+    await press(m, 'route:save', 2, 1000)
     await later(m.wd, 100)
     expect(kinds(m.wd.menuWrites).map(a => a.slice(0, 7))).toEqual([['settings', '--set', 'memory.routing', 'null', '--set', 'memory.routing_cpu', 'null']])
   })
@@ -267,7 +270,7 @@ describe('the Routing tab', () => {
     const t = await m.text()
     expect(t).toContain('free memory unknown: not probed')
     expect(t).not.toContain('cannot save')
-    await press(m, 'route:save', 2)
+    await press(m, 'route:save', 2, 1000)
     await later(m.wd, 100)
     expect(m.wd.menuWrites.length).toBe(1)
   })
@@ -324,11 +327,13 @@ describe('the Models tab', () => {
     await tab(m, 'models')
     await m.ui.press({ key: `verify:${IDS.E4}` })
     expect(await m.text()).toContain('hash Qwen/Qwen3-Embedding-4B-GGUF against its table')
+    await later(m.wd, 1000)
     await m.ui.press({ key: `verify:${IDS.E4}` })
     await later(m.wd, 100)
     expect(kinds(m.wd.menuWrites)[0]!.slice(0, 5)).toEqual(['embedder', 'verify', '--gpu', '--model', IDS.E4])
     expect(m.wd.toasts).toContain(`belay: ${IDS.E4} verified`)
     await m.ui.press({ key: 'runtime:verify' })
+    await later(m.wd, 1000)
     await m.ui.press({ key: 'runtime:verify' })
     await later(m.wd, 100)
     expect(kinds(m.wd.menuWrites)[1]!.slice(0, 3)).toEqual(['embedder', 'verify', '--gpu'])
@@ -343,6 +348,10 @@ describe('the Models tab', () => {
     expect(m.wd.toasts.at(-1)).toBe(`belay: ${IDS.E4} is in use by next run (config); it was not deleted.`)
     await m.ui.press({ key: `delete:${JINA}` })
     expect(await m.text()).toContain('delete jinaai/jina-reranker-v1-tiny-en from belay\'s model cache (33 MB)')
+    for (let i = 0; i < 3; i++) { await m.ui.press({ key: `delete:${JINA}` }); await later(m.wd, 600) } // each too soon after the one before
+    expect(m.wd.menuWrites).toEqual([])
+    expect(m.wd.toasts.at(-1)).toContain('too soon')
+    await later(m.wd, 1000)
     await m.ui.press({ key: `delete:${JINA}` })
     await later(m.wd, 100)
     expect(kinds(m.wd.menuWrites)[0]!.slice(0, 3)).toEqual(['embedder', 'delete', JINA])
@@ -354,6 +363,7 @@ describe('the Models tab', () => {
     const m = await menuPane($, on, { writeResult })
     await tab(m, 'models')
     await m.ui.press({ key: `delete:${JINA}` })
+    await later(m.wd, 1000)
     await m.ui.press({ key: `delete:${JINA}` })
     await later(m.wd, 100)
     expect(m.wd.toasts.at(-1)).toContain('was not removed: x is in use by the current settings (run)')

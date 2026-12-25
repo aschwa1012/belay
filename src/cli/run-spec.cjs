@@ -116,18 +116,23 @@ function parseSpec(specPath, cwd, opts = {}) {
 
   const found = opts.found || C.discover(cwd);
   if (found.found && found.parse_error) return { error: `refusing to start: ${found.parse_error}` }; // its memory and agents defaults cannot be read
+  const names = require('./config-keys.cjs').check(found, spec, KNOWN_KEYS, { interactive: !!opts.interactive || spec.mode === 'interactive' }); // what the config holds that no run reads
+  if (names.error) return { error: names.error };
   const agents = AD.fromConfig(found);
   if (agents.error) return { error: agents.error };
   const levers = parseLevers(spec, { timeoutMs: numeric.timeout_ms, projectDir: found.found ? found.dir : C.writeDirOf(cwd), config: found.found ? { path: found.path, memory: found.config.memory, run: found.config.run } : null }); // ADR 0031 decisions 3 and 5
   if (levers.error) return { error: levers.error };
+  if (names.warning) levers.warnings = [...(levers.warnings || []), names.warning];
   const landedOn = require('./landed-on.cjs').resolve(spec, found);
   if (landedOn.error) return { error: landedOn.error };
   const modeKeys = RI.parseModeKeys(spec); // ADR 0037 decision 1
   if (modeKeys.error) return { error: modeKeys.error };
 
   const orch = AD.forOrchestrator(agents, { model: spec.model, effort: opts.effort || null, builtinModel: L.DEFAULT_ORCHESTRATOR_MODEL, interactive: !!opts.interactive || modeKeys.fields.mode === 'interactive' });
-  const runId = spec.run_id ? String(spec.run_id) : crypto.randomUUID();
-  if (!isPathId(runId)) return { error: pathIdMessage('run_id', runId) };
+  const contId = opts.continueId == null ? null : opts.continueId; // --continue <run-id>: the run to carry on, whatever the spec leaves out
+  if (contId !== null && spec.run_id && String(spec.run_id) !== contId) return { error: `--continue names run ${JSON.stringify(contId)} and the spec's run_id is ${JSON.stringify(String(spec.run_id))}: use the spec that run was started with` };
+  const runId = contId !== null ? contId : spec.run_id ? String(spec.run_id) : crypto.randomUUID();
+  if (!isPathId(runId)) return { error: pathIdMessage(contId !== null ? '--continue' : 'run_id', runId) };
   if (runId.length > RUN_ID_MAX) return { error: `run_id ${JSON.stringify(runId.slice(0, 50))} is ${runId.length} characters and the limit is ${RUN_ID_MAX}: belay's own job worker ids carry it (archreview-<run_id>-<time>) and must stay within 64` }; // it names the orchestrator's temp directory and prefixes job worker ids
   return {
     specPath: opts.defaultSpec ? null : specPath, shippedOnly: given.length === 0, worktree, promptFile, promptText, briefFile, briefText, runId, runIdGiven: !!spec.run_id, levers, landedOn: landedOn.value,

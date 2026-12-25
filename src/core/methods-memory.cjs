@@ -7,7 +7,8 @@
 const { err } = require('./errors.cjs');
 const rows = require('./rows.cjs');
 const { SOURCES, TYPE_RE, validId } = require('./memory-rows.cjs');
-const { redact, redactDeep } = require('./redact.cjs');
+const { redact } = require('./redact.cjs');
+const { redactDeep } = require('./redact-deep.cjs');
 const gate = require('./memory-note-gate.cjs');
 
 // ADR 0041 §5 and ADR 0040 §2: the project alias and a caller's reach live in memory-reach.cjs, a read module.

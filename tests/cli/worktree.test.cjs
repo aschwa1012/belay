@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { core, sandbox, cleanup, callerFor } = require('../core/helpers.cjs');
-const { makeRepo, write, commit, stageRuns, guarded } = require('../core/worktree-helpers.cjs');
+const { makeRepo, linkModules, git, write, commit, stageRuns, guarded } = require('../core/worktree-helpers.cjs');
 const test = guarded(nodeTest); // a longer hang guard than the runner's 60 s; see guarded
 
 const { openCore } = core('index.cjs');
@@ -102,7 +102,7 @@ test('create, list, merge and remove a task\'s worktree from the CLI', async () 
 
   const removed = await belay(['worktree', 'remove', t.id, '--data', data], repo);
   assert.strictEqual(removed.code, 0, removed.err);
-  assert.match(removed.out, /1 junction\(s\) unlinked first/);
+  assert.ok(removed.out.includes(`worktree ${w.path} removed;`), removed.out);
   assert.ok(!fs.existsSync(w.path));
   const again = await belay(['worktree', 'remove', t.id, '--data', data, '--json'], repo);
   assert.strictEqual(again.code, 1);
@@ -151,6 +151,63 @@ test('the operator sees unchecked and not merged work: in merge output and in be
   assert.deepStrictEqual(ia.elsewhere, [{ into: 'belay/integrate/cli-stop', state: 'merged' }]);
 });
 
+test('a merge into the checked-out branch exits 1, says the branch did not move, and its landing command works', async () => {
+  const t = await doneTask({ 'landed.txt': 'l\n' }, [keep]);
+  const head = git(repo, 'rev-parse', 'main');
+  const r = await belay(['worktree', 'merge', t.id, '--into', 'main', '--data', data], repo);
+  assert.strictEqual(r.code, 1, r.out);
+  assert.strictEqual(git(repo, 'rev-parse', 'main'), head);
+  assert.match(r.err, /main did not move/);
+  assert.ok(r.err.includes(`review at merge: ${t.id} not reviewed`), r.err);
+  const land = (x) => git(repo, 'merge', '-q', '--ff-only', /git merge --ff-only ([0-9a-f]+)\n/.exec(x.err)[1]);
+  write(repo, 'own.txt', 'o\n');
+  commit(repo, 'a commit of the user'); // main has moved: the line is refused, and the command gives a new one, as its text says
+  assert.throws(() => land(r));
+  assert.match(r.err, /run this belay command again/);
+  land(await belay(['worktree', 'merge', t.id, '--into', 'main', '--data', data], repo));
+  assert.ok(fs.existsSync(`${repo}/landed.txt`));
+});
+
+test('--no-evaluate into a branch of the user that is not checked out lands, says it was not checked, and exits 0', async () => {
+  const t = await doneTask({ 'quick.txt': 'q\n' }, [keep]);
+  git(repo, 'branch', 'feature/quick');
+  const r = await belay(['worktree', 'merge', t.id, '--into', 'feature/quick', '--no-evaluate', '--data', data], repo);
+  assert.strictEqual(r.code, 0, r.err);
+  assert.match(r.out, /merged, not checked/);
+  assert.strictEqual(git(repo, 'show', 'feature/quick:quick.txt'), 'q');
+});
+
+test('a removal that leaves files on disk names them and exits 1', async (c) => {
+  const copy = core('tree-modules-copy.cjs'), file = copy.file;
+  c.after(() => { copy.file = file; });
+  linkModules(); // a tree whose node_modules could not be copied: it has a link to the user's
+  const t = await doneTask({ 'left.txt': 'l\n' }, [keep]);
+  const w = (await orch.task.get({ task_id: t.id })).worktree;
+  fs.rmSync(git(w.path, 'rev-parse', '--absolute-git-dir'), { recursive: true, force: true }); // git no longer lists the tree
+  const r = await belay(['worktree', 'remove', t.id, '--data', data], repo);
+  assert.strictEqual(r.code, 1, r.out);
+  assert.ok(fs.existsSync(`${w.path}/left.txt`));
+  assert.ok(r.err.includes('NOT fully removed') && r.err.includes(w.path), r.err);
+  assert.ok(r.err.includes(`take out the link(s) ${w.path}/node_modules`), 'a link a hand delete could go through is named');
+});
+
+test('removing a tree already removed through a task that shared it says so', async () => {
+  const t = await doneTask({ 'shared.txt': 's\n' }, [keep]);
+  await orch.run.attach({ adapter_pid: process.pid, project_dir: repo }); // tree_of needs a run with a project directory
+  const other = await orch.task.create({ spec: 'same tree', tree_of: t.id, acceptance: { commands: [keep] } });
+  assert.strictEqual((await orch.task.evaluate({ task_id: other.id })).state, 'done');
+  const w = other.worktree.path;
+  fs.rmSync(git(w, 'rev-parse', '--absolute-git-dir'), { recursive: true, force: true }); // so the first removal leaves the files
+  assert.strictEqual((await belay(['worktree', 'remove', t.id, '--data', data], repo)).code, 1);
+  const left = await belay(['worktree', 'remove', other.id, '--data', data], repo);
+  assert.strictEqual(left.code, 1, left.out);
+  assert.ok(left.err.includes(`left on disk at ${w}`), left.err);
+  fs.rmSync(w, { recursive: true, force: true });
+  const r = await belay(['worktree', 'remove', other.id, '--data', data], repo);
+  assert.strictEqual(r.code, 0, r.err);
+  assert.match(r.out, new RegExp(`already removed, through task ${t.id}`));
+});
+
 test('the operator sees failed and unchecked merges in belay tasks', async () => {
   const notBoth = { argv: [process.execPath, '-e', "const f=require('fs');process.exit(f.existsSync('x.txt')&&f.existsSync('y.txt')?1:0)"] };
   const x = await doneTask({ 'x.txt': 'x\n' }, [notBoth]);
@@ -196,4 +253,5 @@ test('the merge text names each review state, and prints nothing false for an ea
   assert.match(t, /merge checks were not run/);
   assert.doesNotMatch(mergeText(row([e('a', null)], { existing: true })), /review at merge|were not run/, 'an earlier plan merge handed back');
   assert.doesNotMatch(mergeText(row([e('a', null)], { checks: [{ argv: ['x'], task_ids: ['a'], passed: true, run_level: true }], passed: true })), /were not run/);
+  assert.match(mergeText(row([], { state: 'evaluated', target: 'user', applied: 'none', passed: false, checks: [], error: { message: 'a check failed; x was not moved' } })), /x was not moved/);
 });

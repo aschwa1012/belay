@@ -184,7 +184,7 @@ test('copy-then-read survives an owner that has the -shm file mapped', async (t)
       rows = await withCopy(dir, async (dbPath, establishedBy) => {
         assert.strictEqual(establishedBy, 'copy');
         const store = new Store(dbPath);
-        try { return store.list({ namespace: 'busy' }); } finally { store.close(); }
+        try { return store.p('SELECT text FROM memory_entries WHERE namespace = ? ORDER BY created_at DESC').all('busy'); } finally { store.close(); }
       });
     } catch (e) {
       if (e.code !== 'E_BUSY' || !e.detail || e.detail.reason !== 'copy-changed') throw e;

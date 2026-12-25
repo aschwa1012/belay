@@ -37,6 +37,21 @@ test('a batch says per task what it waits for, and which tasks run side by side'
   assert.ok(!('side_by_side' in by['s-d']), 'no overlap, no line');
 });
 
+test('a dependency that is merged with its checks green is not waited for; one whose checks failed on the merged head is', async () => {
+  const rows = core('rows.cjs'), store = orch.owner.engine.store;
+  const land = async (id, passed) => { // the rows a finished, merged task leaves
+    await orch.task.create({ id, spec: id, acceptance: ACC, files_owned: [id], policy: PLAN });
+    const branch = `belay/${id}`, at = Date.now();
+    rows.append(store, 'task', { ...rows.current(store, 'task', id), state: 'done', results: { executable: true, passed: true, evaluated_at: at, checks: [] }, worktree: { repo: dir, path: `${dir}/${id}`, branch, base_sha: 'b' } }, 'test', at);
+    rows.append(store, 'integration', { id: `int-${id}`, run_id: 'test-run', repo: dir, into_branch: `belay/integrate/${id}`, worktree: `${dir}/int`, created_worktree: false, base_sha: 'b', head_sha: 'h', state: 'evaluated', task_ids: [id], merged: [{ task_id: id, branch, sha: 'h' }], checks: [{ argv: ['x'], task_ids: [id], passed }], passed }, 'test', at);
+  };
+  await land('m-ok', true);
+  await land('m-red', false);
+  const out = await orch.task.create({ tasks: [['m-1', ['m-ok']], ['m-2', ['m-ok', 'm-red']]].map(([id, depends_on]) => ({ id, spec: id, acceptance: ACC, depends_on, files_owned: [id], policy: PLAIN })) });
+  assert.deepStrictEqual(out.tasks.map((t) => t.start), ['now', 'after m-red (merged, checks green)']);
+  for (const t of out.tasks) await orch.task.cancel({ task_id: t.id });
+});
+
 test('a dependency with no merging plan is waited for until it is done, and a single create answers the same way', async () => {
   const a = await orch.task.create({ id: 't-a', spec: 'a', acceptance: ACC, files_owned: ['lib'], policy: PLAIN });
   assert.strictEqual(a.start, 'now');

@@ -31,7 +31,8 @@ const ANSWER_MAX_MS = 2700000; // how long a merge fix may be out before the int
 
 const failing = (r) => ((r && r.checks) || []).filter((c) => c && c.passed === false);
 const beside = (c) => (Array.isArray(c.concurrent) ? c.concurrent.length : 0);
-const checkName = (c) => (c.kind === 'command' ? `command ${Array.isArray(c.argv) ? require('../core/check-dedup.cjs').label(c.argv, 90) : '?'}${c.exit_code != null ? ` exit ${c.exit_code}` : ''}${c.detail && c.detail.timed_out ? ' timed out' : ''}${c.run_level ? ' (a merge check of the run)' : ''}` : c.kind || '?');
+const FW = require('./failure-words.cjs');
+const checkName = FW.checkName;
 const cleanRefutation = (r) => r.executable === true && failing(r).length > 0 && failing(r).every((c) => c.kind === 'verdict' && c.executable === true);
 const isReviewTask = (t) => !!(t && t.acceptance && t.acceptance.verdict === true);
 const handBy = (t) => (t && t.handoff && typeof t.handoff.by === 'string' ? t.handoff.by : null);
@@ -75,7 +76,6 @@ const left = (rf, rootId) => { const u = used(rf, rootId); const { max, hard } =
 const capFact = (rf, rootId, cause, last) => ({ cap: true, used: used(rf, rootId), max: rf.caps.max != null ? rf.caps.max : rf.caps.hard, cause, last: clean(last, 80) });
 // The conflict bound reached: the E2 wake says it is that bound, not the fix cap.
 const conflictCap = (rf, rootId, cause, last) => ({ cap: true, conflict: true, used: conflictTasks(rf, rootId), max: rf.caps.conflict != null ? rf.caps.conflict : CF.DEFAULT_MAX_CONFLICT_ROUNDS, cause, last: clean(last, 80) });
-const lastLine = (r) => { const c = failing(r).find((k) => k.detail && (k.detail.stderr_tail || k.detail.stdout_tail)); const t = c ? String(c.detail.stderr_tail || c.detail.stdout_tail).split('\n').map((l) => l.trim()).filter(Boolean).pop() : ''; return t || names(r); };
 
 // Whether another evaluation of the run is running or queued: a hand-back not yet evaluated (not a stand-down, which is never evaluated, and not known lost),
 // or a re-run in flight. Bounded: `since` is when the failure was evaluated, and past WAIT_MAX_MS it no longer waits (an evaluation lost with its adapter
@@ -86,11 +86,6 @@ function othersEvaluating(x, rf, since) {
   const ev = (t) => t.results && Number(t.results.evaluated_at) >= Number(t.handoff.at);
   const lost = (t) => rf.failures.some((f) => f.task_id === t.id && Number(f.written_at) >= Number(t.handoff.at));
   return rf.tasks.some((t) => t.id !== x.id && t.state === 'released' && t.handoff && !t.handoff.stood_down && !ev(t) && !lost(t));
-}
-
-function names(r) {
-  const f = failing(r).map(checkName);
-  return f.length ? f.join(', ') : 'no executable check ran';
 }
 
 // -> what the plan does for a hand-back that did not pass, or null when the plan does not carry it (the exception stands):
@@ -117,7 +112,7 @@ function action(x, P, rf) {
     }
     if (P.fix !== 'builder') return null;
     if (failing(r).some((c) => beside(c) > 0) && !since('rerun_alone').length) return othersEvaluating(x, rf, r.evaluated_at) ? { wait: true } : { step: 'rerun_alone', worker: handBy(x) };
-    return round('fix_eval', 'tests red', `belay: your hand-back of task ${x.id} failed belay's own evaluation (${clean(`${names(r)}: ${lastLine(r)}`, 420)}). Fix it in your worktree, commit, and release the task again.`, lastLine(r));
+    return round('fix_eval', 'tests red', FW.sentBack(x.id, failing(r), 420), FW.lastWord(failing(r)));
   }
   // belay could not commit the hand-back (Codex cannot): never re-evaluate it, which would judge uncommitted work. A failing commit hook is the worker's to fix
   // (a round with the hook's output); every other cause (a secret, HEAD, a lock, the time bound, identity, signing) is the orchestrator's: null, which raises E5.

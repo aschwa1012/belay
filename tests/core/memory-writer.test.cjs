@@ -156,11 +156,10 @@ test('an older store gains the column on the owner open, and its rows read writt
     const s = new Store(f, { stamp: true });
     try {
       assert.ok(s.db.prepare('PRAGMA table_info(memory_entries)').all().some(c => c.name === 'written_by'));
-      assert.strictEqual(s.retrieve('old-1', false).written_by, null);
-      assert.strictEqual(s.list({ namespace: 'n' })[0].written_by, null);
+      assert.strictEqual(s.p('SELECT written_by FROM memory_entries WHERE id = ?').get('old-1').written_by, null);
       const fresh = s.store({ namespace: 'n', worker_id: 'w', text: 'new row', written_by: 'harness' });
       assert.strictEqual(fresh.written_by, 'harness');
-      assert.strictEqual(s.retrieve('old-1', false).written_by, null, 'nothing guesses a value for the older row');
+      assert.strictEqual(s.p('SELECT written_by FROM memory_entries WHERE id = ?').get('old-1').written_by, null, 'nothing guesses a value for the older row');
     } finally { s.close(); }
     assert.strictEqual(SCHEMA_VERSION, 3);
   } finally { cleanup(d); }

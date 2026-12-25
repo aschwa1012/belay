@@ -87,14 +87,14 @@ async function refusedAnyway(c, env, id, treeTask, role) {
   return held ? exception(`E_SELF_REVIEW: worker ${id} held a lease on ${held.id}${(c.cover || [treeTask]).includes(held.id) ? '' : `, a fix or follow-on of ${c.cover ? c.cover.join(' or ') : treeTask}`}, which the review judges; a worker cannot judge its own work or the fixes of it, so give the review to a different worker (${id} was not restarted)`) : null;
 }
 
-// A build or review step's named worker, ready to take the task: null when it is, else the step's end. A worker belay itself stopped (stopped_by retire or idle_stop)
+// A build or review step's named worker, ready to take the task: null when it is, else the step's end. A worker belay itself stopped (stopped_by retire, idle_stop or run_close)
 // is brought back on its session exactly as a round brings back its builder (policy-rounds-run.cjs readyWorker: the same guards, the same one restart a step). A stop by
 // the operator or the orchestrator, a kill, a worker that is gone and a restart that fails stay exceptions that name the remedy; a busy one is waited for as before.
 // (No stopped_by "reassign" exists on this tree; a worker stood down by a reassign is another holder's choice and would not be undone either.)
 async function namedReady(c, env, id, treeTask, role, label) {
   const a = await availability(env, id, label); // the one read a ready worker costs (the pass's read budget); only a worker that is not ready goes on
   if (a.starting && !a.busy) return { outcome: 'skipped', error: `E_NOT_NOW: ${id} is starting and is not up yet; the step is taken again once it is` }; // never assign to a launch still coming up (the same guard as a round's)
-  if (!a.text) { c.seen = { rows: a.rows, worker: a.worker }; return null; } // the rows and the worker row it read, kept for the step's own check (the pass's read budget)
+  if (!a.text) { c.seen = { rows: a.rows, worker: a.worker }; return require('./policy-rounds-run.cjs').lookOnRetake(c, env, a.worker, treeTask, role, label); } // the rows and the worker row it read, kept for the step's own check (the pass's read budget)
   if (a.busy) return busyOutcome(c, id, label, a.busy);
   if (id !== c.worker) return exception(a.text); // a replacement reviewer other than the step's own worker is not revived here
   const refused = await refusedAnyway(c, env, id, treeTask, role); // what the assignment would refuse anyway is refused before the worker is woken for it

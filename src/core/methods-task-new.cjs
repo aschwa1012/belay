@@ -38,8 +38,11 @@ function one(E, caller, args, own, runTop) {
   if (filesOwned != null && (!Array.isArray(filesOwned) || filesOwned.some(p => typeof p !== 'string'))) {
     throw err('E_ARGS', 'task.files_owned must be an array of worktree-relative path strings');
   }
+  // A task made from one stored before a form was refused may carry that task's own (task-shape.cjs).
+  const carried = () => [args.repairs, args.tree_of].concat(args.depends_on).filter((x) => typeof x === 'string').map((x) => rows.current(E.store, 'task', x)).filter(Boolean);
+  const pattern = filesOwned && require('./task-shape.cjs').ownedError(filesOwned, carried); if (pattern) throw err('E_ARGS', pattern);
   const acceptance = args.acceptance == null ? null : args.acceptance;
-  AM.checkAcceptance(acceptance);
+  AM.checkAcceptance(acceptance, carried);
   const dependsOn = args.depends_on == null ? null : args.depends_on;
   if (dependsOn != null && (!Array.isArray(dependsOn) || dependsOn.some(d => typeof d !== 'string' || !d))) {
     throw err('E_ARGS', 'task.depends_on must be an array of task ids this task cannot be assigned before');

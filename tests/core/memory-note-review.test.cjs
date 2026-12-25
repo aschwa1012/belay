@@ -12,6 +12,7 @@ const { core, sandbox, cleanup, callerFor, capturingCall } = require('./helpers.
 
 const { Store } = core('store.cjs');
 const { Engine } = core('engine.cjs');
+const rows = core('rows.cjs');
 
 let dir, repo, store, E, head;
 const RUN = 'r-nrev';
@@ -106,6 +107,38 @@ test('R1: a confirmed verdict marks the note verified with a review: receipt, an
   assert.deepStrictEqual([ev.ok, ev.task_id, ev.worker_id, ev.written_by], [1, w.task, 'rev-a', 'harness']);
 });
 
+// The writer goes on to a next task: its worker row names that one from now on.
+async function nextTask(w, row = {}) {
+  const t = await call('task.create', orch, { spec: `next ${++seq}` });
+  await call('task.assign', orch, { task_id: t.id, worker_id: w });
+  await call('worker.write', orch, { id: w, task_id: t.id, ...row });
+  return t.id;
+}
+const treeOn = (taskId, path) => rows.append(store, 'task', { ...rows.current(store, 'task', taskId), worktree: { path, branch: 'b' } }, 'test');
+
+test('R1b: a verdict that quotes the writer\'s stream counts after the writer took a next task', async () => {
+  const w = await written('w-next', 'K60');
+  await nextTask('w-next');
+  const out = await apply(await review('rev-next', w.task, [verdict(w.note, 'confirmed', [cite('fixtures/unlisted.json was never opened')])]));
+  assert.strictEqual(out.applied.length, 1, JSON.stringify(out.refused));
+});
+
+test('R1c: a file is read in the reviewed task\'s own tree, not in the tree of the writer\'s next task', async () => {
+  const other = sandbox();
+  try {
+    fs.writeFileSync(`${other}/loader.js`, 'the loader of the next task\n');
+    const git = (...a) => execFileSync('git', ['-C', other, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8', windowsHide: true });
+    git('init', '-q'); git('add', '.'); git('commit', '-q', '-m', 'init');
+    const w = await written('w-trees', 'K61');
+    treeOn(w.task, repo);
+    treeOn(await nextTask('w-trees', { worktree: `${dir}/workers/w-trees/home`, head_sha: git('rev-parse', 'HEAD').trim() }), other);
+    const wrong = await apply(await review('rev-trees1', w.task, [verdict(w.note, 'confirmed', [cite('the loader of the next task', 'loader.js')])]));
+    assert.strictEqual(wrong.refused[0].code, 'E_CITATION');
+    const right = await apply(await review('rev-trees2', w.task, [verdict(w.note, 'confirmed', [cite("module.exports = function load()", 'loader.js')])]));
+    assert.strictEqual(right.applied.length, 1, JSON.stringify(right.refused));
+  } finally { cleanup(other); }
+});
+
 test('R2: a refuted verdict is a report: the note is held, its status is left, no note_refuted receipt is written, and the hold carries the verdict', async () => {
   const w = await written('w-b', 'K2');
   const before = await call('memory.index', orch, { max_bytes: 4096 });
@@ -124,6 +157,19 @@ test('R2: a refuted verdict is a report: the note is held, its status is left, n
   assert.deepStrictEqual([hold[0].id, hold[0].b.ground, hold[0].b.state], [out.applied[0].held_row, 'reported', 'held']);
   assert.match(hold[0].b.note_verdicts[0].reason, /opened later/);
   assert.strictEqual(hold[0].b.note_verdicts[0].verdict, 'refuted');
+});
+
+test('R2b: a quote is checked word for word and stored redacted, on the note, on the hold and in the receipt', async () => {
+  const secret = 'gh' + 'p_' + 'x7'.repeat(18); // made up, joined from parts
+  for (const [i, v] of ['confirmed', 'refuted'].entries()) {
+    const w = await written(`w-s${i}`, `K${55 + i}`, `the loader printed ${secret} at the start\n`);
+    const rt = await review(`rev-s${i}`, w.task, [verdict(w.note, v, [cite(`printed ${secret} at the start`)], `it printed ${secret}`)]);
+    const out = await apply(rt);
+    assert.strictEqual(out.applied.length, 1, JSON.stringify(out.refused.map((r) => r.code)));
+    const stored = JSON.stringify([store.p('SELECT text, title, body FROM memory_entries').all(), store.p('SELECT message FROM memory_event').all()]);
+    assert.ok(!stored.includes(secret), v);
+    assert.ok(stored.includes('printed [REDACTED:github_token] at the start'), v);
+  }
 });
 
 test('R3: a cite whose quote is not in the recorded evidence is E_CITATION; nothing changes', async () => {

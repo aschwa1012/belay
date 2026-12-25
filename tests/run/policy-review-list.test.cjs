@@ -161,6 +161,23 @@ test('a panel entry that names the work\'s own builder is refused at plan time w
   } finally { await e.close(); }
 });
 
+test('a spawned reviewer of the list that dies and cannot be restarted is replaced by a fresh one from its own entry', async () => {
+  const { deadPid } = require('../core/helpers.cjs');
+  const e = await env('list-dead-reviewer');
+  try {
+    await workDone(e, { review: [{ spawn: { agent_type: 'reviewer', effort: 'low' } }, { spawn: { agent_type: 'reviewer', effort: 'high' } }], ...REST });
+    const spawned = [];
+    const spawnFor = (c) => async (a) => { spawned.push(a); await e.worker(a.worker_id, a.worktree); await c.task.assign({ task_id: a.task_id, worker_id: a.worker_id }); return { id: a.worker_id }; };
+    const x = e.exec({ spawnFor, restartWorker: async () => { throw Object.assign(new Error('no ready event'), { code: 'E_NO_READY' }); } });
+    await x.tick();
+    const second = spawned.find((a) => a.effort === 'high');
+    await e.orch.worker.write({ id: second.worker_id, state: 'dead', pid: deadPid(), exit_code: 1, death_established_by: 'exit-event' });
+    assert.deepStrictEqual(names(await x.tick()), [['relaunch', 'done']]);
+    assert.deepStrictEqual([spawned.length, spawned[2].task_id, spawned[2].effort], [3, second.task_id, 'high']);
+    assert.strictEqual(holderOf(e, second.task_id), spawned[2].worker_id);
+  } finally { await e.close(); }
+});
+
 test('a single-object review step is byte for byte what it was: one candidate on the work\'s own row, no panel keys', async () => {
   const e = await env('list-single');
   try {

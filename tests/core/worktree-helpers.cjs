@@ -42,6 +42,10 @@ function makeRepo(parent, { ignore = true } = {}) {
   return git(repo, 'rev-parse', '--show-toplevel');
 }
 
+// From here on this test file's trees get a link to the repository's node_modules, as when it cannot be copied (tree-modules.cjs) and as
+// older trees have: for the tests of what a removal or a check does with that link.
+const linkModules = () => { require('./helpers.cjs').core('tree-modules-copy.cjs').file = path.join(__dirname, 'no-such-file.cjs'); };
+
 // Awaits a rejection and returns the error; `code` null accepts any code.
 async function rejectsCode(promise, code) {
   let got = null;
@@ -72,4 +76,4 @@ async function stageRuns(dataDir, names) {
 const HANG_GUARD_MS = 240000;
 const guarded = (nodeTest) => (name, fn) => nodeTest(name, { timeout: HANG_GUARD_MS }, fn);
 
-module.exports = { git, write, commit, makeRepo, rejectsCode, stageRuns, guarded, HANG_GUARD_MS };
+module.exports = { linkModules, git, write, commit, makeRepo, rejectsCode, stageRuns, guarded, HANG_GUARD_MS };

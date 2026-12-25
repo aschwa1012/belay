@@ -13,6 +13,8 @@ const path = require('node:path');
 
 const { openCore } = require('../../src/core/index.cjs');
 const { createRunManager } = require('../../src/run/index.cjs');
+const { createCompose } = require('../../src/mcp/compose.cjs');
+const { viewed } = require('../../src/mcp/views.cjs');
 const P = require('../../src/run/process.cjs');
 const { sandbox, callerFor, cleanup } = require('../core/helpers.cjs');
 
@@ -83,6 +85,25 @@ for (const gateOnPause of [false, true]) {
     } finally { await r.done(); }
   });
 }
+
+test('while an interactive run is paused, the answers of task_create, worker_spawn on a task and status say so; after the resume none does', async () => {
+  const r = await rig(false);
+  try {
+    const C = createCompose({ callCore: (m, a) => m.split('.').reduce((o, k) => o[k], r.core)(a), manager: () => r.m, openManager: async () => r.m, dataDir: r.dir, runId: RUN });
+    const create = (args) => viewed('task_create', args, (a) => C.create(a));
+    const status = () => viewed('status', {}, () => r.core.status.get({}));
+    const said = new RegExp(`^run ${RUN} is paused by operator:7: .*belay resume ${RUN}`);
+    await r.core.run.setPaused({ paused: true, by: 'operator:7' });
+    const first = await create({ id: 'a', spec: 'a', acceptance: { files_within_owned: true } });
+    const batch = await create({ tasks: [{ id: 'b', spec: 'b', depends_on: ['a'] }] });
+    const spawned = await C.spawn({ substrate: 'claude-code', worktree: r.worktree, task_id: 'a', worker_id: 'wa' });
+    for (const answer of [first, batch, spawned, await status()]) assert.match(String(answer.run_paused), said);
+    await r.core.run.setPaused({ paused: true, by: 'operator:7 [budget (run, $9.50 of $10.00 reported)]' });
+    assert.match((await status()).run_paused, /with a higher limit or --over-budget/, 'the bare command is refused while the limit is reached');
+    await r.core.run.setPaused({ paused: false });
+    for (const answer of [await create({ id: 'c', spec: 'c' }), await status()]) assert.ok(!('run_paused' in answer));
+  } finally { await r.done(); }
+});
 
 test('a plain spawn in a paused interactive run is not gated, as before', async () => {
   const r = await rig(false);

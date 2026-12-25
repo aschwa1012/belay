@@ -94,6 +94,7 @@ test('spawn returns the row only after ready, and every artefact is on disk', as
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8')), {
       attribution: { commit: '', pr: '' }, includeCoAuthoredBy: false, autoMemoryEnabled: false, autoDreamEnabled: false, env: { CLAUDE_CODE_EFFORT_LEVEL: '' },
       hooks: { PreToolUse: [...require('../../src/run/guard.cjs').hooksBlock({ push: true }).PreToolUse] }, // the guard hook
+      crossSessionInbound: 'refuse', // other sessions' messages
     });
 
     // Every stream line reached stream.jsonl as it arrived: at ready only the init is there, and by

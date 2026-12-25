@@ -103,19 +103,21 @@ after(() => {
 test('status text: an open row with a dead adapter pid reads not running, an ended run reads ended, a live row reads alive, and every line is a rung or a named fact', () => {
   const cases = [
     ['run-dead-adapter', `run: run-dead-adapter epoch 1 not running: adapter pid ${deadAdapterPid} is not alive, and the run was never ended`],
-    ['run-ended', `run: run-ended epoch 1 ended at ${ended.ended_at}: ${ended.exit_reason}`],
+    ['run-ended', `run: run-ended epoch 1 ended at ${new Date(ended.ended_at).toISOString()}: ${ended.exit_reason}`],
     ['run-live', 'run: run-live epoch 1 alive'],
   ];
   for (const [runId, expectedRunLine] of cases) {
     const r = withListingCheck(dataDir, `status ${runId}`, () => statusTextOf(runId, dataDir));
     assert.strictEqual(r.status, 0, `status ${runId}: ${r.stdout} / ${r.stderr}`);
-    const lines = r.stdout.split(/\r?\n/).filter((l) => l.length > 0 && !l.startsWith('warning: ')); // a config warning (no memory.project) is a line of its own; see memory-notice.test.cjs
+    const others = r.stdout.match(/^other runs: 1 worker not shown/gm) || [];
+    const lines = r.stdout.split(/\r?\n/).filter((l) => l.length > 0 && !l.startsWith('warning: ') && !l.startsWith('other runs: ')); // a config warning (no memory.project) is a line of its own; see memory-notice.test.cjs
     assert.deepStrictEqual(lines.slice(0, 6).map((l) => l.split(/\s{2,}/)[0]), RUNGS, `${runId}: rung lines out of order:\n${r.stdout}`);
     assert.ok(lines[6].startsWith('verdict: '), `${runId}: line 7 must be verdict::\n${r.stdout}`);
     assert.ok(lines[7].startsWith('established_by: '), `${runId}: line 8 must be established_by::\n${r.stdout}`);
     assert.strictEqual(lines[8], expectedRunLine, `${runId}: the run: line must match exactly`);
     assert.match(lines[9], /^store: schema 3, last written by belay@\S+\+(?:[0-9a-f]{12}|unknown)$/, `${runId}: the store: line must name the stamp:\n${r.stdout}`);
     assert.strictEqual(lines.length, 10,`${runId}: unexpected extra lines:\n${r.stdout}`);
+    assert.strictEqual(others.length, runId === 'run-live' ? 0 : 1, `${runId}: only a run that is not w1's own counts it as another run's:\n${r.stdout}`);
     assert.ok(!r.stdout.includes('null'), `${runId}: text output must name every fact, never print the literal "null":\n${r.stdout}`);
   }
 });
@@ -130,6 +132,7 @@ test('status text: no store prints no store line, and a store that predates the 
     const a = withListingCheck(empty, 'status (no store)', () => spawnSync(process.execPath, [CLI, 'status', '--data', empty], { cwd: ROOT, windowsHide: true, encoding: 'utf8' }));
     assert.strictEqual(a.status, 0, `${a.stdout} / ${a.stderr}`);
     assert.ok(!/^store:/m.test(a.stdout), `no store, so no store: line:\n${a.stdout}`);
+    assert.match(a.stdout, /^run-alive .*no run yet$/m);
     const aj = JSON.parse(spawnSync(process.execPath, [CLI, 'status', '--data', empty, '--json'], { cwd: ROOT, windowsHide: true, encoding: 'utf8' }).stdout);
     assert.strictEqual(aj.store, null);
 

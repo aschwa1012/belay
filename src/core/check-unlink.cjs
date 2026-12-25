@@ -1,8 +1,8 @@
 'use strict';
-// check-unlink.cjs — a check that reinstalls packages must not empty the user's own node_modules. A tree's node_modules is a link to
-// it (methods-worktree.cjs), and `npm ci`, a yarn or pnpm install and `rm -rf node_modules/` act through a link. So before a check
+// check-unlink.cjs — a check that reinstalls packages must not empty the user's own node_modules. A tree that could not be given its
+// own copy (tree-modules.cjs), or that an older belay made, has a link to it, and `npm ci`, a yarn or pnpm install and `rm -rf node_modules/` act through a link. So before a check
 // runs, its command is read, with the package.json scripts it calls, and the link is removed first when one of them does that.
-// A stopgap until a tree has its own folder. When in doubt the link stays: without it an ordinary check finds no packages. Only plain
+// When in doubt the link stays: without it an ordinary check finds no packages. Only plain
 // commands are known, and only a link belay recorded for the tree is ever removed (docs/known-limits.md says what is missed).
 
 const fs = require('node:fs');

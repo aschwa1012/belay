@@ -19,11 +19,18 @@ function describe(e, what) {
   return { what, code, cause, why: 'belay cannot tell this terminal from one of its workers', do: hint || START };
 }
 
+// `--without-notes`: the caller (the panel, between its full reads) asked for the answer without the parts that need the operator check, so the owner lists no
+// connections and processes for it. The answer names the kinds it did not look for in `left_out.kinds`; the caller keeps those from its last full read. Never `not_read`:
+// nothing failed. step_queued and review_unassigned need no check, but are left out with the rest and come with the full read.
+const LEFT_OUT = ['notes_unembedded', 'holds_unreadable', 'notes_held', 'run_disputed', 'review_running', 'review_ended', 'reports_unjudged', 'notes_stranded', 'memory_wrapup',
+  'scrub_alarm', 'scrub_owed', 'scrub_failed', 'scrub_dropped', 'stage_overrun', 'merge_checks_changed', 'researcher_changed', ...require('./notices-searchlog.cjs').KINDS, 'step_queued', 'review_unassigned'];
+
 // The memory reads of one command. After a refusal the rest are not asked: each would cost another check of about a second and get the same answer.
-function reader() {
-  let stop = false;
+function reader({ leaveOut = false } = {}) {
+  let stop = leaveOut;
   let gap = null;
   return {
+    leftOut: () => (leaveOut ? { left_out: { kinds: LEFT_OUT } } : {}),
     async read(fn, empty, { optional = null } = {}) {
       if (stop) return empty;
       try { return await fn(); } catch (e) {
@@ -39,4 +46,6 @@ function reader() {
 
 const text = (g) => `NOT READ: ${g.what}. ${g.why.replace(/\.$/, '')}. ${g.do.replace(/\.$/, '')}.`;
 
-module.exports = { reader, text };
+const LEFT_OUT_TEXT = `left out as asked (--without-notes): ${ALL}, and plan steps and reviews that have waited long`;
+
+module.exports = { reader, text, LEFT_OUT_TEXT };

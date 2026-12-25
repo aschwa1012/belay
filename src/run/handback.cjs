@@ -22,8 +22,18 @@ const isVerdict = (task) => !!(task && task.acceptance && task.acceptance.verdic
 // One fact line per task a verdict task depends on: belay's own acceptance result from that task's latest results, at the head
 // they were judged on. A result marked stale (judged under an acceptance since amended) is not stated. A fact only.
 // `getTask(id)` reads a task row; a task that cannot be read, or has no results, adds nothing.
-const SHOWN = 3, NAME_MAX = 60;
-const nameOf = (c) => (c.kind === 'command' && Array.isArray(c.argv) ? c.argv.map((a) => (/\s/.test(a) ? JSON.stringify(a) : a)).join(' ') : String(c.kind || '')).slice(0, NAME_MAX);
+// A command is named in the builder's form (checksLine): up to LINE_MAX characters, a longer one cut in the middle with a mark, and the folder it ran in when
+// that is one below the task's tree (a check records the full path, which is left out when it is not under the tree).
+const SHOWN = 3;
+function namesOf(checks, tree) {
+  const isCommand = (c) => c.kind === 'command' && Array.isArray(c.argv);
+  const labels = CD.labels(checks.filter(isCommand), LINE_MAX);
+  return checks.map((c) => {
+    if (!isCommand(c)) return String(c.kind || '');
+    const cwd = tree && c.detail && c.detail.cwd ? path.relative(tree, c.detail.cwd).replace(/\\/g, '/') : '';
+    return `${labels.shift()}${cwd && !cwd.startsWith('..') && !path.isAbsolute(cwd) ? ` (cwd ${cwd})` : ''}`;
+  });
+}
 // A builder in its own tree is also told the run's merge checks: belay runs them on the merged integration head at every integrate, and adds them to the
 // hand-back's evaluation when the tree holds that head (a conflict, checks or merge-fix round merges it in). They can be run in the tree before the hand-back either way. `getRun` reads the run row; a failed read, or a run without merge checks, adds nothing.
 async function runChecksLine(getRun, task) {
@@ -50,7 +60,7 @@ async function facts(getTask, assigned, getRun) {
     try { t = await getTask(id); } catch { t = null; }
     const r = t && t.results;
     if (!r || typeof r !== 'object' || r.stale || !Array.isArray(r.checks) || !r.checks.length || !r.head_sha) continue; // no head, no fact: it cannot be said what the result was judged at
-    const names = r.checks.slice(0, SHOWN).map(nameOf).join('; ') + (r.checks.length > SHOWN ? `; and ${r.checks.length - SHOWN} more` : '');
+    const names = namesOf(r.checks.slice(0, SHOWN), t.worktree && t.worktree.path).join('; ') + (r.checks.length > SHOWN ? `; and ${r.checks.length - SHOWN} more` : '');
     const judged = String(r.head_sha), now = current ? String(current) : '';
     const moved = now && !now.startsWith(judged) && !judged.startsWith(now) ? `; the tree is now at ${now.slice(0, 12)}` : ''; // the reviewer judges the tree as it is now
     lines.push(`belay's acceptance checks for ${id} ${r.passed === true ? 'passed' : 'did not pass'} at ${judged.slice(0, 12)}${moved} (${names}).`);
@@ -69,6 +79,7 @@ function requiredLine(task) {
 // is shown whole up to LINE_MAX characters (cut in the middle beyond that), at most SHOWN of them, the rest counted. The same text rides a fix task
 // (it carries its work's acceptance), so a fixer is told what its fix is judged by.
 const LINE_MAX = 160, CHECKS_SHOWN = 6;
+const OWNED_SHOWN = 12, OWNED_ROOM = 1200; // the owned paths are named too, whole, the rest counted: a worker cannot keep inside paths it was never told
 function checksLine(task, inTree) {
   const acc = (task && task.acceptance) || {};
   const cmds = (Array.isArray(acc.commands) ? acc.commands : []).filter((c) => c && Array.isArray(c.argv) && c.argv.length && c.argv.every((a) => typeof a === 'string'));
@@ -78,7 +89,8 @@ function checksLine(task, inTree) {
   const list = names.slice(0, CHECKS_SHOWN).map((s, i) => `${i + 1}) ${s}`).join('; ') + (names.length > CHECKS_SHOWN ? `; and ${names.length - CHECKS_SHOWN} more` : '');
   const parts = [];
   if (cmds.length) parts.push(`${cmds.length === 1 ? 'this command, which must' : 'these commands, each of which must'} exit 0: ${list}`);
-  if (owned) parts.push('every file you change must be within the task\'s owned paths');
+  const paths = owned && Array.isArray(task.files_owned) ? task.files_owned : [];
+  if (owned) parts.push(`every file you change must be within the task's owned paths${paths.length ? `: ${require('./failure-words.cjs').pathList(paths, OWNED_SHOWN, OWNED_ROOM)}` : ''}`);
   const back = (Array.isArray(acc.covered_by_run_checks) ? acc.covered_by_run_checks : []).filter((c) => c && Array.isArray(c.argv));
   if (back.length) parts.push(`these commands are covered by the run's merge checks, and run for you again if those stop covering them: ${CD.labels(back, LINE_MAX).slice(0, CHECKS_SHOWN).join('; ')}${back.length > CHECKS_SHOWN ? `; and ${back.length - CHECKS_SHOWN} more` : ''}`);
   return `\n\nbelay judges your hand-back${inTree ? ' in your worktree' : ''} by ${parts.join('; and ')}.`;

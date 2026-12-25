@@ -75,7 +75,7 @@ A note is a short fact a worker learned that the code, the tests and the docs do
 
 - **Later workers get the ones that match.** When a worker starts a task, belay gives it up to five notes whose text matches the task closely, each marked verified or unverified. A worker can also search the notes during its task.
 - **A reviewer confirms or refutes them.** The reviewer of the task that wrote a note judges it against quotes belay checks. A confirmed note is marked verified. A refuted note, or one a later worker reports wrong, is held back from later workers (up to a per-run limit) until it is settled: by the archive review, or by you with `belay memory held`.
-- **You can see and change them.** `belay memory list`, `search` and `show` read the notes. `belay memory report` holds one back as wrong, `belay memory held settle <id> --archive --reason <text>` takes it out of use, and `belay memory archive purge` deletes archived notes.
+- **You can see and change them.** `belay memory list`, `search` and `show` read the notes. `belay memory report` holds one back as wrong, `belay memory held settle <id> --archive --reason <text>` takes it out of use, and `belay memory archive purge` deletes archived notes. `belay memory held settle <id> --orchestrator` lets the running orchestrator decide one held note; `belay memory held` shows what it decided and why, and `belay memory held undo <id>` takes that back.
 - **Retrieved, not loaded wholesale.** Notes are a retrieval memory: each note is embedded with a local model, and search is hybrid, combining embedding similarity with keyword match. A worker gets only the few notes that match its task.
 - **They stay on your machine.** Notes live in the project's own store in `.belay\` and are embedded and searched locally. They leave the machine only inside the Claude Code or Codex sessions belay runs that read them: workers, the orchestrator and belay's own note jobs.
 
@@ -99,7 +99,7 @@ belay also uses one embedding model, about 252 MB, downloaded once per machine, 
 npm 12 installs from GitHub only with `--allow-git=root`; npm 11 accepts the same line.
 
 ```powershell
-npm install -g --allow-git=root github:aschwa1012/belay#v0.6.1
+npm install -g --allow-git=root github:aschwa1012/belay#v0.7.0
 cd C:\path\to\your-project                      # a git repository with a commit
 belay init --gitignore                          # writes belay.config.json, creates .belay\, offers the model download
 belay doctor                                    # should say "ready to run"
@@ -169,7 +169,7 @@ The full contract is in [src/core/api.md](src/core/api.md).
 |---|---|
 | `init [--spec] [--gitignore] [--fetch\|--no-fetch]` | Write `belay.config.json` and create the data folder |
 | `doctor [--fix]` | Check what a run needs; `--fix` only creates a missing data folder |
-| `run [<spec.json>] [--interactive] [--continue] [--allow-api-key] [--effort <level>]` | Start a run; `--continue` reuses a run id, `--allow-api-key` bills an API key |
+| `run [<spec.json>] [--interactive] [--continue <run-id>] [--allow-api-key] [--effort <level>]` | Start a run; `--continue` carries on one that ended, `--allow-api-key` bills an API key |
 | `status`, `agents`, `tasks`, `notices` | What is running, what it costs, what happened |
 | `receipts [run-id]` | Per-agent model, tokens, cost, tool calls and checks for a run, and what each Claude Code worker's session had (tools, servers, plugins, first-call size) |
 | `transcript [run-id]` | A headless orchestrator's stream, readable, with its closing report |

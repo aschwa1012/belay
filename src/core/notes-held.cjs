@@ -94,6 +94,7 @@ function breakers(store) {
 
 // One entry per active hold, oldest first, at most ENTRIES_MAX: what `belay memory held` lists. `projects` limits the projects read (null: every one); `awaiting`
 // keeps the holds waiting on the operator. A read of the copy.
+// `handed_over`: { run_id, at, open, why? } when the operator handed the note to the orchestrator (held-hand-over.cjs); it still awaits the operator, whose own settle wins.
 function entries(store, { projects = null, awaiting = false } = {}) {
   let rows;
   try {
@@ -114,6 +115,7 @@ function entries(store, { projects = null, awaiting = false } = {}) {
       project, note_id: b.note_id, title: r.title, held_row: r.held_row, rev, state: require('./memory-withhold.cjs').effectiveState(b), kind: b.kind, ground: b.ground || null, of: b.of || null,
       reports: Array.isArray(b.reports) ? b.reports.length : (b.report ? 1 : 0), reports_total: Number(b.reports_total) || (Array.isArray(b.reports) ? b.reports.length : (b.report ? 1 : 0)), self_report: !!b.self_report,
       undecided: b.undecided ? { reason: b.undecided.reason, at: b.undecided.at, receipt: b.undecided.receipt } : null, awaiting_operator: waiting, marked_at: r.marked_at, runs_waited: waited,
+      ...(b.handed_over ? { handed_over: require('./held-hand-over.cjs').stateOf({ store }, b) } : {}),
     });
   }
   return { truncated: out.length > ENTRIES_MAX, entries: out.slice(0, ENTRIES_MAX) };
@@ -198,13 +200,13 @@ async function held(E, caller, args = {}) {
       if (project && project !== mine) throw err('E_ROLE', `the held listing of project ${project} is not this run's (${mine || 'no project'})`, { role: caller.role, project });
       projects = mine ? [mine] : [];
     }
-    listing = entries(E.store, { projects, awaiting: !!args.awaiting });
+    listing = { ...entries(E.store, { projects, awaiting: !!args.awaiting }), decided: require('./held-undo.cjs').decided(E.store, projects) }; // decided: the orchestrator's decisions the operator can undo
   }
   const pq = project ? c.queued_by_project[project] || 0 : 0;
   const scoped = project ? { awaiting_operator: c.awaiting_by_project[project] || 0, by_ground: c.by_ground_by_project[project] || {}, total: c.by_project[project] || 0, held: (c.by_project[project] || 0) - pq, queued: pq, malformed: c.malformed_by_project[project] || 0, closed_projects: c.closed_projects.filter((p) => p === project), unsupported: c.unsupported_by_project[project] || 0, unsupported_by_project: c.unsupported_by_project[project] ? { [project]: c.unsupported_by_project[project] } : {}, by_project: c.by_project[project] ? { [project]: c.by_project[project] } : {}, oldest_age_runs: c.age_by_project[project] || 0, oldest_at: c.oldest_at, newest_at: c.newest_at } : c;
   // One call (one copy of the store) answers notices: the counts, the unjudged reports and the archive reviews' claims.
   const reviews = args.reviews ? (await require('./review-claim.cjs').reviewState(E, caller, project ? { project } : {})).reviews : undefined;
-  return { ...scoped, ...(listing ? listing : {}), ...(reviews ? { reviews } : {}), ...(args.reports ? { breakers: breakers(E.store).filter((b) => !project || b.project === project), unjudged_reports: unjudged(E.store).filter((r) => !project || r.project === project), stranded: stranded(E.store, project) } : {}) };
+  return { ...scoped, ...(listing ? listing : {}), ...(reviews ? { reviews } : {}), ...(args.reports ? { decided_at: require('./held-undo.cjs').decided(E.store, project ? [project] : null).map((d) => d.at), breakers: breakers(E.store).filter((b) => !project || b.project === project), unjudged_reports: unjudged(E.store).filter((r) => !project || r.project === project), stranded: stranded(E.store, project) } : {}) };
 }
 
 module.exports = { count, breakers, entries, unjudged, stranded, held, isAwaiting, AWAITING };

@@ -45,7 +45,8 @@ async function create(E, caller, args, own = {}) {
     // A plan set or changed later: say what the plan now spawns for this task, as a create does.
     return args.policy !== undefined ? { ...amended, agents: require('./task-agents.cjs').of(E.store, [amended], amended.run_id) } : amended;
   }
-  const runTop = args.tree_of != null ? await AM.runRepo(E, caller) : null; // the only await: everything below is one turn
+  if (args.tree_of != null) args = await AM.withBase(E, caller, args); // judged for its own change, not for the finished work already in that tree
+  const runTop = args.tree_of != null ? await AM.runRepo(E, caller) : null;
   if (args.tree_of != null && typeof args.tree_of === 'string') { const src = rows.current(E.store, 'task', args.tree_of); if (src) await require('./methods-worktree.cjs').assertTreeListed(src); } // a tree the sweep was cut inside is not handed out
   const made = require('./methods-task-new.cjs').one(E, caller, args, own, runTop);
   require('./run-budget.cjs').noteRows(E, caller, made); // the run process learns of a task limit once the row is written
@@ -201,7 +202,9 @@ function refutedReview(d) {
 }
 
 // ADR 0076 decision 4: a worker is not shown the plan belay holds for its task (it is data for the run's executor, not for the worker).
-const forRole = (caller, t) => { if (!caller || caller.role !== 'worker') return t; const { policy, policy_rev, last_lease, ...rest } = t; return rest; }; // a worker needs neither the plan nor who held a task's released lease: its answers stay what they were
+// It needs no more who held a task's released lease. A reader nobody checked is ordinarily the user's own command: it is shown the plan (unchecked-reader.cjs).
+const UR = require('./unchecked-reader.cjs');
+const forRole = (caller, t) => { if (!caller || caller.role !== 'worker') return t; const { policy, policy_rev, last_lease, ...rest } = t; return UR.isUnchecked(caller) ? { ...rest, policy, policy_rev } : rest; };
 
 function view(E, task, liveness, ctx) {
   const t = Date.now();
@@ -229,7 +232,7 @@ async function list(E, caller, args) {
   if (args.leased_to !== undefined) return require('./task-leased-to.cjs').listLeasedTo(E, caller, args, states, { view, forRole }); // a worker's lease history (task-leased-to.cjs)
   const liveness = holds.runLiveness(E.store);
   const ctx = derived.context(E), tasks = ctx.all.filter(t => !states || states.has(t.state)).map(t => forRole(caller, view(E, t, liveness, ctx)));
-  if (caller.role === 'worker') return { tasks };
+  if (UR.isRunWorker(caller)) return { tasks };
   const made = PS.policyMadeIds(E.store); // one pass for the list, not a read per row
   const born = new Map(E.store.p('SELECT id, MIN(seq) AS m FROM task GROUP BY id').all().map((r) => [r.id, r.m])); // each task's first version: its creation order, which no later write moves
   const madeFor = PS.policyMadeFor(E.store); // what the step that made the task acted on (never cleared by a later write)
@@ -241,7 +244,7 @@ async function get(E, caller, args) {
   const t = rows.current(E.store, 'task', args.task_id);
   if (!t) throw err('E_NOT_FOUND', `no task row exists for ${args.task_id}`, { task_id: args.task_id });
   const v = forRole(caller, view(E, t));
-  return caller.role === 'worker' ? v : { ...v, policy_made: PS.byPolicy(E.store, 'task', t.id) }; // a worker sees no policy (ADR 0071)
+  return UR.isRunWorker(caller) ? v : { ...v, policy_made: PS.byPolicy(E.store, 'task', t.id) }; // a worker sees no policy (ADR 0071)
 }
 
 async function evaluate(E, caller, args, queued = null) {

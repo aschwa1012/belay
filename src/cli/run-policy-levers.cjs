@@ -14,9 +14,11 @@ const SHIPPED_PLAN = Object.freeze({ build: { spawn: { agent_type: 'coder' } }, 
 
 // Adds policy_default / policy_source to `out` when a default applies. Returns { error } or {}. `opts.config` is { path, memory, run }.
 // Field by field, spec over config: a spec field beats the config's, the config fills what the spec leaves unsaid; a spec null turns the
-// config's default off for the run. A task's own plan still beats both at task.create.
+// config's default off for the run. A config null turns the plan off for every run whose spec states no plan of its own. A task's own plan
+// still beats both at task.create.
 function applyPolicy(out, spec, opts = {}) {
   const cfgPath = opts.config && opts.config.path;
+  const cfgOff = !!(opts.config && opts.config.run && opts.config.run.policy === null) && spec.policy === undefined;
   let fromConfig = null, fromSpec = null;
   if (opts.config && opts.config.run && opts.config.run.policy !== undefined && opts.config.run.policy !== null) {
     try { fromConfig = PP.check(opts.config.run.policy, `run.policy in ${cfgPath}`); } catch (e) { return { error: e.message }; }
@@ -24,10 +26,10 @@ function applyPolicy(out, spec, opts = {}) {
   if (spec.policy !== undefined && spec.policy !== null) {
     try { fromSpec = PP.check(spec.policy, 'spec policy'); } catch (e) { return { error: e.message }; }
   }
-  const off = spec.policy === null;
+  const off = spec.policy === null || cfgOff;
   const value = off ? null : PP.resolve(fromSpec, PP.resolve(fromConfig, SHIPPED_PLAN));
   const sources = [];
-  if (off) sources.push('spec (off)');
+  if (off) sources.push(`${cfgOff ? cfgPath : 'spec'} (off)`);
   else {
     if (fromSpec && Object.keys(fromSpec).length) sources.push('spec');
     if (fromConfig && Object.keys(fromConfig).length) sources.push(cfgPath);

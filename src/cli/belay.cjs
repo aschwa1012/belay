@@ -19,13 +19,13 @@
 
 const path = require('node:path');
 
-const VERSION = '0.6.1';
+const VERSION = '0.7.0';
 
 // The slice-3a surface. `mode` is the connection mode each command declares, exactly one, per
 // command table §1: R read-only, W store client, C run control. The remaining 18 commands of
 // command table §3 arrive in later slices and are deliberately absent rather than stubbed.
 // Static, so help loads no memory module; tests/cli/memory.test.cjs checks that it names every verb in memory-render's VERBS.
-const MEMORY_SUMMARY = 'memory search|list|show|timeline|verify|stats|export|import|embed|proposals|held|restore|report|archive purge|review|scrub|resolve|promote|search-log|menu: reads answer from the store or its copy; semantic and hybrid search need a live owner; verify, import, embed, restore, report, purge, held settle, review, scrub, resolve and promote elect one (embed --dry-run only reads)';
+const MEMORY_SUMMARY = 'memory search|list|show|timeline|verify|stats|export|import|embed|proposals|held|restore|report|archive purge|review|scrub|resolve|promote|search-log|menu: reads answer from the store or its copy; semantic and hybrid search need a live owner; verify, import, embed, restore, report, purge, held settle, held undo, review, scrub, resolve and promote elect one (embed --dry-run only reads)';
 
 const COMMANDS = {
   help:   { mode: 'R', module: null,               summary: 'print this usage and exit' },
@@ -34,7 +34,7 @@ const COMMANDS = {
   init:   { mode: 'W', module: './cmd-init.cjs',   summary: 'write the config file and create the data dir; --spec writes a starter spec, --gitignore adds the data dir to .gitignore; prints the next command' },
   doctor: { mode: 'R', module: './cmd-doctor.cjs', summary: 'check config, store and substrate binaries; read-only unless --fix' },
   prompt: { mode: 'R', module: './cmd-prompt.cjs',  summary: 'prompt [--interactive|--headless] [--out <file> [--force]]: print the orchestrator template belay ships for that mode; --out writes it as UTF-8 (a copy to edit; refuses to overwrite without --force)' },
-  run:    { mode: 'W', module: './cmd-run.cjs',    summary: 'run [<spec.json>] [--interactive] [--continue]: spawn the orchestrator and hold its stdin; the store owner for the run. With --interactive and no spec file, belay-spec.json here or built-in defaults' },
+  run:    { mode: 'W', module: './cmd-run.cjs',    summary: 'run [<spec.json>] [--interactive] [--continue <run-id>]: spawn the orchestrator and hold its stdin; the store owner for the run. --continue carries on a run that ended. With --interactive and no spec file, belay-spec.json here or built-in defaults' },
   stop:   { mode: 'C', module: './cmd-stop.cjs',   summary: "stop a live run: close the orchestrator's stdin, wait, kill by exact pid, then report and reap its workers" },
   status: { mode: 'R', module: './cmd-status.cjs', summary: 'the truth ladder for a run: six rungs, each naming what established it' },
   tasks:   { mode: 'R', module: './cmd-tasks.cjs',   summary: 'list a run\'s task rows: state, lease, holder liveness, checkpoint, dependencies' },
@@ -83,7 +83,7 @@ function usage() {
     '  --                (message and deny) end options: every later word is text',
     '',
     'Every command declares one mode. Three are mixed: memory reads (R) and its write verbs',
-    '(verify, import, embed, restore, report, held settle, resolve, promote, archive, scrub,',
+    '(verify, import, embed, restore, report, held settle, held undo, resolve, promote, archive, scrub,',
     'review) are W; doctor --fix, prompt --out and settings <key> <value> write. A read-only command starts',
     'no process and creates no file.',
     '',
