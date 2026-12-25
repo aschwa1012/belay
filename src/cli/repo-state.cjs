@@ -8,25 +8,22 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const FIRST_COMMIT = ['git add -A', 'git commit -m "first commit"'];
-const NO_COMMIT_MESSAGE = `the repository has no commit yet: belay cuts each worker's tree from a commit. Make a first commit (${FIRST_COMMIT.map((c) => `\`${c}\``).join(', then ')}) and run again`;
-
 const readText = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
 
-// { gitdir, common } of the repository holding `dir`, or null. A `.git` file (a linked worktree) names its gitdir; refs live in the common dir.
+// { gitdir, common, top } of the repository holding `dir`, or null; `top` is the folder with the .git entry. A `.git` file (a linked worktree) names its gitdir; refs live in the common dir.
 function locate(dir) {
   let d = path.resolve(dir);
   for (;;) {
     const g = path.join(d, '.git');
     let st = null;
     try { st = fs.statSync(g); } catch { st = null; }
-    if (st && st.isDirectory()) return { gitdir: g, common: g };
+    if (st && st.isDirectory()) return { gitdir: g, common: g, top: d };
     if (st && st.isFile()) {
       const m = /^gitdir:\s*(.+)\s*$/m.exec(readText(g) || '');
-      if (!m) return { gitdir: null, common: null };
+      if (!m) return { gitdir: null, common: null, top: d };
       const gitdir = path.resolve(d, m[1].trim());
       const cd = (readText(path.join(gitdir, 'commondir')) || '').trim();
-      return { gitdir, common: cd ? path.resolve(gitdir, cd) : gitdir };
+      return { gitdir, common: cd ? path.resolve(gitdir, cd) : gitdir, top: d };
     }
     const up = path.dirname(d);
     if (up === d) return null;
@@ -50,4 +47,4 @@ function repoState(dir) {
   return { state: 'no_commit', ref };
 }
 
-module.exports = { repoState, locate, NO_COMMIT_MESSAGE, FIRST_COMMIT };
+module.exports = { repoState, locate };

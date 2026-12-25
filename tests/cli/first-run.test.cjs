@@ -115,9 +115,11 @@ test('init prints the next command and what to commit, writes no spec and no .gi
     assert.match(r.stdout, /next: belay embedder fetch {3}\(the embedding model is not downloaded yet, about \d+ MB, one time; a run does not start without it\)\nthen: belay run --interactive\n/);
     assert.match(r.stdout, /ship with belay and refresh on upgrade/);
     assert.match(r.stdout, /commit belay\.config\.json .*do not commit \.belay\//);
-    assert.match(r.stdout, /\.belay\/ is not in .*\.gitignore: add that line, or run belay init --gitignore/);
+    assert.match(r.stdout, /\.belay\/ is already ignored by .*\.belay\/\.gitignore/);
     assert.ok(!fs.existsSync(`${dir}/belay-spec.json`));
     assert.strictEqual(fs.readFileSync(`${dir}/.gitignore`, 'utf8'), 'node_modules/\n');
+    fs.unlinkSync(`${dir}/.belay/.gitignore`); // as in a folder an older belay made
+    assert.match(cli(dir, ['init', '--no-fetch']).stdout, /\.belay\/ is not in .*\.gitignore: add that line, or run belay init --gitignore/);
     const j = JSON.parse(cli(dir, ['init', '--no-fetch', '--json']).stdout);
     assert.deepStrictEqual(j.next_commands, ['belay embedder fetch', 'belay run --interactive']); assert.strictEqual(j.next_command, 'belay embedder fetch');
     assert.strictEqual(j.gitignore.action, 'suggested'); assert.strictEqual(j.spec.action, 'not_asked');
@@ -292,6 +294,7 @@ test('init appends to a CRLF .gitignore with a CRLF line, and a later "!.belay/"
   try {
     cli(dir, ['init', '--no-fetch', '--gitignore']);
     assert.strictEqual(fs.readFileSync(`${dir}/.gitignore`, 'utf8'), 'node_modules/\r\ndist/\r\n.belay/\r\n');
+    fs.mkdirSync(`${dir2}/.belay`); // a folder that was there: belay writes no ignore file into it
     const r = JSON.parse(cli(dir2, ['init', '--no-fetch', '--json']).stdout);
     assert.strictEqual(r.gitignore.action, 'suggested');
   } finally { cleanup(dir); cleanup(dir2); }

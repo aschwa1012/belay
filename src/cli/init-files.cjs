@@ -30,32 +30,29 @@ function inGitRepo(dir) {
   }
 }
 
-// Whether the file's lines end the folder `name` up as ignored: a line naming it (`name`, `name/`, `/name`, `/name/`, `name/*`, `name/**`),
-// not undone by a later `!` line for the same names.
-function ignores(text, name) {
-  const forms = [name, `${name}/`, `/${name}`, `/${name}/`, `${name}/*`, `/${name}/*`, `${name}/**`, `/${name}/**`];
-  const want = new Set(forms);
-  const undo = new Set(forms.map((f) => `!${f}`));
-  let ignored = false;
-  for (const raw of String(text).replace(/^﻿/, '').split(/\r?\n/)) {
-    const l = raw.trim();
-    if (want.has(l)) ignored = true;
-    else if (undo.has(l)) ignored = false;
-  }
-  return ignored;
+// { action, path, line } for the data dir's ignore line. action: not_git (`ignored`: a .gitignore already names it) | outside_project |
+// already_ignored (`path` is the file that does it, which can be the data folder's own) | added | suggested | failed | tracked (a rule names it,
+// but git holds files of it already, so the rule does nothing for them). `in_git` ('yes' or 'unknown') and `untrack`, the command, whatever the action.
+function gitignore(writeDir, dataDir, add) {
+  const t = require('./first-commit.cjs').tracked(writeDir, dataDir);
+  const r = ignoreLine(writeDir, dataDir, add);
+  if (t.state === 'no') return r;
+  return { ...r, ...(r.action === 'already_ignored' && t.state === 'yes' ? { action: 'tracked' } : {}), in_git: t.state, untrack: t.command };
 }
 
-// { action, path, line } for the data dir's ignore line. action: not_git | outside_project | already_ignored | added | suggested | failed.
-function gitignore(writeDir, dataDir, add) {
+function ignoreLine(writeDir, dataDir, add) {
+  const FC = require('./first-commit.cjs');
   const rel = path.relative(writeDir, dataDir).split(path.sep).join('/');
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return { action: 'outside_project', path: null, line: null };
   const line = `${rel}/`;
   const file = `${writeDir}/.gitignore`;
-  if (!inGitRepo(writeDir)) return { action: 'not_git', path: file, line };
+  const by = FC.ignoredBy(writeDir, dataDir);
+  if (!inGitRepo(writeDir)) return { action: 'not_git', path: file, line, ignored: !!by };
   let text = '';
   try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') return { action: 'failed', path: file, line, error: e.message }; }
-  if (ignores(text, rel)) return { action: 'already_ignored', path: file, line };
-  if (!add) return { action: 'suggested', path: file, line };
+  if (text.includes('\0')) return { action: 'failed', path: file, line, error: 'it is not UTF-8 text, so git does not read it (Windows PowerShell 5.1 writes UTF-16 with >>); save it as UTF-8' };
+  if (FC.says(FC.linesOf(file), rel)) return { action: 'already_ignored', path: file, line };
+  if (!add) return by ? { action: 'already_ignored', path: by, line } : { action: 'suggested', path: file, line };
   const eol = text.includes('\r\n') ? '\r\n' : '\n'; // a CRLF file gets a CRLF line
   try { fs.appendFileSync(file, `${text && !/\n$/.test(text) ? eol : ''}${line}${eol}`); } catch (e) { return { action: 'failed', path: file, line, error: e.message }; }
   return { action: 'added', path: file, line };
@@ -73,15 +70,27 @@ function starterSpec(writeDir, want) {
   return { action: 'created', path: file, bytes: fs.statSync(file).size };
 }
 
-// What to run next, in order: the model fetch first when the model is not in the cache (a run does not start without it).
-function nextSteps(model, mode = 'required', repo = null) {
-  const missing = model && model.present === false && mode === 'required'; // keyword and off start without the model
-  const commit = repo && repo.state === 'no_commit' ? require('./repo-state.cjs').FIRST_COMMIT : []; // a worker's tree is cut from a commit
-  return [...commit, ...(missing ? [FETCH_COMMAND] : []), RUN_COMMAND];
+// What git needs before a run can build, or null: { steps, by_hand, why }. A worker's tree is cut from a commit, so a repository with none
+// needs one, and so does a folder with no repository unless the project's plan is off or its runs work in another folder.
+function gitSteps({ repo, writeDir, dataDir, cwd, found, ignore }) {
+  const none = repo.state === 'no_git';
+  if (!none && repo.state !== 'no_commit') return null;
+  if (none) {
+    const { parsed } = require('./cmd-doctor.cjs').runConfigCheck(found, cwd);
+    if (parsed && (!parsed.levers.policy_default || !require('./config.cjs').samePath(parsed.worktree, writeDir))) return null;
+  }
+  const a = require('./first-commit.cjs').firstCommit({ dir: writeDir, dataDir, cwd, init: ignore.action !== 'failed' });
+  return { steps: [...(none ? ['git init'] : []), ...a.steps], by_hand: a.by_hand, why: `${none ? 'this folder is not in a git repository' : 'the repository has no commit yet'}: belay cuts each worker's tree from a commit` };
 }
 
-// The text lines for the receipt: the spec, the .gitignore, what to commit, and the next command.
-function lines({ spec, ignore, dataRel, model, mode = 'required', repo = null }) {
+// What to run next, in order: what git needs, then the model fetch when the model is not in the cache (a run does not start without it).
+function nextSteps(model, mode = 'required', git = null) {
+  const missing = model && model.present === false && mode === 'required'; // keyword and off start without the model
+  return [...(git ? git.steps : []), ...(missing ? [FETCH_COMMAND] : []), RUN_COMMAND];
+}
+
+// The text lines for the receipt: the spec, the .gitignore, what to commit, and the next command. `first` is gitSteps' answer.
+function lines({ spec, ignore, dataRel, model, mode = 'required', first = null }) {
   const out = [];
   if (spec.action === 'created') out.push(`wrote ${spec.path} (${spec.bytes} bytes): the interactive defaults, which \`${RUN_COMMAND}\` also uses when this file is absent`);
   if (spec.action === 'kept') out.push(`kept ${spec.path} (${spec.bytes} bytes); it already existed and was not touched`);
@@ -89,16 +98,19 @@ function lines({ spec, ignore, dataRel, model, mode = 'required', repo = null })
   if (ignore.action === 'added') out.push(`added ${ignore.line} to ${ignore.path}`);
   if (ignore.action === 'already_ignored') out.push(`${ignore.line} is already ignored by ${ignore.path}`);
   if (ignore.action === 'suggested') out.push(`${ignore.line} is not in ${ignore.path}: add that line, or run belay init --gitignore to have it appended (belay does not edit your .gitignore otherwise)`);
-  if (ignore.action === 'not_git') out.push(`this is not a git repository, so ${ignore.path} was not touched; if you make one, keep ${ignore.line} out of it`);
+  if (ignore.action === 'not_git') out.push(`this is not a git repository, so ${ignore.path} was not touched; ${ignore.ignored ? `if you make one, git leaves ${ignore.line} out` : `if you make one, keep ${ignore.line} out of it`}`);
   if (ignore.action === 'failed') out.push(`${ignore.path} was not changed: ${ignore.error}; add this line to it by hand: ${ignore.line}`);
+  if (ignore.in_git === 'yes') out.push(`git already holds files of ${dataRel ? `${dataRel}/` : 'the data directory'}, which is private run data, so an ignore rule does not keep them out of the next commit: run \`${ignore.untrack}\`, which takes them out of git's index and deletes nothing. If they were ever committed, they are still in the history`);
+  if (ignore.in_git === 'unknown') out.push(`belay could not read git's index, so it cannot say whether git already holds files of ${dataRel ? `${dataRel}/` : 'the data directory'}: \`${ignore.untrack}\` takes them out of the index if so, and deletes nothing`);
   const git = ignore.action !== 'not_git';
   const files = `belay.config.json${ignore.action === 'added' ? `, ${path.basename(ignore.path)}` : ''} (and ${SPEC_NAME} if you made one)`;
   out.push(`commit ${files}${git ? ' before your first run: a merge into your branch is refused while they are uncommitted' : ''}; do not commit ${dataRel ? `${dataRel}/` : 'the data directory'}, which holds the run store`);
   out.push('');
-  const steps = nextSteps(model, mode, repo);
+  const steps = nextSteps(model, mode, first);
+  if (first && first.by_hand) out.push(`before anything else, ${first.by_hand}`);
   const note = (c) => {
     if (c === FETCH_COMMAND) return `   (the embedding model is not downloaded yet${model && model.bytes ? `, about ${mb(model.bytes)} MB, one time` : ''}; a run does not start without it)`;
-    if (c === steps[0] && repo && repo.state === 'no_commit') return "   (the repository has no commit yet: belay cuts each worker's tree from a commit)";
+    if (c === steps[0] && first) return `   (${first.why})`;
     return '';
   };
   steps.forEach((c, i) => out.push(`${i === 0 ? 'next' : 'then'}: ${c}${note(c)}`));
@@ -109,4 +121,4 @@ function lines({ spec, ignore, dataRel, model, mode = 'required', repo = null })
   return out;
 }
 
-module.exports = { takeFlags, gitignore, starterSpec, lines, nextSteps, inGitRepo, RUN_COMMAND, SPEC_NAME };
+module.exports = { takeFlags, gitignore, starterSpec, lines, gitSteps, nextSteps, inGitRepo, RUN_COMMAND, SPEC_NAME };

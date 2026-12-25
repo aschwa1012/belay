@@ -85,8 +85,11 @@ async function run(ctx) {
   }
   const modeRefusal = RI.refusal(mode, parsed);
   if (modeRefusal) return usageError(modeRefusal);
+  const dataDir = C.dataDirOf(found, ctx), FC = require('./first-commit.cjs');
   const repo = require('./repo-state.cjs').repoState(parsed.worktree); // a repository with no commit fails at the first worker tree: refuse before anything is created
-  if (repo.state === 'no_commit') return usageError(`${require('./repo-state.cjs').NO_COMMIT_MESSAGE} (${parsed.worktree})`);
+  const first = () => FC.firstCommit({ dir: parsed.worktree, dataDir, cwd: ctx.cwd });
+  if (repo.state === 'no_commit') return usageError(`${FC.noCommitMessage(first())} (${parsed.worktree})`);
+  if (repo.state === 'no_git' && parsed.levers.policy_default) parsed.levers.warnings = [...(parsed.levers.warnings || []), `${FC.noGitMessage(first(), parsed.worktree)}, then start a new run. This run can research, but a task that builds will fail`]; // not refused: research works without git
   // ADR 0031: the counts say what the orchestrator was actually told; the receipt never claims a cap it was not.
   // An interactive run has no timeout (refused above), so its prompt is told none (L3).
   parsed.promptWarnings = shipped ? [] : require('./run-prompt-check.cjs').checkPrompt({ promptText: parsed.promptText, promptFile: parsed.promptFile, mode, levers: parsed.levers, timeoutMs: parsed.timeout_ms }); // a stale copy of the template: a warning, never a refusal
@@ -113,7 +116,6 @@ async function run(ctx) {
   if (parsed.levers.warnings && !ctx.json) process.stderr.write(parsed.levers.warnings.map((w) => `belay: warning: ${w}\n`).join('')); // removed run keys and config names no run reads, ignored
   if (parsed.levers.memory_warnings && !ctx.json) process.stderr.write(parsed.levers.memory_warnings.map((w) => `belay: warning: ${w}\n`).join('')); // removed keys, ignored; under --json the receipt's levers carry them
   if (parsed.promptWarnings.length && !ctx.json) process.stderr.write(`${parsed.promptWarnings.map((w) => `belay: warning: ${w.message}`).join('\n')}\n`); // once; under --json the receipt's prompt_warnings carries it
-  const dataDir = C.dataDirOf(found, ctx);
   const orchestratorDir = parsed.orchestratorDirRaw || fwd(path.join(os.tmpdir(), 'belay-run', parsed.runId));
   if (orchestratorDir === dataDir || orchestratorDir.startsWith(`${dataDir}/`)) {
     return usageError(`orchestrator_dir ${orchestratorDir} must not be inside the data dir ${dataDir} (api.md §1)`);
@@ -122,7 +124,7 @@ async function run(ctx) {
   const noRun = CO.refuseEarly({ flag: cont, runIdGiven: parsed.runIdGiven, dataDir });
   if (noRun) return usageError(noRun);
   // Mode W: the data dir is created here, once every usage error above has already returned.
-  fs.mkdirSync(dataDir, { recursive: true });
+  FC.makeDataDir(dataDir, found, ctx);
 
   const t0 = Date.now();
   const DT = require('../run/drive-tmp.cjs');

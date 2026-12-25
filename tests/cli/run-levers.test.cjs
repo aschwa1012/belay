@@ -34,7 +34,8 @@ const lessMemory = (l) => { const o = { ...l }; for (const k of ['memory_levers'
 
 function go(prompt, specExtra, envExtra = {}) {
   const dir = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-run-levers-')));
-  fs.mkdirSync(`${dir}/wt`);
+  fs.mkdirSync(`${dir}/wt/.git`, { recursive: true });
+  fs.writeFileSync(`${dir}/wt/.git/HEAD`, `${'a'.repeat(40)}\n`); // read as a repository with a commit: without one the levers carry a warning
   fs.writeFileSync(`${dir}/prompt.txt`, prompt);
   const specPath = `${dir}/spec.json`;
   fs.writeFileSync(specPath, JSON.stringify({

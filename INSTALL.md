@@ -114,8 +114,8 @@ next: belay run --interactive
 ```
 
 - The notes project name comes from the git remote `origin` when there is one, and from the folder name otherwise.
-- Without `--gitignore`, belay does not edit `.gitignore`. It prints the line to add instead.
-- If the repository has no commit yet, the `next:` lines start with `git add -A` and `git commit -m "first commit"`.
+- Without `--gitignore`, belay does not edit your `.gitignore`. The `.belay` folder belay makes holds a `.gitignore` of its own, which keeps the whole folder out of git. A folder you named yourself, with `--data` or `data_dir`, or one made by belay 0.7.0 or older, does not get one: belay prints the line to add instead.
+- If the repository has no commit yet, the `next:` lines start with `git add -A` and `git commit -m "first commit"`. If the folder is not in a git repository, `git init` comes before them. When git would take the run store, `belay init --gitignore` is listed before `git add -A`, or belay names the line to add by hand. When git already holds files of the store, a `git rm --cached` command comes before it too; it deletes nothing.
 - If you declined the download, the `next:` lines start with `belay embedder fetch`.
 - `belay init --spec` also writes a starter `belay-spec.json`. It never overwrites one.
 - `belay init` never overwrites an existing `belay.config.json`, and refuses to write one in your home folder.
@@ -305,7 +305,9 @@ This leaves your data. Remove it by hand if you want it gone:
 
 **`belay run --interactive needs an initialised project`.** Run `belay init` in the project folder first. The home folder is never a project.
 
-**`the repository has no commit yet`.** Run `git add -A`, then `git commit -m "first commit"`, then start again.
+**`the repository has no commit yet`.** Type the commands the message lists, one at a time, then start again. Those before `git add -A` keep the run store out of git.
+
+**`... is not in a git repository`.** The run can research, but it cannot build: each task's worktree is cut from a commit. End the run, type the commands the warning lists, and start a new run.
 
 **`the embedder could not be warmed, so the run did not start`.** Run `belay embedder fetch`, then `belay doctor`. If doctor says `@huggingface/transformers` is not installed, reinstall belay without `--omit=optional`. To run without the model, use `belay settings memory.on_embedder_failure keyword` (keyword search only) or `off` (no memory).
 
