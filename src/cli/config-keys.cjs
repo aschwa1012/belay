@@ -6,7 +6,7 @@
 const C = require('./config.cjs');
 const ML = require('../core/memory-levers.cjs');
 
-const TOP = new Set([...C.KEY_NAMES.map((k) => k.split('.')[0]), 'memory', 'agents', 'workers', 'prices', 'run']);
+const TOP = new Set([...C.KEY_NAMES.map((k) => k.split('.')[0]), 'memory', 'agents', 'workers', 'prices', 'pass_env', 'run']);
 const RUN = new Set(['budget_usd', 'policy', 'merge_checks', 'landed_on']);
 // The run's limits. Only `budget_usd` can be set in the config; the others belong to the run spec.
 const LIMITS = new Set(['budget_usd', 'timeout_ms', 'max_fix_rounds', 'max_follow_ups', 'max_conflict_rounds', 'fix_hard_cap', 'max_parallel_builds', 'max_parallel_evaluations']);

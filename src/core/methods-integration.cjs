@@ -259,7 +259,7 @@ async function rerun(tasks, tree, reuse, head, beside = null, extra = [], until 
     const killedByBudget = r.timed_out && allowed < c.timeout_ms; // the call's budget ended it, not its own timeout: it did not finish, which is not a failure
     checks.push({
       argv: c.argv, cwd: c.cwd, timeout_ms: c.timeout_ms, task_ids: c.task_ids, ...mark, executable: r.executable, exit_code: r.exit_code, ms: r.ms, timed_out: r.timed_out,
-      passed: killedByBudget ? null : r.executable && r.exit_code === 0 && !r.timed_out, ...(killedByBudget ? { not_finished: true } : {}), spawn_error: r.spawn_error || null, ...CE.brief(env), ...(allowed < c.timeout_ms ? { budget_capped_ms: allowed } : {}), ...(concurrent.length ? { concurrent } : {}), ...outputTails(r),
+      passed: killedByBudget ? null : r.executable && r.exit_code === 0 && !r.timed_out, ...(killedByBudget ? { not_finished: true } : {}), spawn_error: r.spawn_error || null, ...CE.brief(env), ...(allowed < c.timeout_ms ? { budget_capped_ms: allowed } : {}), ...(concurrent.length ? { concurrent } : {}), ...outputTails(r), ...(r.held_back ? { held_back: r.held_back } : {}),
     });
   }
   return checks;

@@ -61,17 +61,21 @@ function describe(c, max = 400) {
   const timed = c.timed_out === true || d.timed_out === true;
   const spawn = c.spawn_error || d.spawn_error || null;
   const what = c.kind && c.kind !== 'command' ? c.kind : null;
-  return { command: what || commandLine(c.argv), ...(c.exit_code != null ? { exit_code: c.exit_code } : {}), ...(timed ? { timed_out: true } : {}), ...(spawn ? { spawn_error: spawn } : {}), ...(c.not_run ? { not_run: String(c.not_run).slice(0, 160) } : {}), ...(tail ? { tail } : {}) };
+  const held = d.held_back || c.held_back; // the variables belay kept from it (held-env.cjs)
+  return { command: what || commandLine(c.argv), ...(held ? { held_back: held } : {}), ...(c.exit_code != null ? { exit_code: c.exit_code } : {}), ...(timed ? { timed_out: true } : {}), ...(spawn ? { spawn_error: spawn } : {}), ...(c.not_run ? { not_run: String(c.not_run).slice(0, 160) } : {}), ...(tail ? { tail } : {}) };
 }
 
 // The checks of an integration row (or a task's results) that did not pass, each described.
 const failingOf = (checks, max = 400) => (Array.isArray(checks) ? checks.filter((c) => c && c.passed === false).map((c) => describe(c, max)) : []);
 
-// One line for a wake or a text view: `npm test exit 1 (stderr: ...)`.
+// A held_back note up to its first bracket: "belay held back STRIPE_KEY from this check". Empty when there is none.
+const heldShort = (c) => String((c && ((c.detail && c.detail.held_back) || c.held_back)) || '').split(' (')[0];
+
+// One line for a wake or a text view: `npm test exit 1 (stderr: ...)`, then what belay held back, so the output's own end stays.
 function oneLine(f, tailMax = 160) {
   if (!f) return '';
   const t = f.tail ? ` (${tailOf(f.tail.replace(/\s*\n\s*/g, ' | '), tailMax)})` : '';
-  return `${f.command}${f.exit_code != null ? ` exit ${f.exit_code}` : ''}${f.timed_out ? ' timed out' : ''}${f.spawn_error ? ` not run: ${f.spawn_error}` : ''}${t}`;
+  return `${f.command}${f.exit_code != null ? ` exit ${f.exit_code}` : ''}${f.timed_out ? ' timed out' : ''}${f.spawn_error ? ` not run: ${f.spawn_error}` : ''}${t}${f.held_back ? ` [${heldShort(f)}; the user's setting pass_env passes it]` : ''}`;
 }
 
 // A stateful filter over a stream's chunks: what keepLine keeps, so a command's captured stderr holds no progress lines. `add(s)` -> the text to keep; `end()` -> the last partial line.
@@ -87,4 +91,4 @@ function progressFilter() {
   };
 }
 
-module.exports = { cleanLines, tailOf, commandLine, stderrFor, describe, failingOf, oneLine, progressFilter, keepLine };
+module.exports = { cleanLines, tailOf, commandLine, stderrFor, describe, failingOf, heldShort, oneLine, progressFilter, keepLine };

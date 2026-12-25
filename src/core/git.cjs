@@ -6,6 +6,7 @@
 const { err } = require('./errors.cjs');
 const { safeGit, withoutInjected } = require('./git-safe.cjs');
 const { runCommand, parsePorcelainZ, readOnlyGitEnv } = require('./evaluate.cjs');
+const { withoutHeld } = require('./held-env.cjs');
 
 const GIT_TIMEOUT_MS = 120000; // a checkout of a large tree (this repository: about 10,800 files) takes seconds
 const LIST_TAIL = 4 * 1024 * 1024;
@@ -13,8 +14,8 @@ const LIST_TAIL = 4 * 1024 * 1024;
 // GIT_OPTIONAL_LOCKS=0: a `git status` takes no index lock and writes no refreshed index (reading never writes).
 // The variables that name which repository, index or object store a call acts on, or inject configuration, are dropped (git-safe's
 // withoutInjected): an owner born inside a git hook inherits them. A caller that wants one (a temporary GIT_INDEX_FILE) passes it
-// through `run`'s `env`.
-const gitEnv = () => ({ ...withoutInjected(readOnlyGitEnv()), GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true', GIT_SEQUENCE_EDITOR: 'true', GIT_MERGE_AUTOEDIT: 'no' });
+// through `run`'s `env`. The variables whose names look like secrets are left out too: a hook these calls set off is the repository's code.
+const gitEnv = () => ({ ...withoutHeld(withoutInjected(readOnlyGitEnv())), GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true', GIT_SEQUENCE_EDITOR: 'true', GIT_MERGE_AUTOEDIT: 'no' });
 
 const fwd = (p) => String(p).split('\\').join('/');
 

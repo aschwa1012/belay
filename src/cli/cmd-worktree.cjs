@@ -263,7 +263,10 @@ async function run(ctx) {
   if (command === 'worktree' && !['create', 'remove', 'merge', 'prune'].includes(ctx.argv[0])) {
     return usageError('worktree', ctx.argv[0] === undefined ? 'needs a subcommand: create, remove, merge or prune' : `unknown subcommand ${ctx.argv[0]}`);
   }
-  const dataDir = C.dataDirOf(C.discover(ctx.cwd), ctx);
+  const found = C.discover(ctx.cwd);
+  const dataDir = C.dataDirOf(found, ctx);
+  const passError = command === 'worktree' ? require('./pass-env.cjs').exportFrom(found) : null; // with no live owner, this process runs the hooks and the merge's checks
+  if (passError) return usageError('worktree', passError);
   const core = await openCore({ dataDir, caller: { role: 'operator', run_id: 'cli', pid: process.pid } });
   try {
     return command === 'worktrees' ? await read(ctx, core) : await write(ctx, core);

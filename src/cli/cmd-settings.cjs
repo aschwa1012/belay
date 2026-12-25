@@ -52,6 +52,8 @@ const USAGE = [
   '          an mcp_servers entry is the exact server name (claude.ai Gmail) and keeps that server from connecting',
   '      workers.connectors | agents.<type>.connectors   the claude.ai account connectors a pass-mode agent may have, comma-separated names (none by default);',
   '          a worker type\'s list replaces workers.connectors; the headless orchestrator reads only agents.orchestrator.connectors',
+  '      pass_env   names of environment variables, comma-separated, that checks and git hooks may have although the name looks like a secret;',
+  '          it replaces the whole list, and takes names only, never values',
   '',
   'a run spec has keys of its own, which are not settings: a headless run merges into your branch without your approval only with "merge_into": "allowed" in belay-spec.json (INSTALL.md, step 10)',
   '',

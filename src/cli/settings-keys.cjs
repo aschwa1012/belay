@@ -18,7 +18,10 @@ const MEMORY_NAMES = Object.keys(ML.DEFAULTS).map((k) => `memory.${k}`);
 const AGENT_NAMES = AD.AGENT_KEYS.flatMap((t) => AD.fieldsOf(t).map((f) => `agents.${t}.${f}`));
 const EXCLUDE_TEXT = 'a JSON object of lists {"tools":[],"mcp_servers":[],"plugins":[],"instructions":[]} | null (nothing excluded); a type\'s lists add to workers.exclude; pass mode only';
 const CONNECTORS_TEXT = 'comma-separated account connector names, e.g. Gmail,Google Calendar | none | null (unset: a worker type then uses workers.connectors, and workers.connectors then allows none); a worker type\'s list replaces workers.connectors; the headless orchestrator reads only its own; pass mode only';
-const NAMES = [...MOD_NAMES, ...MEMORY_NAMES, ...AGENT_NAMES, 'workers.exclude', 'workers.connectors'];
+const HE = require('../core/held-env.cjs'); // pure at load
+const PASS_ENV = 'pass_env';
+const PASS_ENV_TEXT = 'comma-separated names of environment variables, never their values, e.g. STRIPE_TEST_KEY,NPM_TOKEN | none | null (nothing is passed)';
+const NAMES = [...MOD_NAMES, ...MEMORY_NAMES, ...AGENT_NAMES, 'workers.exclude', 'workers.connectors', PASS_ENV];
 
 const kindOf = (key) => (MOD_NAMES.includes(key) ? 'mod' : key.startsWith('memory.') ? 'memory' : 'agents');
 const leverOf = (key) => key.slice('memory.'.length);
@@ -35,6 +38,7 @@ const legacyNote = (m) => `${JSON.stringify(m.from)} is the 0.2.0 name of ${JSON
 function shape(key) {
   const kind = kindOf(key);
   if (key === 'workers.allow_subagents') return { type: 'boolean', allowed: [true, false], text: 'true | false' };
+  if (key === PASS_ENV) return { type: 'env_names', allowed: null, text: PASS_ENV_TEXT };
   if (fieldOf(key) === AD.EXCLUDE_FIELD) return { type: 'exclude', allowed: null, text: EXCLUDE_TEXT };
   if (fieldOf(key) === AD.CONNECTORS_FIELD) return { type: 'connectors', allowed: null, text: CONNECTORS_TEXT };
   if (kind === 'mod') return { type: 'enum', allowed: C.KEYS[key].allowed, text: C.KEYS[key].allowed.join(' | ') };
@@ -110,6 +114,10 @@ function parseValue(key, raw) {
       const c = require('../run/connectors.cjs').parse(raw === 'none' ? [] : raw.split(',').map((t) => t.trim()).filter(Boolean), key);
       return c.error ? { error: `${JSON.stringify(raw)} is not a value of ${key}: ${c.error}` } : { value: c.value };
     }
+    case 'env_names': {
+      if (raw === 'null') return { value: null };
+      return HE.parseNames(raw === 'none' ? [] : raw.split(/[\s,]+/).filter(Boolean)); // white space too: PowerShell hands A,B to npm's belay.ps1 as "A B". The error does not repeat the text, which may hold a value
+    }
     case 'tools': {
       if (raw === 'null') return { value: null };
       const c = TP.checkList(raw.split(',').map((t) => t.trim()).filter(Boolean), key);
@@ -136,6 +144,7 @@ function storedAt(config, key) {
 function checkStored(key, value) {
   if (kindOf(key) === 'agents') {
     if (value === null) return { ok: true, unset: true };
+    if (key === PASS_ENV) { const c = HE.parseNames(value); return c.error ? { ok: false, reason: c.error } : { ok: true }; }
     if (fieldOf(key) === AD.DENY_FIELD) { const c = DT.checkList(value, key); return c.error ? { ok: false, reason: c.error } : { ok: true }; }
     if (fieldOf(key) === AD.EXCLUDE_FIELD) { const c = require('../run/exclusions.cjs').parse(value, key); return c.error ? { ok: false, reason: c.error } : { ok: true }; }
     if (fieldOf(key) === AD.CONNECTORS_FIELD) { const c = require('../run/connectors.cjs').parse(value, key); return c.error ? { ok: false, reason: c.error } : { ok: true }; }
@@ -190,6 +199,7 @@ function effective(found, key) {
   const out = {
     key, value: dflt, source: 'default', default: dflt, allowed: sh.allowed, type: sh.text,
     describe: kindOf(key) === 'memory' ? 'notes lever: the default every run inherits; the run spec\'s memory block overrides it key by key'
+      : key === PASS_ENV ? 'the environment variables the checks and git hooks belay starts get although their names look like secrets (a last word such as KEY, TOKEN, SECRET or PASSWORD); all others of that kind are held back. Read when a run starts'
       : fieldOf(key) === AD.DENY_FIELD ? 'the built-in tools this agent type leaves out when worker_surface is pass, beside the agent and messaging tools; a spawn\'s allowed_tools cannot name them'
       : fieldOf(key) === AD.EXCLUDE_FIELD ? 'what a pass-mode agent leaves out: tools and MCP tool names, MCP server names, plugin names, instruction-file paths; a list set on a type adds to workers.exclude'
       : fieldOf(key) === AD.CONNECTORS_FIELD ? 'the claude.ai account connectors (mail, chat, calendar, files) a pass-mode agent may have, by name; none by default. A worker type\'s list replaces workers.connectors; a spawn can only narrow it'
@@ -200,7 +210,7 @@ function effective(found, key) {
     : key === 'memory.first_message_index' && o.source === 'default' ? effectiveIndex(found, o) : o);
   if (!stored.present) return withNote(out);
   const chk = checkStored(key, stored.value);
-  if (!chk.ok) return { ...out, invalid: { stored: stored.value, reason: `${chk.reason}; the default ${JSON.stringify(dflt)} is used` } };
+  if (!chk.ok) return { ...out, invalid: { stored: key === PASS_ENV ? '(not shown: it may hold a value)' : stored.value, reason: `${chk.reason}; the default ${JSON.stringify(dflt)} is used` } };
   if (chk.unset) return withNote(out);
   const legacy = legacyMap(key, stored.value);
   if (legacy) return { ...out, value: legacy.value, source: found.path, mapped_from: legacy.from, note: legacyNote(legacy) };
