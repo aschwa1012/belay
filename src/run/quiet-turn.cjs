@@ -4,8 +4,12 @@
 // if it carries nothing else: the check of a hand-back, an error, changed files or an earlier turn still send it.
 // Every doubt sends the wake: an event that was not written or cannot be read, another process of the worker, a message that came meanwhile.
 //
-// The one case: the first turn of a worker that a run's resume brought back with nothing to do (pause.cjs). A relaunch needs a first message, so it costs
-// a turn, and that turn has no result.
+// Two cases:
+//   - the first turn of a worker that a run's resume brought back with nothing to do (pause.cjs). A relaunch needs a first message, so it costs a turn, and
+//     that turn has no result;
+//   - a turn that worker_message with interrupt cut: the worker is at work on the message, and the end of the turn it started wakes. When the message
+//     cannot follow, the caller, the orchestrator, is told so. A turn cut by a stand-down is not quiet: the user may have moved the task (`belay task
+//     assign`), and a worker that does not take the notice is stopped, which wakes nobody.
 
 const KIND = 'quiet_turn';
 
@@ -13,10 +17,17 @@ const KIND = 'quiet_turn';
 const expect = (w) => { w.quietNext = w.launches + 1; };
 const forget = (w) => { w.quietNext = null; };
 
-// At a turn's end, before its row is written.
-async function note(w, ctx) {
-  const why = w.quietNext != null && w.quietNext === w.launches && !w.turnError ? 'resumed with nothing to do' : null;
+// At a turn's end, in the tick in which those who wait for the turn are answered: an interrupter that still waits then writes its message, and one that gave up
+// before (a slow store) reported that the message was not sent, and the end of the turn wakes.
+function judge(w, e, afterInterrupt) {
+  const resumed = w.quietNext != null && w.quietNext === w.launches && !w.turnError;
+  w.quietWhy = afterInterrupt ? null : require('./turn-error.cjs').cutForMessage(w, e) && !w.interrupting.standDown ? 'cut for a message' : resumed ? 'resumed with nothing to do' : null;
   forget(w);
+}
+
+// The event, before the turn's row is written.
+async function note(w, ctx) {
+  const why = w.quietWhy; w.quietWhy = null;
   const rec = ctx.core && ctx.core.memory && ctx.core.memory.recordEvent;
   if (!why || typeof rec !== 'function' || (ctx.shutdownFlags && ctx.shutdownFlags.closed)) return;
   try { await rec({ kind: KIND, worker_id: w.id, message: JSON.stringify({ turn: w.turns, pid: w.pid, why }) }); } catch (e) {
@@ -42,4 +53,4 @@ async function drop(core, runId, events, workers) {
   return events.filter((e) => !(bare(e) && isQuiet(e)));
 }
 
-module.exports = { KIND, expect, forget, note, drop };
+module.exports = { KIND, expect, forget, judge, note, drop };

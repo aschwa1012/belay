@@ -61,7 +61,7 @@ async function interruptMessage(h) {
   const { interruptMs, endMs } = bounds();
   const cut = w.turns + 1; const pid = w.pid; const sessionId = w.sessionId;
   let finished; const done = new Promise((r) => { finished = r; });
-  w.interrupting = { at: Date.now(), done };
+  w.interrupting = { at: Date.now(), done, standDown: h.standDown === true }; // standDown: the end of the cut turn wakes (quiet-turn.cjs)
   let waiter = null;
   try {
     // One tick, no await between the three: the check above, the waiter, the interrupt on the wire.

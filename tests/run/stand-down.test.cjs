@@ -52,7 +52,7 @@ function logged(m, over = {}) {
   const log = [];
   const mgr = {
     ...m,
-    message: async (a) => { log.push({ call: 'message', to: a.worker_id, interrupt: !!a.interrupt, text: a.text }); const r = await m.message(a); log.push({ call: 'message.done', to: a.worker_id, r }); return r; },
+    message: async (a) => { log.push({ call: 'message', to: a.worker_id, interrupt: !!a.interrupt, stand_down: a.stand_down, text: a.text }); const r = await m.message(a); log.push({ call: 'message.done', to: a.worker_id, r }); return r; },
     stop: async (a) => { log.push({ call: 'stop', to: a.worker_id, by: a.by }); const r = await m.stop(a); log.push({ call: 'stop.done', to: a.worker_id, r }); return r; },
   };
   mgr.standDown = (a) => SD.standDown(mgr, { core: moved(CORES.get(m), over) }, a); // the real stand-down over the logging calls
@@ -88,6 +88,7 @@ test('reassign mid-turn: w1 turn is cut, it reads the notice with no turn runnin
   const told = idx(log, (e) => e.call === 'message.done' && e.to === 'w1');
   const sent = idx(log, (e) => e.call === 'message' && e.to === 'w2');
   assert.ok(told >= 0 && sent > told, 'the new holder was sent the task only after the old holder was stood down');
+  assert.equal(log.find((e) => e.call === 'message' && e.to === 'w1').stand_down, true, 'so the end of the cut turn wakes (quiet-turn.cjs)');
   const cut = log[told].r.interrupt;
   assert.equal(cut.applied, true); assert.equal(cut.turn_result, 'error_during_execution', 'the cut turn ended by the interrupt');
   const rec = await seen(received, /no longer yours/);
