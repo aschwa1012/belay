@@ -160,11 +160,13 @@ function derive(snap) {
     for (const v of vs) if (upTo(v)) rev = Number(v.policy_rev);
     return rev;
   };
+  // What a task waits for: its dependencies and, for a review among them, the works it judged too (core/review-deps.cjs), as in the build gate.
+  const RD = require('../core/review-deps.cjs'), depsOf = (x) => [...new Set([...x.depends_on, ...RD.worksBehind(x.depends_on, (i) => byId.get(i))])];
   // When a dependency landed (merged when its plan merges, else its hand-back's evaluation), or null when the rows do not say.
   const landedAt = (d) => {
     const u = byId.get(d);
     if (!u) return null;
-    if ((policyOf(u, byId) || {}).integrate) { const m = (snap.integrations || []).filter((i) => i.run_id === runId && ['merged', 'evaluated'].includes(i.state) && Array.isArray(i.task_ids) && i.task_ids.includes(d)).map((i) => Number(i.written_at)).filter(Number.isFinite); return m.length ? Math.max(...m) : null; }
+    if (!RD.isReview(u) && (policyOf(u, byId) || {}).integrate) { const m = (snap.integrations || []).filter((i) => i.run_id === runId && ['merged', 'evaluated'].includes(i.state) && Array.isArray(i.task_ids) && i.task_ids.includes(d)).map((i) => Number(i.written_at)).filter(Number.isFinite); return m.length ? Math.max(...m) : null; }
     const t = Number(u.results && u.results.evaluated_at) || Number(u.handoff && u.handoff.at) || null;
     return t;
   };
@@ -173,7 +175,7 @@ function derive(snap) {
     if (x.policy_made === true || x.acted_by === 'policy') return true; // a task belay made (a follow-up) was not made by the orchestrator knowing its dependencies
     const made = (revOf.get(x.id) || [])[0];
     if (!made || !Number.isFinite(Number(made.written_at))) return true;
-    return x.depends_on.some((d) => { const t = landedAt(d); return t === null || t >= Number(made.written_at); }); // a tie fails toward waking
+    return depsOf(x).some((d) => { const t = landedAt(d); return t === null || t >= Number(made.written_at); }); // a tie fails toward waking
   };
   const add = (exception, task, trigger, field, detail, fact, extra = {}) => {
     const uid = `${exception}:${field || 'none'}:${fact.key}`;
@@ -237,7 +239,7 @@ function derive(snap) {
     }
     // E1 build (rc.6): the plan sets `build` to null, so building is the orchestrator's; once an open, unleased task's dependencies have landed (done, and
     // merged when their plan merges) nothing else would tell it the task is ready. A task with no dependencies is not raised: the orchestrator made it knowing it is its own.
-    if (P.build === null && !x.repairs && !isReviewRow(x) && x.state === 'open' && !x.lease && Array.isArray(x.depends_on) && x.depends_on.length && x.depends_on.every((d) => { const u = byId.get(d); return !!u && u.state === 'done' && (!(policyOf(u, byId) || {}).integrate || mergedOk(u)); }) && landedAfterCreate(x)) add('E1', root, tref(x), 'build', { task: x.id }, { key: `${x.id}!build`, seq: Number(x.seq) || 0 });
+    if (P.build === null && !x.repairs && !isReviewRow(x) && x.state === 'open' && !x.lease && Array.isArray(x.depends_on) && x.depends_on.length && depsOf(x).every((d) => { const u = byId.get(d); return !!u && u.state === 'done' && (RD.isReview(u) || !(policyOf(u, byId) || {}).integrate || mergedOk(u)); }) && landedAfterCreate(x)) add('E1', root, tref(x), 'build', { task: x.id }, { key: `${x.id}!build`, seq: Number(x.seq) || 0 });
     // E1, a work `done` outside the plan: no hand-back before its evaluation (the orchestrator evaluated a tree still being worked), so the plan takes no review or merge
     // step on it and nothing else would say so. One evaluated at or after its latest hand-back is the plan's own (policy-exec.cjs isRelease) and is not this.
     const unleased = !(x.lease && !x.lease.released_at && x.holder_pid_alive !== false); // a task re-leased for a round is being edited: an evaluation of it is not its hand-back's

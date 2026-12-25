@@ -6,6 +6,7 @@
 
 const PW = require('./policy-wakes.cjs');
 const FC = require('../core/failing-check.cjs');
+const RD = require('../core/review-deps.cjs');
 
 const arr = (v) => (Array.isArray(v) ? v : []);
 // The plan's own trigger: belay's evaluation of a hand-back (`trigger: 'release'`), or a `done` whose evaluation is at or after the task's latest hand-back (the
@@ -55,11 +56,18 @@ const isMerged = (t) => !!(t && t.integration && t.integration.state === 'merged
 const names = (i) => arr(i && i.checks_failing).slice(0, 3).join('; ');
 
 // Why one dependency `id` of a task is not ready (done and, when its plan merges it, merged with its checks passing), or null when it is.
+// A review holds and is never merged itself: what is merged is the work it judged, so that is what a dependent waits for (core/review-deps.cjs).
 // `ctx`: { byId, ints } (ints: integration id -> the integration row, for the failing command and its output).
 function depBlock(id, ctx) {
   const u = ctx.byId.get(id);
   if (!u) return { code: 'dep_missing', task: id, text: `task ${id} it depends on was not found` };
   if (u.state === 'cancelled') return { code: 'dep_cancelled', task: id, text: `task ${id} it depends on was cancelled, so it never becomes done: cancel this task and create it again without ${id}` };
+  if (RD.isReview(u)) {
+    const get = (i) => ctx.byId.get(i);
+    if (u.state === 'done') { for (const w of RD.worksOf(u, get)) { const b = depBlock(w, ctx); if (b) return b; } return null; }
+    const no = RD.refusedText(u, get);
+    if (no) return { code: 'dep_not_done', task: id, text: `waiting for review ${id} to hold: ${no.text}` };
+  }
   if (u.state !== 'done') return { code: 'dep_not_done', task: id, text: `waiting for task ${id} to be done (it is ${u.state})` };
   if (!(PW.policyOf(u, ctx.byId) || {}).integrate || PW.mergedOk(u)) return null;
   const i = u.integration;
