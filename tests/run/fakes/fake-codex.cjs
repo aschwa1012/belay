@@ -61,6 +61,11 @@ if (!NO_TOOLS_LIST) {
 if (HANG) setInterval(() => {}, 1000);
 
 function finish() {
+  if (process.env.FAKE_CODEX_FAIL_MESSAGE) { // the turn fails: the events and the exit code belay expects of Codex, not a recording of a real failure
+    const message = process.env.FAKE_CODEX_FAIL_MESSAGE;
+    say({ type: 'error', message }); say({ type: 'turn.failed', error: { message } });
+    process.exit(1);
+  }
   say({ type: 'item.completed', item: { type: 'agent_message', text: 'echo: ' + prompt } });
   say({ type: 'turn.completed', usage: { input_tokens: 120, cached_input_tokens: 100, output_tokens: 20 } });
   process.exit(0);

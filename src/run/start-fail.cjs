@@ -49,6 +49,7 @@ function createStartFail({ core, writeRow }) {
     const bind = await abortStart(w, { exitCode: true });
     const unknownFeature = w.substrate === 'codex' ? await require('./codex-surface.cjs').explainStart(w.dir, w.stderr) : null; // Codex exited at once on a feature name it does not know
     if (unknownFeature) { reason = unknownFeature.message; extra = { ...extra, ...unknownFeature.detail }; }
+    if (w.substrate === 'codex' && w.turnError) { const TE = require('./turn-error.cjs'), why = TE.wordsOf(w.turnError); reason += `; its turn failed${why ? ` (${why})` : ''}, and worker_last_reply shows Codex's message`; extra = { ...extra, turn_error: w.turnError }; }
     fail('E_NO_READY', reason, {
       worker_id: w.id, pid: w.pid, exit_code: w.exitCode, exit_signal: w.exitSignal,
       stderr_tail: w.stderr.slice(-2000), reason, spawn_error: w.spawnError,

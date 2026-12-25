@@ -98,6 +98,7 @@ function diffWorkers({ prev, rows, runId, nowMs, graceMs, orphanGraceMs = graceM
         exit_code: row.exit_code == null ? null : row.exit_code,
         exit_signal: row.exit_signal == null ? null : row.exit_signal,
         death_established_by: row.death_established_by || null,
+        ...(require('./turn-error.cjs').failedIn(row) ? { turn_error: row.turn_error } : {}), // the failed Codex turn it died in
         ...(Array.isArray(row.leases_released) && row.leases_released.length ? { leases_released: row.leases_released } : {}), // ADR 0026 amendment 1
       });
     }
@@ -148,6 +149,12 @@ function deathText(event) {
   const full = `belay: worker ${event.worker_id} died during turn ${event.turn} ` +
     `(exit code ${event.exit_code}, signal ${event.exit_signal}, established by ${event.death_established_by}).`;
   const released = Array.isArray(event.leases_released) && event.leases_released.length ? event.leases_released : null;
+  if (event.turn_error) { // a Codex worker whose turn failed: the turn and belay's word for the cause are never cut; where Codex's own message is gives way last
+    const why = require('./turn-error.cjs').wordsOf(event.turn_error), max = require('./release-eval.cjs').WAKE_TEXT_MAX;
+    const head = `belay: worker ${event.worker_id} died during turn ${event.turn_error.turn} in an error${why ? ` (${why})` : ''}, exit code ${event.exit_code}.`;
+    const said = head + ' Codex\'s message: worker_last_reply.';
+    return [...(released ? releasedClauses(released) : []).map((c) => said + c + POINTER), said + POINTER, said].find((t) => Buffer.byteLength(t, 'utf8') <= max) || head;
+  }
   if (released) {
     const short = `belay: worker ${event.worker_id} died during turn ${event.turn} (exit code ${event.exit_code}).`;
     const [ids, tasks, count] = releasedClauses(released);

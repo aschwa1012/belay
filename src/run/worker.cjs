@@ -418,7 +418,7 @@ function attach(w, child, ctx) {
       } else if (e.kind === 'turn_end') { // fix round, worker.cjs:317: pendingTurnEnd, cleared by onTurnEnd (settle() reads it)
         w.pendingTurnEnd = e; w.queue = w.queue.then(() => onTurnEnd(w, e, ctx)).catch(() => {});
       } else if (e.kind === 'turn_failed') {
-        w.lastError = { where: 'turn', detail: e.error };
+        w.lastError = { where: 'turn', detail: e.error }; if (w.child === child || w.settledChild === child) w.turnError = require('./turn-error.cjs').ofFailed(w, e); // the row of the death that follows says why; a late line of a process that was replaced says nothing of the new one
         for (const r of w.turnWaiters.splice(0)) r({ usage: null, failed: true });
       } else if (e.kind === 'control_response') {
         // build step 6e, ADR 0023 decision 1: resolves the pause that sent this request, if any.

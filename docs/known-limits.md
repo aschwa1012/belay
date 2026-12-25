@@ -224,6 +224,8 @@ Codex CLI workers are supported, with limits:
 - The one-writer-per-tree rule is only partly enforced for Codex. A Codex worker cannot take a task in a tree where another worker holds a work lease, but between a Codex worker's release and belay's commit of its tree no lease is held, so another worker could take a sibling task in that gap.
 - A Codex worker whose working folder is the project root can write the project's `.belay` folder. Give Codex workers a task tree.
 - A fix for a merge conflict or a failed merge check in Codex work goes to a Claude Code coder.
+- belay recognises a Codex usage limit, a failed sign-in and a refused model by the words of Codex's error message. With other words the wake says only that the turn ended in an error, and a plan restarts the worker once as after any death. `worker_last_reply` shows the orchestrator Codex's own message in every case. The words have not been checked against a real failed turn.
+- After a Codex usage limit or a failed sign-in, a plan does not restart the worker for the task it died on. A later step that names that worker (a build, a fix or a review) and `belay run --continue` still try to bring it back once, also while the limit stands.
 
 Codex support has had far less use than Claude Code support.
 
