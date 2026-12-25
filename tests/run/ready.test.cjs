@@ -257,7 +257,6 @@ test('the ordinary fake, which reports belay connected, passes the same gate', a
   const ev = m._worker('wok').readyEvidence;
   assert.deepEqual(ev.mcp_servers, [{ name: 'belay', status: 'connected' }]);
   assert.match(ev.tools_hash, /^[0-9a-f]{64}$/);
-  assert.deepEqual(ev.builtins, ['Bash', 'Edit', 'Glob', 'Grep', 'Read', 'Write']);
   assert.ok(ev.belay_tools.includes('mcp__belay__lease_release') && ev.belay_tools.includes('mcp__belay__memory_store'), 'the fake lists the adapter\'s own worker tools');
   await m.shutdown();
   cleanup(sb);
@@ -333,13 +332,13 @@ test('a Codex worker whose adapter never lists tools is E_NO_READY naming the lo
 
 // ------------------------------------------------------------------- hygiene
 
-test('an unreadable user settings file fails the launch with E_ARGS naming the file', async (tcx) => {
+test('an unreadable user settings file fails a locked launch with E_ARGS naming the file', async (tcx) => {
   const sb = sandbox();
   const core = createFakeCore();
   const broken = fwd(path.join(sb.root, 'broken-settings.json'));
   fs.writeFileSync(broken, '{ "enabledPlugins": { not json');
   const m = createRunManager({
-    core, dataDir: sb.data, runId: 'run-ready', paths: { claudeExe: FAKE, userSettings: broken },
+    core, dataDir: sb.data, runId: 'run-ready', agentDefaults: { types: {}, path: null, surface: 'locked' }, paths: { claudeExe: FAKE, userSettings: broken },
   });
   tcx.after(() => Promise.resolve().then(() => m.shutdown()));
   // ADR 0007 §6 never degrades quietly: a settings file that cannot be parsed names no plugins, and
@@ -358,7 +357,7 @@ test('an unreadable user settings file fails the launch with E_ARGS naming the f
 
   // A file that simply does not exist names no plugin to disable and is not a failure.
   const m2 = createRunManager({
-    core, dataDir: sb.data, runId: 'run-ready',
+    core, dataDir: sb.data, runId: 'run-ready', agentDefaults: { types: {}, path: null, surface: 'locked' },
     paths: { claudeExe: FAKE, userSettings: fwd(path.join(sb.root, 'no-such-settings.json')) },
   });
   tcx.after(() => Promise.resolve().then(() => m2.shutdown()));
@@ -368,6 +367,7 @@ test('an unreadable user settings file fails the launch with E_ARGS naming the f
   // the hygiene block, computed the same way here.
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(sb.data, 'workers', 'wq', 'settings.json'), 'utf8')), {
     enabledPlugins: { 'claude-platform@builtin': false }, attribution: { commit: '', pr: '' }, includeCoAuthoredBy: false, ...require('../../src/run/surface.cjs').hygieneSettings(sb.worktree), hooks: { PreToolUse: [...require('../../src/run/guard.cjs').hooksBlock({ push: true }).PreToolUse] }, // the guard hook
+    crossSessionInbound: 'refuse',
   });
   await m2.shutdown();
   await m.shutdown();

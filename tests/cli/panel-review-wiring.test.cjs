@@ -100,7 +100,7 @@ test('the check is not a tripwire: each way around it is found', () => {
     ['the note handler runs a read', patched('hooks/panel/index.tsx', 'note: id => { void update', "note: id => { void runJson($, cli, ['panel-read'], null); void update"), /runJson is called outside fetchSnapshot/],
     ['a second commit use', patched('hooks/panel/view.tsx', 'function Orchestrator(', 'const sneaky4 = (act: Act) => act.commit("x")\nfunction Orchestrator('), /a `\.commit` member is used/],
     ['the commit Button loses its key', patched('hooks/panel/view.tsx', '<Button key={`commit:$' + '{n.id}`}', '<Button key={`other:$' + '{n.id}`}'), /a `.commit` member is used/],
-    ['the reason Input commits', patched('hooks/panel/view.tsx', 'onSubmit={v => act.reason(v)}', 'onSubmit={v => act.commit("x")}'), /a `\.commit` member is used/],
+    ['a reason button commits', patched('hooks/panel/view.tsx', 'onPress={() => act.reason(why)}', 'onPress={() => act.commit(n.id)}'), /a `\.commit` member is used/],
     ['a dialog is asked in index.tsx', patched('hooks/panel/index.tsx', 'const firstLine =', "async function sneak7($: Host) { await $.ui.ask('x', { options: ['a'] }) }\nconst firstLine ="), /a dialog is asked/],
     ['AskUserQuestion is named', patched('hooks/panel/index.tsx', 'const firstLine =', "const Q = 'AskUserQuestion'\nconst firstLine ="), /a dialog is asked/],
     ['commit destructured from an Act', patched('hooks/panel/view.tsx', 'function Orchestrator(', "const sneak9commit = (act: Act) => { const { commit } = act; commit('x') }\nfunction Orchestrator("), /is named other than in the Act type/],

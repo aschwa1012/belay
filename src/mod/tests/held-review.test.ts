@@ -1,9 +1,9 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './support'
-import { T0, RUN, boot, cmd, later, pane, openPane, words, colours } from './support'
+import { T0, RUN, boot, cmd, later, pane, openPane, words, leaves, colours } from './support'
 
-// The memory line and its one write action (ADR 0036 amendment, proposed): the Opus archive review, started only by two presses of the
-// button, through a short launcher that detaches the review so a reload of the panel cannot orphan it. These tests prove the line, the
+// The memory line and its one write action (ADR 0036 amendment, proposed): the Opus archive review, started only by two presses, of two
+// buttons, through a short launcher that detaches the review so a reload of the panel cannot orphan it. These tests prove the line, the
 // confirm, the launch, the cancels, the review's state read back from belay (it survives a reload), and that nothing else can reach it.
 const held = (n = 3, by: Record<string, number> = { acme: n }, unsupported = 0) => ({ kind: 'notes_held', ts: T0, run_id: RUN, count: n, unsupported, by_project: by, oldest_age_runs: 2, command: 'belay memory review' })
 const running = (pid_alive = true) => ({ kind: 'review_running', ts: T0, run_id: RUN, project: 'acme', pid: 77, job: 'archreview-r-1', claim_id: 'me-1', pid_alive })
@@ -17,7 +17,8 @@ describe('the review acts for the watched run only when it must', () => {
     const wd = await boot($, on, { notices: notices(held(3)), ...w })
     await openPane($, wd)
     const { ui } = await pane($)
-    await ui.press({ key: 'review' })
+    await ui.press({ key: 'review-ask' })
+    await later(wd, 1000)
     await ui.press({ key: 'review' })
     await later(wd, 100)
     return wd
@@ -145,16 +146,35 @@ describe('notes held for the archive reviewer', () => {
     expect((await pane($)).text).not.toContain('held for review')
   })
 
-  test('the first press asks (count, the question, cost unknown) and starts nothing; the second runs the one launcher', async ($, on) => {
+  test('a repeated press of the review button starts nothing, at any pace: the start is another button, after it', async ($, on) => {
     const wd = await boot($, on, { notices: notices(held(3)) })
     await openPane($, wd)
     const { ui } = await pane($)
-    await ui.press({ key: 'review' })
+    for (const gap of [30, 30, 400, 800, 1500, 1500, 3000, 30, 30]) { await ui.press({ key: 'review-ask' }); await later(wd, gap) }
+    expect(wd.spawned).toEqual([])
+    // Claude Code keeps the mark at its place in the Tab order when the row changes, so the button at that place must be the cancel, and no line above it may move.
+    const rows = leaves(await ui.drawn())
+    const at = rows.indexOf('  ▸ cancel')
+    expect(rows.indexOf('  ▸ start the review')).toBeGreaterThan(at)
+    await ui.press({ key: 'review-ask' })
+    expect(leaves(await ui.drawn()).indexOf('  ▸ review the held notes')).toBe(at)
+    await expect(ui.press({ key: 'review' })).rejects.toThrow() // no question, no start button
+  })
+
+  test('the first press asks (count, the question, cost unknown) and starts nothing; the start button runs the one launcher', async ($, on) => {
+    const wd = await boot($, on, { notices: notices(held(3)) })
+    await openPane($, wd)
+    const { ui } = await pane($)
+    await ui.press({ key: 'review-ask' })
     expect(wd.spawned).toEqual([])
     const asked = words(await ui.drawn())
     expect(asked).toContain('3 notes held in acme')
     expect(asked).toContain('dispatch the Opus archive reviewer?')
     expect(asked).toContain('cost: measured after first run')
+    for (let i = 0; i < 4; i++) { await ui.press({ key: 'review' }); await later(wd, 900) } // each too soon after the one before
+    expect(wd.spawned).toEqual([])
+    expect(wd.toasts.at(-1)).toContain('too soon')
+    await later(wd, 100)
     await ui.press({ key: 'review' })
     await later(wd, 10)
     expect(wd.spawned.length).toBe(1)
@@ -171,7 +191,8 @@ describe('notes held for the archive reviewer', () => {
     const wd = await boot($, on, { notices: notices(held(3)), launcher })
     await openPane($, wd)
     const { ui } = await pane($)
-    await ui.press({ key: 'review' })
+    await ui.press({ key: 'review-ask' })
+    await later(wd, 1000)
     await ui.press({ key: 'review' })
     await later(wd, 10)
     expect(wd.toasts).toContain('belay: the review was not started (exit 1): E_BUSY: an archive review of acme is already running (pid 77, job archreview-r-1)')
@@ -215,22 +236,23 @@ describe('notes held for the archive reviewer', () => {
     const wd = await boot($, on, { notices: notices(held(2)) })
     await openPane($, wd)
     const { ui } = await pane($)
-    await ui.press({ key: 'review' })
+    await ui.press({ key: 'review-ask' })
     expect(words(await ui.drawn())).toContain('dispatch the Opus archive reviewer?')
     await ui.press({ key: 'legend' }) // any other press
     expect(words(await ui.drawn())).not.toContain('dispatch the Opus archive reviewer?')
-    await ui.press({ key: 'review' })
+    await ui.press({ key: 'review-ask' })
+    expect(words(await ui.drawn())).toContain('dispatch the Opus archive reviewer?')
     expect(wd.spawned).toEqual([])
   })
 
-  test('a confirm that waits too long is gone: the late second press asks again and dispatches nothing', async ($, on) => {
+  test('a question that waits too long is gone, and its start button with it', async ($, on) => {
     const wd = await boot($, on, { notices: notices(held(2)) })
     await openPane($, wd)
     const { ui } = await pane($)
-    await ui.press({ key: 'review' })
+    await ui.press({ key: 'review-ask' })
     await later(wd, 9000)
     expect(words(await ui.drawn())).not.toContain('dispatch the Opus archive reviewer?')
-    await ui.press({ key: 'review' })
+    await expect(ui.press({ key: 'review' })).rejects.toThrow()
     expect(wd.spawned).toEqual([])
   })
 
@@ -240,7 +262,8 @@ describe('notes held for the archive reviewer', () => {
     const a = await pane($)
     expect(a.text).toContain('acme, zeta')
     expect(a.text).toContain('(zeta first)')
-    await a.ui.press({ key: 'review' })
+    await a.ui.press({ key: 'review-ask' })
+    await later(wd, 1000)
     await a.ui.press({ key: 'review' })
     await later(wd, 10)
     expect(wd.spawned[0]).toContain('zeta')

@@ -172,7 +172,10 @@ function writeWorkerFiles({ dir, workerId, runId, dataDir, mcpPath, settingsPath
   );
   const plugins = readPluginConfig(settingsPath);
   const hooks = { ...guardHooks({ push: true, allowSessions }) }; // the guard hook, with the worker flag, which turns on the push and stash checks (ADR 0085 and 0087: a worker, not the orchestrator); allowSessions: workers.allow_subagents
-  fs.writeFileSync(workerSettingsPath, JSON.stringify(require('./pass-argv.cjs').settingsFor({ ...workerSettings(plugins.names, { cwd, extraDirs, allowAttribution, userAttribution: plugins.attribution }), hooks }, pass), null, 2) + '\n'); // pass: no plugin-disable block (pass-argv.cjs); the attribution block is as the lever decides, in either mode
+  // Another session of the user can message any session it sees, and the worker would act on it: Claude Code drops such a message here (its
+  // stdin, belay's own channel, is untouched). Not for a pass worker the user allowed messaging, and never in an orchestrator's file, which shares workerSettings.
+  const inbound = pass && allowSessions ? {} : { crossSessionInbound: 'refuse' };
+  fs.writeFileSync(workerSettingsPath, JSON.stringify(require('./pass-argv.cjs').settingsFor({ ...workerSettings(plugins.names, { cwd, extraDirs, allowAttribution, userAttribution: plugins.attribution }), hooks, ...inbound }, pass), null, 2) + '\n'); // pass: no plugin-disable block (pass-argv.cjs); the attribution block is as the lever decides, in either mode
   return { mcpJsonPath, settingsPath: workerSettingsPath, plugins };
 }
 

@@ -27,8 +27,8 @@ function sandbox() {
   fs.mkdirSync(path.join(d, 'wt'), { recursive: true });
   return { d, data: fwd(d), worktree: fwd(path.join(d, 'wt')) };
 }
-const mgr = (sb, core, userSettings = USER_SETTINGS) => createRunManager({
-  core, dataDir: sb.data, runId: 'run-lg', paths: { claudeExe: FAKE, codexExe: FAKE_CODEX, userSettings },
+const mgr = (sb, core, userSettings = USER_SETTINGS) => createRunManager({ // a test that names its own settings file breaks it to fail the write of the launch files, which only a locked launch does
+  core, dataDir: sb.data, runId: 'run-lg', agentDefaults: userSettings === USER_SETTINGS ? null : { types: {}, path: null, surface: 'locked' }, paths: { claudeExe: FAKE, codexExe: FAKE_CODEX, userSettings },
 });
 const settingsFile = (sb, id) => path.join(L.workerDir(sb.data, id), 'settings.json');
 const settingsOf = (sb, id) => JSON.parse(fs.readFileSync(settingsFile(sb, id), 'utf8'));

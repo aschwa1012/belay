@@ -1,5 +1,6 @@
 'use strict';
 require('../helpers/tmp.cjs'); // a plain `node --test` of this file keeps its temp dirs out of the real temp dir
+require('../helpers/locked-default.cjs'); // about the locked launch: a pass worker starts in its task's tree (coder-tree.test.cjs)
 // launch-home.test.cjs — proposed ADR 0089 piece 1 over the fakes (no real session has been launched this way: see the proposed amendment):
 // a Claude Code worker with a task in its own tree starts in a home folder belay made (<data>/workers/<id>/home), with the folder that holds
 // the trees added through --add-dir; a restart, a resume and an adoption start in the same home; the worker's row says so; the gate refuses a session
