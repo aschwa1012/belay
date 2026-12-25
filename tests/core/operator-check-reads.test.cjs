@@ -62,6 +62,27 @@ test('connecting and reading status from a live bound owner asks neither the con
   });
 });
 
+test('an unchecked reader is told why a planned task waits, with no check; a worker of the run is not shown the plan', { skip: !OC.SUPPORTED && 'bound mode needs the Windows peer check', timeout: 60000 }, async () => {
+  await withLiveOwner(async ({ o, client, counts }) => {
+    const as = (who, method, args = {}) => o.engine.handle(method, { ...args, caller: { run_id: RUN, pid: process.pid, ...who } });
+    const orch = { role: 'orchestrator' };
+    await as(orch, 'run.attach', { adapter_pid: process.pid });
+    await as(orch, 'task.create', { id: 'first', spec: 'one' });
+    await as(orch, 'task.create', { id: 'second', spec: 'two', depends_on: ['first'], policy: { build: { spawn: { agent_type: 'coder' } } } });
+    await as(orch, 'memory.recordEvent', { kind: 'run_done', run_id: RUN, message: '{"tasks":2}' });
+
+    const facts = await require('../../src/run/row-facts.cjs').facts({ call: (m, a) => client.call(m, { ...a, caller }), runId: RUN, run: { id: RUN }, runAlive: true });
+    assert.match(facts.blocked.get('second').text, /first/);
+    assert.ok(!facts.snap.revisionsFailed, 'the plan revisions are open to it too');
+    assert.ok(!('last_done' in await client.call('status.get', { caller })), 'the result of the run is not');
+    assert.deepStrictEqual(counts, { table: 0, snapshot: 0 }, 'nothing asked for the operator check');
+
+    const worker = { role: 'worker', worker_id: 'w1', anonymous: true }; // a name in a request is not the owner's mark
+    assert.ok((await as(worker, 'task.list')).tasks.every((t) => !('policy' in t) && !('policy_made' in t)));
+    await assert.rejects(as(worker, 'policy.revisions'), { code: 'E_ROLE' });
+  });
+});
+
 test('control: a write needs the operator, so it asks the check once, and later calls on the connection ask nothing more', { skip: !OC.SUPPORTED && 'bound mode needs the Windows peer check', timeout: 60000 }, async () => {
   await withLiveOwner(async ({ client, counts }) => {
     const r = await client.call('memory.store', { text: 'written by the verified operator', embed: false, caller });

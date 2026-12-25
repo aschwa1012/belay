@@ -15,6 +15,7 @@ const MAX_LIMIT = 20000;
 const MAX_IDS = 500;
 
 async function revisions(E, caller, args) {
+  if (require('./unchecked-reader.cjs').isRunWorker(caller)) throw err('E_ROLE', 'policy.revisions is not available to a worker: the plan is not shown to it', { method: 'policy.revisions', role: caller.role, allowed: ['orchestrator', 'operator'] });
   const a = args || {};
   for (const k of Object.keys(a)) if (!['run_id', 'task_ids', 'limit', 'caller'].includes(k)) throw err('E_ARGS', `policy.revisions: ${k} is not an argument`, { field: k });
   if (a.run_id !== undefined && (typeof a.run_id !== 'string' || !a.run_id)) throw err('E_ARGS', 'policy.revisions run_id must be a non-empty string', { field: 'run_id' });

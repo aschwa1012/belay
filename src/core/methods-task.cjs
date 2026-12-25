@@ -202,7 +202,9 @@ function refutedReview(d) {
 }
 
 // ADR 0076 decision 4: a worker is not shown the plan belay holds for its task (it is data for the run's executor, not for the worker).
-const forRole = (caller, t) => { if (!caller || caller.role !== 'worker') return t; const { policy, policy_rev, last_lease, ...rest } = t; return rest; }; // a worker needs neither the plan nor who held a task's released lease: its answers stay what they were
+// It needs no more who held a task's released lease. A reader nobody checked is ordinarily the user's own command: it is shown the plan (unchecked-reader.cjs).
+const UR = require('./unchecked-reader.cjs');
+const forRole = (caller, t) => { if (!caller || caller.role !== 'worker') return t; const { policy, policy_rev, last_lease, ...rest } = t; return UR.isUnchecked(caller) ? { ...rest, policy, policy_rev } : rest; };
 
 function view(E, task, liveness, ctx) {
   const t = Date.now();
@@ -230,7 +232,7 @@ async function list(E, caller, args) {
   if (args.leased_to !== undefined) return require('./task-leased-to.cjs').listLeasedTo(E, caller, args, states, { view, forRole }); // a worker's lease history (task-leased-to.cjs)
   const liveness = holds.runLiveness(E.store);
   const ctx = derived.context(E), tasks = ctx.all.filter(t => !states || states.has(t.state)).map(t => forRole(caller, view(E, t, liveness, ctx)));
-  if (caller.role === 'worker') return { tasks };
+  if (UR.isRunWorker(caller)) return { tasks };
   const made = PS.policyMadeIds(E.store); // one pass for the list, not a read per row
   const born = new Map(E.store.p('SELECT id, MIN(seq) AS m FROM task GROUP BY id').all().map((r) => [r.id, r.m])); // each task's first version: its creation order, which no later write moves
   const madeFor = PS.policyMadeFor(E.store); // what the step that made the task acted on (never cleared by a later write)
@@ -242,7 +244,7 @@ async function get(E, caller, args) {
   const t = rows.current(E.store, 'task', args.task_id);
   if (!t) throw err('E_NOT_FOUND', `no task row exists for ${args.task_id}`, { task_id: args.task_id });
   const v = forRole(caller, view(E, t));
-  return caller.role === 'worker' ? v : { ...v, policy_made: PS.byPolicy(E.store, 'task', t.id) }; // a worker sees no policy (ADR 0071)
+  return UR.isRunWorker(caller) ? v : { ...v, policy_made: PS.byPolicy(E.store, 'task', t.id) }; // a worker sees no policy (ADR 0071)
 }
 
 async function evaluate(E, caller, args, queued = null) {

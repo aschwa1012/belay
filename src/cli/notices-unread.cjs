@@ -21,7 +21,7 @@ function describe(e, what) {
 
 // `--without-notes`: the caller (the panel, between its full reads) asked for the answer without the parts that need the operator check, so the owner lists no
 // connections and processes for it. The answer names the kinds it did not look for in `left_out.kinds`; the caller keeps those from its last full read. Never `not_read`:
-// nothing failed. step_queued and review_unassigned come from the plan of a task, which only a checked reader is shown.
+// nothing failed. step_queued and review_unassigned need no check, but are left out with the rest and come with the full read.
 const LEFT_OUT = ['notes_unembedded', 'holds_unreadable', 'notes_held', 'run_disputed', 'review_running', 'review_ended', 'reports_unjudged', 'notes_stranded', 'memory_wrapup',
   'scrub_alarm', 'scrub_owed', 'scrub_failed', 'scrub_dropped', 'stage_overrun', 'merge_checks_changed', 'researcher_changed', ...require('./notices-searchlog.cjs').KINDS, 'step_queued', 'review_unassigned'];
 

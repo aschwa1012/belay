@@ -63,7 +63,7 @@ function admit(owner, c, req) {
   // open to every role. A read restricted to the orchestrator or the operator is not open: it takes the operator check below.
   const open = !!spec && spec.kind === 'read' && Array.isArray(spec.roles) && spec.roles.includes('worker');
   const anonymous = () => {
-    params.caller = { role: 'worker', run_id: typeof sent.run_id === 'string' && sent.run_id ? sent.run_id : 'anonymous', worker_id: 'anonymous', ...(Number.isInteger(sent.pid) ? { pid: sent.pid } : {}) };
+    params.caller = require('./unchecked-reader.cjs').mark({ role: 'worker', run_id: typeof sent.run_id === 'string' && sent.run_id ? sent.run_id : 'anonymous', worker_id: 'anonymous', ...(Number.isInteger(sent.pid) ? { pid: sent.pid } : {}) }); // shown the plan, as a run's own worker is not
     c.belayVia = 'anonymous';
     return null;
   };

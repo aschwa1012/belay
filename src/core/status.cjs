@@ -189,7 +189,7 @@ async function get(E, caller, args = {}) {
     ...(storePresent && runRow ? require('./status-plans.cjs').plansOf(E, runRow.id) : {}), // ADR 0071 decision 5: the plan of each task that has one
     ...(storePresent && runRow && caller.role !== 'worker' ? ((mc) => (mc ? { merge_checks: mc } : {}))(require('./merge-checks-log.cjs').statusOf(E, runRow)) : {}), // the run's merge checks, how often they changed and the last change (absent for a run that never had any)
     ...(storePresent && runRow && caller.role !== 'worker' ? require('./done-log.cjs').statusOf(E, runRow.id, { full: args.done_full === true }) : {}), // the result the done wake summarised, once the run has been told it is done
-    ...(storePresent && runRow && caller.role !== 'worker' ? require('./policy-log.cjs').statusOf(E, runRow.id) : {}), // 0.4.0: the newest policy steps and the count; no key for a run with none, and none for a worker (it holds no plan either)
+    ...(storePresent && runRow && !require('./unchecked-reader.cjs').isRunWorker(caller) ? require('./policy-log.cjs').statusOf(E, runRow.id) : {}), // 0.4.0: the newest policy steps and the count; no key for a run with none, and none for a run's worker (it holds no plan either)
     rungs,
     // Fix round: reuse runAdapterAlive (the run-alive rung's own fact) so this can't drift from it.
     run: runRow
