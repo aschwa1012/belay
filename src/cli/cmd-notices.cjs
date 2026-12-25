@@ -432,7 +432,7 @@ async function run(ctx) {
     const { events: searchRows } = await notes.read(() => core.memory.events({ run_id: chosen.id, kinds: ['search'], search_failures: true }), { events: [] });
     const retro = retrievalEvents(chosen);
     // The wait rows of long queues, from the whole step log (paged: a wait keeps its first claim seq, so the oldest queue is not in the newest rows). A queue is named only while its step could still be taken.
-    const queue = parsed.leaveOut ? [] : [...await queueFor(core, chosen, tasks), ...unassignedEvents(tasks, chosen.id)]; // both read the tasks' plan, which an unchecked reader is not shown
+    const queue = parsed.leaveOut ? [] : [...await queueFor(core, chosen, tasks), ...unassignedEvents(tasks, chosen.id)]; // both come with a full read only (notices-unread.cjs LEFT_OUT)
     const mcChanges = require('./notices-checks.cjs').changeEvents(ledger, chosen.id, Number(chosen.life_started_at) || 0);
     const events = ordered([
       ...permissionEvents(requests, chosen.id),
