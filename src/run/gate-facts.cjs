@@ -29,8 +29,9 @@ async function extend(light, call) {
 
 const QN_STILL = (dueNow) => require('./queue-notice.cjs').stillDue(dueNow);
 
-// -> Map(task id -> { for: 'build' | 'merge', code, text, ... }) for every task of the run that waits on a gate or on a pass. A task the pass takes next says `ready`.
-function blockedBy(snap, { runAlive = null } = {}) {
+// -> Map(task id -> { for: 'build' | 'merge' | 'assign' | 'evaluate', code, text, ... }) for every task of the run that waits on a gate, on a pass or on the orchestrator. A task the pass takes next says `ready`.
+// `act`: the owner's activity file as read (activity.cjs), when the reader has it.
+function blockedBy(snap, { runAlive = null, act = null } = {}) {
   const out = new Map();
   const { runId, run } = snap;
   const all = snap.tasks; const byId = new Map(all.map((t) => [t.id, t]));
@@ -68,7 +69,9 @@ function blockedBy(snap, { runAlive = null } = {}) {
     }
     return { for: forWhat, code: 'ready', text: forWhat === 'merge' ? 'nothing in the rows holds its merge: the plan takes it on its next pass, unless a merge of the plan\'s own adapter is in flight (a reader cannot see that)' : 'nothing holds it: the plan takes it on its next pass' };
   };
+  const UN = require('../core/amended-unchecked.cjs'), ACT = require('../core/activity.cjs');
   for (const x of tasks) {
+    if (UN.is(x)) { if (!ACT.evaluationFor(act, x.id)) out.set(x.id, { for: 'evaluate', code: 'not_checked', text: UN.TEXT }); continue; } // its acceptance was amended after its checks ran: no step is due, and nothing holds it while the new check runs (row-facts.cjs says that)
     if (isReview(x)) { // a review the orchestrator made: driven by its own review step, or unassigned because nothing hands it out (made-review.cjs)
       const wait = x.state === 'open' && !x.lease && x.handoff == null && (x.depends_on || []).find((d) => { const w = byId.get(d); return !w || w.state !== 'done'; });
       if (MR.isMade(x) && x.state === 'open' && !x.lease && x.handoff == null) out.set(x.id, wait ? { for: 'assign', code: 'dep_not_done', task: wait, text: `waiting for task ${wait} to be done (it is ${(byId.get(wait) || { state: 'missing' }).state})` } : pass(x, ['review', 'relaunch'], 'assign'));
