@@ -36,9 +36,10 @@ const num = (v) => (v == null || v === '' ? NaN : Number(v));
 // no task row. A row whose process is gone is not mid-turn (wake.cjs isMidTurn), so it counts from its last event with no bound added; and since
 // a process that has ended emits nothing, a `stopped` row or a `running` one with its process gone counts that event only up to the row's own
 // `written_at` (never past it, and not at all without one): a last event that keeps advancing on such a row cannot hold the reminders back.
+const holdersOf = (snap) => new Set((snap.tasks || []).filter((t) => t.run_id === snap.runId && t.state === 'assigned' && t.lease && t.lease.holder_role === 'worker').map((t) => t.lease.holder));
 function quietSince(snap, workers, awake = null) {
   const runId = snap.runId, at = [];
-  const holders = new Set((snap.tasks || []).filter((t) => t.run_id === runId && t.state === 'assigned' && t.lease && t.lease.holder_role === 'worker').map((t) => t.lease.holder));
+  const holders = holdersOf(snap);
   const silentMs = SM.ctxOf(snap).silentMs;
   const gone = (w) => w.state === 'stopped' || (w.state === 'running' && w.pid_alive === false);
   const plus = (from, ms) => (awake ? awake.afterAwake(from, ms) : from + ms); // the bound is awake time: a sleep inside it does not count toward it (awake-clock.cjs)
@@ -51,6 +52,13 @@ function quietSince(snap, workers, awake = null) {
   const ok = at.filter(Number.isFinite);
   return ok.length ? Math.max(...ok) : null;
 }
+
+// How many turns each worker at the run's work has ended. A turn that ends without a hand-back (a usage limit cut it, say) writes none of the rows the stall is told
+// apart by, so without this a later stall is taken for the first: its reminders wait for a slot the first one did not reach, under ids the mod has delivered.
+const turnsOf = (snap, workers) => { const holders = holdersOf(snap); return workers.filter((w) => w.run_id === snap.runId && holders.has(w.id)).map((w) => `${w.id}:${Number(w.turns) || 0}`).sort().join(','); };
+// The last slot sent, as a later stall on the same rows counts it: its next reminder comes at the last of MARKS at the latest, and no sooner than before. Not from the
+// start again: an orchestrator that asks the worker at each wake and gets a turn with no hand-back would be woken every few minutes for ever.
+const laterStall = (idx) => Math.min(idx, MARKS.length - 2);
 
 // Whether all a stall waits on is a pause the operator's own command made (`belay pause <worker>`): the first wake says so, and a reminder has nothing to add until the
 // operator resumes. `st`, `halts`: the watcher's readings (stall-wake.cjs). An open task counts as waiting on the pause when a task it depends on, through any
@@ -73,4 +81,4 @@ const minutes = (ms) => { const m = Math.round(ms / 60000); return m < 60 ? `${m
 // The reminder's head; the rest of the wake is the time wake's own text (same facts), so the byte cap is applied by the caller.
 const head = (spanMs) => `belay: reminder, still stalled ${minutes(spanMs)} on the same state`;
 
-module.exports = { indexOf, quietSince, operatorPauseOnly, head, MARKS, EVERY };
+module.exports = { indexOf, quietSince, turnsOf, laterStall, operatorPauseOnly, head, MARKS, EVERY };
