@@ -24,7 +24,7 @@ const cleanup = (d) => { try { fs.rmSync(d, { recursive: true, force: true }); }
 function sandbox(spec, files = {}) {
   const dir = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-brief-')));
   fs.mkdirSync(`${dir}/wt`);
-  for (const [n, t] of Object.entries(files)) fs.writeFileSync(`${dir}/${n}`, t);
+  for (const [n, t] of Object.entries(files)) { fs.mkdirSync(path.dirname(`${dir}/${n}`), { recursive: true }); fs.writeFileSync(`${dir}/${n}`, t); }
   const specPath = `${dir}/spec.json`;
   fs.writeFileSync(specPath, JSON.stringify({ worktree: `${dir}/wt`, run_id: `brief-${Date.now()}`, orchestrator_dir: `${dir}/orch`, poll_ms: 300, startup_timeout_ms: 20000, on_embedder_failure: 'continue', ...spec }));
   return { dir, specPath };
@@ -122,5 +122,14 @@ test('belay run --interactive with brief_file: prompt.txt is the interactive tem
     assert.ok(prompt.startsWith(stripMarkers(shippedTemplate('interactive').text).slice(0, 200)), 'starts with the interactive template, less its header markers');
     assert.ok(!prompt.includes('belay-prompt') && !prompt.includes('belay-mode'), 'neither the version nor the mode marker reaches the orchestrator');
     assert.ok(prompt.endsWith(`${HEADING}\n\nInteractive brief.\n`), 'brief appended');
+  } finally { cleanup(r.dir); }
+});
+
+test('belay run --interactive in pass mode with all hooks switched off: the prompt says no wake will come, before the brief', () => {
+  const r = go({ brief_file: 'brief.md', memory: { notes: false } }, { 'brief.md': 'Interactive brief.\n', 'belay.config.json': '{ "worker_surface": "pass" }', 'wt/.claude/settings.json': '{ "disableAllHooks": true }' }, ['--interactive']);
+  try {
+    const prompt = fs.readFileSync(`${r.dir}/orch/prompt.txt`, 'utf8');
+    const at = prompt.indexOf('## No wakes in this session');
+    assert.ok(at > 0 && at < prompt.indexOf(HEADING), `the section is at ${at}`);
   } finally { cleanup(r.dir); }
 });

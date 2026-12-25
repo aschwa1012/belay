@@ -94,7 +94,9 @@ async function run(ctx) {
     ? substituteLevers(parsed.promptText, parsed.levers, 0, { mode: 'interactive', orchestratorSurface })
     : substituteLevers(parsed.promptText, parsed.levers, parsed.timeout_ms, { startedAt: Date.now(), orchestratorSurface }); // the rule's start and deadline; rendered at launch, so a little before the run's own clock starts
   parsed.promptMarker = require('./run-prompt-check.cjs').markerVersion(parsed.promptText); // ADR 0082: the copy's version, read before the markers are stripped
-  parsed.promptText = parsed.briefText !== null ? BR.appendBrief(stripMarkers(sub.text), parsed.briefText) : stripMarkers(sub.text); // the header markers were read above; the orchestrator is not shown them
+  const noWakes = require('../run/hooks-off.cjs').promptSection({ defaults: parsed.agentDefaults, dir: parsed.worktree, interactive: mode === 'interactive' }); // the user switched all hooks off: the orchestrator is told no wake will come
+  const template = `${stripMarkers(sub.text)}${noWakes && `\n\n${noWakes}\n`}`; // the header markers were read above; the orchestrator is not shown them
+  parsed.promptText = parsed.briefText !== null ? BR.appendBrief(template, parsed.briefText) : template;
   parsed.levers.substituted = sub.substituted;
   const ce = mode === 'interactive' ? makeConsole() : null; // decision 6: the close can see a SIGHUP that arrives during it
   require('../run/exe-discovery.cjs').exportConfigured(found, C.effective); // config claude_exe/codex_exe reach every child
