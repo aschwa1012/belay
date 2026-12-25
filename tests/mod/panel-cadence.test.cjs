@@ -102,6 +102,9 @@ test('a round that left the notes out keeps the last full read of them, and the 
   assert.deepStrictEqual([F.notesDue(null, 0), F.notesDue(quick, 60999), F.notesDue(quick, 61000)], [true, false, true]);
   assert.strictEqual(F.notesDue(round(quick, 11000, { error: 'belay notices r-1 exit 1' }), 12000), true);
   assert.strictEqual(F.notesDue(round(quick, 11000, { json: { events } }, { error: 'x' }), 12000), true, 'the waiting notes did not come');
+  const decided = { json: { events: [{ kind: 'notes_held', count: 0, awaiting_operator: 0, decided: 1 }] } };
+  assert.strictEqual(F.notesDue(round(null, 11000, decided, { error: 'x' }), 12000), true, 'nor did the orchestrator\'s decisions, with no note waiting');
+  assert.strictEqual(F.notesDue(round(null, 11000, decided, { json: { entries: [], decided: [] } }), 12000), false);
   const refused = round(quick, 11000, { json: { events: [], not_read: { what: 'notes', cause: 'root_in_window' } } });
   assert.strictEqual(F.notesDue(round(quick, 11000, { json: { events: [], not_read: { what: 'notes', cause: null } } }), 12000), true, 'a check that could not be made is');
   assert.strictEqual(F.notesDue(refused, 12000), false, 'a refused check is not asked again every round');

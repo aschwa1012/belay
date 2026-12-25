@@ -177,9 +177,9 @@ export function buildSnapshot(p: Parts): BelayPanelSnap {
   }
   const aw = take(p.awaiting ?? null, 'awaiting list')
   const held = left ? (prev?.held ?? null) : heldWith(notesRead ? normHeld(nj) : (prev?.held ?? null), aw, prev?.held ?? null, p.now)
-  // A full read that failed, or whose list of waiting notes did not come, is asked for again by the next round, not a minute later. So is one whose
-  // notes could not be read with no `cause`; a cause is the check's own refusal of this terminal, which the next round would only get again.
-  const listMissing = notesRead && !left && (held?.awaiting ?? 0) > 0 && aw === undefined
+  // A full read that failed, or whose list (the waiting notes and the orchestrator's decisions) did not come, is asked for again by the next round, not a
+  // minute later. So is one whose notes could not be read with no `cause`; a cause is the check's own refusal of this terminal, which the next round would only get again.
+  const listMissing = notesRead && !left && (held?.awaiting ?? 0) + (held?.decided ?? 0) > 0 && aw === undefined
   const gap = (nj as { not_read?: { cause?: unknown } } | null | undefined)?.not_read
   const notesAt = nj === undefined || listMissing || (gap && !gap.cause) ? null : left ? (prev?.notesAt ?? null) : p.now
   const sj = take(p.settings, 'settings')
