@@ -62,6 +62,20 @@ test('an ended run goes on under its id, its orchestrator is told what was left,
   assert.match(lineOf(r.receipt.continue, RUN) || '', /--continue ended-run/);
 }));
 
+test('a run that crashed and goes on does not announce the turns and the idle workers of its earlier life', { timeout: 180000 }, () => withSpec(async ({ dataDir, go }) => {
+  const { deadPid } = require('../helpers/dead-pid.cjs');
+  const operator = await openCore({ dataDir, caller: { role: 'operator', run_id: RUN, pid: process.pid }, embed: false });
+  await operator.run.attach({ adapter_pid: deadPid() });
+  const orch = await openCore({ dataDir, caller: { role: 'orchestrator', run_id: RUN, pid: process.pid }, embed: false });
+  await orch.worker.write({ id: 'w1', substrate: 'codex', state: 'idle', pid: deadPid(), session_id: 's1', turns: 3 });
+  await orch.close();
+  await operator.shutdownOwner(); await operator.close();
+  const r = go('--continue', RUN);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(readStoreCopy(dataDir, (db) => db.prepare("SELECT state FROM worker WHERE id = 'w1' ORDER BY seq DESC LIMIT 1").get()).state, 'dead');
+  assert.deepStrictEqual(r.receipt.wakes.filter((w) => w.worker_id === 'w1'), []);
+}));
+
 test('the earlier orchestrator\'s cost and a raised limit go on with the run: the end, the budget, belay agents and belay receipts show one figure', { timeout: 180000 }, () => withSpec(async ({ dataDir, orchestratorDir, go }) => {
   await endedRun(dataDir, { raise: [2, 20], usage: { orch_cost_usd: 3, orch_turns: 4 } }); // over the limit of the spec: only the raise lets it go on
   const r = go('--continue', RUN);

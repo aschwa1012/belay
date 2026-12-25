@@ -400,7 +400,7 @@ async function enrichWakes(core, runId, events, seen, { holdMs = 0, now = Date.n
       if (pol && (landed(t) || unevaluated(t, runId, ev.worker_id))) { sawPolicy = true; took.push(t.id); }
       if (landed(t)) { seen.set(t.id, t.results.evaluated_at); pending.delete(t.id); if (t.state === 'done') kick(t); if (!pol) evs.push(summaryOf(t, byId, forecasts)); } else if (unevaluated(t, runId, ev.worker_id) && failedOf(t, ev.turn)) { const s = failure(failedOf(t, ev.turn)); if (s && !pol) evs.push(s); } else if (unevaluated(t, runId, ev.worker_id)) { pending.set(t.id, { worker_id: ev.worker_id, since: t0, turn: ev.turn }); if (!pol) ing.push(t.id); kick(t); }
     }
-    if (sawPolicy && !evs.length && !ing.length) { (seen.absorbed || (seen.absorbed = [])).push({ worker_id: ev.worker_id, task_ids: took }); continue; } // the turn end of a hand-back of a task under a plan is routine; a turn end with no hand-back is not, and wakes as before. stall-wake.cjs reads `absorbed`
+    if (sawPolicy && !evs.length && !ing.length) { (seen.absorbed || (seen.absorbed = [])).push({ worker_id: ev.worker_id, task_ids: took }); if (!ev.turn_error) continue; } // the turn end of a hand-back of a task under a plan is routine, unless the turn failed (the hand-back can be an older turn's); a turn end with no hand-back is not, and wakes as before. stall-wake.cjs reads `absorbed`
     if (ing.length && holdMs > 0) { held.set(ev.worker_id, { ev, evs, ids: ing, since: t0 }); continue; }
     if (evs.length) ev.evaluated = evs;
     if (ing.length) ev.evaluating = ing;
