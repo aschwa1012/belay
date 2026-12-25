@@ -152,7 +152,7 @@ function createStallWatcher({ core, runId, planned = () => false, now = Date.now
   }
 
   // At the idle close, with nothing else holding it: -> the wake to write instead of closing, or null to close. `snap` as for poll; without a
-  // usable one, and with a plan in the store, the run's tasks are read. A run with no plan is not checked. A failed read says nothing and the
+  // usable one, and with a plan in the store, the run's tasks are read. A run with no plan is checked for cut-off evaluations only (cutAtClose). A failed read says nothing and the
   // close goes ahead, as the pre-close notice does.
   async function atClose(snap0, workers = null) {
     let snap = snap0;
@@ -164,7 +164,7 @@ function createStallWatcher({ core, runId, planned = () => false, now = Date.now
       } catch { /* the snapshot stands; a failed read says nothing */ }
     }
     if (!tasks) {
-      if (!planned()) return null;
+      if (!planned()) return cutAtClose();
       try { tasks = ((await core.task.list({})) || {}).tasks || []; } catch { rec.closed_open = null; rec.close_read_failed = true; return null; }
     }
     if (!planned() && !isPlanned(tasks, runId)) return null;
@@ -191,6 +191,22 @@ function createStallWatcher({ core, runId, planned = () => false, now = Date.now
     }
     rec.closed_open = ids.concat(un, extra); // told, and the orchestrator ended its turn with nothing changed: the close goes ahead, and the receipt says so
     return null;
+  }
+
+  // The close of a run with no plan: only the hand-backs whose evaluation the end of an earlier life cut off are named (policy-rounds.cjs cutOff), once: with no plan nothing
+  // makes that evaluation up, and no turn end is left to wake with. A task the owner records a check of as running is being evaluated now.
+  async function cutAtClose() {
+    if (!core || !core.task || typeof core.task.list !== 'function') return null;
+    let tasks, ids;
+    try {
+      tasks = ((await core.task.list({})) || {}).tasks || [];
+      ids = (await require('./policy-rounds.cjs').readFailures(core, runId, tasks)).filter((f) => f.cut).map((f) => f.task_id).sort();
+    } catch { return null; }
+    const running = !ids.length ? [] : activity ? activity() : dataDir ? require('../core/activity.cjs').read(dataDir, now()).items : [];
+    ids = ids.filter((id) => !running.some((i) => Array.isArray(i.task_ids) && i.task_ids.includes(id)));
+    const was = closeState; closeState = `cut:${ids.join(',')}`;
+    if (!ids.length || was === closeState) { rec.closed_open = ids.length ? ids : null; return null; }
+    return wake(ids, fit((l) => `belay: stalled: ${ids.length} handed back but not evaluated, the worker ended first: ${l}. Call task_evaluate to run the checks. The run closes when you next end a turn.`, ids), 'close', tasks);
   }
 
   return { poll, pollSettled, settle, atClose, record: () => ({ raised: rec.raised.slice(), closed_open: rec.closed_open, ...(rec.close_read_failed ? { close_read_failed: true } : {}) }) };
