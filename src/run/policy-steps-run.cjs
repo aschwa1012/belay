@@ -87,7 +87,7 @@ async function refusedAnyway(c, env, id, treeTask, role) {
   return held ? exception(`E_SELF_REVIEW: worker ${id} held a lease on ${held.id}${(c.cover || [treeTask]).includes(held.id) ? '' : `, a fix or follow-on of ${c.cover ? c.cover.join(' or ') : treeTask}`}, which the review judges; a worker cannot judge its own work or the fixes of it, so give the review to a different worker (${id} was not restarted)`) : null;
 }
 
-// A build or review step's named worker, ready to take the task: null when it is, else the step's end. A worker belay itself stopped (stopped_by retire or idle_stop)
+// A build or review step's named worker, ready to take the task: null when it is, else the step's end. A worker belay itself stopped (stopped_by retire, idle_stop or run_close)
 // is brought back on its session exactly as a round brings back its builder (policy-rounds-run.cjs readyWorker: the same guards, the same one restart a step). A stop by
 // the operator or the orchestrator, a kill, a worker that is gone and a restart that fails stay exceptions that name the remedy; a busy one is waited for as before.
 // (No stopped_by "reassign" exists on this tree; a worker stood down by a reassign is another holder's choice and would not be undone either.)

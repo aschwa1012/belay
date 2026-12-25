@@ -7,7 +7,7 @@
 const RF = require('./policy-rounds.cjs');
 const KM = require('../core/kill-mark.cjs');
 const SG = require('./shutdown-gate.cjs');
-const BELAY_STOPS = new Set(['retire', 'idle_stop']); // the stopped_by values that are belay's own close of a worker whose work is done
+const BELAY_STOPS = new Set(['retire', 'idle_stop', 'run_close']); // the stopped_by values that are belay's own close: of a worker whose work is done, or of every worker at the run's end (a run carried on with --continue)
 const SW = require('./step-wait.cjs');
 const steps = () => require('./policy-steps-run.cjs'); // required when a step runs: policy-steps-run.cjs requires this file back
 // The way out of a step that failed because its worker was stopped or killed, on work that is open or handed back: task_assign lifts the halt, to any live worker; a
@@ -115,8 +115,8 @@ async function readyWorker(c, env, treeTask, role = 'builder', label = role) { /
   if (w && w.stopped_by === 'restart' && (w.state === 'stopping' || w.state === 'stopped') && Date.now() - Number(w.exited_at || w.written_at || 0) < require('./policy-exec.cjs').RESTART_GRACE_MS) return { res: { outcome: 'skipped', error: `E_NOT_NOW: ${c.worker} is being restarted and is not up yet; the step is taken again once it is` } };
   // dead: its row says so, or it claims to run and its process is gone (a Codex row between turns is not that: policy-steps-run.cjs unavailable)
   const dead = !!w && (w.state === 'dead' || (w.pid_alive === false && w.substrate !== 'codex' && ['starting', 'running', 'idle'].includes(w.state)));
-  // A `stopped` row is brought back only when the row itself says belay made the stop: its stopped_by names the plan's close of merged work (retire) or the idle close. A stop by the
-  // orchestrator or the operator, a pause, a restart, the run's close, a row from before the column and an unattributed stop are not undone.
+  // A `stopped` row is brought back only when the row itself says belay made the stop: its stopped_by names the plan's close of merged work (retire), the idle close or the run's end (run_close). A stop by the
+  // orchestrator or the operator, a pause, a restart, a row from before the column and an unattributed stop are not undone.
   const belayStopped = !!w && w.state === 'stopped' && BELAY_STOPS.has(w.stopped_by);
   if (!dead && !belayStopped) {
     if (w && w.state === 'stopped') return { res: S.exception(`${label} ${c.worker} stopped by ${w.stopped_by ? w.stopped_by : 'an unrecorded stopper'}; ${await wayOut(c, env)}; belay does not undo that`) };

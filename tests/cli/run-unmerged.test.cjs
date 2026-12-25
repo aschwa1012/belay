@@ -42,7 +42,7 @@ test('refuted work is left out until its fix is done; a run that stops before th
     const a = await call('task.assign', { task_id: 'rev', worker_id: 'rv' });
     await call('lease.release', { lease_id: a.new_lease.id, result: { verdict: 'refuted', summary: 's', findings: [{ severity: 'blocking', title: 't', file: 'w.txt', line: 1, detail: 'd' }] } }, { ...callerFor('worker', { worker_id: 'rv' }), run_id: RUN });
     await call('task.evaluate', { task_id: 'rev', worktree: dir });
-    assert.strictEqual(attentionLine(await now()), null, 'refuted, no fix');
+    assert.match(attentionLine(await now()), /^needs a look: 1 unfinished task \(work\); /, 'refuted, no fix: unfinished, and not named as finished work to land');
 
     await call('task.fixFromReview', { review_id: 'rev', id: 'work-fix' });
     write(tree.path, 'w.txt', '2\n'); commit(tree.path, 'fix');

@@ -100,6 +100,46 @@ test('a budget pause outlives its process: the continued run spends nothing, say
   s.pids.push({ pid: back.pid, created: back.pid_created });
 }));
 
+test('a run stopped while its budget had paused it: refused until the limit is raised, then the worker the pause parked comes back, and one the user paused is named', { timeout: 300000 }, () => withLives({ budget_usd: 10 }, async (s) => {
+  await s.life();
+  await s.control.listen();
+  for (const id of ['w1', 'w2']) {
+    fs.mkdirSync(`${s.dir}/${id}-wt`);
+    const w = await s.m.spawn({ substrate: 'claude-code', worktree: `${s.dir}/${id}-wt`, prompt: 'hello', worker_id: id });
+    s.pids.push({ pid: w.pid, created: w.pid_created });
+  }
+  const byHand = await cli(['pause', 'w2'], s.dataDir);
+  assert.strictEqual(byHand.status, 0, `${byHand.stdout} / ${byHand.stderr}`);
+  await spend(s, 9.5);
+  assert.ok(await s.parked(), 'the run never paused');
+  s.epoch = s.row().epoch;
+  await s.leave();
+  assert.strictEqual((await cli(['stop', s.runId], s.dataDir)).status, 0);
+  assert.ok(await waitForExit(s.proc.proc, 60000), 'the run did not end');
+
+  const tooLow = runCli(s.made.specPath, s.dataDir, { BELAY_CLAUDE_EXE: FAKE_CLAUDE }, undefined, ['--continue', s.runId]);
+  assert.strictEqual((await waitForExit(tooLow.proc, 60000)).code, 1);
+  assert.match(tooLow.stderr, /set "budget_usd" above \$10\.56/);
+  assert.strictEqual(s.row().epoch, s.epoch, 'nothing was started');
+
+  fs.writeFileSync(s.made.specPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(s.made.specPath, 'utf8')), budget_usd: 40 }));
+  await s.life(['--continue', s.runId]); // a life that ends before its orchestrator's first belay call: w1 is not back yet
+  await s.leave();
+  assert.strictEqual((await cli(['stop', s.runId], s.dataDir)).status, 0);
+  assert.ok(await waitForExit(s.proc.proc, 60000), 'the second life did not end');
+  await s.life(['--continue', s.runId], '1000');
+  assert.ok(await s.line(/w2 is still paused.*belay resume w2/), `${s.proc.stdout} / ${s.proc.stderr}`);
+  await s.control.listen(); // the new orchestrator's adapter is up
+  const back = await waitUntil(async () => { const w = await s.core.worker.get({ worker_id: 'w1' }); return w.state === 'running' ? w : null; }, 60000);
+  assert.ok(back, `w1 was never relaunched: ${s.proc.stdout}`);
+  s.pids.push({ pid: back.pid, created: back.pid_created });
+  assert.strictEqual((await s.core.worker.get({ worker_id: 'w2' })).state, 'paused');
+  const resumed = await cli(['resume', 'w2'], s.dataDir);
+  assert.strictEqual(resumed.status, 0, `${resumed.stdout} / ${resumed.stderr}`);
+  const w2 = await s.core.worker.get({ worker_id: 'w2' });
+  s.pids.push({ pid: w2.pid, created: w2.pid_created });
+}));
+
 // The plain command, whole: with the data folder, or, when the folder's name is not safe to paste (a short name such as RUNNER~1), with the words that say to add it.
 const plainResume = (runId, before = '') => new RegExp(`${before}Resume it: belay resume ${runId}(?: --data \\S+| \\(add --data and the data folder .*\\))$`, 'm');
 

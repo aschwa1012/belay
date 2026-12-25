@@ -1,12 +1,8 @@
 'use strict';
-// run-continue.cjs — how to go on after a headless run whose orchestrator failed (its turn failed, it exited by itself, or it went silent). The run
-// has ended, so nothing resumes it. What is true instead:
-//   - with every task done no command is given: the same one would do the work a second time. That is never called complete: belay knows the tasks
-//     the run made, not whether its orchestrator had planned more. The line names the done work that no review holds or that belay has not merged, as a
-//     fact (a plan may want neither), and leaves the rest to a new run whose brief names it;
-//   - else the same command starts a new run. Its orchestrator lists only its own run's tasks, so it knows of this run only what its brief says;
-//   - a spec that names a run_id is refused once that run has ended, unless --continue is given: that starts a new orchestrator under the same
-//     id, with the run's tasks still in its list. Only then is --continue printed (with no run_id in the spec it does nothing);
+// run-continue.cjs — the end of a run that left work, however it ended, or whose orchestrator failed: what it left, and the command that carries it on.
+// That is the same command with `--continue <run-id>` (run-carry-on.cjs): a new orchestrator under the same run id, told what is unfinished.
+//   - With every task done the line never says the run is complete: belay knows the tasks the run made, not whether its orchestrator had planned
+//     more. It names the done work that no review holds or that belay has not merged, as a fact (a plan may want neither).
 //   - `belay tasks <run>` lists an ended run's tasks, and what was merged stays on belay/integrate/<run>.
 
 const { pathArgOf } = require('./shell-arg.cjs'); // what may stand in a command the user pastes
@@ -14,6 +10,7 @@ const PW = require('../run/policy-wakes.cjs');
 
 // What the run left: { tasks (how many, cancelled ones apart), unfinished: [{ task, why }], merged_any, loose: [{ task, facts }] }, or null when the read fails. Unfinished: a task not
 // done; done work its review refuted with no done fix that answers it; done work not merged that still waits for a review its plan or a made review asks for.
+// in_review: the work a review not yet handed back judges.
 // Loose: done work, whatever its plan, with no holding review (`not reviewed`) or merged by belay into neither the run's branch nor one of the user's (`not merged`).
 async function leftOf(core, runId) {
   try {
@@ -35,38 +32,37 @@ async function leftOf(core, runId) {
     const landed = (t) => merged(t) || (!!t.integration && [t.integration, ...(t.integration.elsewhere || [])].some((f) => f.state === 'merged' && !String(f.into).startsWith('belay/')));
     const hasWork = (t) => !!t.integration && !(t.worktree && t.results && t.results.head_sha && t.results.head_sha === t.worktree.base_sha); // a task with no branch, or no commit on it, has nothing to merge
     const loose = mine.filter((t) => t.state === 'done' && !isReview(t) && !t.repairs).map((t) => ({ task: t.id, facts: [...(t.review && t.review.state === 'holds' ? [] : ['not reviewed']), ...(hasWork(t) && !landed(t) ? ['not merged'] : [])] })).filter((x) => x.facts.length);
-    return { tasks: mine.length, unfinished: work.concat(reviews.map((t) => ({ task: t.id, why: t.state }))), merged_any: mine.some(merged), loose };
+    const inReview = [...new Set(mine.filter((t) => isReview(t) && ['open', 'assigned'].includes(t.state)).flatMap((t) => (t.depends_on || []).map((d) => byId.get(d)).filter(Boolean).map((d) => PW.rootOf(d, byId).id)))];
+    return { tasks: mine.length, in_review: inReview, unfinished: work.concat(reviews.map((t) => ({ task: t.id, why: t.state }))), merged_any: mine.some(merged), loose };
   } catch { return null; }
 }
 
-// The command that starts it again: the arguments as given, the spec by its full path. null when a part of it is not safe to paste.
-function commandOf({ argv, positional, specPath, sameId, data }) {
-  const args = argv.filter((a) => a !== '--continue').map((a) => (a === positional && specPath ? pathArgOf(specPath) : /^(--)?[a-z]+(-[a-z]+)*(=[a-z]+)?$/.test(a) ? a : null));
-  return args.includes(null) ? null : ['belay', 'run', ...args, ...(sameId ? ['--continue'] : [])].join(' ') + data;
+// The command that carries it on: the arguments as given (`argv` without --continue), the spec by its full path. null when a part of it is not safe to paste.
+function commandOf({ argv, positional, specPath, runId, data }) {
+  const args = argv.map((a) => (a === positional && specPath ? pathArgOf(specPath) : /^(--)?[a-z]+(-[a-z]+)*(=[a-z]+)?$/.test(a) ? a : null));
+  return args.includes(null) ? null : ['belay', 'run', ...args, '--continue', runId].join(' ') + data;
 }
 
-// -> the receipt's `continue` block. `left`: leftOf's answer; `attention`: the receipt's block (a red head).
-function blockOf({ runId, argv, positional, specPath, runIdGiven, dataDir = null, left, attention = {} }) {
+// -> the receipt's `continue` block. `left`: leftOf's answer; `attention`: the receipt's block (a red head, and how many merges waited for the user's approval at the end).
+function blockOf({ runId, argv, positional, specPath, dataDir = null, left, attention = {} }) {
+  const expired = attention.merges_expired;
   const folder = dataDir ? pathArgOf(dataDir) : null;
   const data = folder ? ` --data ${folder}` : '';
-  const out = { all_done: !!left && left.tasks > 0 && !left.unfinished.length, tasks: `belay tasks ${runId}${data}`, merged_into: left && left.merged_any ? `belay/integrate/${runId}` : null, ...(dataDir && !folder ? { add_data: true } : {}) };
-  if (!out.all_done) return { ...out, read: !!left, any_task: !left || left.tasks > 0, command: commandOf({ argv, positional, specPath, sameId: runIdGiven, data }), same_run_id: !!runIdGiven };
-  return { ...out, look_at: left.loose, red_head: !!attention.red_head };
+  const out = { all_done: !!left && left.tasks > 0 && !left.unfinished.length, tasks: `belay tasks ${runId}${data}`, merged_into: left && left.merged_any ? `belay/integrate/${runId}` : null, command: commandOf({ argv, positional, specPath, runId, data }), ...(expired ? { merges_expired: expired } : {}), ...(dataDir && !folder ? { add_data: true } : {}) };
+  return out.all_done ? { ...out, look_at: left.loose, red_head: !!attention.red_head } : { ...out, read: !!left };
 }
 
 function lineOf(c, runId) {
   if (!c) return null;
   const add = c.add_data ? ' (add --data and the data folder the run was started with to each belay command)' : '';
+  const cmd = c.command || `the same belay run command as before, with --continue ${runId}`;
+  const asked = c.merges_expired ? `${c.merges_expired === 1 ? 'A merge that waited' : `${c.merges_expired} merges that waited`} for your approval expired with the run. ` : '';
   if (c.all_done) {
     const names = c.look_at.slice(0, 5).map((x) => `${x.task.length > 28 ? `${x.task.slice(0, 25)}...` : x.task} (${x.facts.join(', ')})`).concat(c.look_at.length > 5 ? [`${c.look_at.length - 5} more`] : []);
     const look = [...(c.red_head ? ['the merged code, which failed its checks'] : []), ...names];
-    return `to continue: this run has ended and cannot be resumed. Every task made so far is done; belay cannot tell whether more was planned. ${look.length ? `Look first at ${look.join(', ')}. ` : ''}${c.merged_into ? `Merged work is on ${c.merged_into}. ` : ''}For anything still missing, start a new run whose brief names run ${runId} and only what is left (${c.tasks} lists the tasks)${add}`;
+    return `to continue: Every task made so far is done; belay cannot tell whether more was planned. ${look.length ? `Look first at ${look.join(', ')}. ` : ''}${c.merged_into ? `Merged work is on ${c.merged_into}. ` : ''}${asked}For anything still missing, add it to the brief and carry this run on: ${cmd} (${c.tasks} lists the tasks)${add}`;
   }
-  const start = 'to continue: this run has ended and cannot be resumed. Clear the cause, then start';
-  const cmd = c.command || `the same belay run command as before${c.same_run_id ? ', with --continue' : ''}`;
-  if (c.same_run_id) return `${start} it again: ${cmd} (a new orchestrator under the same run id: the run's tasks stay in its list, but it is not told what this run did, so say in the brief that the run goes on; its receipt replaces this one)${add}`;
-  if (!c.any_task) return `${start} a new run: ${cmd} (this one has no task to go on with)${add}`;
-  return `${start} a new run: ${cmd} (it does not know what this run did, so name run ${runId} in its brief; ${c.tasks} lists the tasks${c.read ? '' : ', which could not be read here'}; ${c.merged_into ? `merged work is on ${c.merged_into}, and the rest` : 'finished work'} is on each task's own branch)${add}`;
+  return `to continue: carry this run on: ${cmd} (a new orchestrator goes on with the run's tasks and is told what is unfinished; ${c.tasks} lists them${c.read ? '' : ', which could not be read here'}). ${asked}If something stopped the run, clear it first${add}`;
 }
 
 module.exports = { leftOf, blockOf, lineOf };
