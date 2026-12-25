@@ -37,10 +37,22 @@ async function reusedRunMessage(core, runId) {
 // The refusal result of `belay run` for such a run id (the owner is shut down, nothing is written), or null to go on.
 async function refuseReused({ core, runId, cont, refusal, renderText }) {
   const message = cont ? null : await reusedRunMessage(core, runId);
-  if (!message) return null;
-  const receipt = refusal(message, process.pid, 'run.get showed an ended run or one with tasks, and --continue was not given');
+  return message ? refused({ core, refusal, renderText }, message, 'run.get showed an ended run or one with tasks, and --continue was not given') : null;
+}
+
+// The same for a default plan that starts a worker under an id a worker of another run has: every task that takes the plan would be refused (core/plan-worker-ids.cjs).
+async function refuseUsedIds({ core, runId, plan, refusal, renderText }) {
+  const ID = require('../core/plan-worker-ids.cjs');
+  if (!ID.spawnIds(plan).length) return null;
+  let used = [];
+  try { used = ID.usedIds((await core.worker.list({ states: require('../core/schema.cjs').WORKER_STATES })).workers || [], runId, plan); } catch { /* unreadable: task.create says it */ }
+  return used.length ? refused({ core, refusal, renderText }, ID.startMessage(used), 'worker.list showed workers of other runs with those ids') : null;
+}
+
+async function refused({ core, refusal, renderText }, message, establishedBy) {
+  const receipt = refusal(message, process.pid, establishedBy);
   receipt.store.shutdown = await core.shutdownOwner().catch((e) => ({ error: (e && e.message) || String(e) }));
   return { code: 1, text: renderText(receipt), json: receipt };
 }
 
-module.exports = { liveRunRow, liveRunMessage, refuseReused };
+module.exports = { liveRunRow, liveRunMessage, refuseReused, refuseUsedIds };
