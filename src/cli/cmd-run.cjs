@@ -293,7 +293,7 @@ async function run(ctx) {
   let postFailure = null;
   let endedRow = null;
   let gotRun = null;
-  let shutdown = null, reviewWait = null;
+  let shutdown = null, reviewWait = null, mergesEnd = null;
   let stopReceipt = null;
   let closed = null;
   let memoryEnd = null, treesClosed = null, taskChecks = null, workerTemp = null;
@@ -360,6 +360,8 @@ async function run(ctx) {
           failClose(closed.still_alive.map((w) => `worker ${w.worker_id} pid ${w.pid} is still alive after its kill${w.manual ? ` (${w.manual})` : ''}`).join(', '));
         }
       } catch (e) { failClose((e && e.message) || String(e)); }
+      mergesEnd = require('./run-merge-end.cjs').endMerges({ core, say: ctx.json ? undefined : (m) => RI.printer(ctx)(`${m}\n`) }); // a merge's checks end with the run
+      await RI.within(ce, mergesEnd, 'the end of a merge', null, () => {}); // a console that is closing keeps its time for run.end; the wait before the owner's shutdown takes what is left
       // ADR 0054 amendment 2: only now, with the adapter waited for and the workers closed, is what the orchestrator's shell left running ended.
       if (partial && typeof partial.endLeftovers === 'function') {
         try { leftovers = await partial.endLeftovers(); if (leftovers.refused.length) failClose(`could not end ${leftovers.refused.map((r) => r.pid).join(', ')} left by the orchestrator's shell: ${leftovers.refused[0].detail}`); }
@@ -404,6 +406,7 @@ async function run(ctx) {
     // ADR 0052: an archive review attached to this owner (the panel's button during the run) is waited for first; Ctrl-C or a console close cuts it.
     try { reviewWait = await require('./run-review-wait.cjs').waitForReviews({ core, fast: fastClose, ...((process.env.BELAY_TEST_MODE === '1' && ctx.reviewWaitDeps) || {}) }); } catch (e) { reviewWait = { outcome: 'error', error: (e && e.message) || String(e) }; }
     try {
+      await RI.within(ce, mergesEnd, 'the end of a merge', null, () => {}, RI.END_RESERVE_MS);
       shutdown = await RI.within(ce, core.shutdownOwner(), 'the owner shutdown', { error: 'cut by the fast close deadline' }, (m) => { postFailure = chain(postFailure, 'fast close', m); }, RI.SHUTDOWN_RESERVE_MS);
     } catch (e) {
       const msg = (e && e.message) || String(e);

@@ -26,6 +26,7 @@ const MUG = require('./merge-user-gate.cjs');
 const PS = require('./policy-stamp.cjs');
 const { actFor, checkTakeOver, checkArgs, readTasks, policyGuard, standingMerge, mergedElsewhere, assertOwnBranch } = require('./integration-policy.cjs');
 const { refuseCrossRun } = require('./cross-run.cjs');
+const MC = require('./merge-cancel.cjs'); // the end of the run stops the checks of a merge
 const CL = require('./call-limits.cjs');
 const FIT_OVERHEAD_MS = 5000; // per command, beyond its own timeout: the environment record and the spawn are charged to the budget too
 
@@ -217,7 +218,8 @@ function cwdFor(c, task, tree) {
 // commands' own timeouts (each still ends at its own, and a command with none has the default), counted from here, after the slot and the branch lock
 // were taken, and never past `capMs`.
 const keyCwd = (cwd) => G.fwd(path.resolve(cwd)); // `.`, an omitted cwd and the tree itself are one place
-async function rerun(tasks, tree, reuse, head, beside = null, extra = [], until = Infinity, store = null) {
+// `cancel`: the call's token (merge-cancel.cjs); once the run is ending the command running now is killed and no other starts.
+async function rerun(tasks, tree, reuse, head, beside = null, extra = [], until = Infinity, store = null, cancel = null) {
   const byKey = new Map();
   for (const e of extra) {
     const cwd = e.cwd ? G.fwd(path.resolve(tree, e.cwd)) : tree;
@@ -252,15 +254,16 @@ async function rerun(tasks, tree, reuse, head, beside = null, extra = [], until 
     const from = reuse(c.argv, c.cwd, c.timeout_ms);
     if (from) { checks.push({ argv: c.argv, cwd: c.cwd, timeout_ms: c.timeout_ms, task_ids: c.task_ids, ...mark, reused_from: from, head_sha: head, passed: true }); continue; }
     const CE = require('./check-env.cjs'), env = store && until - Date.now() > 0 ? await CE.forCommands(store, [{ argv: c.argv, cwd: c.cwd }]) : null; // ADR 0080: recorded, never read; taken before the budget is measured, so it is charged to it
-    const t0 = Date.now();
-    if (until - t0 <= 0) { checks.push({ argv: c.argv, cwd: c.cwd, timeout_ms: c.timeout_ms, task_ids: c.task_ids, ...mark, executable: false, exit_code: null, ms: 0, timed_out: false, passed: null, not_finished: true, not_run: `the call's commands share a budget of ${spanMs} ms and it was spent` }); continue; }
+    const t0 = Date.now(), none = MC.isCut(cancel) ? { cancelled: true, not_run: MC.WHY } : until - t0 <= 0 ? { not_run: `the call's commands share a budget of ${spanMs} ms and it was spent` } : null;
+    if (none) { checks.push({ argv: c.argv, cwd: c.cwd, timeout_ms: c.timeout_ms, task_ids: c.task_ids, ...mark, executable: false, exit_code: null, ms: 0, timed_out: false, passed: null, not_finished: true, ...none }); continue; }
     const allowed = Math.min(c.timeout_ms, until - t0);
-    const r = await require('./check-bash.cjs').runCheck(c.argv, c.cwd, allowed, { links, keep: 'ends', register: 'check', activity: true }); // the ends and the failure section, as task.evaluate keeps
+    const r = await require('./check-bash.cjs').runCheck(c.argv, c.cwd, allowed, { links, keep: 'ends', register: 'check', activity: true, ...(cancel ? { onChild: cancel.watch } : {}) }); // the ends and the failure section, as task.evaluate keeps
+    const cut = MC.isCut(cancel); // read at once: a command the end of the run fell into says nothing, whatever it exited with
     const concurrent = beside ? beside(t0, Date.now()) : [];
     const killedByBudget = r.timed_out && allowed < c.timeout_ms; // the call's budget ended it, not its own timeout: it did not finish, which is not a failure
     checks.push({
       argv: c.argv, cwd: c.cwd, timeout_ms: c.timeout_ms, task_ids: c.task_ids, ...mark, executable: r.executable, exit_code: r.exit_code, ms: r.ms, timed_out: r.timed_out,
-      passed: killedByBudget ? null : r.executable && r.exit_code === 0 && !r.timed_out, ...(killedByBudget ? { not_finished: true } : {}), spawn_error: r.spawn_error || null, ...CE.brief(env), ...(allowed < c.timeout_ms ? { budget_capped_ms: allowed } : {}), ...(concurrent.length ? { concurrent } : {}), ...outputTails(r), ...(r.held_back ? { held_back: r.held_back } : {}),
+      passed: killedByBudget ? null : r.executable && r.exit_code === 0 && !r.timed_out, ...(killedByBudget ? { not_finished: true } : {}), ...(cut ? MC.CUT : {}), spawn_error: r.spawn_error || null, ...CE.brief(env), ...(allowed < c.timeout_ms ? { budget_capped_ms: allowed } : {}), ...(concurrent.length ? { concurrent } : {}), ...outputTails(r), ...(r.held_back ? { held_back: r.held_back } : {}),
     });
   }
   return checks;
@@ -285,7 +288,8 @@ const untilOf = (t0call) => (Number(process.env.BELAY_TEST_MERGE_BUDGET_MS) > 0 
 // the carry (their branch was judged again; the merged commit is still there). The commands of all of them are this head's checks.
 const onHead = (out, carried) => new Set([...out.merged.flatMap((m) => [m.task_id, ...(m.covers || [])]), ...carried.notCarried.map((n) => n.task_id)]);
 
-async function merge(E, caller, args) {
+const merge = (E, caller, args) => MC.within(E, (mine) => mergeNow(E, caller, args, mine));
+async function mergeNow(E, caller, args, { cancel, slotKey }) {
   W.ownBootProbe(E);
   args = W.present(args);
   caller = actFor(E, caller, args); // a hand merge into a run's own branch is that run's merge from here on, written by the operator
@@ -313,14 +317,16 @@ async function merge(E, caller, args) {
   const EC = require('./evaluate-cancel.cjs');
   const t0call = Date.now();
   const extra = [...require('./run-merge-checks.cjs').of(E, caller.run_id), ...(args.checks || [])]; // the run's merge checks, then the call's own (shape checked in checkArgs)
-  const slot = args.evaluate === false && !extra.length ? null : await EC.acquire(EC.limitFor(E, caller.run_id), { op: 'integrate' });
+  MC.refuseCut(cancel);
+  const slot = args.evaluate === false && !extra.length ? null : await EC.acquire(EC.limitFor(E, caller.run_id), { op: 'integrate', cancelKey: slotKey });
   try {
+  MC.refuseCut(cancel);
   return await W.exclusive(`integrate:${repo}:${fold(into)}`, `an integration into ${into}`, async () => {
     if (userBranch) { // approved above; the branch may have moved since, and an approval is for one head
       const place = await MUG.placement(E, repo, into, args, tasks, fold);
       const g = MUG.authorize(E, caller, args, MUG.requestOf(repo, into, args.task_ids, targets, place, args, tasks));
       if (g.response) return g.response;
-      return require('./merge-user.cjs').mergeIntoUser(E, caller, args, { repo, into, tasks, targets, place, approver: g.approver, takeOver, fold, view, mergeOne, rerun, abandonStale, extra, until: t0call + budgetMs() });
+      return require('./merge-user.cjs').mergeIntoUser(E, caller, args, { repo, into, tasks, targets, place, approver: g.approver, takeOver, fold, view, mergeOne, rerun, abandonStale, extra, until: t0call + budgetMs(), cancel });
     }
     const elsewhere = mergedElsewhere(E, caller, args, view, targets); // the orchestrator already merged these tasks, on any branch
     if (elsewhere) return elsewhere;
@@ -384,7 +390,7 @@ async function merge(E, caller, args) {
         const clean = (await G.dirtyPaths(tree.path)).length === 0;
         const reuse = INC.reuseFor(E, repo, into, out.head_sha, clean);
         const endSpan = EC.beginSpan(`integration ${base.id}`); // ADR 0061 section 4 (b): it ran beside the evaluations that overlapped it, and they beside it
-        try { out.checks = await require('./activity.cjs').within({ dir: E.dataDir, task_ids: [...landed], integration_id: base.id }, () => rerun(args.evaluate === false ? [] : [...tasks, ...older].filter((t) => landed.has(t.id)), tree.path, reuse, out.head_sha, (a, b) => EC.during(`integration ${base.id}`, a, b), extra, claim ? { capMs: CL.PLAN_MERGE_CAP_MS } : untilOf(t0call), E.store)); } finally { endSpan(); if (clean) LEFT.put(out.checks, await LEFT.tidy(E, tree.path, into, out.head_sha)); } // or the next merge finds this tree dirty and is refused
+        try { out.checks = await require('./activity.cjs').within({ dir: E.dataDir, task_ids: [...landed], integration_id: base.id }, () => rerun(args.evaluate === false ? [] : [...tasks, ...older].filter((t) => landed.has(t.id)), tree.path, reuse, out.head_sha, (a, b) => EC.during(`integration ${base.id}`, a, b), extra, claim ? { capMs: CL.PLAN_MERGE_CAP_MS } : untilOf(t0call), E.store, cancel)); } finally { endSpan(); if (clean) LEFT.put(out.checks, await LEFT.tidy(E, tree.path, into, out.head_sha)); } // or the next merge finds this tree dirty and is refused
         out.passed = require('./integration-checks.cjs').headPassed(out.checks);
         if (!stop) {
           if (!out.checks.length) out.error = { message: 'the merged tasks declare no acceptance commands, so nothing was re-run and nothing is proven' };
