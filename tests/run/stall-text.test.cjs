@@ -144,9 +144,9 @@ test('an open second fix of the work with a finished E1 keeps that halt: the sta
 });
 
 // Work Y done under a plan with no review step, and merged by the orchestrator. -> its exceptions, its done wake and the stall wakes of an hour.
-function mergedUnreviewed({ merge = {}, passed = true, fixes = [] } = {}) {
+function mergedUnreviewed({ merge = {}, row = {}, passed = true, fixes = [] } = {}) {
   const Y = T('Y', { seq: 40, policy: { build: { worker: 'b1' }, integrate: 'on_hold' }, policy_rev: 1, handoff: { by: 'b1', at: 1 }, results: rel(2), integration: { state: 'merged', id: 'i1', at: 3, passed, ...merge } });
-  const s2 = { runId: RUN, tasks: [Y, ...fixes], integrations: [{ ...I('i1', 30), passed }], steps: [], failures: [], rounds: { caps: { max: 2, hard: null } } };
+  const s2 = { runId: RUN, tasks: [Y, ...fixes], integrations: [{ ...I('i1', 30), passed, ...row }], steps: [], failures: [], rounds: { caps: { max: 2, hard: null } } };
   const c = clock(), w = createStallWatcher({ core: {}, runId: RUN, now: c.now, pidAlive: () => false }), seen = new Map(), out = [], t0 = c.t;
   const workers = [{ id: 'b1', run_id: RUN, state: 'running', turns: 3, mid_turn: 0, pid: 1, pid_alive: true }];
   while (c.t - t0 <= 60 * 60000) { out.push(...w.poll(seen, s2, workers)); c.tick(10000); }
@@ -172,6 +172,20 @@ test('that halt stays, and the stall wake names it, while the merge does not car
     assert.deepStrictEqual([r.e1, r.done], [['Y:review'], null], name);
     assert.ok(r.wakes.length >= 1 && r.wakes.every((t) => /halted, unanswered[^;]*: Y /.test(t)), `${name}: ${JSON.stringify(r.wakes)}`);
   }
+});
+
+test('that halt stays when the integration that landed the work failed as a whole, though no check of the work itself did', () => {
+  const failed = mergedUnreviewed({ merge: { passed: null }, row: { state: 'failed', passed: false } }); // a hook left edits: the checks were not run
+  const beside = mergedUnreviewed({ row: { state: 'evaluated', passed: false } }); // the check of another task merged by the same call failed
+  for (const r of [failed, beside]) {
+    assert.deepStrictEqual([r.e1, r.done], [['Y:review'], null]);
+    assert.ok(r.wakes.length >= 1);
+  }
+});
+
+test('that halt stays, and no done wake comes, while a done fix has no tree of its own: nothing says its change was merged', () => {
+  const r = mergedUnreviewed({ fixes: [T('F', { seq: 95, repairs: 'Y', results: rel(5) })] });
+  assert.deepStrictEqual([r.e1, r.done], [['Y:review'], null]);
 });
 }
 

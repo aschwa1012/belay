@@ -248,7 +248,7 @@ function derive(snap) {
     }
     // E1, work done with no review step in the plan, until the orchestrator has merged it (landedWhole); a fix done with no re_review.
     if ((own || (x.state === 'done' && planOwn && r.trigger !== 'release')) && x.state === 'done' && !isReviewRow(x) && !dependents.has(x.id)) {
-      if (!x.repairs && !P.review && !landedWhole(x, tasks, byId)) add('E1', root, tref(x), 'review', { task: x.id }, evOf(x));
+      if (!x.repairs && !P.review && !landedWhole(x, tasks, byId, snap.integrations)) add('E1', root, tref(x), 'review', { task: x.id }, evOf(x));
       if (x.repairs && !P.re_review) add('E1', root, tref(x), 're_review', { task: x.id }, evOf(x));
     }
     // E1 re_review, a fix the orchestrator made by hand (task.create with `repairs`: no plan, no answer) done with no review: the work's review is
@@ -444,9 +444,11 @@ const createPolicyWatcher = (opts) => require('./policy-watcher.cjs').createPoli
 // Landed: merged, and the integration's checks did not fail. The executor's build gate, the stalled wake and the E1 build raise all read this one test.
 const mergedOk = (d) => !!(d.integration && d.integration.state === 'merged') && d.integration.passed !== false && d.integration.checks_passed !== false && !(d.integration.checks_unfinished && d.integration.checks_unfinished.length); // the core's per-task fact (integration-state.cjs), which already counts a work landed through its fix
 
-// The whole of a done work has landed: its merge is no older than its evaluation (a merge forced before it was done may lack what was judged), and every fix of it that is not cancelled is done and landed too (a fix with no branch has nothing to merge).
-const landedWhole = (x, tasks, byId) => mergedOk(x) && !(Number(x.integration.at) < Number(x.results.evaluated_at))
-  && tasks.every((t) => !t.repairs || t.state === 'cancelled' || rootOf(t, byId).id !== x.id || (t.state === 'done' && (!t.integration || mergedOk(t))));
+// Whether the integration that landed `t` ended well as a whole, by the done wake's own rule (done-wake.cjs): the task's fact says nothing of a merge that failed after the task was in, or of a check that names only another task.
+const rowOk = (t, ints) => { const i = (ints || []).find((o) => o.id === t.integration.id); return !i || (['merged', 'evaluated'].includes(i.state) && i.passed !== false && !require('../core/integration-checks.cjs').unfinishedOf(i.checks).length); };
+// The whole of a done work has landed: its merge ended well and is no older than its evaluation (a merge forced before it was done may lack what was judged), and every fix of it that is not cancelled is done and landed too (a fix with no branch of its own is on no merge, so nothing says its change landed).
+const landedWhole = (x, tasks, byId, ints) => mergedOk(x) && rowOk(x, ints) && !(Number(x.integration.at) < Number(x.results.evaluated_at))
+  && tasks.every((t) => !t.repairs || t.state === 'cancelled' || rootOf(t, byId).id !== x.id || (t.state === 'done' && mergedOk(t) && rowOk(t, ints)));
 
 // An E1 on finished work (done or cancelled) for a step the work does not need (not a review or an integrate): judged and merged by its own steps. The done wake and the stall check both read it here; given `tasks`, every task the halt covers must be finished too (an open fix of the work keeps it a halt).
 const finishedE1 = (e, t, tasks) => e.exception === 'E1' && !['review', 'integrate'].includes(e.field) && !!t && (t.state === 'done' || t.state === 'cancelled')
