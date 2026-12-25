@@ -163,6 +163,7 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
 
 - **Keep the machine awake for long runs.** The silent-worker, stall and orchestrator-silence checks count only awake time, and a busy worker keeps its lease through a sleep. The run's time limit, the merge check budget and a few internal wait bounds still run on the clock, so a sleep may count against them.
 - **A `belay` command typed in Git Bash can be refused as `E_UNBOUND` while a run is live**, when belay cannot rule out that the command came from one of the run's agents. Run it in PowerShell or cmd instead.
+- **The orchestrator is not told when you take a task.** After `belay take-control` it sees that the task is yours when it lists its tasks or tries to assign that one.
 - **A run with `"policy": null` gets no stall wake.** That turns the plan off, in the run spec for one run or under `run` in `belay.config.json` for all of them.
 - **A large run's task list is cut to fit.** The orchestrator's task list keeps a finished task to one short row. When the answer is still over about 9 KB, the oldest finished rows are named by id only, or rows that still need a look become stubs; the orchestrator asks for a task by id to see it in full. At 400 tasks the answer can still be 23 to 40 KB with every open row a stub.
 - **The close takes a while.** belay prints a line when the tree clean-up starts. It can take a while, so wait for the receipt.

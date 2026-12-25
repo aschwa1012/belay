@@ -114,7 +114,7 @@ A `worker_message` to a busy worker is written at once and needs no interrupt: C
 
 A follow-up that needs a new hand-back (a rebase, a new head) is a `task_assign` of the same task to the same worker with the follow-up as its `prompt`, not a `worker_message`: a released lease takes no second result.
 
-A paused worker's lease is not renewed and runs out with no wake, and a plan step that must hand it a task waits until it is resumed. A worker the user paused is theirs: you cannot resume, stop or restart it, or reassign or cancel its task; they lift the pause with `belay resume`.
+A paused worker's lease is not renewed and runs out with no wake, and a plan step that must hand it a task waits until it is resumed. A worker the user paused is theirs: you cannot resume, stop or restart it, or reassign or cancel its task; they lift the pause with `belay resume`. A task the user took (its lease's holder is `operator`) is theirs too, until they give it to a worker.
 
 ## Review tasks
 
