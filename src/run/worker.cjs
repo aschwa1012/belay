@@ -19,6 +19,7 @@ const MT = require('./midturn.cjs'); // what the stream says about the running t
 const TR = require('./turn-record.cjs'); // 6i-2 fix round (item 3, should-fix): onTurnEnd's checkpoint/memory write, gated on shutdownFlags
 const HL = require('./head-lookup.cjs'); // W2-3: base_sha at record creation, head_sha at settle (write-row.cjs)
 const PI = require('./pid-identity.cjs'); // ADR 0039: pid_created, read once at spawn
+const QT = require('./quiet-turn.cjs'); // a turn whose end wakes nobody
 const SW = require('./silent-worker.cjs'); // ADR 0074 amendment 17: a worker whose stream went quiet with no tool call open
 
 const DIGEST_KEEP = 20;
@@ -107,7 +108,7 @@ async function adopt({ core, workerId, dataDir, runId }) {
     permissionMode: row.permission_mode_requested || null, sandbox: null,
     permissionPrompt: launchOpts.permissionPrompt, permitWaitMs: launchOpts.permitWaitMs || 600000,
     effort: row.effort_requested || null, // ADR 0028 decision 2: a cross-adapter relaunch keeps the level
-    agentType: row.agent_type || null, // the type it was spawned with, from the harness row: a relaunch keeps its retrieval tier
+    agentType: row.agent_type || null, // the type it was spawned with, from the harness row: a relaunch keeps it
     captureBase: false, // W2-3: an adopted worker keeps the base_sha of its row
   });
   // W2-3: every receipt column comes from the row; head_sha is asked of git again if the adopted worker later settles (SF1).
@@ -199,7 +200,7 @@ function rowOf(w, state, { runId, adapterPid }) {
     permission_mode_effective: w.permissionModeEffective, claude_code_version: w.claudeCodeVersion,
     api_key_source: w.apiKeySource || null,
     effort_requested: w.effort || null, max_budget_usd: w.maxBudgetUsd == null ? null : w.maxBudgetUsd, model_requested: w.model || null, // ADR 0028 decision 3: the request, not the level the substrate used
-    agent_type: w.agentType || null, // spawn's agent_type: the retrieval tier of this worker's searches is read from here
+    agent_type: w.agentType || null, // spawn's agent_type
     ...(w.substrate !== 'claude-code' ? { tools: null } : w.toolsUnknown ? {} : { tools: require('./deny-tools.cjs').rowTools(w, require('./surface.cjs').CLAUDE_TOOLS) }), // a refused adopt writes no tools: its row keeps whatever it had, never the six // ADR 0024 amendment 4: the built-in list this worker runs with, on the row; a relaunch reads it here and never from argv.json
     memory_queries: Array.isArray(w.indexQueries) && w.indexQueries.length ? w.indexQueries : null, // the orchestrator's index queries, kept for a relaunch
     // 6e-5 item 3: `paused` dropped — a parked worker has no process, so it is never mid-turn.
@@ -247,7 +248,7 @@ function receiptFields(w, state) {
 // (the queued write's own failure never rejects this — it lands in `w.lastError`, as above).
 function turnStarted(w, ctx, send) {
   const sent = send ? send() : undefined;
-  w.turnEnded = false;
+  w.turnEnded = false; QT.forget(w);
   SW.begin(w); // a message starts a turn the model owes a reply to
   const p = w.queue.then(() => ctx.writeRow(w, 'running')).catch((e) => {
     w.lastError = { where: 'worker.write/turn-started', code: e && e.code, message: e && e.message };
@@ -350,10 +351,12 @@ async function onTurnEnd(w, e, ctx) {
   const checkpointId = await TR.recordTurn(w, e, ctx, MEMORY_TEXT_MAX, DIGEST_KEEP);
   // build step 6e-4: a turn ending after the interrupt while a park is under way is reported paused.
   w.pendingTurnEnd = null; await require('./release-eval.cjs').notePending(w, ctx); // ADR 0058: the answer names a hand-back to evaluate // fix round, worker.cjs:317: this turn's own resolution is happening now; settle() may resolve turnWaiters via exit again for whatever comes next
+  QT.judge(w, e, afterInterrupt); // in one tick with the answer to the waiters: an interrupter that gave up during the store calls above has sent no message
   for (const r of w.turnWaiters.splice(0)) {
     r({ usage: e.usage, checkpoint_id: checkpointId, is_error: e.is_error, paused: afterInterrupt, subtype: e.subtype });
   }
   if (w.watch) await require('./researcher-watch.cjs').turnEnd(w, ctx); // files that changed while a researcher ran commands: recorded before the row that wakes
+  if (w.quietWhy) await QT.note(w, ctx); // a turn that tells nothing: recorded before the row, too. No await for any other turn: its row is written in the tick in which the waiters above are answered
   // 6e-5 item 3: no row is written here while a park is under way — the exit handler's own write is the
   // only one a park ever produces, so the store never claims a non-live state for a still-live process.
   // Nor while a stop is under way: a turn ending after doStop's `stopping` row must not restate `running` over it
@@ -415,7 +418,7 @@ function attach(w, child, ctx) {
       } else if (e.kind === 'turn_end') { // fix round, worker.cjs:317: pendingTurnEnd, cleared by onTurnEnd (settle() reads it)
         w.pendingTurnEnd = e; w.queue = w.queue.then(() => onTurnEnd(w, e, ctx)).catch(() => {});
       } else if (e.kind === 'turn_failed') {
-        w.lastError = { where: 'turn', detail: e.error };
+        w.lastError = { where: 'turn', detail: e.error }; if (w.child === child || w.settledChild === child) w.turnError = require('./turn-error.cjs').ofFailed(w, e); // the row of the death that follows says why; a late line of a process that was replaced says nothing of the new one
         for (const r of w.turnWaiters.splice(0)) r({ usage: null, failed: true });
       } else if (e.kind === 'control_response') {
         // build step 6e, ADR 0023 decision 1: resolves the pause that sent this request, if any.

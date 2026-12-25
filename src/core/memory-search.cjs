@@ -16,10 +16,9 @@ const { rrf, HYBRID_ALPHA, HYBRID_K } = require('./fusion.cjs');
 const { deriveTitle, indexRowOf, dupVeto, filterSql } = require('./memory-rows.cjs');
 const { ftsReady } = require('./memory-schema.cjs');
 const gate = require('./memory-note-gate.cjs');
-const ST = require('./search-tier.cjs');
-const HB = require('./heavy-behind.cjs');
+const SC = require('./search-candidates.cjs');
 const W = require('./memory-withhold.cjs');
-const { notesDefaults, defaultSearchSkipsRun } = require('./memory-search-scope.cjs');
+const { notesDefaults } = require('./memory-search-scope.cjs');
 const V = require('./memory-search-view.cjs');
 const { semanticStage } = require('./search-semantic.cjs'); // the query vector and the cosine scan
 const { nsFor, resolveNamespace, runAlpha, reachOf, checkReach, runEmbedderMode } = require('./methods-memory.cjs');
@@ -135,9 +134,9 @@ function keywordStage(E, o, depth, base) {
 
 // The WHERE clause every keyword hit and the rows_considered count share (alias e).
 function baseWhere(o) {
-  // The namespace, expiry and superseded terms are the one visibility rule every tier shares (memory-vectors visibleRowFilter; its
+  // The namespace, expiry and superseded terms are the one visibility rule (memory-vectors visibleRowFilter; its
   // superseded term keeps SQLite on ix_entries_supersedes with a unary +, as the old copy here did).
-  const v = ST.visibleRowFilter({ namespaces: o.namespaces, includeSuperseded: o.includeSuperseded });
+  const v = SC.visibleRowFilter({ namespaces: o.namespaces, includeSuperseded: o.includeSuperseded });
   const where = [v.where];
   const params = [...v.params];
   if (o.filterSql.where) { where.push(o.filterSql.where); params.push(...o.filterSql.params); }
@@ -212,55 +211,41 @@ function onSemanticFailure(E, caller, e) {
     : !guarded && !E.embedderFailure && e.code === 'E_EMBED_BOUND' ? 'the embedder of the owner did not answer in time'
       : 'the store owner could not be asked for a vector (it was unreachable, not listening, backed off or too slow)';
   const next = caller.role === 'worker'
-    ? 'Stop and wait: do not run belay commands; the operator will resume the run.'
+    ? 'Your task is unchanged and the run is not paused by this: go on with it. To search the notes, call again with mode "keyword". Do not run belay commands.' // nothing here pauses the run, so no resume would come
     : 'Tell the operator (belay status shows the run); fix the cause or switch the run with belay resume ' + caller.run_id + ' --embedder keyword|off.';
   throw err('E_SEMANTIC_REQUIRED', 'memory.search hybrid could not run its semantic half: ' + why + ' (' + cause.code + ': ' + cause.message + '), and the run embedder mode is required, so no keyword-only answer is given. ' + next, { cause: cause.code, mode: run.mode, run_id: caller.run_id, guarded });
 }
 
-// `internal` is never a request field (the engine passes none): { tier, levers, log } let a caller inside this process, and the tests, name the
-// retrieval tier and switch the log off (an internal search, such as the hand-back's duplicate check); a request cannot (invariant 3).
-// Without a tier it is ST.tierFor(E, caller).
+// `internal` is never a request field (the engine passes none): { levers, log } let a caller inside this process, and the tests, set the search
+// log's levers and switch the log off (an internal search, such as the hand-back's duplicate check); a request cannot (invariant 3).
 async function searchRun(E, caller, args, internal, st) {
   const t0 = Date.now(), ms = {};
   const o = parseSearch(E, caller, args);
-  // A supplied query vector is searched on the tier whose embedder made it: one that does not name the pinned heavy embedder is nano's (the
-  // hand-back's duplicate check passes the note's nano vector), and a heavy tier would refuse it as another model's vector.
-  o.tier = internal.tier || ST.tierFor(E, caller);
-  if (!internal.tier && o.queryEmbedding && !ST.isNano(o.tier) && o.embeddingModel !== o.tier.embedder) o.tier = ST.NANO_TIER;
-  o.t0 = t0;
-  const lv = ST.leversOfSearch(E, caller, internal.levers); st.o = o; st.lv = lv;
-  // A heavy tier never serves a partial index. Mid-run on a pinned tier the rows behind are caught up inline or the search is served on nano (heavy-behind.cjs); elsewhere it refuses by name.
-  if (o.mode !== 'keyword') await HB.guard(E, caller, o, lv, () => ST.assertServable(E, o.tier, o.namespaces, caller.role !== 'worker'));
+  const lv = SC.leversOfSearch(E, caller, internal.levers); st.o = o; st.lv = lv;
   const depth = o.order === 'score' ? Math.min(Math.max((o.offset + o.k) * 3, 60), DEPTH_MAX) : DEPTH_MAX;
   const base = baseWhere(o);
   const db = E.store.db;
   const considered = db.prepare(`SELECT COUNT(*) AS n FROM memory_entries e WHERE ${base.where}`).get(...base.params).n;
-  // The rows the semantic half is asked to cover: a heavy tier leaves out a run's turn rows when its default search goes to the project (search-tier.cjs).
-  const leftOut = ST.isNano(o.tier) ? [] : o.namespaces.filter(n => n.startsWith('run/') && defaultSearchSkipsRun(E, n.slice(4)));
-  const semConsidered = !leftOut.length ? considered : considered - db.prepare(`SELECT COUNT(*) AS n FROM memory_entries e WHERE ${base.where} AND e.type = 'turn' AND e.namespace IN (SELECT value FROM json_each(?))`).get(...base.params, JSON.stringify(leftOut)).n;
 
   const ran = [], failed = [], pre = args[Symbol.for('belay.search.prefailed')] || []; // stages the in-process timeout already found failed: for the log only
   let sem = null, kw = null;
   if (o.mode !== 'keyword') {
     const ts = Date.now();
-    try { sem = await HB.guard(E, caller, o, lv, () => semanticStage(E, caller, o, depth, lv)); ran.push('semantic'); }
+    try { sem = await semanticStage(E, caller, o, depth); ran.push('semantic'); }
     catch (e) {
-      if (o.mode === 'semantic' || e.code === 'E_TIER_BEHIND') throw e; // a semantic search that cannot run is refused by name; a heavy tier never serves a partial index
+      if (o.mode === 'semantic') throw e; // a semantic search that cannot run is refused by name
       onSemanticFailure(E, caller, e);
       failed.push({ mode: 'semantic', code: asCode(e), message: e.message });
     }
     ms.semantic = Date.now() - ts;
     // ADR 0057 decision 5: rows in scope and not one with a vector is a semantic half that saw nothing. It is degraded, not run. Not an
     // embedder failure (nothing to resume), so no run is paused and no hybrid search refused; a semantic-mode search answers it too.
-    if (sem && sem.scanned === 0 && semConsidered > 0) {
+    if (sem && sem.scanned === 0 && considered > 0) {
       ran.pop();
-      failed.push({ mode: 'semantic', code: 'E_NO_VECTORS', message: `none of the ${semConsidered} in-scope rows has a vector (written without the embedder, or in a namespace bound to no model), so semantic search had nothing to compare` });
+      failed.push({ mode: 'semantic', code: 'E_NO_VECTORS', message: `none of the ${considered} in-scope rows has a vector (written without the embedder, or in a namespace bound to no model), so semantic search had nothing to compare` });
       sem = null;
     }
   }
-  // A heavy tier that failed (this search, or earlier in the run: the fallback is on the run row) is said in EVERY answer served on the fallback profile.
-  const tierFb = o.tierFallback || (o.tier.source === 'fallback' && o.tier.fallback_cause ? { cause: o.tier.fallback_cause } : null);
-  if (tierFb) failed.push(HB.failedEntry(tierFb, o.tier));
   if (o.mode !== 'semantic') {
     const tk = Date.now();
     const r = keywordStage(E, o, depth, base);
@@ -268,10 +253,6 @@ async function searchRun(E, caller, args, internal, st) {
     if (r.failed) failed.push({ mode: 'keyword', code: r.failed.code, message: r.failed.message });
     else { kw = r; ran.push('keyword'); }
   }
-
-  // The relevance floor was measured on nano (ADR 0057: re-measure for another model). A heavy embedder's cosine has no floor until it is
-  // measured: no row is marked below it and no absence is claimed. Read after the semantic stage, which may have fallen back to nano.
-  const floor = ST.isNano(o.tier) ? V.RELEVANCE_FLOOR : null;
 
   // One ranked list of { id, score, ranks? }. A row's cosine, for every scanned row, is in sem.cos.
   let ranked, fusion = null;
@@ -293,14 +274,7 @@ async function searchRun(E, caller, args, internal, st) {
   // never from the note's own pointer, which can outlive its hold (ADR 0047 amendment of 2026-11-02).
   const holds = W.holdsAmong(E, ranked.map(h => h.id));
   const byBand = list => list.map((h, i) => ({ h, i, t: holds.has(h.id) ? 1 : 0 })).sort((a, b) => a.t - b.t || a.i - b.i).map(x => x.h);
-  const banded = holds.size > 0 && o.order === 'score';
-  if (banded) ranked = byBand(ranked);
-  // The rerank stage (a tier with a reranker): the top of the fused list reordered by the provider, fusion rank as the tiebreak. The reranker
-  // orders within a band, never across one: a held note stays after every note that is not held, as above (a stable sort of the reranked list).
-  const fused = ranked, tr = Date.now();
-  const rr = await ST.rerankHead(E, caller, o, ranked, ids => rows || rowsByIds(E, ids), lv);
-  ranked = banded && rr.info ? byBand(rr.ranked) : rr.ranked;
-  if (rr.info) ms.rerank = Date.now() - tr;
+  if (holds.size > 0 && o.order === 'score') ranked = byBand(ranked);
   let pool = ranked;
   if (o.order !== 'score') {
     rows = rows || rowsByIds(E, ranked.map(h => h.id));
@@ -318,13 +292,12 @@ async function searchRun(E, caller, args, internal, st) {
     const r = rows.get(h.id);
     if (!r) continue; // deleted between the two reads
     const c = sem && cosine.has(h.id) ? cosine.get(h.id) : null;
-    const rel = V.relevanceFields(c, floor);
+    const rel = V.relevanceFields(c);
     if (rel.low_relevance) below++;
-    if (o.view === 'compact') { results.push(V.compactRow(r, c, !!(replaced && replaced.has(r.id)), holds.get(r.id) || null, floor)); continue; }
+    if (o.view === 'compact') { results.push(V.compactRow(r, c, !!(replaced && replaced.has(r.id)), holds.get(r.id) || null)); continue; }
     const out = { ...viewRow(r, debug ? 'full' : 'index', h.score), ...(o.view === 'index' ? rel : {}), ...(holds.has(r.id) ? { held: V.heldMark(holds.get(r.id)) } : {}) };
     if (debug) {
       out.score = h.score;
-      if (h.rerank_score !== undefined) out.rerank_score = h.rerank_score;
       Object.assign(out, rel);
       if (h.ranks) out.ranks = h.ranks;
       if (c !== null) {
@@ -341,43 +314,34 @@ async function searchRun(E, caller, args, internal, st) {
   // keyword index sees every row; a row with no vector is named, and one left out establishes nothing), no scanned row reaches the floor,
   // and the keyword half matched no row: a keyword hit can be the exact identifier the query names, whatever its cosine. offset and
   // min_score narrow the page, never the claim, which is about every in-scope row.
-  const unembedded = sem ? Math.max(0, semConsidered - sem.scanned) : 0;
+  const unembedded = sem ? Math.max(0, considered - sem.scanned) : 0;
   let top = -Infinity;
   for (const v of cosine.values()) if (v > top) top = v;
-  // The floor is measured for nano only (ADR 0057), so a heavy tier, which has no floor, never establishes absence.
-  const absence = floor !== null && ran.includes('semantic') && ran.includes('keyword') && unembedded === 0 && V.belowFloor(top, floor) && kw.hits.length === 0;
-  const out = { warning: V.warningFor(o, ran, failed, results, absence, unembedded, below, floor), results, relevance: V.relevanceOf(sem, sem && sem.model, floor) };
+  const absence = ran.includes('semantic') && ran.includes('keyword') && unembedded === 0 && V.belowFloor(top) && kw.hits.length === 0;
+  const out = { warning: V.warningFor(o, ran, failed, results, absence, unembedded, below), results, relevance: V.relevanceOf(sem, sem && sem.model) };
   if (below) out.below_floor = below;
   // A held note pushed off the page by the notes ranked above it still matched: the orchestrator and the operator get its id and kind. Workers never do.
   const heldOff = caller.role === 'worker' ? [] : pool.slice(o.offset + o.k).filter(h => holds.has(h.id)).map(h => ({ id: h.id, kind: holds.get(h.id).kind || null }));
   if (heldOff.length) out.held_matches = heldOff;
   if (unembedded) out.rows_without_vector = unembedded;
-  if (rr.info || !ST.isNano(o.tier)) { const { profile, embedder, reranker, device } = o.tier; out.tier = { profile, embedder, reranker, device }; }
-  if (rr.info) out.rerank = rr.info;
-  if (tierFb) out.tier_fallback = HB.answerOf(tierFb, o.tier);
-  if (rr.failed) { // loud (ADR 0040): the answer names the stage that did not run, in the warning and in modes_failed
-    failed.push(rr.failed);
-    out.warning = [`rerank did not run (${rr.failed.code}${rr.info.cause.reason ? `: ${rr.info.cause.reason}` : ''}); the results are in fusion order, not reranked`, out.warning].filter(Boolean).join('; ');
-  }
-  const modesRun = rr.info && rr.info.ran ? [...ran, 'rerank'] : ran;
   ms.total = Date.now() - t0;
   // Only with the search_log lever on (off by default), only the store owner, and only the run that answered: a copy writes nothing (invariant 6),
   // an internal search asked not to, and a run the in-process timeout abandoned (index.cjs re-runs it as keyword) leaves the log to the re-run.
   const abandoned = args[Symbol.for('belay.search.abandoned')];
   if (lv.search_log && E.owner && internal.log !== false && !(abandoned && abandoned.abandoned)) {
-    ST.logSearch(E, caller, { kind: 'search', tier: o.tier, query: o.query, mode: o.mode, namespaces: o.namespaces, k: o.k, offset: o.offset, ms, capMb: lv.search_log_cap_mb,
-      ranks: ST.rankRecord(fused, ranked, Math.max(lv.rerank_depth, o.k), o.order), fallback: failed.length || pre.length ? { failed: [...pre, ...failed] } : null });
+    SC.logSearch(E, caller, { kind: 'search', query: o.query, mode: o.mode, namespaces: o.namespaces, k: o.k, offset: o.offset, ms, capMb: lv.search_log_cap_mb,
+      ranks: SC.rankRecord(ranked, Math.max(SC.RANKS_LOGGED, o.k), o.order), fallback: failed.length || pre.length ? { failed: [...pre, ...failed] } : null });
   }
   if (debug) {
     const searched = { namespaces: o.namespaces, filter: o.filter, rows_considered: considered, fts: ftsReady(db) };
     if (unembedded) searched.rows_without_vector = unembedded;
     if (kw && kw.dropped.length) searched.keyword_terms_dropped = kw.dropped;
     Object.assign(out, { scanned: sem ? sem.scanned : 0, model: sem ? sem.model : null, dim: sem ? sem.dim : null, score_kind: V.scoreKind(sem, kw) });
-    out.modes_run = modesRun; out.modes_failed = failed; out.absence_established = absence;
+    out.modes_run = ran; out.modes_failed = failed; out.absence_established = absence;
     out.searched = searched; out.fusion = fusion;
     return out;
   }
-  out.modes_run = modesRun; out.modes_failed = failed; out.absence_established = absence;
+  out.modes_run = ran; out.modes_failed = failed; out.absence_established = absence;
   return out;
 }
 

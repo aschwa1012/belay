@@ -22,7 +22,7 @@ async function taskLease(w, core) {
 }
 
 function createMessage({ core, ctx, forWorker, refuseIfPaused, sendStdin, launch, guarded, writeRow }) {
-  return async function message({ worker_id, text: given, interrupt }) {
+  return async function message({ worker_id, text: given, interrupt, stand_down = false }) { // stand_down: from stand-down.cjs only
     let text = given;
     const w = await forWorker(worker_id);
     if (interrupt !== undefined && typeof interrupt !== 'boolean') fail('E_ARGS', 'message interrupt must be true or false', { worker_id });
@@ -34,7 +34,7 @@ function createMessage({ core, ctx, forWorker, refuseIfPaused, sendStdin, launch
       W.assertTakesMessage(w, fail, P.pidAlive); // a live stdin
       if (interrupt) { // cut the running turn first; the same refusals run again before the text is written (message-interrupt.cjs)
         const send = async (t) => { const { sent } = await W.turnStarted(w, ctx, () => sendStdin(w, t)); w.lastEventAt = now(); return sent; };
-        return { worker_id, ...(await MI.interruptMessage({ w, text, send, lease: () => taskLease(w, core), checks: () => { refuseIfPaused(w); LC.refuseMessageDuringOp(w); W.assertTakesMessage(w, fail, P.pidAlive); } })) };
+        return { worker_id, ...(await MI.interruptMessage({ w, text, send, standDown: stand_down, lease: () => taskLease(w, core), checks: () => { refuseIfPaused(w); LC.refuseMessageDuringOp(w); W.assertTakesMessage(w, fail, P.pidAlive); } })) };
       }
       const wasMid = MT.isMid(w); const wasTool = MT.toolOpen(w); // read before the write: a write clears turnEnded
       // A message starts a turn, mid-turn again until the next `result` (`launch` resets this per process).

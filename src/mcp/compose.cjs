@@ -222,7 +222,8 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
         throw Object.assign(new Error(`task_create: the task ${row} was written but merge_checks was not set (${e && e.message}); set it with task_create { merge_checks } and no spec`), { code: (e && e.code) || 'E_INTERNAL', detail: { written: row, field: 'merge_checks' } });
       }
     }
-    const out = await callCore('task.create', args);
+    const write = () => callCore('task.create', args);
+    const out = args && args.amend === true && typeof args.id === 'string' && runId ? await require('./amend-halts.cjs').around({ call: callCore, runId }, args.id, args.policy !== undefined, write) : await write(); // an amend that leaves a halt standing on the work says which
     if (onPolicy && args && (args.policy != null || (Array.isArray(args.tasks) && args.tasks.some((t) => t && t.policy != null)))) onPolicy(); // a plan was written: the policy executor reads from now on
     const warn = (row) => withWarnings(row, row && !hasCheck(row.acceptance) && NO_CHECK, row && overlapWarning(row.overlaps));
     return out && Array.isArray(out.tasks) ? { ...out, tasks: out.tasks.map(warn) } : warn(out); // a batch keeps every top-level fact the core added (agents, ...), rebuilt from nothing // ADR 0062: a batch answers every row it wrote

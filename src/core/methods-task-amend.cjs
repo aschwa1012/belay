@@ -52,6 +52,7 @@ async function amend(E, caller, args) {
     if (plan) require('./review-merge-wait.cjs').checkAmend(E, task, plan.policy); // a plan that would deadlock an open review over several tasks is refused
     if (plan) require('./review-share.cjs').refuseClash(E.store, caller.run_id, plan.policy);
     if (plan) require('./build-share.cjs').refuse(rows.currentAll(E.store, 'task').filter((o) => o.run_id === caller.run_id), task.id, plan.policy);
+    if (plan) require('./plan-worker-ids.cjs').refuse(E.store, caller.run_id, plan.policy, args.policy, task.policy); // a spawn id a worker of another run has
     if (planOnly) {
       if (args.spec !== undefined && args.spec !== task.spec) throw err('E_ARGS', 'task.create amend: a spec changes with an acceptance; a policy-only amend revises the plan alone', { task_id: task.id, fields: ['spec'] });
       const row = rows.append(E.store, 'task', { ...task, ...plan, acted_by: null, trigger: null }, E.writtenBy(caller), Date.now());
@@ -92,7 +93,8 @@ async function amend(E, caller, args) {
     return rows.append(E.store, 'task', { ...task, acceptance, ...(spec ? { spec } : {}), amended, results, ...(plan || {}), acted_by: null, trigger: null }, by, t);
   });
   E.noteWrite();
-  return covered ? { ...out, ...covered } : out;
+  const UN = require('./amended-unchecked.cjs');
+  return { ...out, ...covered, ...(!planOnly && UN.is(out) ? { not_checked: UN.answer(out) } : {}) };
 }
 
 // ADR 0061 section 2: `tree_of` names a task whose recorded tree the new task is worked in, exactly as task.fixFromReview gives

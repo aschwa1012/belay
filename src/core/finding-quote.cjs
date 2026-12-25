@@ -43,4 +43,4 @@ function quoteFindings(groups, lineOf, max = MAX) {
   });
 }
 
-module.exports = { quoteFindings, MAX };
+module.exports = { quoteFindings, isBlocking, MAX };

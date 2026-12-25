@@ -163,6 +163,15 @@ function leaseTasksOf(tasks) {
   return out;
 }
 
+// The run's task count, of the tasks that can still finish: a cancelled task never will, and neither will a review that refuted its work once a fix of that
+// work has held (`review` is the core's view of where the work stands with its reviewers). Until then the refuted review counts, so the count never reads full too early.
+function taskCount(tasks, tasksById = new Map(tasks.map((t) => [t.id, t]))) {
+  const RS = require('../core/review-state.cjs');
+  const settled = (id) => { const w = tasksById.get(id); return !!w && (w.state === 'cancelled' || !!(w.review && w.review.state === 'holds')); };
+  const open = tasks.filter((t) => t.state !== 'cancelled' && !(RS.isReview(t) && RS.verdictOf(t) === 'refuted' && (t.depends_on || []).length && t.depends_on.every(settled)));
+  return { done: open.filter((t) => t.state === 'done').length, total: open.length };
+}
+
 // The estimate for messages no result line reported, beside the reported cost and never inside it.
 function estimatedCost(w, rowCost) {
   const e = w.cost_estimate && typeof w.cost_estimate === 'object' ? w.cost_estimate : null;
@@ -277,11 +286,10 @@ async function run(ctx) {
       const receipt = {
         run_id: chosen.id, run_id_source: source, ...D.modeOf(orchDir, chosen, orchestrator.stream_exists ? D.streamStart(orchStream) : null),
         started_at_ms: nn(chosen.started_at), paused_at_ms: nn(chosen.paused_at), paused_by: nn(chosen.paused_by), ended_at_ms: nn(chosen.ended_at),
-        tasks: { done: runTasks.filter((t) => t.state === 'done').length, total: runTasks.length },
+        tasks: taskCount(runTasks, new Map(everyTask.map((t) => [t.id, t]))), // every run's: a review can judge work of an earlier one
         max_fix_rounds: nn(chosen.max_fix_rounds), max_conflict_rounds: nn(chosen.max_conflict_rounds), // the run row records the limit, not the rounds used
         fix_hard_cap: nn(HC.declared(chosen)), fix_hard_cap_source: HC.declared(chosen) == null ? null : nn(chosen.fix_hard_cap_source), fix_default_cap: nn(HC.defaulted(chosen)), // only a declared cap is a cap; the default nobody set is a notice (hard-cap.cjs)
         memory_notice: require('../core/memory-notice.cjs').noticeForRun(chosen, null), // this run's own notice (or null): the panel shows it, never the config's
-        retrieval_models: require('../core/retrieval-view.cjs').models(require('../core/retrieval-view.cjs').describe(chosen, core.ownerInfo())), // the pinned embedder and reranker with their state, from the run row
         agents, footer: footerOf(agents), owner: core.ownerInfo(), belay: require('./belay-facts.cjs').jsonOf(await require('./belay-facts.cjs').factsOf(core, chosen, dataDir, now), chosen), // what belay itself is doing (the band's and the panel's belay line)
         ...(pricesApplied.error ? { prices_warning: `${pricesApplied.error}; the built-in price table is in use` } : {}),
         ...(chosen.budget_usd != null ? { budget: require('../core/run-budget.cjs').blockOf(chosen, spend, orchestrator.cost_basis === 'transcript, API rates' || orchestrator.cost_unpriced ? { orchestrator: { counted: false, estimate: true, usd: ownCost || 0, partial: !!orchestrator.cost_unpriced, priced: ownCost != null, unpriced_text: orchestrator.cost_unpriced_text || null, why: 'an estimate priced from its session transcript at API rates; it never counts toward the limit' } } : null) } : {}), // reported spend beside its limit; no query for a run without one
@@ -295,4 +303,4 @@ async function run(ctx) {
   }
 }
 
-module.exports = { run, fillFromTranscript, leaseTasksOf, renderText, scanTail, contextOf, orchestratorRow, workerRow, footerOf, TAIL_MAX_BYTES };
+module.exports = { run, fillFromTranscript, leaseTasksOf, taskCount, renderText, scanTail, contextOf, orchestratorRow, workerRow, footerOf, TAIL_MAX_BYTES };

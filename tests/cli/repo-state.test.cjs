@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { repoState, NO_COMMIT_MESSAGE } = require('../../src/cli/repo-state.cjs');
+const { repoState } = require('../../src/cli/repo-state.cjs');
 
 const ROOT = path.resolve(__dirname, '..', '..').split(path.sep).join('/');
 const CLI = `${ROOT}/src/cli/belay.cjs`;
@@ -52,7 +52,7 @@ test('a fresh git init with no commit: doctor does not say ready, init names the
   assert.match(doc.stdout, /^not ready to run: .*repository/);
   const row = JSON.parse(belay(d, ['doctor', '--json']).stdout).checks.find((c) => c.check === 'repository');
   assert.strictEqual(row.verdict, 'error');
-  assert.ok(row.evidence.startsWith(NO_COMMIT_MESSAGE));
+  assert.match(row.evidence, /^the repository has no commit yet/);
   const before = fs.readdirSync(d).sort();
   const run = belay(d, ['run', '--interactive']);
   assert.strictEqual(run.status, 2);

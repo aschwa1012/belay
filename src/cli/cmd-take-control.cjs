@@ -57,8 +57,13 @@ function renderText(receipt) {
   if (receipt.paused_worker === null) pausePart = `no worker paused (${receipt.note})`;
   else if (receipt.paused_worker.paused) pausePart = `worker ${receipt.paused_worker.worker_id} paused`;
   else pausePart = `worker ${receipt.paused_worker.worker_id} NOT paused: ${receipt.paused_worker.reason}`;
-  return `took control of task ${receipt.task_id}: lease ${nl.id} (holder ${nl.holder_role}, expires ${nl.expires_at}), `
-    + `superseding ${supersedes}; task state ${state}; ${pausePart}\n`;
+  // The lease has an expiry, but nothing takes the task from the operator when it passes, so it is not printed (--json has it).
+  const pw = receipt.paused_worker;
+  const writing = pw && !pw.paused && !(pw.error && pw.error.code === 'E_WORKER_NOT_LIVE'); // a Codex worker is never paused, and a pause can fail
+  const stop = writing ? `WARNING: ${pw.worker_id} may still be changing the task's files. Stop it first: belay worker stop ${pw.worker_id} (if that cannot reach it: belay worker kill ${pw.worker_id})\n` : '';
+  const back = state === 'done' ? '' : `The task is yours until you give it to a worker: belay task assign ${receipt.task_id} <worker>${pw && pw.paused ? ` (to give it back to ${pw.worker_id}, first: belay resume ${pw.worker_id})` : ''}\n`;
+  return `took control of task ${receipt.task_id}: lease ${nl.id} (holder ${nl.holder_role}), `
+    + `superseding ${supersedes}; task state ${state}; ${pausePart}\n${stop}${back}`;
 }
 
 // build step 6e-4 (ADR 0023 amendment 2 decision 9): a park always fully completes by the time
@@ -170,4 +175,4 @@ async function run(ctx) {
   }
 }
 
-module.exports = { run };
+module.exports = { run, renderText };

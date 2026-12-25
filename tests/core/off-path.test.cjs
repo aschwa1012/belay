@@ -79,6 +79,8 @@ test('amend: a not-done task keeps its id and dependents; the old acceptance is 
   assert.ok(a.amended[0].at && a.amended[0].by && !('spec' in a.amended[0]), 'when and by whom; the spec did not change');
   assert.deepStrictEqual([a.results.stale, a.results.passed], ['acceptance amended', false], 'the old results stay, marked stale');
   assert.deepStrictEqual(a.handoff, failed.handoff, 'the hand-back is untouched');
+  assert.match(a.not_checked, /call task_evaluate\. If that check fails, .*task_assign/, 'the answer says what is owed, and what a failure needs');
+  assert.strictEqual((await orch.task.create({ id: dep.id, amend: true, acceptance: PASS })).not_checked, undefined, 'a task nobody handed back has nothing to check');
 
   const b = await orch.task.create({ id: t.id, amend: true, acceptance: PASS, spec: 'the work, revised' });
   assert.deepStrictEqual([b.spec, b.amended.length, b.amended[1].spec], ['the work, revised', 2, 'the work']);
@@ -123,9 +125,12 @@ test('amend: refused E_BUSY while an evaluation of the task runs; the evaluation
   await g.whenStarted();
   const e = await rejectsCode(orch.task.create({ id: t.id, amend: true, acceptance: FAIL }), 'E_BUSY');
   assert.deepStrictEqual([e.detail.op, e.detail.running.worktree.toLowerCase()], ['evaluate', fwd(dir).toLowerCase()]);
+  const marked = () => core('activity.cjs').read(`${dir}/data`).evaluations.map((x) => x.task_id);
+  assert.deepStrictEqual(marked(), [t.id], 'the owner\'s file names the evaluation for a reader');
   g.open();
   const r = await running;
   assert.deepStrictEqual([r.state, r.amended], ['done', null]);
+  assert.deepStrictEqual(marked(), [], 'and no longer once it has its result');
 });
 
 // ---- section 2: tree_of ----------------------------------------------------------------------------------------------------

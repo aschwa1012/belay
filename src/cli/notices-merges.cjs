@@ -47,6 +47,7 @@ function mergeEvents(integrations, runId, opts = {}) {
     // `already` entry at its commit that is the judging fix, or is judged by it, folds into it.
     const joins = (lead, b) => b !== lead && !lead.already && b.already && b.sha === lead.sha && lead.task_id !== b.task_id && lead.judged_by != null && (b.judged_by === lead.judged_by || b.task_id === lead.judged_by);
     const foldedInto = (m) => (m.already ? own.find((a) => joins(a, m)) : null);
+    let left = r.check_leftovers ? { check_leftovers: r.check_leftovers } : {}; // said once for a row, at the first landing it shows
     for (const m of own) {
       if (foldedInto(m)) continue;
       const folded = own.filter((b) => joins(m, b));
@@ -55,7 +56,9 @@ function mergeEvents(integrations, runId, opts = {}) {
         ...base, state: 'merged', task_id: m.task_id, branch: m.branch ?? null, judged_commit: m.sha ?? null, judged_by: m.judged_by ?? null,
         merged_head: r.head_sha ?? null, ...rc, already: !!m.already, empty: !!m.empty || folded.some((b) => b.empty), ...(folded.length ? { merged_with: folded.map((b) => b.task_id) } : {}),
         forced: [m, ...folded].some((x) => forcedIds.includes(x.task_id)), // forcing the fix alone forces the one landing they share
+        ...left,
       });
+      left = {};
     }
     const p = r.prepared;
     if (r.applied === 'prepared' && p && p.deleted_at) {
@@ -80,6 +83,15 @@ function mergeEvents(integrations, runId, opts = {}) {
   return out;
 }
 
+// What the checks left in the integration tree and what became of it (core check-leftovers.cjs), for a notice and for `belay worktree merge`.
+function leftWords(l) {
+  const some = (list, more) => `${list.slice(0, 5).join(', ')}${more || list.length > 5 ? ', ...' : ''}`;
+  const kept = l.kept || [], gone = (l.paths || []).filter((p) => !kept.includes(p));
+  const what = `the checks left ${l.count} changed or new file${l.count === 1 ? '' : 's'} in the merge's worktree`;
+  if (!kept.length) return `${what} (${some(l.paths || [], l.count > 5)}): deleted, or put back as merged`;
+  return `${what}. Still there, and the next merge is refused until they are gone: ${some(kept)} (${l.why})${gone.length ? `. The others were deleted, or put back as merged: ${some(gone)}` : ''}`;
+}
+
 const short = (x) => String(x ?? 'not recorded').slice(0, 12);
 
 function summaryOf(e) {
@@ -89,7 +101,7 @@ function summaryOf(e) {
     const re = e.rechecked === true ? 're-check passed' : e.rechecked === false ? `re-check FAILED (${e.checks_failing.slice(0, 3).join('; ')})` : 'not re-checked';
     const commit = e.judged_by && e.judged_by !== e.task_id ? `commit ${short(e.judged_commit)} (judged as task ${e.judged_by}'s work, merged with it)` : `judged commit ${short(e.judged_commit)}`;
     const mc = e.merge_checks_ran === 0 ? ', NO run merge checks ran on it' : '';
-    return `${t} merged${into}: branch ${e.branch ?? 'not recorded'}, ${commit}, merged head ${short(e.merged_head)}, ${re}${mc}${e.empty ? ', EMPTY: the branch was at its base, so no change landed' : ''}${e.already ? ', was already on the branch' : ''}${e.forced ? ', forced' : ''}`;
+    return `${t} merged${into}: branch ${e.branch ?? 'not recorded'}, ${commit}, merged head ${short(e.merged_head)}, ${re}${mc}${e.empty ? ', EMPTY: the branch was at its base, so no change landed' : ''}${e.already ? ', was already on the branch' : ''}${e.forced ? ', forced' : ''}${e.check_leftovers ? `; ${leftWords(e.check_leftovers)}` : ''}`;
   }
   const re = e.rechecked === true ? 're-check passed' : e.rechecked === false ? `re-check FAILED (${(e.checks_failing || []).slice(0, 3).join('; ')})` : 'not re-checked';
   if (e.state === 'prepared') return `${t} merge PREPARED${into}, waiting for you if not yet taken: commit ${short(e.prepared_sha)} (${re}) is kept, and the branch is checked out${e.checkout ? ` at ${e.checkout}` : ''}; run ${e.take_command ?? e.ff_command ?? 'git merge --ff-only <commit>'}${e.branch_moved ? ' (the branch has moved since, so belay has not checked the result)' : ''}`;
@@ -101,4 +113,4 @@ function summaryOf(e) {
   return `${t} merge ${e.stale ? 'INTERRUPTED' : 'running'}${into}: ${e.reason}`;
 }
 
-module.exports = { mergeEvents, summaryOf };
+module.exports = { mergeEvents, summaryOf, leftWords };

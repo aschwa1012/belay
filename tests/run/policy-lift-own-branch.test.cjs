@@ -40,7 +40,32 @@ for (const stepName of ['integrate', 'fix_conflict', 'fix_checks', 'fix_commit']
   }
 }
 
+test('a merge cut short with its process: the merge made again lifts it, also when it finds the work on the branch already', () => {
+  const again = [integ(OWN, { merged: [{ ...merged('W')[0], already: true, by_this_call: false }] })];
+  for (const [step, how] of [['integrate', 'integration:i0, the merge, ended'], ['rerun_merge', 'integration:i0, the merge, ended'], ['rerun_merge', 'the adapter ended and wrote nothing']]) {
+    assert.deepStrictEqual(e8(snap(stepRow(step, `interrupted: ${how}: call integrate again`), again)).map((e) => !!e.lifted), [true], step);
+  }
+  assert.deepStrictEqual(e8(snap(stepRow('integrate', 'E_GIT: x'), again)).map((e) => !!e.lifted), [false], 'any other failure needs the work to land');
+});
+
 test('the lift needs the merge to come after the step, as before', () => {
   const s = snap(stepRow('integrate', 'E_GIT: x'), [integ(OWN, { written_at: 40 })]);
   assert.deepStrictEqual(e8(s).map((e) => !!e.lifted), [false]);
+});
+
+// The end of a run removes the merge's worktree and writes its row again: `written_at` is then the removal's, `outcome_at` still says when the merge ended.
+test('a green merge from before the failed step does not lift it once its worktree is removed; one from after it still does', () => {
+  const after = (over) => snap(stepRow('integrate', 'E_GIT: x'), [integ(OWN, { written_at: 500, removed_at: 500, ...over })]);
+  assert.deepStrictEqual(e8(after({ outcome_at: 40 })).map((e) => !!e.lifted), [false]);
+  assert.ok(haltedAfter(after({ outcome_at: 40 })).has('W'), 'the work stays halted');
+  assert.deepStrictEqual(e8(after({ outcome_at: 100 })).map((e) => !!e.lifted), [true]);
+});
+
+test('a task made after its dependency had landed raises no wake once that merge\'s worktree is removed', () => {
+  const next = task('N', { state: 'open', depends_on: ['W'], results: null, handoff: null, review: null, policy: { ...PLAN, build: null }, written_at: 70 });
+  const W = task('W', { integration: { state: 'merged', id: `i-${OWN}`, into: OWN, passed: true } });
+  const wakes = (over) => PW.derive({ runId: RUN, tasks: [W, next], integrations: [integ(OWN, { outcome_at: 65, ...over })], steps: [], failures: [], revisions: [{ id: 'N', seq: 90, written_at: 70, policy_rev: 1 }] }).filter((e) => e.exception === 'E1').length;
+  assert.strictEqual(wakes({ written_at: 65 }), 0, 'the orchestrator knew that it was ready');
+  assert.strictEqual(wakes({ written_at: 500, removed_at: 500 }), 0);
+  assert.strictEqual(wakes({ written_at: 90, outcome_at: 90 }), 1, 'landed after the task was made');
 });

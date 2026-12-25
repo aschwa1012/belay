@@ -116,10 +116,12 @@ async function standDownNow(manager, ctx, a) {
   const base = { ...(still.length ? { still_holds: still } : {}), recorded: true };
   const { interruptMs, endMs } = MI.bounds();
   const stopIt = async (because) => {
+    if (a.by_operator === true && w.evaluation) w.evaluation.operatorMove = true; // the orchestrator does not read this answer: the record of the cut checks wakes it (release-eval.cjs)
     try {
       const r = await manager.stop({ worker_id, mode: 'graceful', ...(process.env.BELAY_TEST_MODE === '1' ? { timeout_ms: Math.max(1000, endMs) } : {}), by: 'reassign' }); // the stop's own graceful time (test mode shortens it with the interrupt knob), then the exact-pid kill
-      if (r && (r.not_stopped || r.may_be_live)) return out({ ...base, how: 'failed', because: `${because}; the stop did not stop it (${r.manual || 'it may still be running'})`, remedy: `belay worker kill ${worker_id} (by exact pid)`, manual: r.manual }); // a refused or outlived kill is not a stop (invariant 5)
-      return out({ ...base, how: r && r.already_exited ? 'not_running' : 'stopped', because, ...(still.length ? { also_stopped: still, note: `the stop ended the work on ${still.join(', ')} too: those leases are not renewed and run out, and nothing wakes when they do (a stop is not a death). Send them to another worker with task_assign, or restart ${worker_id} with worker_restart` } : {}) });
+      const cut = r && r.not_checked ? { not_checked: r.not_checked } : {}; // other work it had handed back, whose checks the stop cut (cut-checks.cjs)
+      if (r && (r.not_stopped || r.may_be_live)) return out({ ...base, ...cut, how: 'failed', because: `${because}; the stop did not stop it (${r.manual || 'it may still be running'})`, remedy: `belay worker kill ${worker_id} (by exact pid)`, manual: r.manual }); // a refused or outlived kill is not a stop (invariant 5)
+      return out({ ...base, ...cut, how: r && r.already_exited ? 'not_running' : 'stopped', because, ...(still.length ? { also_stopped: still, note: `the stop ended the work on ${still.join(', ')} too: those leases are not renewed and run out, and nothing wakes when they do (a stop is not a death). Send them to another worker with task_assign, or restart ${worker_id} with worker_restart` } : {}) });
     } catch (e) {
       return out({ ...base, how: 'failed', because, remedy: `belay worker kill ${worker_id} (by exact pid)`, error: { code: (e && e.code) || 'E_INTERNAL', message: e && e.message } });
     }
@@ -134,7 +136,7 @@ async function standDownNow(manager, ctx, a) {
   if (stopped.some((s) => !s.sent || !BG.ended(s.status_after))) return stopIt('a background task the worker started would not stop');
   const bg = stopped.length ? { background_tasks_stopped: stopped.length } : {};
   let m;
-  try { m = await manager.message({ worker_id, text, interrupt: true }); } catch (e) {
+  try { m = await manager.message({ worker_id, text, interrupt: true, stand_down: true }); } catch (e) {
     if (e && e.code === 'E_PAUSED') return out({ ...base, ...bg, how: 'paused', because: e.message });
     return stopIt(`it did not take the notice: ${e && e.message}`);
   }

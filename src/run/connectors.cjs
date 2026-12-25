@@ -6,7 +6,7 @@
 //
 // Claude Code has no allow-by-name form for connectors, so belay denies every KNOWN connector outside the allowed set by name
 // (`deniedMcpServers` in belay's settings file) and the start check refuses a session that still shows one. The known names are the one key
-// `claudeAiMcpEverConnected` of Claude Code's state file (read here, nothing else of that file is read, kept or printed) plus every
+// `claudeAiMcpEverConnected` of Claude Code's state file (nothing else of that file is read here; mcp-env.cjs reads its server definitions for variable names only) plus every
 // `claude.ai *` server name an init of this process has shown. The parser is pure; only `known` touches a file and only when called.
 
 const MAX_ENTRIES = 40;

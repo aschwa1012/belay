@@ -8,3 +8,5 @@ A review is `refuted` only if it has at least one blocking finding. Every blocki
 - (b) breaks an invariant in the repository's `CLAUDE.md`;
 - (c) is a regression: behaviour that worked at the base no longer works;
 - (d) causes a hang, data loss, an orphaned process or a security hole.
+
+A verdict that `holds` lists no `blocking` finding: belay does not count one that does. An earlier finding that is fixed is a `note`.

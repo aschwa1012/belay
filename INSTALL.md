@@ -114,8 +114,8 @@ next: belay run --interactive
 ```
 
 - The notes project name comes from the git remote `origin` when there is one, and from the folder name otherwise.
-- Without `--gitignore`, belay does not edit `.gitignore`. It prints the line to add instead.
-- If the repository has no commit yet, the `next:` lines start with `git add -A` and `git commit -m "first commit"`.
+- Without `--gitignore`, belay does not edit your `.gitignore`. The `.belay` folder belay makes holds a `.gitignore` of its own, which keeps the whole folder out of git. A folder you named yourself, with `--data` or `data_dir`, or one made by belay 0.7.0 or older, does not get one: belay prints the line to add instead.
+- If the repository has no commit yet, the `next:` lines start with `git add -A` and `git commit -m "first commit"`. If the folder is not in a git repository, `git init` comes before them. When git would take the run store, `belay init --gitignore` is listed before `git add -A`, or belay names the line to add by hand. When git already holds files of the store, a `git rm --cached` command comes before it too; it deletes nothing.
 - If you declined the download, the `next:` lines start with `belay embedder fetch`.
 - `belay init --spec` also writes a starter `belay-spec.json`. It never overwrites one.
 - `belay init` never overwrites an existing `belay.config.json`, and refuses to write one in your home folder.
@@ -134,7 +134,7 @@ This downloads `onnx-community/voyage-4-nano-ONNX` from huggingface.co into `%LO
 fetched onnx-community/voyage-4-nano-ONNX@<sha> into <folder>: 5 files, 252388224 bytes, <ms> ms
 ```
 
-If you run it again, it prints `... already present at <folder>; no request made`. `belay embedder verify` re-hashes what is there. The download is needed once per machine. It is belay's only network use by default; the optional reranker and GPU downloads of `belay embedder fetch` are the others.
+If you run it again, it prints `... already present at <folder>; no request made`. `belay embedder verify` re-hashes what is there. The download is needed once per machine. It is belay's only network use.
 
 ## 8. belay doctor
 
@@ -298,6 +298,7 @@ This leaves your data. Remove it by hand if you want it gone:
 - each project's `.belay\` folder and `belay.config.json`;
 - the `<project>.worktrees\` folder beside each project, and the `belay/*` branches (`git branch --list "belay/*"`);
 - `%LOCALAPPDATA%\belay\models` (the model);
+- `%LOCALAPPDATA%\belay\gpu-runtime`, if belay 0.7.0 or older made it;
 - `%TEMP%\belay-run\` (orchestrator files and run receipts);
 - `%TEMP%\belay\` (the workers' temp folders).
 
@@ -305,7 +306,9 @@ This leaves your data. Remove it by hand if you want it gone:
 
 **`belay run --interactive needs an initialised project`.** Run `belay init` in the project folder first. The home folder is never a project.
 
-**`the repository has no commit yet`.** Run `git add -A`, then `git commit -m "first commit"`, then start again.
+**`the repository has no commit yet`.** Type the commands the message lists, one at a time, then start again. Those before `git add -A` keep the run store out of git.
+
+**`... is not in a git repository`.** The run can research, but it cannot build: each task's worktree is cut from a commit. End the run, type the commands the warning lists, and start a new run.
 
 **`the embedder could not be warmed, so the run did not start`.** Run `belay embedder fetch`, then `belay doctor`. If doctor says `@huggingface/transformers` is not installed, reinstall belay without `--omit=optional`. To run without the model, use `belay settings memory.on_embedder_failure keyword` (keyword search only) or `off` (no memory).
 
@@ -321,7 +324,7 @@ This leaves your data. Remove it by hand if you want it gone:
 
 **`MCP server(s) the user excluded are present: <name>`.** A server named in `exclude.mcp_servers` still connected. A server that a plugin brings may not be stopped by its own name (not measured): exclude the plugin. Or take the name out of `exclude`.
 
-**An MCP server or hook works in your own sessions but not in a run.** With `worker_surface` set to `locked`, none of yours load. Otherwise it may read a variable from your shell that belay does not pass on. Put the key itself, not `${NAME}`, in the server's own `env` entry in your user-level configuration, never in a `.mcp.json` you commit. [Known limits](docs/known-limits.md) has the other ways, and what each one exposes.
+**An MCP server or hook works in your own sessions but not in a run.** With `worker_surface` set to `locked`, none of yours load. Otherwise it may read a variable from your shell that belay does not pass on. Name the variable with `belay settings pass_env <NAME>` and start the run again; every worker can then read it. To keep the key from the agents' shells, put the key itself, not `${NAME}`, in the server's own `env` entry in your user-level configuration, never in a `.mcp.json` you commit. [Known limits](docs/known-limits.md) has the other ways, and what each one exposes.
 
 **`worker_spawn: connector(s) <name> are not allowed for this worker` (`E_CONNECTOR_NOT_ALLOWED`).** The orchestrator asked for a connector that the config's list for that worker type does not include. A spawn may narrow the list, never widen it. Add the connector to that type's `connectors` if it has one, otherwise to `workers.connectors`, and start again, or have the orchestrator leave it out.
 

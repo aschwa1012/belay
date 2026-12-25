@@ -306,5 +306,5 @@ function writeDirOf(cwd) {
 
 module.exports = {
   CONFIG_NAME, KEYS, KEY_NAMES, ROOT_MARKERS,
-  fwd, samePath, isProjectRoot, dataDirRefusal, rootOf, discover, effective, all, dataDirOf, writeDirOf, overrideOf,
+  fwd, samePath, realWithTail, isProjectRoot, dataDirRefusal, rootOf, discover, effective, all, dataDirOf, writeDirOf, overrideOf,
 };

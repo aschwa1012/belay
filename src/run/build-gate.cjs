@@ -6,6 +6,7 @@
 
 const PW = require('./policy-wakes.cjs');
 const FC = require('../core/failing-check.cjs');
+const RD = require('../core/review-deps.cjs');
 
 const arr = (v) => (Array.isArray(v) ? v : []);
 // The plan's own trigger: belay's evaluation of a hand-back (`trigger: 'release'`), or a `done` whose evaluation is at or after the task's latest hand-back (the
@@ -55,15 +56,24 @@ const isMerged = (t) => !!(t && t.integration && t.integration.state === 'merged
 const names = (i) => arr(i && i.checks_failing).slice(0, 3).join('; ');
 
 // Why one dependency `id` of a task is not ready (done and, when its plan merges it, merged with its checks passing), or null when it is.
+// A review holds and is never merged itself: what is merged is the work it judged, so that is what a dependent waits for (core/review-deps.cjs).
 // `ctx`: { byId, ints } (ints: integration id -> the integration row, for the failing command and its output).
 function depBlock(id, ctx) {
   const u = ctx.byId.get(id);
   if (!u) return { code: 'dep_missing', task: id, text: `task ${id} it depends on was not found` };
   if (u.state === 'cancelled') return { code: 'dep_cancelled', task: id, text: `task ${id} it depends on was cancelled, so it never becomes done: cancel this task and create it again without ${id}` };
+  if (RD.isReview(u)) {
+    const get = (i) => ctx.byId.get(i);
+    if (u.state === 'done') { for (const w of RD.worksOf(u, get)) { const b = depBlock(w, ctx); if (b) return b; } return null; }
+    const no = RD.refusedText(u, get);
+    if (no) return { code: 'dep_not_done', task: id, text: `waiting for review ${id} to hold: ${no.text}` };
+  }
   if (u.state !== 'done') return { code: 'dep_not_done', task: id, text: `waiting for task ${id} to be done (it is ${u.state})` };
   if (!(PW.policyOf(u, ctx.byId) || {}).integrate || PW.mergedOk(u)) return null;
   const i = u.integration;
-  if (isMerged(u)) { // merged, with a check failing on the merged head
+  if (isMerged(u)) { // merged, with a check failing on the merged head, or one that did not finish there (the end of the run or the call's budget cut it)
+    const open = arr(i.checks_unfinished);
+    if (open.length && i.passed !== false && i.checks_passed !== false) return { code: 'dep_checks_unfinished', task: id, integration: i.id || null, text: `task ${id} is merged but its checks did not finish on the merged head (${open.slice(0, 3).join('; ')}); this task builds when they have run again and passed` };
     const row = ctx.ints && i.id ? ctx.ints.get(i.id) : null;
     const failing = row ? FC.failingOf(arr(row.checks).filter((c) => !arr(c.task_ids).length || c.task_ids.includes(id))) : []; // this task's own checks and the call's, not another task's in the same unit
     const what = failing.length ? failing.map((f) => FC.oneLine(f, 120)).join('; ') : names(i) || 'a check';
@@ -135,6 +145,8 @@ function mergeBlock(x, ctx) {
   const missing = x.review.panel && x.review.panel.pending ? `; waiting for review ${x.review.panel.pending.join(', ')}, which ${x.review.panel.pending.length === 1 ? 'has' : 'have'} not answered` : x.review.unreviewed_fix ? `; fix ${x.review.unreviewed_fix} has no review: review it (a review that depends_on the fix), or merge by hand` : ''; // a work with several reviews holds when every one holds; a fix made by hand is covered by no review yet
   if (x.review.state !== 'holds') return { code: 'review_not_holding', text: `${x.review.state === 'refuted' ? 'its review refuted it: its builder fixes it first' : `its review is ${x.review.state}`}${missing}` };
   if (isMerged(x) && !(mf && !isMerged(mf)) && !unmergedFixOf(x, ctx, mf)) return { code: 'merged', text: 'merged' };
+  const hf = rf ? RF.heldFixOf(x, rf, (t) => PW.policyOf(t, ctx.byId)) : null; // a fix left uncommitted would be refused by the merge: its builder commits it first
+  if (hf) return { code: 'no_commit', task: hf.id, text: `fix ${hf.id} was handed back with ${RF.noCommit(hf)}; its builder is asked to commit` };
   const short = require('./review-panel.cjs').shortOf(x, PW.policyOf(x, ctx.byId), ctx.byId, PW); // a plan that lists reviewers: never fewer holding reviews by different workers than it lists, whatever the claims say
   if (short) return { code: 'reviews_short', text: shortText(short) };
   const R = ctx.byId.get(x.review.review_id);

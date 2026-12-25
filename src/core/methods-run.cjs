@@ -266,7 +266,7 @@ async function attach(E, caller, args) {
     harness: require('./run-harness.cjs').record(harnessGiven ? args.harness : null, carryPause ? prev.harness : null), // ADR 0082: the build that wrote this epoch's row, never a caller's word
     api_billing: carryPause ? prev.api_billing : null, // same carry rule: a revived run's opt-in is stated again at its own start (run.setBilling)
     background_hold: carryPause && !lapsed ? prev.background_hold : null, // the run process's own, so only for the same life (run-background-hold.cjs)
-    retrieval_routing: carryPause ? prev.retrieval_routing : null, // pinned for the run's life; a re-run over an ended row pins again
+    retrieval_routing: null, // the search setup 0.7.0 and older pinned; never carried, so a run they left goes on with the one search there is
     embedder_mode: modeGiven ? (args.embedder_mode === null ? null : require('./embedder-mode.cjs').normalize(args.embedder_mode)) : (carryPause ? prev.embedder_mode : null),
   }, by, t);
   if (checksGiven) require('./run-merge-checks.cjs').recordAttach(E, caller, carryPause ? prev : null, mergeChecks, args.merge_checks_locked === true); // the starting list, or the operator's later change of it, as a receipt, in the row's own transaction
@@ -279,10 +279,9 @@ async function attach(E, caller, args) {
 
 
 async function getRun(E, caller) {
-  return {
-    run: parseRunRow(rows.current(E.store, 'run', caller.run_id)),
-    epochs: rows.history(E.store, 'run', caller.run_id),
-  };
+  const run = parseRunRow(rows.current(E.store, 'run', caller.run_id)), epochs = rows.history(E.store, 'run', caller.run_id);
+  const lives = require('./run-lives.cjs').livesOf(epochs); // `orch_since` as run.list gives it: when the present life of a run that was carried on began
+  return { run: run && lives.length > 1 ? { ...run, orch_since: Number(lives[lives.length - 1][0].written_at) } : run, epochs };
 }
 
 // build step 4a: a read with no counterpart before it — there was no way for a caller with no run id

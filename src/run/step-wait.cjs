@@ -46,6 +46,7 @@ function writtenFix(tasks, steps, rootId, step, integrationId = null) {
 const isMergeSideFix = (t) => !!t && !!t.repairs && t.policy_made === true && !!t.made_for && t.made_for.table === 'integration' && !(Array.isArray(t.answers) && t.answers.length);
 // The retake reads it before the claim (the claim erases the step's row): policy-exec.cjs pass. A step off the list keeps what the old row says (a re-review's review is found by its state).
 async function carry(c, readRows, tasks) {
+  if (c.step === 'fix_commit') { const a = require('../core/commit-fix.cjs').askFor(tasks, c.trigger.id); return a ? { ...c, waitFix: a.id } : c; } // put back between the ask's write and its hand-over (a shutdown): the same ask, never a second one
   if (!STEPS.has(c.step)) return c;
   const rows = await readRows();
   const w = writtenFix(tasks, rows, c.task_id, c.step, c.trigger.id);

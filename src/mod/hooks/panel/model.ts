@@ -9,7 +9,6 @@ import type {
 import { cells, clipCells } from './wrap'
 import { agentsReadState, bandBelay, bandTail, belayView, normAgentExtras, normBelay, pausedText } from './activity'
 import { mergeNotice, name } from './merges'
-import { normRetrievalModels } from './warm'
 import { ctxColor, CTX_WARN_PCT, ERR, MUTED, OK, WARN } from './theme'
 
 // `brk` marks the first segment of a part that may be dropped whole when the line is too wide (fitSegs).
@@ -18,10 +17,10 @@ export type Seg = { t: string; c?: string; dim?: boolean; bold?: boolean; brk?: 
 export const DEFAULT_SETTINGS: BelaySettings = {
   pane: 'docked', marks: 'shapes', cache: 'both', context: 'both', band: 'two-lines', task: 'kind',
 }
-export const DEFAULT_UI: BelayPanelUi = { open: false, selected: null, legend: false, foldOpen: false, noticesFold: false, groups: [], placed: false, seen: [], confirm: null, memTab: null, memConfirm: null, memNote: null, routeDraft: null }
+export const DEFAULT_UI: BelayPanelUi = { open: false, selected: null, legend: false, foldOpen: false, noticesFold: false, groups: [], placed: false, seen: [], confirm: null }
 
 // Every press that is not the review button cancels a pending confirm.
-export const calm = (u: BelayPanelUi): BelayPanelUi => (u.confirm || u.memConfirm || u.ask ? { ...u, confirm: null, memConfirm: null, ask: null } : u)
+export const calm = (u: BelayPanelUi): BelayPanelUi => (u.confirm || u.ask ? { ...u, confirm: null, ask: null } : u)
 
 export const num = (x: unknown): number | null => (typeof x === 'number' && Number.isFinite(x) ? x : null)
 export const str = (x: unknown): string | null => (typeof x === 'string' && x !== '' ? x : null)
@@ -53,12 +52,6 @@ export function parseSettings(json: unknown): BelaySettings {
     if (name in ALLOWED && (ALLOWED[name] as readonly unknown[]).includes(o.value)) (out as Record<string, unknown>)[name] = o.value
   }
   return out
-}
-
-// `belay settings --json` says `memory_heavy` when any tier the settings resolve names a GPU model (the routing resolver decides, not the panel).
-// Then the panel reads the Memory menu's badge beside its rounds; a config that leaves memory at its defaults costs no extra read.
-export function heavyConfigured(json: unknown): boolean {
-  return obj(json)?.memory_heavy === true
 }
 
 // `belay settings --json` carries `memory_notice` (null once a project is set). A malformed one is no notice.
@@ -115,7 +108,7 @@ function normAgent(raw: unknown): BelayAgent | null {
   }
 }
 
-export type AgentsRead = Pick<BelayPanelSnap, 'runId' | 'mode' | 'startedAtMs' | 'pausedAtMs' | 'pausedBy' | 'belay' | 'endedAtMs' | 'tasks' | 'maxFixRounds' | 'fixHardCap' | 'fixHardCapSource' | 'embedder' | 'retrievalModels' | 'agents' | 'footer'>
+export type AgentsRead = Pick<BelayPanelSnap, 'runId' | 'mode' | 'startedAtMs' | 'pausedAtMs' | 'pausedBy' | 'belay' | 'endedAtMs' | 'tasks' | 'maxFixRounds' | 'fixHardCap' | 'fixHardCapSource' | 'embedder' | 'agents' | 'footer'>
 
 // Only belay's two words count; anything else is an unknown mode.
 const modeOf = (m: string | null): 'headless' | 'interactive' | null => (m === 'headless' || m === 'interactive' ? m : null)
@@ -135,7 +128,7 @@ export function normAgents(json: unknown): AgentsRead {
     runId: str(j.run_id), mode: modeOf(str(j.mode)),
     startedAtMs: num(j.started_at_ms), pausedAtMs: num(j.paused_at_ms), pausedBy: str(j.paused_by), belay: normBelay(j.belay), endedAtMs: num(j.ended_at_ms),
     tasks, maxFixRounds: num(j.max_fix_rounds), fixHardCap: num(j.fix_hard_cap), fixHardCapSource: str(j.fix_hard_cap_source),
-    embedder: str(j.embedder), retrievalModels: normRetrievalModels(j.retrieval_models), agents, footer,
+    embedder: str(j.embedder), agents, footer,
   }
 }
 
@@ -227,8 +220,8 @@ export function normNotices(json: unknown): BelayNotice[] {
 export const NOTICE_ROWS = 8
 export const byNewest = (ns: BelayNotice[]): BelayNotice[] => [...ns].sort((a, b) => Number(b.kind === 'merge') - Number(a.kind === 'merge') || (b.ts ?? 0) - (a.ts ?? 0))
 // The notices that opening or watching the pane marks seen (decision 3): every one while the NOTICES list is open, older ones counted under it
-// included (marking only the drawn rows would leave the older ones new for ever); none while the list is folded or the Memory menu covers the pane.
-export const noticesSeen = (ns: BelayNotice[], ui: BelayPanelUi): BelayNotice[] => (ui.noticesFold || ui.memTab !== null ? [] : ns)
+// included (marking only the drawn rows would leave the older ones new for ever); none while the list is folded.
+export const noticesSeen = (ns: BelayNotice[], ui: BelayPanelUi): BelayNotice[] => (ui.noticesFold ? [] : ns)
 
 // A stopped worker is not one of decision 5's notices: it is listed in the pane, never in the band or the count.
 export const unseenNotices = (ns: BelayNotice[], ui: BelayPanelUi): BelayNotice[] =>

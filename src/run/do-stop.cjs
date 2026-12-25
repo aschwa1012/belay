@@ -16,6 +16,8 @@ function createDoStop({ ctx, writeRow }) {
   return async function doStop(w, mode, timeout_ms, { skipRowWrite = false, treatPidAsDead = false, by = 'unattributed' } = {}) {
     const worker_id = w.id;
     const t0 = now();
+    w.stopCalls = (w.stopCalls || 0) + 1; // launchBound compares this across its bind await: a launch a stop overtook is abandoned
+    if (w.exitUndecided && w.exitCode !== 0) { await new Promise((r) => (w.undecidedWaiters || (w.undecidedWaiters = [])).push(r)); await w.queue; } // a Codex death whose row waits for its reason (exit.cjs, bounded): it lands first, as a death
     const pid = w.pid;
     const stoppedByBefore = w.stoppedBy;
     w.stopRequested = true;
@@ -24,7 +26,6 @@ function createDoStop({ ctx, writeRow }) {
     const ownClose = w.state === 'stopped' && (w.stoppedBy === 'retire' || w.stoppedBy === 'idle_stop');
     const rewrite = ownClose && (by === 'operator' || by === 'orchestrator');
     if (rewrite || (w.state !== 'stopped' && w.state !== 'dead')) w.stoppedBy = by;
-    w.stopCalls = (w.stopCalls || 0) + 1; // launchBound compares this across its bind await: a launch a stop overtook is abandoned
     // Already gone, or a parked worker's dead-by-construction pid, never re-checked (fix round #2, :351). A record with no process
     // by construction (a settled death, an adopted terminal row) is gone whatever its pid number answers now: that pid may be reused.
     if (!pid || treatPidAsDead || PI.noProcess(w) || !P.pidAlive(pid)) {

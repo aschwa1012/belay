@@ -63,10 +63,10 @@ async function views(w, core) {
   return { byId, failed };
 }
 
-// { lost: [{ task_id, why, key }], held: [id], unknown: [id] } read from the store now.
+// { lost: [{ task_id, why, key }], held: [id], unknown: [id], back: [id] (the ones it handed back itself) } read from the store now.
 async function compare(w, core) {
-  const lost = [], held = [], unknown = [];
-  if (!core.task || typeof core.task.get !== 'function') return { lost, held, unknown };
+  const lost = [], held = [], unknown = [], back = [];
+  if (!core.task || typeof core.task.get !== 'function') return { lost, held, unknown, back };
   const { byId, failed } = await views(w, core); // not narrowed to a run: the store refuses a worker id another run used, so the list is this worker's own history, adopted-across-runs losses included
   for (const [id, t] of byId) {
     const forced = w.lostForced && w.lostForced.get(id);
@@ -74,12 +74,13 @@ async function compare(w, core) {
     if (j.kind === 'held') held.push(id);
     else if (j.kind === 'lost') lost.push({ task_id: id, why: j.why, key: j.key });
     else if (forced) lost.push({ task_id: id, why: forced.why, key: `${id}|forced` });
+    else if (t.last_lease && ['released', 'done'].includes(t.state)) back.push(id); // the worker's own lease, released, and no death (that leaves the task open)
   }
   for (const id of failed) {
     const forced = w.lostForced && w.lostForced.get(id);
     if (forced) lost.push({ task_id: id, why: forced.why, key: `${id}|forced` }); else unknown.push(id);
   }
-  return { lost, held, unknown };
+  return { lost, held, unknown, back };
 }
 
 // The first text's note. Facts only: which tasks are no longer the worker's and why, which could not be read, and which it still holds.
@@ -112,6 +113,7 @@ async function apply(w, core, told = null, confirmed = null) {
   w.lostNote = note({ lost: fresh, held: c.held, unknown: c.unknown });
   w.lostUnknown = c.unknown.length > 0; // "you hold no task" is said only when nothing is unknown
   if (w.taskId && (c.lost.some((x) => x.task_id === w.taskId) || (c.unknown.includes(w.taskId) && w.taskId !== confirmed))) w.taskId = c.held[c.held.length - 1] || null;
+  w.handedBack = !c.held.length && !c.unknown.length && c.back.includes(w.taskId) ? w.taskId : null; // its latest task is handed back and it holds no other: a resume has nothing for it to continue (pause.cjs)
   return c;
 }
 

@@ -114,7 +114,7 @@ test('path 1, no run (a standalone owner with no guard): the keyword fallback st
 
 // ---- path 2: the owner cannot be reached and the call falls back to a copy ----
 
-async function copied(levers, fn) {
+async function copied(levers, fn, caller = orchestrator) {
   const dir = sandbox();
   let c;
   try {
@@ -122,7 +122,7 @@ async function copied(levers, fn) {
     const E = new Engine({ dataDir: dir, store, getEmbedder: null, owner: null, establishedBy: 'test' });
     if (levers !== null) await E.handle('run.attach', { caller: orchestrator, adapter_pid: process.pid, project: 'acme', ...(levers ? { memory_levers: JSON.stringify(levers) } : {}) });
     store.close();
-    c = await openCore({ dataDir: dir, caller: orchestrator, embed: false });
+    c = await openCore({ dataDir: dir, caller, embed: false });
     c._tryOwner = async () => { throw err('E_OWNER_LOST', 'seam: the owner did not answer its ping'); }; // an unreachable owner, without a process or a wait
     await fn(c);
   } finally { if (c) await c.close(); cleanup(dir); }
@@ -139,6 +139,21 @@ test('path 2, required (the default for an attached run): the search is refused 
     assert.strictEqual(o.detail.mode, 'required');
     await assert.rejects(hybrid(c, orchestrator), (e) => e.code === 'E_SEMANTIC_REQUIRED');
   });
+});
+
+test('path 2, required: nothing pauses the run, so a worker is told to go on, and the keyword search it is pointed to answers', async () => {
+  await copied(undefined, async (c) => {
+    const w = await hybrid(c, worker).then(() => null, (e) => e);
+    assert.strictEqual(w && w.code, 'E_SEMANTIC_REQUIRED');
+    assert.match(w.message, /Your task is unchanged.*mode "keyword"/);
+    assert.doesNotMatch(w.message, /wait|resume/i);
+    const { vectorLimit } = core('call-limits.cjs');
+    const lost = c._tryOwner;
+    c._tryOwner = async (m, p) => (vectorLimit(m, p) ? lost(m, p) : { ok: false }); // as in _tryOwner: only a call that needs a vector pings the owner first and throws; any other goes on to the copy
+    await assert.rejects(hybrid(c, worker), (e) => e.code === 'E_SEMANTIC_REQUIRED');
+    const r = await c.handle('memory.search', { caller: worker, namespace: 'run/r', query: 'owner pipe', mode: 'keyword' });
+    assert.strictEqual(r.results.length, 1);
+  }, worker);
 });
 
 test('path 2, keyword: the copy answers from keywords and names the failure; absence is not claimed', async () => {

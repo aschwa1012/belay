@@ -8,6 +8,7 @@
 const { due, mergedOk } = require('./policy-exec.cjs');
 const RF = require('./policy-rounds.cjs');
 const PW = require('./policy-wakes.cjs');
+const RD = require('../core/review-deps.cjs');
 const ROUNDS = new Set([...RF.ROUND_STEPS, ...RF.MERGE_FIX_STEPS, ...RF.RERUN_STEPS, 'reask']); // the steps of a fix round
 
 // A released review whose evaluation has not landed (its hand-back is newer than its evaluation) is not yet settled: the plan is still about to act on it.
@@ -17,8 +18,8 @@ const openOf = (tasks, runId) => mine(tasks, runId).filter((t) => t.state === 'o
 // A dependency is ready when it is done and, if its plan merges it and the plan is still at work on it (`carried`: a step due or in flight on
 // it, or a task not yet terminal rooted at it, its review or a fix round), merged. This differs from the plan's build gate (policy-exec.cjs due,
 // depReady) on purpose: a done, unmerged dependency nothing of the plan will move (an integrate on_hold with no review to lead to it) is ready
-// by done, as the core's assign reads it, because only the orchestrator can move it.
-const depReady = (u, byId, carried) => !!u && u.state === 'done' && (!carried.has(u.id) || !(PW.policyOf(u, byId) || {}).integrate || mergedOk(u));
+// by done, as the core's assign reads it, because only the orchestrator can move it. A done review stands for the works it judged (core/review-deps.cjs), as in the build gate.
+const depReady = (u, byId, carried) => !!u && u.state === 'done' && (RD.isReview(u) ? RD.worksOf(u, (i) => byId.get(i)).every((w) => depReady(byId.get(w), byId, carried)) : !carried.has(u.id) || !(PW.policyOf(u, byId) || {}).integrate || mergedOk(u));
 const ready = (t, byId, carried = new Set()) => (Array.isArray(t.depends_on) ? t.depends_on : []).every((d) => depReady(byId.get(d), byId, carried));
 
 // The open, ready tasks of the run that no policy step names: neither due nor claimed and still in flight, and not halted.
@@ -36,7 +37,7 @@ function carriage(snap, { executable = false } = {}) {
   const carried = new Set();
   const halted = new Set(named);
   // An integration merging holds every other integrate back in due(); the plan still carries those, so they are listed with the gate off. A stale one (its owner is gone) is no merge in flight and does not gate the integrate either (policy-exec.cjs due()).
-  let firstDue = due({ runId, tasks, integrations: (snap.integrations || []).filter((i) => i.state !== 'merging' || i.stale), steps: snap.steps || [], rounds: snap.rounds, failures: snap.failures, roundSteps: snap.roundSteps, workers: snap.workers, isKilled: snap.isKilled });
+  let firstDue = due({ runId, tasks, integrations: (snap.integrations || []).filter((i) => i.state !== 'merging' || i.stale), steps: snap.steps || [], rounds: snap.rounds, failures: snap.failures, roundSteps: snap.roundSteps, workers: snap.workers, life: snap.life, isKilled: snap.isKilled });
   if (executable) { const BG = require('./build-gate.cjs'), claimed = BG.claimedMap(snap.steps); firstDue = firstDue.filter((c) => !claimed.has(BG.keyOf(c.step, c.trigger)) && !halted.has(c.task_id)); }
   for (const c of firstDue) { carried.add(c.task_id); for (const id of c.task_ids || []) carried.add(id); }
   // A red branch (policy-rounds.cjs redOf) withholds every other integrate in due(), and a work awaiting its commit fix withholds its own. While a round is
@@ -51,7 +52,7 @@ function carriage(snap, { executable = false } = {}) {
     redHead = red;
     const held = [];
     if (red) held.push({ root: red.root, all: true });
-    for (const x of mine(tasks, runId)) if (RF.commitHeld(x, rf)) held.push({ root: x.id, all: false });
+    for (const x of mine(tasks, runId)) if (RF.commitHeld(x, rf, x.repairs ? PW.policyOf(x, byId) : null)) held.push({ root: PW.rootOf(x, byId).id, all: false });
     if (held.length) {
       const rootId = (id) => (byId.get(id) ? PW.rootOf(byId.get(id), byId).id : id);
       const live = [...(snap.steps || []).filter((st) => st.run_id === runId && st.outcome === 'started' && ROUNDS.has(st.step)).map((st) => rootId(st.task_id)),

@@ -133,6 +133,16 @@ test('task.cancel releases the lease and the files, writes cancelled, and is fin
   await rejects(orch.task.cancel({ task_id: d.id }), 'E_TASK_DONE');
 });
 
+test('task.cancel names the unfinished tasks that can now never start, those that wait for one another included', async () => {
+  const make = (id, depends_on) => orch.task.create({ id, spec: id, acceptance: PASS, ...(depends_on ? { depends_on } : {}) });
+  await make('ns-a'); await make('ns-other');
+  await make('ns-c', ['ns-a', 'ns-other']); await make('ns-d', ['ns-c']); await make('ns-free', ['ns-other']);
+  const out = await orch.task.cancel({ task_id: 'ns-a' });
+  assert.deepStrictEqual(out.never_start.tasks, ['ns-c', 'ns-d'], 'not ns-free, which waits for something else');
+  assert.match(out.never_start.next, /cancel each .*under new ids/);
+  assert.strictEqual((await orch.task.cancel({ task_id: 'ns-d' })).never_start, undefined, 'nothing waits for it');
+});
+
 test('fix_from_review called again for the same review returns the open fix it made, and spends no second round', async () => {
   const w = await orch.task.create({ spec: 'idempotent work', acceptance: PASS });
   const r = await refutedReviewOf(w, 'c-20', 'j-20');

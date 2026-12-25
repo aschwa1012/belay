@@ -30,6 +30,16 @@ function plant(db, r) {
     .run(r.id, r.run_id, r.into_branch, r.head_sha, r.state, j(r.task_ids), j(r.merged), j(r.conflict), j(r.error), j(r.checks), r.passed ?? null, r.removed_at ?? null, r.owner_pid ?? null, j(r.forced), r.applied ?? null, j(r.prepared), r.target ?? null, r.written_at, 'orchestrator');
 }
 
+test('what the checks of a merge left, and that it was removed, is told once, at the first task the merge landed', () => {
+  const two = { task_ids: ['t1', 't2'], merged: [entry('t1', 'aa'), entry('t2', 'bb')], checks: [pass('t1')], passed: true };
+  const said = (left) => mergeEvents([row('i1', 1000, { ...two, check_leftovers: left })], RUN).map(summaryOf);
+  const [first, second] = said({ count: 2, paths: ['dist/a.js', 'lock.json'] });
+  assert.match(first, /left 2 .*\(dist\/a\.js, lock\.json\): deleted, or put back/);
+  assert.doesNotMatch(second, /dist/);
+  assert.match(said({ count: 2, paths: ['p.exe', 'lock.json'], kept: ['p.exe'], why: 'in use' })[0], /next merge is refused.*: p\.exe \(in use\).*others were deleted.*: lock\.json/);
+  assert.doesNotMatch(said({ count: 1, paths: ['x'], kept: ['x'], why: 'in use' })[0], /others/);
+});
+
 test('mergeEvents: a merged task shows its branch, judged commit, merged head, re-check and the time its integration ended; the other end states show with the row\'s reason', () => {
   const ev = mergeEvents([
     row('i-ok', 1000, { head_sha: 'aaaa1111aaaa1111', task_ids: ['t1'], merged: [entry('t1', 'bbbb2222bbbb2222')], checks: [pass('t1')], passed: true, outcome_at: 1000, began_seq: 1 }),

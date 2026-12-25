@@ -8,6 +8,7 @@ const STEPS = require('./policy-steps-run.cjs');
 const RF = require('./policy-rounds.cjs');
 const FUP = require('./policy-follow-up.cjs'); // when a follow-up is due, and who works and re-checks it
 const BSR = require('./build-share-run.cjs'); // tasks whose build spawns carry one `share` label use one plan-spawned builder
+const RD = require('../core/review-deps.cjs'); // what a dependency on a review stands for
 const RS = require('../core/review-share.cjs'); // tasks whose review steps carry one `share` label use one plan-spawned reviewer
 const PP = require('./review-panel.cjs'); // a work several reviewers judge at once: who a fix waits for, who re-reviews it, whose should-fix a follow-up carries
 const RT = require('./review-trigger.cjs'); // the claim key of a step on one work through a review (one per covered work when the review judged several)
@@ -40,7 +41,7 @@ function buildsInFlight({ runId, tasks, steps }) {
   const busy = require('./builder-wait.cjs').busyMap(tasks);
   const out = new Set((tasks || []).filter((t) => t.run_id === runId && t.state !== 'cancelled' && !isReviewTask(t) && leasedNow(t) && t.state !== 'done').map((t) => t.id));
   for (const s of steps || []) {
-    if (s.run_id !== runId || (s.step !== 'build' && s.step !== 'relaunch') || s.outcome !== 'started') continue;
+    if (s.run_id !== runId || !['build', 'relaunch', 'return'].includes(s.step) || s.outcome !== 'started') continue;
     const t = byId.get(s.task_id);
     if (t && !isReviewTask(t) && t.state !== 'done' && t.state !== 'cancelled' && !leasedNow(t) && !(s.worker_id && busy.has(s.worker_id) && busy.get(s.worker_id) !== t.id)) out.add(t.id); // a task handed to a builder that holds another is a wait on it (builder-wait.cjs): no slot
   }
@@ -66,7 +67,14 @@ function due(snap) {
   const taken = BG.claimedMap(snap.steps || []); // a build whose claim ended `exception` (or `skipped` and not reopened) is listed again but the pass never takes it: it spends no slot
   const gateCtx = { byId, built, ints, runId }; // build-gate.cjs: the gates, shared with the readers that say what holds a task
   const rf = snap.rounds ? RF.ctxOf({ runId, now: snap.now, tasks: all, steps: snap.roundSteps || snap.steps, failures: snap.failures, caps: snap.rounds.caps, integrations: snap.integrations }) : null; // failures the plan carries as rounds (policy-rounds.cjs)
-  let slots = Number.isInteger(snap.maxBuilds) ? snap.maxBuilds - buildsInFlight({ runId, tasks: all, steps: snap.steps }).size : Infinity;
+  const inFlight = buildsInFlight({ runId, tasks: all, steps: snap.steps });
+  let slots = Number.isInteger(snap.maxBuilds) ? snap.maxBuilds - inFlight.size : Infinity;
+  // return: the workers the end of an earlier life took from their tasks (policy-return.cjs), before any new build takes a slot; one that still holds its task has its slot.
+  const returns = require('./policy-return.cjs').list(snap).map((c) => {
+    if (c.role === 'review' || inFlight.has(c.task_id) || taken.has(keyOf(c.step, c.trigger)) || (snap.halted && snap.halted.has(c.task_id))) return c;
+    slots -= 1;
+    return slots < 0 ? { ...c, capped: true } : c;
+  });
   const reviewsOf = new Map(); // task id -> the reviews (not cancelled) that depend on it
   for (const t of tasks) if (isReviewTask(t)) for (const d of Array.isArray(t.depends_on) ? t.depends_on : []) reviewsOf.set(d, (reviewsOf.get(d) || []).concat(t));
   // A task with no dependencies whose tree was cut from the run's own integration branch is a repair of a red head: it is merged onto it, where other work waits (policy-rounds.cjs redOf).
@@ -78,7 +86,7 @@ function due(snap) {
   // A merge in flight holds every other integrate back. A `merging` row whose owner is gone is no merge in flight (integration-state.cjs stale): the plan's integrate then
   // goes on, and the core closes that row `abandoned` before it merges (methods-integration.cjs abandonStale), or refuses naming it when it cannot prove the owner gone.
   const merging = (snap.integrations || []).find((i) => i.run_id === runId && i.state === 'merging' && i.stale !== true) || null; // `stale` is read from the row: integration.list sets it, and the pass adds a reused pid (policy-stale.cjs)
-  const out = [];
+  const out = [...returns];
   const spawning = new Map(); // share label -> the review candidate of this pass that spawns the label's reviewer (the lowest trigger seq)
   const BW = require('./builder-wait.cjs'), BS = require('../core/build-share.cjs');
   const busyW = BW.busyNow(all, snap.steps, runId); // worker id -> the task it holds or is being handed; a build for such a worker waits on it
@@ -112,14 +120,14 @@ function due(snap) {
       if (a && a.step) out.push({ step: a.step, task_id: x.id, trigger: tref(x), policy_rev: rev, worker: a.worker, root_id: root.id, ...(plan.build ? { build: plan.build } : {}), ...(a.prompt ? { prompt: a.prompt } : {}) });
       else if (RF.flakyDue(x, rf)) out.push({ step: 'note_flaky', task_id: x.id, trigger: tref(x), policy_rev: rev });
       const ca = RF.commitAction(x, plan, rf); // a done hand-back with no commit past its base goes back to its builder as a fix task
-      if (ca && ca.step) out.push({ step: 'fix_commit', task_id: x.id, trigger: tref(x), policy_rev: rev, worker: ca.worker, ...(plan.build ? { build: plan.build } : {}), conflict_task: x.id, spec: ca.spec });
+      if (ca && ca.step) out.push({ step: 'fix_commit', task_id: root.id, trigger: tref(x), policy_rev: rev, worker: ca.worker, ...(plan.build ? { build: plan.build } : {}), conflict_task: x.id, spec: ca.spec });
     }
     // build: an open work task nobody holds, whose dependencies are all done, and the plan names who builds it (a worker, or a spawn).
     // A task the orchestrator assigned has a lease and is skipped; a fix is made and assigned by its own step. A follow-up the follow_up step
     // made is open in its own tree, and is built here like any other planned task.
     if (BG.buildBlock(x, plan, gateCtx) === null) {
       const spent = taken.has(keyOf('build', tref(x))) || !!(snap.halted && snap.halted.has(x.id)); // a claimed or halted candidate will not be taken this pass: it does not hold a slot
-      const deps = Array.isArray(x.depends_on) ? x.depends_on : [];
+      const deps = RD.worksBehind(x.depends_on, (i) => byId.get(i)); // a review has no branch: the tree is cut from where the work it judged is
       const fromRun = deps.some((d) => merged(byId.get(d) || {}));
       const dw = deps.length === 1 ? (byId.get(deps[0]) || {}) : null; // one done dependency, when neither its plan nor the dependency's merges: its branch holds the work, so the tree is cut from it
       const depBranch = !fromRun && !plan.integrate && dw && dw.state === 'done' && !(planOf(dw, byId) || { plan: {} }).plan.integrate && dw.worktree && typeof dw.worktree.branch === 'string' ? dw.worktree.branch : null;
@@ -163,7 +171,7 @@ function due(snap) {
       }
     }
     // re_review: a fix task is done on belay's own evaluation and nothing reviews it yet; the review goes to the one who refuted.
-    if (x.repairs && x.state === 'done' && plan.re_review === 'refuter' && isRelease(x) && !(rf && RF.isMergeFix(rf, x))) { // a fix that resolved a merge is checked by the retried merge, not re-reviewed
+    if (x.repairs && x.state === 'done' && plan.re_review === 'refuter' && isRelease(x) && !(rf && (RF.isMergeFix(rf, x) || RF.commitHeld(x, rf, plan)))) { // a fix that resolved a merge is checked by the retried merge, not re-reviewed; one left uncommitted is committed first
       for (const c of PP.reReviews(x, root, byId, (reviewsOf.get(x.id) || []).filter((r) => !leftOver(r)), snap.steps)) out.push({ step: 're_review', task_id: root.id, trigger: c.trigger, policy_rev: rev, worker: c.worker, ...(plan.review && PP.entryOf(plan, snap.steps, all, c.worker) ? { review: PP.entryOf(plan, snap.steps, all, c.worker) } : {}), fix_id: x.id, review_id: c.review_id, ...(c.panel ? { panel: c.panel } : {}) }); // one per refuter the fix answers
     }
     // follow_up (B1, ADR 0064): the work's review holds with should-fix findings, no follow-up answers that review yet and the run's
@@ -188,7 +196,8 @@ function due(snap) {
   // An integration that stopped on a conflict, or whose checks failed, goes to the builder as a fix task (fix_conflict, fix_checks).
   if (rf) for (const i of rf.integrations) {
     const m = RF.mergeAction(i, rf, (t) => planOf(t, byId));
-    if (m && m.step) out.push({ step: m.step, task_id: m.root.id, trigger: { table: 'integration', id: i.id, seq: Number(i.seq) || 0 }, policy_rev: m.rev, worker: m.worker, ...((planOf(m.task, byId) || { plan: {} }).plan.build ? { build: planOf(m.task, byId).plan.build } : {}), conflict_task: m.task.id, spec: RF.mergeSpec(m, runId) });
+    const took = m && m.step ? RF.mergeFixClaim(rf, m.step, i.id) : null; // the row's seq moves when its tree is removed (the end of a run): a step taken for the merge stays taken under the seq it was taken at
+    if (m && m.step) out.push({ step: m.step, task_id: m.root.id, trigger: { table: 'integration', id: i.id, seq: Number(took ? took.trigger_seq : i.seq) || 0 }, policy_rev: m.rev, worker: m.worker, ...((planOf(m.task, byId) || { plan: {} }).plan.build ? { build: planOf(m.task, byId).plan.build } : {}), conflict_task: m.task.id, spec: RF.mergeSpec(m, runId) });
   }
   // An integration whose checks did not finish inside the call's budget (and no check really failed) is checked again, only those checks, in a call of its own with the full budget (once per integration).
   if (rf) for (const i of rf.integrations) {

@@ -10,7 +10,7 @@
 // started. `settings <key> <value>` and `settings --set <key> <value> [--set <key> <value>]...` write the config file and nothing else — never
 // the store — and return the old and new value of each key as their receipt (invariant 5). The several-key form refuses a repeated key and any
 // invalid final block before it writes, and writes once. Nothing here imports src/core beyond the pure
-// src/core/memory-levers.cjs (pure data; it loads no GPU module, no embedder), through settings-keys.cjs.
+// src/core/memory-levers.cjs (pure data; it loads no embedder), through settings-keys.cjs.
 
 const fs = require('node:fs');
 const C = require('./config.cjs');
@@ -52,8 +52,8 @@ const USAGE = [
   '          an mcp_servers entry is the exact server name (claude.ai Gmail) and keeps that server from connecting',
   '      workers.connectors | agents.<type>.connectors   the claude.ai account connectors a pass-mode agent may have, comma-separated names (none by default);',
   '          a worker type\'s list replaces workers.connectors; the headless orchestrator reads only agents.orchestrator.connectors',
-  '      pass_env   names of environment variables, comma-separated, that checks and git hooks may have although the name looks like a secret;',
-  '          it replaces the whole list, and takes names only, never values',
+  '      pass_env   names of your shell\'s variables, comma-separated, that belay may pass to every agent (so to its MCP servers), check and git hook;',
+  '          every agent can read them; it replaces the whole list, and takes names only, never values',
   '',
   'a run spec has keys of its own, which are not settings: a headless run merges into your branch without your approval only with "merge_into": "allowed" in belay-spec.json (INSTALL.md, step 10)',
   '',
@@ -66,8 +66,7 @@ function usageError(message) {
 const row = (found, key) => K.effective(found, key);
 
 function line(r, width) {
-  const shown = r.key === 'memory.routing' ? K.routingText(r.value) : JSON.stringify(r.value);
-  return `  ${r.key.padEnd(width)}  ${shown}  (from ${r.source})  [${r.type || r.allowed.join(' | ')}]`;
+  return `  ${r.key.padEnd(width)}  ${JSON.stringify(r.value)}  (from ${r.source})  [${r.type || r.allowed.join(' | ')}]`;
 }
 
 function listResult(found, json) {
@@ -75,7 +74,7 @@ function listResult(found, json) {
   const memoryError = K.memoryBlockError(found);
   const notice = MN.noticeForConfig(found); // the panel reads this; null once a project is set
   const prices = require('./prices-config.cjs').rows(found); // the price table in force: built-in rows and the config's `prices` block
-  const payload = { prices, found: found.found, path: found.path, parse_error: found.parse_error || null, ...(memoryError ? { memory_error: memoryError } : {}), memory_notice: notice, memory_heavy: K.heavyConfigured(found), settings: rows };
+  const payload = { prices, found: found.found, path: found.path, parse_error: found.parse_error || null, ...(memoryError ? { memory_error: memoryError } : {}), memory_notice: notice, settings: rows };
   if (json) return { code: 0, text: '', json: payload };
   const width = Math.max(...SETTING_NAMES.map((k) => k.length));
   const lines = [found.found ? `config: ${found.path}` : 'config: none found (settings <key> <value> writes one)'];
@@ -111,7 +110,7 @@ const fail = (message, key, extra = {}) => ({
 // the text the config was parsed from (null when the file did not exist); if the file differs just
 // before the rename, another writer got in between and this write would silently undo theirs. A window
 // remains between that compare and the rename: Windows has no compare-and-swap rename. There is no lock
-// because the other writers are the operator's editor and the panel's Memory menu (ADR 0050 amendment 3), which runs this command, one press at a time.
+// because the other writer is the operator's editor.
 function writeAtomic(file, text, expectRaw) {
   const tmp = `${file}.${process.pid}.tmp`;
   try {

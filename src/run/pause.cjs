@@ -13,6 +13,7 @@ const L = require('./launch.cjs');
 const { fail } = require('./errors.cjs');
 const LG = require('./launch-gate.cjs');
 const LT = require('./lost-tasks.cjs'); // what a resumed worker is told it no longer holds
+const QT = require('./quiet-turn.cjs');
 const { CLAUDE_RESUME_WINDOW_MS } = require('./restart.cjs');
 // 6i-2 fix round (item 7/R9): sendInterrupt moved out to make room for isOwnActiveRow's fix, below.
 const { sendInterrupt } = require('./pause-interrupt.cjs');
@@ -22,11 +23,12 @@ const INTERRUPT_TIMEOUT_MS = 5000;
 const EXIT_TIMEOUT_MS = 10000;
 // 6e-2 design item 7 (kept): wording B from the resume probe. A and B each continued 3 of 3 real drives
 // outside any repository; the pre-registered rule keeps B on that tie.
-const RESUME_LINE = 'I paused you a moment ago; that pause is what rejected your last tool call with '
-  + '"The user doesn\'t want to proceed with this tool use". The pause is over. Please continue your '
-  + 'task from where you left off, re-running that call if it is still needed.';
+const CUT_OVER = 'I paused you a moment ago; that pause is what rejected your last tool call with '
+  + '"The user doesn\'t want to proceed with this tool use". The pause is over.';
+const RESUME_LINE = `${CUT_OVER} Please continue your task from where you left off, re-running that call if it is still needed.`;
 // ADR 0023 amendment 2 decision 2: the line for a park that found no turn running.
-const PAUSE_OVER_LINE = 'I paused you a moment ago and the pause is over. Please continue your task from where you left off.';
+const IDLE_OVER = 'I paused you a moment ago and the pause is over.';
+const PAUSE_OVER_LINE = `${IDLE_OVER} Please continue your task from where you left off.`;
 
 // 6f-2 design item 7 (6e-6 review 2 should-fix, pause.cjs:105 and :78, the fix round's regression): every
 // row this adapter's own manager ever writes (`rowOf`, whatever state — starting, running, stopping,
@@ -128,7 +130,7 @@ function createPause({ core, forWorker, doStop, doRestart, runOp, adapterPid = p
   async function doPause(w, by, interrupt_timeout_ms, exit_timeout_ms) {
     const worker_id = w.id;
     // Step 1: synchronous, before any await, so refuseIfPaused holds from this instant.
-    w.parkRequested = { at: now(), by, resultsSeen: [] };
+    w.parkRequested = { at: now(), by, resultsSeen: [], atWork: require('./midturn.cjs').isMid(w) || BG.runningTasks(w).length > 0 }; // atWork: the pause ends a turn or a background command
     // 6i-2 fix round (item 7/R9): this park's own launches snapshot, read back by clearParkForStop's
     // isOwnActiveRow discriminator even after a later launch() resets parkRequested to null.
     w.launchesAtPark = w.launches;
@@ -178,7 +180,7 @@ function createPause({ core, forWorker, doStop, doRestart, runOp, adapterPid = p
     const results_after_interrupt = w.parkRequested.resultsSeen;
     const interrupted = results_after_interrupt.includes('error_during_execution');
     const paused_at = w.parkRequested.at;
-    w.paused = { at: paused_at, by, interrupted, session_id: w.sessionId };
+    w.paused = { at: paused_at, by, interrupted, atWork: w.parkRequested.atWork, session_id: w.sessionId };
 
     return {
       worker_id, paused: true, already: false, paused_at, paused_by: by, interrupted,
@@ -236,8 +238,10 @@ function createPause({ core, forWorker, doStop, doRestart, runOp, adapterPid = p
   // ADR 0023 amendment 2 decision 2: relaunch through restart's own resume-or-replace path, under two
   // internal options doRestart (manager.cjs) takes: an overridden first message, and awaitFirstTurn:false
   // so the slot frees the instant the relaunch's `running` row lands, not at the resumed turn's own end.
-  async function doResume(w, by, text) {
+  // `withRun`: the run's resume brings the worker back, so the end of a first turn with nothing to do wakes nobody (quiet-turn.cjs). A resume of one worker does wake.
+  async function doResume(w, by, text, withRun) {
     const p = w.paused; // set by doPause, or by adopt() from the row (interrupted always false there)
+    const quiet = withRun && !text && !!p && p.atWork === false && !p.interrupted; // an adopted record does not know whether the pause ended any work: it wakes
     const paused_at = p ? p.at : null;
     const paused_by = p ? p.by : null;
     const interrupted = !!(p && p.interrupted);
@@ -250,7 +254,12 @@ function createPause({ core, forWorker, doStop, doRestart, runOp, adapterPid = p
       firstTextOverride: async (branch) => {
         if (branch !== 'resume') return undefined; // the replace branch uses restart's own replace text
         let body = interrupted ? RESUME_LINE : PAUSE_OVER_LINE;
-        if (w.lostNote || LT.toldAndHoldsNothing(w)) body = 'I paused you a moment ago' + (interrupted ? '; that pause is what rejected your last tool call with "The user doesn\'t want to proceed with this tool use". The pause is over.' : ' and the pause is over.') + (w.taskId ? ' Please continue your task from where you left off.' : ''); // a task was lost: no "continue your task" and no re-run of a cut call that may have been on it (lost-tasks.cjs)
+        const over = interrupted ? CUT_OVER : IDLE_OVER;
+        if (w.handedBack) { // no "continue", and no line about the task
+          if (quiet && !w.lostNote) QT.expect(w);
+          return `${over} You have handed task ${w.handedBack} back and hold no task now. If you were asked for something after that, go on with it; if not, change no files and end your turn.`; // true also when the pause cut a turn that a message had started
+        }
+        if (w.lostNote || LT.toldAndHoldsNothing(w)) body = over + (w.taskId ? ' Please continue your task from where you left off.' : ''); // a task was lost: no "continue your task" and no re-run of a cut call that may have been on it (lost-tasks.cjs)
         if (w.taskId) {
           try {
             const rl = await core.continuity.resumeLine({ task_id: w.taskId });
@@ -268,7 +277,7 @@ function createPause({ core, forWorker, doStop, doRestart, runOp, adapterPid = p
       // before the row is written); treating it as a still-alive orphan risks killing a bystander that
       // reused the pid across a long park, on this same-adapter or a cross-adapter resume alike.
       skipDeadPidKill: true,
-    }).finally(() => { w.resumingFrom = null; });
+    }).catch((e) => { QT.forget(w); throw e; }).finally(() => { w.resumingFrom = null; });
 
     return {
       ...restartRes, resumed: true, resumed_by: by, paused_at, paused_by, paused_for_ms, interrupted,
@@ -281,7 +290,8 @@ function createPause({ core, forWorker, doStop, doRestart, runOp, adapterPid = p
     };
   }
 
-  async function resume({ worker_id, by, message: text = null }) {
+  // `with_run`: true from the run process when the run's own resume brings the worker back (cmd-run.cjs).
+  async function resume({ worker_id, by, message: text = null, with_run = false }) {
     require('./shutdown-gate.cjs').refuse(shutdownFlags, 'resume', { worker_id }); // before the slot: the worker stays parked exactly as it was
     if (typeof by !== 'string' || !by) fail('E_ARGS', 'resume needs by as a non-empty string naming who is resuming', { worker_id });
     if (text !== null && (typeof text !== 'string' || !text)) fail('E_ARGS', 'resume needs message to be null or a non-empty string', { worker_id });
@@ -291,7 +301,7 @@ function createPause({ core, forWorker, doStop, doRestart, runOp, adapterPid = p
       // design item 6: the row, not memory, decides — checked fresh every call, so a second resume of a
       // stale record (whose earlier refusal already cleared `w.paused` but never `w.state`) is refused again.
       checkNotStale(w, worker_id, await core.worker.get({ worker_id }));
-      return doResume(w, by, text);
+      return doResume(w, by, text, with_run === true);
     }, {});
   }
 

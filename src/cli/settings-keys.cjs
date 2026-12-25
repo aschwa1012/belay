@@ -54,7 +54,6 @@ function shape(key) {
   const s = ML.TYPES[leverOf(key)];
   if (s.type === 'boolean') return { type: 'boolean', allowed: [true, false], text: 'true | false' };
   if (s.type === 'enum') return { type: 'enum', allowed: s.values, text: s.values.join(' | ') };
-  if (s.type === 'json') return { type: 'json', nullable: !!s.nullable, allowed: null, text: 'a JSON object from agent type to profile, e.g. {"reviewer":"gpu-rerank"} | null' };
   if (s.type === 'string') return { type: 'string', nullable: !!s.nullable, allowed: null, text: s.nullable ? 'a name | null' : 'a string' };
   const range = s.min !== undefined ? ` ${s.minExclusive ? '>' : ''}${s.min}${s.minExclusive ? '' : '..'}${s.minExclusive ? ' to ' : ''}${s.max}` : '';
   return { type: s.type, allowed: null, text: `${s.type}${range}` };
@@ -92,10 +91,6 @@ function parseValue(key, raw) {
       if (!raw) return bad('a model name or null');
       const chk = checkStored(key, raw); // a Codex model under a Claude `model` key is refused here, before anything is written
       return chk.ok ? { value: raw } : { error: `${JSON.stringify(raw)} is not a value of ${key}: ${chk.reason}` };
-    }
-    case 'json': {
-      if (raw === 'null') return { value: null };
-      try { return { value: JSON.parse(raw) }; } catch { return bad('JSON'); }
     }
     case 'string': return { value: raw === 'null' && sh.nullable ? null : raw };
     case 'deny': {
@@ -157,7 +152,7 @@ function checkStored(key, value) {
   const block = { [leverOf(key)]: value };
   const t = typeof value;
   const s = ML.TYPES[leverOf(key)];
-  const typeOk = s.type === 'boolean' ? t === 'boolean' : s.type === 'string' ? (value === null ? !!s.nullable : t === 'string') : s.type === 'enum' ? (isModeKey(key) ? EM.normalize(value) !== null : s.values.includes(value)) : s.type === 'json' ? (value === null ? !!s.nullable : t === 'object') : t === 'number';
+  const typeOk = s.type === 'boolean' ? t === 'boolean' : s.type === 'string' ? (value === null ? !!s.nullable : t === 'string') : s.type === 'enum' ? (isModeKey(key) ? EM.normalize(value) !== null : s.values.includes(value)) : t === 'number';
   if (!typeOk) return { ok: false, reason: `${JSON.stringify(value)} is not ${shape(key).text}` };
   // Ranges and patterns are parseMemoryBlock's to judge; a prerequisite on another key is not this key's fault.
   const r = ML.parseMemoryBlock(block);
@@ -199,7 +194,7 @@ function effective(found, key) {
   const out = {
     key, value: dflt, source: 'default', default: dflt, allowed: sh.allowed, type: sh.text,
     describe: kindOf(key) === 'memory' ? 'notes lever: the default every run inherits; the run spec\'s memory block overrides it key by key'
-      : key === PASS_ENV ? 'the environment variables the checks and git hooks belay starts get although their names look like secrets (a last word such as KEY, TOKEN, SECRET or PASSWORD); all others of that kind are held back. Read when a run starts'
+      : key === PASS_ENV ? 'the variables of your shell that belay may pass on: to every agent, their shells and MCP servers included, and to the checks and git hooks, which otherwise get none whose name looks like a secret (a last word such as KEY, TOKEN, SECRET or PASSWORD). ANTHROPIC_*, CLAUDE* and CODEX_* go to checks and hooks only, and OPENAI_* never to Codex. Read when a run starts'
       : fieldOf(key) === AD.DENY_FIELD ? 'the built-in tools this agent type leaves out when worker_surface is pass, beside the agent and messaging tools; a spawn\'s allowed_tools cannot name them'
       : fieldOf(key) === AD.EXCLUDE_FIELD ? 'what a pass-mode agent leaves out: tools and MCP tool names, MCP server names, plugin names, instruction-file paths; a list set on a type adds to workers.exclude'
       : fieldOf(key) === AD.CONNECTORS_FIELD ? 'the claude.ai account connectors (mail, chat, calendar, files) a pass-mode agent may have, by name; none by default. A worker type\'s list replaces workers.connectors; a spawn can only narrow it'
@@ -215,13 +210,6 @@ function effective(found, key) {
   const legacy = legacyMap(key, stored.value);
   if (legacy) return { ...out, value: legacy.value, source: found.path, mapped_from: legacy.from, note: legacyNote(legacy) };
   return { ...out, value: fieldOf(key) === AD.TOOLS_FIELD && kindOf(key) === 'agents' ? TP.checkList(stored.value).value : stored.value, source: found.path };
-}
-
-// A routing map as one readable line per agent type, for the listing: "orchestrator=gpu-balanced, reviewer=nano+Qwen3-Reranker-4B".
-function routingText(routing) {
-  if (!routing || typeof routing !== 'object' || !Object.keys(routing).length) return "none (every agent type uses the run's profile)";
-  const short = (id) => String(id).split('/').pop();
-  return Object.entries(routing).map(([type, p]) => `${type}=${typeof p === 'string' ? p : `${short(p && p.embedder)}+${p && p.reranker && p.reranker !== 'none' ? short(p.reranker) : 'none'}`}`).join(', ');
 }
 
 // The memory block as the config holds it, after setting `key` to `value`; `null` when it is not an object.
@@ -253,13 +241,4 @@ function memoryBlockError(found) {
   return r.error || null;
 }
 
-// Does any tier the settings resolve (the run profile, every routed type, with a usable GPU assumed) name a GPU model? Then the panel reads the Memory
-// menu's facts for its badge. The routing resolver is the judge, so a pair, a CPU pick or `custom` count the way a run would count them.
-function heavyConfigured(found) {
-  const block = found && found.found && found.config && found.config.memory && typeof found.config.memory === 'object' && !Array.isArray(found.config.memory) ? found.config.memory : undefined;
-  const r = ML.parseMemoryBlock(block);
-  if (r.error) return false;
-  try { return require('../core/retrieval-routing.cjs').resolveRouting({ levers: r.value, agentTypes: ['orchestrator', 'reviewer', 'coder'], gpu: true }).gpu_models.length > 0; } catch { return false; }
-}
-
-module.exports = { heavyConfigured, routingText, NAMES, MOD_NAMES, MEMORY_NAMES, AGENT_NAMES, kindOf, shape, parseValue, effective, refusal, expectedSource, expectedValue, memoryBlockError };
+module.exports = { NAMES, MOD_NAMES, MEMORY_NAMES, AGENT_NAMES, kindOf, shape, parseValue, effective, refusal, expectedSource, expectedValue, memoryBlockError };

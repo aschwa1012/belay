@@ -60,6 +60,18 @@ test('run.list: life_pids names every adapter pid of the present life, so an orc
   } finally { await c.close(); }
 });
 
+test('run.get and run.list say when the present life of a run that was carried on began, and nothing for a first life', async () => {
+  const c = await openCore({ dataDir: dir, caller: callerFor('operator', { run_id: 'run-carried' }), embed: false });
+  try {
+    const both = async () => [(await c.run.get({})).run, (await operator.run.list({})).runs.find((x) => x.id === 'run-carried')].map((r) => r.orch_since);
+    await c.run.attach({ adapter_pid: process.pid });
+    assert.deepStrictEqual(await both(), [undefined, undefined]);
+    await c.run.end({ exit_reason: 'first life' });
+    const { run } = await c.run.attach({ adapter_pid: process.pid });
+    assert.deepStrictEqual(await both(), [run.written_at, run.written_at]);
+  } finally { await c.close(); }
+});
+
 test('run.list: life_pids covers only the present life of a reused run id, whatever the earlier lives recorded', async () => {
   const c = await openCore({ dataDir: dir, caller: callerFor('operator', { run_id: 'run-reused' }), embed: false });
   try {

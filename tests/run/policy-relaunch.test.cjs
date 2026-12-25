@@ -96,6 +96,17 @@ test('due: a dead builder\'s open task is a relaunch; a live one, a used bound, 
   assert.deepStrictEqual(due({ ...base, workers: undefined }).filter((c) => c.step === 'relaunch'), [], 'no worker rows read');
 });
 
+test('a Codex builder that died of a usage limit or its sign-in is not relaunched and its death is told at once; any other failed turn, and an error of a finished turn, is as before', async () => {
+  const cases = [[{ turn: 2, cause: 'usage_limit' }, false], [{ turn: 2, cause: 'sign_in' }, false], [{ turn: 2, cause: 'model_refused' }, true], [{ turn: 2 }, true], [{ turn: 1, cause: 'usage_limit' }, true]]; // the last: a Claude Code worker whose finished turn 1 ended on a limit
+  for (const [turn_error, relaunched] of cases) {
+    const w = { ...dead(), turns: 1, pid: 4242, turn_error };
+    const steps = due({ runId: 'r', tasks: [task('T')], steps: [built('T')], workers: [w] }).filter((c) => c.step === 'relaunch');
+    assert.strictEqual(steps.length, relaunched ? 1 : 0, JSON.stringify(turn_error));
+    const side = wakeSide([built('T')]), ev = death();
+    assert.deepStrictEqual(await side.call([ev], [w]), relaunched ? [] : [ev], JSON.stringify(turn_error));
+  }
+});
+
 test('due: a relaunch takes a build slot, and past max_parallel_builds it is listed capped', () => {
   const busy = task('B', { state: 'assigned', lease: { holder: 'b2', expired: false } });
   const rows = due({ runId: 'r', tasks: [task('T'), busy], steps: [built('T')], workers: [dead()], maxBuilds: 1 }).filter((c) => c.step === 'relaunch');
@@ -112,7 +123,7 @@ const tmpDir = () => require('node:fs').mkdtempSync(require('node:path').join(re
 function wakeSide(initialSteps) {
   const byId = new Map([['T', task('T')]]);
   const w = { steps: initialSteps, clock: 1000, byId, seen: { policyArmed: true }, dataDir: tmpDir() };
-  w.call = (events) => RL.holdDeaths({ core: { policy: { list: async () => ({ rows: w.steps.slice() }) } }, runId: 'r', events, seen: w.seen, tasks: [...byId.values()], byId, polOf: (t) => PW.policyOf(t, byId), rootOf: (t) => PW.rootOf(t, byId), workers: [{ id: 'b1', pid: 4242 }], dataDir: w.dataDir, now: () => w.clock });
+  w.call = (events, workers = [{ id: 'b1', pid: 4242 }]) => RL.holdDeaths({ core: { policy: { list: async () => ({ rows: w.steps.slice() }) } }, runId: 'r', events, seen: w.seen, tasks: [...byId.values()], byId, polOf: (t) => PW.policyOf(t, byId), rootOf: (t) => PW.rootOf(t, byId), workers, dataDir: w.dataDir, now: () => w.clock });
   w.isClaimed = (ev) => D.isClaimed({ dataDir: w.dataDir, runId: 'r', uid: D.wakeUid(ev) });
   return w;
 }
@@ -282,6 +293,83 @@ test('a coder the relaunch spawned in the dead builder\'s place is stopped once 
   } finally { await e.close(); }
 });
 
+test('no fresh coder is started beside somebody who began to work in the tree while the relaunch tried: the death goes to the orchestrator', async () => {
+  const { makeRepo } = require('../core/worktree-helpers.cjs');
+  const e = await env('relaunch-beside');
+  try {
+    const t = await e.orch.task.create({ spec: 'write c.txt', acceptance: PASS, policy: { build: { spawn: { agent_type: 'coder' } } } });
+    const tree = (await e.op.task.worktreeCreate({ task_id: t.id, repo: makeRepo(e.dir) })).worktree.path;
+    const spawned = [];
+    const spawnFor = () => async (a) => { spawned.push(a.worker_id); await e.worker(a.worker_id, a.worktree); await e.orch.task.assign({ task_id: a.task_id, worker_id: a.worker_id }); return { id: a.worker_id }; };
+    const restartWorker = async () => { await e.worker('other', tree); await e.orch.worker.write({ id: 'other', state: 'running', pid: process.pid, mid_turn: 1 }); throw Object.assign(new Error('no ready event'), { code: 'E_NO_READY' }); };
+    const x = e.exec({ spawnFor, restartWorker });
+    await x.tick();
+    await die(e, spawned[0]);
+    await x.tick();
+    const step = stepRows(e).find((s) => s.step === 'relaunch');
+    assert.deepStrictEqual([step.outcome, spawned.length], ['skipped', 1]);
+    assert.match(step.error, /other is in .* now, so no fresh worker/);
+  } finally { await e.close(); }
+});
+
+// A spawned coder dies, its restart fails and the plan spawns a fresh one. `also`: a task given to the first coder by hand; `up`: the fresh one's start works.
+// The restart takes the lease back first, as the run manager's does; `killed`: the user kills the worker as it comes back.
+// -> how many deaths of the first coder the orchestrator is told of: before the relaunch, during the restart, while the fresh one starts, and at the end (after `later`).
+async function replaced(label, { also = false, up = true, killed = false, later = null } = {}) {
+  const { makeRepo } = require('../core/worktree-helpers.cjs');
+  const e = await env(label);
+  try {
+    const t = await e.orch.task.create({ spec: 'write c.txt', acceptance: PASS, policy: { build: { spawn: { agent_type: 'coder' } } } });
+    await e.op.task.worktreeCreate({ task_id: t.id, repo: makeRepo(e.dir) });
+    const spawned = [], told = [], seen = { policyArmed: true };
+    const look = async (events = []) => {
+      const tasks = (await e.h.task.list({})).tasks, byId = new Map(tasks.map((r) => [r.id, r]));
+      told.push((await RL.holdDeaths({ core: e.h, runId: RUN, events, seen, tasks, byId, workers: (await e.h.worker.list({})).workers, polOf: (r) => PW.policyOf(r, byId), rootOf: (r) => PW.rootOf(r, byId) })).length);
+    };
+    const spawnFor = () => async (a) => {
+      spawned.push(a.worker_id);
+      if (spawned.length > 1 && !up) throw Object.assign(new Error('no start'), { code: 'E_NO_READY' });
+      await e.worker(a.worker_id, a.worktree); await e.orch.task.assign({ task_id: a.task_id, worker_id: a.worker_id });
+      if (spawned.length > 1) await look();
+      return { id: a.worker_id };
+    };
+    const dataDir = `${e.dir}/data`;
+    const restartWorker = async (id) => {
+      await e.orch.worker.write({ id, state: 'running', pid: process.pid });
+      await e.orch.task.assign({ task_id: t.id, worker_id: id });
+      await look();
+      await die(e, id);
+      if (killed) KM.mark(dataDir, id, (await e.h.worker.list({})).workers.find((w) => w.id === id).pid);
+      throw Object.assign(new Error('no ready event'), { code: 'E_NO_READY' });
+    };
+    const x = e.exec({ dataDir, spawnFor, restartWorker });
+    await x.tick();
+    if (also) { const o = await e.orch.task.create({ spec: 'by hand', acceptance: PASS, policy: null }); await e.orch.task.assign({ task_id: o.id, worker_id: spawned[0] }); }
+    await die(e, spawned[0]);
+    const row = (await e.h.worker.list({})).workers.find((w) => w.id === spawned[0]);
+    await look([{ event: 'death', worker_id: row.id, turn: 1, seq: row.seq, life: 'p:1', leases_released: row.leases_released }]);
+    await x.tick();
+    if (later) await later(e, spawned);
+    await look();
+    assert.strictEqual(spawned.length, killed ? 1 : 2);
+    return told;
+  } finally { await e.close(); }
+}
+
+test('the death of a worker whose place a fresh one took wakes nobody, also while the restart has its task back and while the fresh one starts', async () => {
+  assert.deepStrictEqual(await replaced('replaced'), [0, 0, 0, 0]);
+});
+
+test('the death is told when nobody has its work: the fresh worker did not start, died too, or left another task of the dead one open', async () => {
+  assert.deepStrictEqual(await replaced('replaced-no-start', { up: false }), [0, 0, 1]);
+  assert.deepStrictEqual(await replaced('replaced-died', { later: (e, ids) => die(e, ids[1]) }), [0, 0, 0, 1]);
+  assert.deepStrictEqual(await replaced('replaced-other-task', { also: true }), [0, 0, 0, 1]);
+});
+
+test('a worker the user kills while the relaunch restarts it is not replaced, and its death is told', async () => {
+  assert.deepStrictEqual(await replaced('replaced-killed', { killed: true }), [0, 0, 1]);
+});
+
 // R4: the fix tasks the round steps make are the plan's builders' work too.
 const fixTask = (id, extra = {}) => task(id, { repairs: 'T', depends_on: ['T'], policy: null, policy_made: true, ...extra });
 const fixStep = (step, id, worker = 'b1', seq = 3) => ({ seq, run_id: 'r', step, task_id: 'T', outcome: 'done', worker_id: worker, row_ref: `task:${id}`, trigger_table: 'integration', trigger_id: 'i1', trigger_seq: 1 });
@@ -319,7 +407,7 @@ test('a dead reviewer\'s death waits for its relaunch, like a builder\'s; the st
   let n = 0;
   const get = async ({ task_id }) => (task_id === 'T' ? { id: 'T', worktree: { path: 'C:/trees/T' } } : (n++ < 1 ? { id: 'R', state: 'open', lease: null } : { id: 'R', state: 'assigned', lease: { id: 'l2', holder: spawned[0] } }));
   const env = {
-    runId: 'r', core: { task: { get }, worker: { list: async () => ({ workers: [{ id: 'rv1', state: 'dead', pid: 1 }] }) } },
+    runId: 'r', core: { task: { get, list: async () => ({ tasks: [] }) }, worker: { list: async () => ({ workers: [{ id: 'rv1', state: 'dead', pid: 1 }] }) } },
     spawn: async (a) => { spawned.push(a.worker_id); asked.push(a); return { id: a.worker_id }; },
   };
   const out = await RL.run({ task_id: 'R', worker: 'rv1', role: 'review', tree_task: 'T', cfg: { spawn: { agent_type: 'reviewer' } } }, env);
@@ -361,7 +449,7 @@ test('a fresh re-reviewer is told the findings it is to judge, and a plain revie
   assert.strictEqual(await FR.promptFor(core, { spec: 'Review T: judge whether its work meets its acceptance.' }), null);
   const asked = [];
   const env = {
-    runId: 'r', core: { task: { get: async ({ task_id }) => (task_id === 'R' ? { id: 'R', state: 'assigned', lease: { id: 'l', holder: 'rv-named' }, spec: 'Re-review T after fix F. You refuted it in RR; judge it.', worktree: null } : task_id === 'RR' ? refuted : { id: 'T', worktree: { path: 'C:/trees/T' } }) }, worker: { list: async () => ({ workers: [{ id: 'rv1', state: 'dead', pid: 1 }] }) } },
+    runId: 'r', core: { task: { list: async () => ({ tasks: [] }), get: async ({ task_id }) => (task_id === 'R' ? { id: 'R', state: 'assigned', lease: { id: 'l', holder: 'rv-named' }, spec: 'Re-review T after fix F. You refuted it in RR; judge it.', worktree: null } : task_id === 'RR' ? refuted : { id: 'T', worktree: { path: 'C:/trees/T' } }) }, worker: { list: async () => ({ workers: [{ id: 'rv1', state: 'dead', pid: 1 }] }) } },
     spawn: async (a) => { asked.push(a); return { id: a.worker_id }; },
   };
   let first = true;

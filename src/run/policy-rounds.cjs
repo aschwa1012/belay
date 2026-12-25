@@ -10,7 +10,7 @@
 //   reask        a reviewer that released with no verdict is asked again, once per review (no round, a bound of its own)
 //   fix_conflict an integrate conflict goes to the builder of the conflicting task as a fix task (not a fix round: its own bound, max_conflict_rounds; conflict-fix.cjs)
 //   fix_checks   integration checks that failed go to the builder as a fix task (a round)
-//   fix_commit   a done hand-back with no commit past its base (or work left uncommitted) goes to the builder as a fix task (a round)
+//   fix_commit   a done hand-back with no commit past its base (or work left uncommitted) goes to the builder as a fix task (a round); a done fix left uncommitted too (no round: commit-fix.cjs)
 //   rerun_merge  a merge whose checks did not finish in the call's budget is checked again, only those, with a full budget (no round, once per integration)
 //   note_flaky   a pass on a retry is recorded as a fact (no round, no wake)
 // A round is counted on the work the chain began from, against the run's max_fix_rounds (and fix_hard_cap): the fix tasks (`repairs`) other than the plan's conflict fixes, and
@@ -43,9 +43,12 @@ const clean = (s, n) => String(s == null ? '' : s).replace(/[\x00-\x1f\x7f]+/g, 
 // A run that states neither lever gets the documented max_fix_rounds default (2): the rounds are never unbounded.
 const DEFAULT_MAX = 2;
 const CF = require('../core/conflict-fix.cjs');
+const COF = require('../core/commit-fix.cjs');
+const CS = require('../core/check-start.cjs');
 const capsOf = (run) => {
   const hard = require('../core/hard-cap.cjs').declared(run); // the default cap nobody set is not a limit of the plan
-  return { max: run && run.max_fix_rounds != null ? Number(run.max_fix_rounds) : (hard == null ? DEFAULT_MAX : null), hard, conflict: CF.maxOf(run) };
+  return { max: run && run.max_fix_rounds != null ? Number(run.max_fix_rounds) : (hard == null ? DEFAULT_MAX : null), hard, conflict: CF.maxOf(run),
+    ...(run && run.orch_since != null ? { since: Number(run.orch_since) } : {}) }; // when the present life of a run that was carried on began: carried here because every reader of the rounds passes the caps
 };
 const WAIT_MAX_MS = 120000; // how long a failure waits for the run's other evaluations before it is run (or sent back) anyway
 
@@ -68,7 +71,7 @@ const stepRounds = (rf, rootId, only) => rf.steps.filter((s) => (only ? s.step =
 const chainTasks = (rf, rootId) => rf.tasks.filter((t) => t.repairs && !(t.follows_up && t.follows_up.root) && rootOf(t, rf.byId).id === rootId);
 const isConflictFix = (rf, t) => t.conflict_fix === true; // derived by the core on the task view (conflict-fix.cjs)
 const conflictTasks = (rf, rootId) => chainTasks(rf, rootId).filter((t) => isConflictFix(rf, t)).length;
-const fixTasks = (rf, rootId) => chainTasks(rf, rootId).filter((t) => !isConflictFix(rf, t)).length;
+const fixTasks = (rf, rootId) => chainTasks(rf, rootId).filter((t) => !isConflictFix(rf, t) && !COF.isFixAsk(t, rf.byId)).length;
 const conflictLeft = (rf, rootId) => conflictTasks(rf, rootId) < (rf.caps.conflict != null ? rf.caps.conflict : CF.DEFAULT_MAX_CONFLICT_ROUNDS);
 const used = (rf, rootId) => fixTasks(rf, rootId) + stepRounds(rf, rootId);
 const left = (rf, rootId) => { const u = used(rf, rootId); const { max, hard } = rf.caps; return (max == null || u < max) && (hard == null || u < hard); };
@@ -108,9 +111,10 @@ function action(x, P, rf) {
     if (cleanRefutation(r)) return null; // the review's refutation: the fix step answers it
     if (isReviewTask(x)) {
       if ((P.fix !== 'builder' && !require('./made-review.cjs').isMade(x)) || r.executable !== false || mine('reask').length >= REASK_MAX) return null; // a review the orchestrator made with a review step of its own is asked again too (made-review.cjs)
-      return { step: 'reask', worker: handBy(x), prompt: `belay: your hand-back of review ${x.id} carried no verdict. Judge the work and release the review with your verdict.` };
+      const said = ((r.checks || []).find((c) => c && c.kind === 'verdict' && c.detail) || { detail: {} }).detail.reason; // why it was not counted: a missing verdict, an invalid form, a hold with a blocking finding
+      return { step: 'reask', worker: handBy(x), prompt: `belay: your hand-back of review ${x.id} carried no verdict belay can count${said ? `: ${clean(said, 600)}` : ''}. Judge the work and release the review with your verdict.` };
     }
-    if (P.fix !== 'builder') return null;
+    if (P.fix !== 'builder' || CS.firstNoStart(r.checks)) return null; // a check that cannot start is not the builder's to fix and never passes: the orchestrator is told at once (E5)
     if (failing(r).some((c) => beside(c) > 0) && !since('rerun_alone').length) return othersEvaluating(x, rf, r.evaluated_at) ? { wait: true } : { step: 'rerun_alone', worker: handBy(x) };
     const held = failing(r).map(require('../core/failing-check.cjs').heldShort).find(Boolean); // only the user can pass it, so the worker must not work around it
     return round('fix_eval', 'tests red', `${FW.sentBack(x.id, failing(r), 420)}${held ? ` Note: ${held}. If the check cannot pass without it, say so in your hand-back and do not work around it.` : ''}`, FW.lastWord(failing(r)));
@@ -146,7 +150,16 @@ const ranChecks = (i) => i.state === 'evaluated' && (Array.isArray(i.checks) ? i
 // Only a rerun_merge row counts when it moved nothing: a checks-only call by anyone else (evaluate: false, a passing extra check) never re-ran the failing work's checks, so it lifts nothing.
 // The row names the claim it was written under (its `trigger`: an integration, for a re-check), so it counts before the step records its row_ref.
 const isRerunRow = (i, rf) => (i.acted_by === 'policy' && !!i.trigger && i.trigger.table === 'integration') || (rf.steps || []).some((s) => s.step === 'rerun_merge' && s.row_ref === `integration:${i.id}`);
-const moved = (i, rf) => !['failed', 'conflict', 'abandoned'].includes(i.state) && (!(i.head_sha && i.base_sha && i.head_sha === i.base_sha) || (ranChecks(i) && isRerunRow(i, rf)));
+const moved = (i, rf) => !['failed', 'conflict', 'abandoned'].includes(i.state) && (!(i.head_sha && i.base_sha && i.head_sha === i.base_sha) || (ranChecks(i) && isRerunRow(i, rf)) || clearsRed(i, rf));
+// A merge by anyone that moved nothing and passed also counts when every check that had failed on this very head was cut by a time limit and passed in it with a longer one. It is
+// the orchestrator's way out when a check only needed more time (integrate with that check in `checks`): no fix would ever land for such a red. Any other failure keeps its
+// fix round however often the check is repeated until it passes.
+const hadMoreTime = (c, k) => c.timed_out === true && Number(k.timeout_ms) > Number(c.timeout_ms) && !k.reused_from && require('./lifted-halt.cjs').ranAgain(c, k);
+const clearsRed = (i, rf) => {
+  if (i.state !== 'evaluated' || i.passed !== true || !i.head_sha || !Array.isArray(i.checks)) return false;
+  const red = rf.integrations.filter((r) => r.id !== i.id && began(r) < began(i) && (r.into_branch || null) === (i.into_branch || null) && r.state === 'evaluated' && r.head_sha === i.head_sha && failing(r).length);
+  return red.length > 0 && red.every((r) => failing(r).every((c) => i.checks.some((k) => k && hadMoreTime(c, k))));
+};
 // The newest integration into the run's own branch that moved the head: the one whose checks say whether it is red. A later GREEN evaluated merge clears the red; a later row that did not move the head does not.
 function headRow(rf) {
   const own = `belay/integrate/${rf.runId}`;
@@ -172,8 +185,25 @@ const failedTask = (i, ids) => {
 // The plan that fixes a merge's failure on task `w`: the plan `w` acts under when it has a fix step (`fix: builder`), else null (no plan, no fix step, or `w` not done).
 // The one definition mergeAction and the plan's integrate step share: a red head the plan does not carry must be an exception, never a step that ends done.
 const fixingPlan = (w, planFor) => { const P = w && w.state === 'done' ? planFor(w) : null; return P && P.plan.fix === 'builder' ? P : null; };
+// What the integrate step of `work` ends with when an earlier life of the run merged it and could not say so (policy-exec.cjs sweep) and its head is red: null when the plan's fix
+// step takes that red, or the work landed before the one that failed; else the error of the live step (policy-steps-run.cjs integrate, policy-merge-batch.cjs), whose wake tells the orchestrator.
+function redLeft(row, work, byId, planFor) {
+  if (!row || row.state !== 'evaluated' || row.passed !== false || !work) return null;
+  const ids = Array.isArray(row.task_ids) ? row.task_ids : [work.id], blamed = failedTask(row, ids), root = byId.get(blamed) && rootOf(byId.get(blamed), byId);
+  if ((!root || root.id !== work.id) && ids.indexOf(work.id) < ids.indexOf(blamed)) return null;
+  const P = planFor(work);
+  const fixable = !!P && P.plan.fix === 'builder';
+  return fixable && fixingPlan(byId.get(blamed), planFor) ? null : redError(row, blamed, fixable);
+}
+// The error of an integrate step on a red head that nothing carries: with the task whose check failed when the step's own plan has a fix step (`fixable`), and marked when belay's
+// default time limit is all that failed. The wake words come from it (policy-wakes.cjs E8).
+function redError(row, blamed, fixable) {
+  const time = FW.moreTime(row.checks); // `run`: a merge check of the run is among them, which is given more time elsewhere than a task's
+  return fixable || time ? `E_RED_HEAD: ${row.id} ${String(row.head_sha || '').slice(0, 7)} ${blamed}${time ? ` default_timeout${time === 'run' ? ' run' : ''}` : ''}` : `integration ${row.id} checks failed`;
+}
 // An integration the plan made that stopped on a conflict, or whose checks failed, and no newer integration names its tasks.
-// -> { kind, integration, task (the one to fix), root, rev, step, worker, ... } | the same with { cap: true, used, max } | null.
+// -> { kind, integration, task (the one to fix), root, rev, step, worker, ... } | the same with { cap: true, used, max } | with { no_start } (a merge check that cannot start: no builder
+// can fix it, so no step is due, the branch stays held and E5 tells the orchestrator, until a later merge into the run's branch passes with the task on it) | null.
 // `planFor(task)`: { plan, rev } or null (policy-exec.cjs planOf).
 function mergeAction(i, rf, planFor) {
   if (i.acted_by !== 'policy') return null;
@@ -183,12 +213,16 @@ function mergeAction(i, rf, planFor) {
   // Superseded means a later merge of THAT task (task_ids are cumulative: a later row names the earlier tasks it carries). A later red merge that names it does not lift a failure.
   const tid = conflict ? ((i.conflict && i.conflict.task_id) || ids[0]) : failedTask(i, ids);
   if (rf.integrations.some((o) => o.id !== i.id && began(o) > began(i) && (Array.isArray(o.task_ids) ? o.task_ids : []).includes(tid) && (conflict || (moved(o, rf) && o.passed !== false && !require('../core/integration-checks.cjs').unfinishedOf(o.checks).length)))) return null; // a later merge that did not finish its checks lifts nothing
+  const ns = conflict ? null : CS.firstNoStart(i.checks); // answered by a merge that only runs the replaced checks on the same head too, which `moved` does not count
+  if (ns && rf.integrations.some((o) => began(o) > began(i) && o.into_branch === i.into_branch && o.passed === true && (Array.isArray(o.task_ids) ? o.task_ids : []).includes(tid))) return null;
   const w = rf.byId.get(tid);
   const P = fixingPlan(w, planFor);
   if (!P) return null;
   const root = rootOf(w, rf.byId);
   const batch = [...new Set((Array.isArray(i.merged) ? i.merged : []).filter((m) => m && m.by_this_call === true).map((m) => rootIdOf(rf, m.task_id)))]; // the works this call landed together
   const base = { kind: conflict ? 'conflict' : 'checks', integration: i, task: w, root, rev: P.rev, batch, cause: conflict ? 'integrate conflict' : 'integration checks failed' };
+  // The orchestrator replaced the check, and the new one started and failed: that merge is the orchestrator's own, which the plan does not carry, so the halt's words say how to repair it.
+  if (ns) return { ...base, no_start: ns.name, ...(rf.integrations.some((o) => began(o) > began(i) && o.into_branch === i.into_branch && o.state === 'evaluated' && o.passed === false && !CS.firstNoStart(o.checks) && (Array.isArray(o.task_ids) ? o.task_ids : []).includes(tid)) ? { failed_since: true } : {}) };
   // Already answered: a merge fix (fix_conflict, fix_checks) was claimed for THIS integration and its fix is out or done (and the retry follows it). Its round is the one
   // that spent the cap, so the same conflict must not read as one the cap stops; the cap is for a NEW conflict or failure after the fix. Not answered once the fix is
   // cancelled, or has been out longer than ANSWER_MAX_MS without finishing.
@@ -199,7 +233,8 @@ function mergeAction(i, rf, planFor) {
     const ref = claim.row_ref || '';
     const fix = (/^task:/.test(ref) ? rf.byId.get(ref.slice(5)) : /^lease:/.test(ref) ? rf.tasks.find((t) => t.lease && t.lease.id === ref.slice(6)) : null)
       || rf.tasks.find((t) => t.repairs && t.acted_by === 'policy' && t.trigger && t.trigger.id === i.id && rootOf(t, rf.byId).id === root.id) || null;
-    const out = claim.outcome === 'started' ? rf.now - Number(claim.at || 0) <= ANSWER_MAX_MS : !!fix && fix.state !== 'cancelled' && (fix.state === 'done' || rf.now - Number(claim.at || 0) <= ANSWER_MAX_MS);
+    const recent = rf.now - Math.max(Number(claim.at || 0), Number(rf.caps.since || 0)) <= ANSWER_MAX_MS; // nobody works while a run is ended: that time does not count
+    const out = claim.outcome === 'started' ? recent : !!fix && fix.state !== 'cancelled' && (fix.state === 'done' || recent);
     if (out) return { ...base, answered: true };
   }
   const wf = require('./step-wait.cjs').waitingFix(rf, conflict ? 'fix_conflict' : 'fix_checks', i.id, root.id); // a fix this step wrote and waits to hand over is its round already: neither a second one nor the cap
@@ -208,6 +243,9 @@ function mergeAction(i, rf, planFor) {
   if (conflict ? !conflictLeft(rf, root.id) : !left(rf, root.id)) return { ...base, ...cap(rf, root.id, base.cause, conflict ? ((i.conflict && i.conflict.files) || []).slice(0, 3).join(', ') : (Array.isArray(i.checks) ? i.checks.filter((c) => c && c.passed === false).map((c) => require('./digest-result.cjs').cmdOf(c)).join('; ') : '')) }; // the digest's naming: a node --test check names its test files
   return { ...base, step: conflict ? 'fix_conflict' : 'fix_checks', worker: handBy(w) };
 }
+
+// The claim that took this fix step for the integration, whatever version of its row the claim names; one put back (E_PAUSED, E_NOT_NOW) took nothing.
+const mergeFixClaim = (rf, step, id) => rf.steps.find((s) => s.step === step && s.trigger_table === 'integration' && s.trigger_id === id && !reopened(s)) || null;
 
 // An integration the plan made whose checks did not finish in the call's budget, none really failed, and that is the newest to move the run's branch: its unfinished
 // checks are run again alone in a call of their own (rerun_merge), once for each integration (a row that a rerun_merge wrote is not run again: E13 wakes).
@@ -250,25 +288,49 @@ function mergeFixOf(rf, rootId) {
   const f = s ? rf.byId.get(s.row_ref.slice(5)) : null;
   return f && f.state === 'done' ? f : null;
 }
-// A done work whose judged head is its base (it committed nothing), or whose judged content is not all committed: integrate merges only a commit.
+// A done work whose judged head is its base (it committed nothing), or whose judged content is not all committed: integrate merges only a commit. Of a fix only the second is
+// read: its branch has the work's commits, and a fix may rightly change nothing. The ask itself (a commit fix) is never asked again.
 function noCommit(x) {
-  const r = x && x.results; const base = x && x.worktree && x.worktree.base_sha;
-  if (!x || x.state !== 'done' || x.repairs || isReviewTask(x) || !r || r.trigger !== 'release' || !x.handoff || !(Number(r.evaluated_at) >= Number(x.handoff.at))) return null;
+  const r = x && x.results; const base = x && !x.repairs && x.worktree && x.worktree.base_sha;
+  if (!x || x.state !== 'done' || COF.isCommitFix(x) || isReviewTask(x) || !r || r.trigger !== 'release' || !x.handoff || !(Number(r.evaluated_at) >= Number(x.handoff.at))) return null;
   if (base && r.head_sha === base) return `nothing new on your branch since ${String(base).slice(0, 8)}`;
   if (r.uncommitted === true) return `uncommitted changes (${(r.uncommitted_paths || []).slice(0, 3).join(', ')})`;
   return null;
 }
-const commitFixOf = (rf, x) => { const s = rf.steps.filter((k) => k.step === 'fix_commit' && k.task_id === x.id && (k.outcome === 'done' || k.outcome === 'superseded') && /^task:/.test(k.row_ref || '')).pop(); return s ? rf.byId.get(s.row_ref.slice(5)) : null; };
-// Review and merge of such a work wait until its commit fix is done.
-const commitHeld = (x, rf) => !!noCommit(x) && !(commitFixOf(rf, x) && commitFixOf(rf, x).state === 'done');
-// -> { step: 'fix_commit', worker, spec } | { cap: true, ... } | null; taken once per work (the fix task is the round, a `repairs` row).
+// The step is claimed on the task it asks about (its trigger); for a fix its `task_id` is the root work, as for every other fix task.
+const asksOf = (rf, x) => rf.steps.filter((s) => s.step === 'fix_commit' && (s.trigger_id || s.task_id) === x.id && !reopened(s));
+// The ask made for `x`: the task an ended step names, else by its own origin (a step that ended in an exception, or was put back before it handed the ask over, has written it too).
+const commitFixOf = (rf, x) => { const s = asksOf(rf, x).filter((k) => (k.outcome === 'done' || k.outcome === 'superseded') && /^task:/.test(k.row_ref || '')).pop(); return (s && rf.byId.get(s.row_ref.slice(5))) || COF.askFor(rf.tasks, x.id); };
+// Whether the run has moved past a done fix, so it is not asked to commit any more: it is merged, a review judges it, or a later fix of the work stands (a run upgraded in the middle has such fixes).
+function movedPast(x, rf) {
+  if (x.integration && x.integration.state === 'merged') return true;
+  const root = rootIdOf(rf, x.id);
+  return rf.tasks.some((t) => t.id !== x.id && t.state !== 'cancelled' && (isReviewTask(t) ? (t.depends_on || []).includes(x.id)
+    : !!t.repairs && !COF.isCommitFix(t) && Number(t.created_seq) > Number(x.created_seq) && rootIdOf(rf, t.id) === root));
+}
+// Review and merge of such a work wait until its commit fix is done. A fix (`P`: its plan) waits only while the ask is owed or out: no plan to ask, or an ask that was cancelled or failed, holds nothing.
+function commitHeld(x, rf, P = null) {
+  if (!noCommit(x)) return false;
+  const f = commitFixOf(rf, x);
+  if (!x.repairs) return !(f && f.state === 'done');
+  if (movedPast(x, rf)) return false;
+  if (f) return f.state !== 'done' && f.state !== 'cancelled';
+  const taken = asksOf(rf, x);
+  return taken.length ? taken.some((s) => s.outcome === 'started') : !!P && P.fix === 'builder';
+}
+// The done fix of work `x` that waits for its commit, or null. `planOf(task)`: the task's plan or null.
+const heldFixOf = (x, rf, planOf) => rf.tasks.find((t) => t.repairs && t.state === 'done' && rootIdOf(rf, t.id) === x.id && commitHeld(t, rf, planOf(t))) || null;
+// What the ask says of files a check or test left or changed. The commit comes first, so that git restore cannot lose the builder's own edits, and a tracked file is never deleted.
+// A Codex worker is told something else (policy-rounds-run.cjs CODEX_WORDS): belay commits its whole tree.
+const LEFTOVERS = 'Commit everything that is yours first. Then look at what git status still lists. A tracked file that only a check or test changed: put it back with git restore <file>, never delete it. A new file: delete it only if your own run of a check just created it. If you are not sure about a file, leave it as it is and name it in your hand-back.';
+// -> { step: 'fix_commit', worker, spec } | { cap: true, ... } | null; taken once per work (the fix task is the round, a `repairs` row) and once per fix (no round).
 function commitAction(x, P, rf) {
   const why = noCommit(x);
-  if (!why || P.fix !== 'builder' || rf.steps.some((s) => s.step === 'fix_commit' && s.task_id === x.id && !reopened(s))) return null;
-  if (!left(rf, x.id)) return capFact(rf, x.id, 'no commit since base', why);
-  return { step: 'fix_commit', worker: handBy(x), spec: `Task ${x.id} was handed back done, but ${why}: commit your work in your worktree (git add, git commit), run your checks, and release the task again.` };
+  if (!why || P.fix !== 'builder' || asksOf(rf, x).length || (x.repairs && movedPast(x, rf))) return null;
+  if (!x.repairs && !left(rf, x.id) && !COF.askFor(rf.tasks, x.id)) return capFact(rf, x.id, 'no commit since base', why); // an ask already written is its round: the retake hands it over (step-wait.cjs carry)
+  return { step: 'fix_commit', worker: handBy(x), spec: `Task ${x.id} was handed back done, but ${why}: commit your work in your worktree (git add, git commit), run your checks, and release the task again. ${LEFTOVERS}` };
 }
-const isMergeFix = (rf, t) => rf.steps.some((s) => MERGE_FIX_STEPS.has(s.step) && s.row_ref === `task:${t.id}`) || require('./step-wait.cjs').isMergeSideFix(t); // a merge fix still waiting to be handed over, or landed unnamed, is one too: by the task's own origin
+const isMergeFix = (rf, t) => rf.steps.some((s) => MERGE_FIX_STEPS.has(s.step) && s.row_ref === `task:${t.id}`) || COF.isCommitFix(t) || require('./step-wait.cjs').isMergeSideFix(t); // a merge fix still waiting to be handed over, or landed unnamed, is one too: by the task's own origin
 
 // The text of a merge-side fix task (the spec): belay's facts only.
 function mergeSpec(m, runId) {
@@ -277,10 +339,11 @@ function mergeSpec(m, runId) {
     const files = i.conflict && Array.isArray(i.conflict.files) ? i.conflict.files.slice(0, 10).join(', ') : '';
     return `Integrate conflict: task ${m.task.id} conflicts with ${branch}${files ? ` in ${files}` : ''}. In your worktree, merge or rebase ${branch} into your branch and resolve the conflicts, run your checks, commit, and release.`;
   }
-  const bad = (Array.isArray(i.checks) ? i.checks : []).filter((c) => c && c.passed === false).map((c) => `${Array.isArray(c.argv) ? require('../core/check-dedup.cjs').label(c.argv, 120) : '?'}${c.exit_code != null ? ` exit ${c.exit_code}` : ''}`); // a worker must be able to RUN the command: the whole line, cut in the middle past its limit (the short form is for wakes and the digest)
+  const failed = (Array.isArray(i.checks) ? i.checks : []).filter((c) => c && c.passed === false);
+  const bad = failed.map((c) => `${Array.isArray(c.argv) ? require('../core/check-dedup.cjs').label(c.argv, 120) : '?'} ${FW.endOf(c)}`.trim()); // a worker must be able to RUN the command: the whole line, cut in the middle past its limit (the short form is for wakes and the digest)
   const b = Array.isArray(m.batch) ? m.batch : [];
   const together = b.length > 1 ? ` This merge landed ${b.length} works together (${b.slice(0, 20).join(', ')}${b.length > 20 ? `, and ${b.length - 20} more` : ''}): the failure may come from any of them, so look at what each changed.` : '';
-  return `Integration checks failed on the merged head (${branch}, with task ${m.task.id} and the other merged work in it), not necessarily in your own tree: ${clean(bad.join('; ') || 'no check ran', 500)}.${together} In your worktree, first merge ${branch} into your branch (that reproduces the failure), make those checks pass, commit, and release.`;
+  return `Integration checks failed on the merged head (${branch}, with task ${m.task.id} and the other merged work in it), not necessarily in your own tree: ${clean(bad.join('; ') || 'no check ran', 500)}.${together} In your worktree, first merge ${branch} into your branch (that reproduces the failure), make those checks pass, commit, and release.${FW.mergeLimit(failed)}`;
 }
 
 // The run's release_failed events (an evaluation that ended with no result), each with the task it was for; [] when there is no ledger read or it fails.
@@ -314,4 +377,4 @@ function cutOff(unread, workers, inHand, recorded) {
     .map((t) => ({ id: `cut:${t.id}:${t.handoff.at}`, cut: true, kind: 'release_failed', code: t.handoff.commit && t.handoff.commit.error ? 'E_COMMIT' : 'E_NOT_STARTED', task_id: t.id, worker_id: t.handoff.by, run_id: t.run_id, written_at: Number(t.handoff.at), seq: Number(t.seq) || 0, message: JSON.stringify({ by: 'the worker ended before its hand-back was evaluated', seq: Number(t.seq) || 0 }) }));
 }
 
-module.exports = { rootIdOf, rerunMergeAction, headRow, blamedOf, failedTask, fixingPlan, conflictTasks, waitingIds, redOf, RERUN_STEPS, commitAction, commitHeld, noCommit, readFailures, ctxOf, capsOf, action, flakyDue, mergeAction, mergeFixOf, isMergeFix, mergeSpec, stepRounds, used, left, failing, checkName, ROUND_STEPS, MERGE_FIX_STEPS, SENDING, STEP_NAMES, REASK_MAX };
+module.exports = { rootIdOf, rerunMergeAction, headRow, blamedOf, failedTask, fixingPlan, redLeft, redError, conflictTasks, waitingIds, redOf, RERUN_STEPS, commitAction, commitHeld, heldFixOf, noCommit, LEFTOVERS, readFailures, ctxOf, capsOf, action, flakyDue, mergeAction, mergeFixClaim, mergeFixOf, isMergeFix, mergeSpec, stepRounds, used, left, failing, checkName, ROUND_STEPS, MERGE_FIX_STEPS, SENDING, STEP_NAMES, REASK_MAX };

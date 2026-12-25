@@ -1,7 +1,7 @@
 'use strict';
 require('../helpers/temp-root.cjs').enforceSafeTemp(process.env);
-// notices-searchlog.test.cjs — the retrieval failures only the search log records (a reranker that failed mid-run, a heavy tier that fell behind,
-// an embedder that died, a refused search) are notices: pure over log rows, and through the built CLI over a planted store.
+// notices-searchlog.test.cjs — the retrieval failures only the search log records (an embedder that died,
+// a refused search) are notices: pure over log rows, and through the built CLI over a planted store.
 
 const { test } = require('node:test');
 const assert = require('node:assert');
@@ -16,28 +16,20 @@ const RUN = 'run-sl';
 const row = (seq, at, failed) => ({ seq, written_at: at, message: JSON.stringify({ v: 1, fallback: failed ? { failed } : null }) });
 
 test('searchLogEvents: one event per failed stage and code, counted, with what belay did and the next step; a clean search says nothing', () => {
-  const rr = { mode: 'rerank', code: 'E_RERANK', message: 'the rerank stage failed (timeout)' };
-  const ev = searchLogEvents([row(1, 1000, null), row(2, 2000, [rr]), row(3, 3000, [rr]),
-    row(4, 4000, [{ mode: 'heavy_behind', code: 'E_TIER_BEHIND', message: '74 notes are not yet embedded' }]),
-    row(5, 5000, [{ mode: 'semantic', code: 'E_MODEL_ABSENT', message: 'the embedder process exited' }, { mode: 'refused', code: 'E_SEMANTIC_REQUIRED', message: 'paused' }])], RUN);
-  assert.deepStrictEqual(ev.map((e) => e.kind).sort(), ['search_heavy_behind_failed', 'search_refused_failed', 'search_rerank_failed', 'search_semantic_failed']);
-  const r = ev.find((e) => e.stage === 'rerank');
+  const down = { mode: 'semantic', code: 'E_MODEL_ABSENT', message: 'the embedder process exited' };
+  const ev = searchLogEvents([row(1, 1000, null), row(2, 2000, [down]), row(3, 3000, [down]),
+    row(4, 4000, [{ mode: 'rerank', code: 'E_RERANK', message: 'timeout' }]), // a stage only an older belay had
+    row(5, 5000, [{ mode: 'refused', code: 'E_SEMANTIC_REQUIRED', message: 'paused' }])], RUN);
+  assert.deepStrictEqual(ev.map((e) => e.kind).sort(), ['search_refused_failed', 'search_rerank_failed', 'search_semantic_failed']);
+  const r = ev.find((e) => e.stage === 'semantic');
   assert.strictEqual(r.searches, 2);
   assert.strictEqual(r.ts, 2000);
   assert.strictEqual(r.last_ts, 3000);
-  assert.match(r.text, /2 searches .*rerank stage fail.*E_RERANK.*fusion order/);
+  assert.match(r.text, /2 searches .*semantic stage fail.*E_MODEL_ABSENT.*keyword half only/);
   assert.ok(r.options.length === 1 && r.retrieval === true && r.run_id === RUN);
-  assert.match(ev.find((e) => e.stage === 'semantic').text, /keyword half only/);
   assert.match(ev.find((e) => e.stage === 'refused').text, /1 search in this run had a refusal.*E_SEMANTIC_REQUIRED/);
   assert.deepStrictEqual(searchLogEvents([row(1, 1, null)], RUN), []);
   assert.deepStrictEqual(searchLogEvents([{ seq: 1, written_at: 1, message: 'not json' }], RUN), []);
-});
-
-test('searchLogEvents: only the heavy failure the run row already tells is left out; a different code is named', () => {
-  const rows = [row(1, 1, [{ mode: 'heavy_embed', code: 'E_X', message: 'down' }]), row(2, 2, [{ mode: 'heavy_embed', code: 'E_Y', message: 'other' }])];
-  assert.strictEqual(searchLogEvents(rows, RUN).length, 2);
-  const left = searchLogEvents(rows, RUN, { heavyFallbackCodes: ['E_X'] });
-  assert.deepStrictEqual(left.map((e) => e.code), ['E_Y']);
 });
 
 test('searchLogState: off unless the levers of the run row turned the log on', () => {
@@ -56,9 +48,9 @@ test('notices through the CLI: a failed stage and a refusal in the run\'s search
     try {
       const ins = db.prepare("INSERT INTO memory_event(id, run_id, kind, ok, code, message, bytes, written_at, written_by) VALUES (?, ?, 'search', ?, ?, ?, 1, ?, 'orchestrator')");
       const now = Date.now();
-      ins.run('me-1', RUN, 1, null, row(0, 0, [{ mode: 'rerank', code: 'E_RERANK', message: 'timeout' }]).message, now - 2000);
+      ins.run('me-1', RUN, 1, null, row(0, 0, [{ mode: 'semantic', code: 'E_MODEL_ABSENT', message: 'gone' }]).message, now - 2000);
       ins.run('me-2', RUN, 0, 'E_PAUSED', row(0, 0, [{ mode: 'refused', code: 'E_PAUSED', message: 'run is paused' }]).message, now - 1000);
-      ins.run('me-3', 'another-run', 1, null, row(0, 0, [{ mode: 'rerank', code: 'E_RERANK', message: 'x' }]).message, now - 500);
+      ins.run('me-3', 'another-run', 1, null, row(0, 0, [{ mode: 'keyword', code: 'E_NO_INDEX', message: 'x' }]).message, now - 500);
     } finally { db.close(); }
     const lv = new DatabaseSync(`${dataDir}/memory.db`); // the hint is shown for a run whose memory could search
     try { lv.prepare('UPDATE run SET memory_levers = ? WHERE id = ?').run('{"notes":true}', RUN); } finally { lv.close(); }
@@ -70,7 +62,7 @@ test('notices through the CLI: a failed stage and a refusal in the run\'s search
     const tx = spawnSync(process.execPath, [CLI, 'notices', RUN, '--data', dataDir], { cwd: ROOT, windowsHide: true, encoding: 'utf8' });
     assert.ok(tx.stdout.replace(/\s+/g, ' ').includes(SEARCH_LOG_OFF_FOOTER), tx.stdout);
     const kinds = j.events.map((e) => e.kind).filter((k) => k.startsWith('search_')).sort();
-    assert.deepStrictEqual(kinds, ['search_refused_failed', 'search_rerank_failed'], 'only this run\'s rows');
+    assert.deepStrictEqual(kinds, ['search_refused_failed', 'search_semantic_failed'], 'only this run\'s rows');
   } finally { cleanup(dir); }
 });
 

@@ -161,12 +161,12 @@ async function memoryIndexCheck(dataDir) {
   }
 }
 
-function applyFix(checks) {
+function applyFix(checks, makeDir) {
   const fixed = [];
   for (const c of checks) {
     if (!c.fixable || c.verdict === OK) continue;
     if (c.check === 'data-dir') {
-      fs.mkdirSync(c.path, { recursive: true });
+      makeDir(c.path);
       c.verdict = OK;
       c.evidence = `${c.path} did not exist and --fix created it`;
       c.fixed = true;
@@ -259,16 +259,18 @@ function runConfigCheck(found, cwd) {
 
 // belay cuts each worker's tree from a commit: with no repository, or one with no commit, the plan's first build fails. A project whose plan
 // is off can run without git. `parsed` is the run's own parse (its worktree is the folder a run uses), or null. Read from .git's files; no git process.
-function repositoryCheck(found, cwd, parsed) {
+function repositoryCheck(found, cwd, parsed, dataDir) {
   const R = require('./repo-state.cjs');
+  const FC = require('./first-commit.cjs');
   const dir = parsed ? parsed.worktree : found.found ? found.dir : C.writeDirOf(cwd);
   const r = R.repoState(dir);
   const planOff = !!parsed && !parsed.levers.policy_default;
   if (!planOff && !statOf(require('../core/git-safe.cjs').gitPath())) return row('repository', ERROR, 'git was not found on PATH, and belay builds each task in its own git worktree: install Git for Windows, then open a new terminal', { path: dir, state: 'git_not_found' });
-  if (r.state === 'no_commit') return row('repository', ERROR, `${R.NO_COMMIT_MESSAGE} (in ${dir})`, { path: dir, fix: R.FIRST_COMMIT.join(' && '), state: r.state });
-  if (r.state === 'no_git' && !planOff) {
-    const steps = ['git init', ...(!found.found || dir === found.dir ? ['belay init --gitignore'] : []), ...R.FIRST_COMMIT]; // belay init keeps the run store, which is beside the config, out of the commit
-    return row('repository', ERROR, `${dir} is not in a git repository: belay builds each task in its own worktree, cut from a commit. In ${dir}, run ${steps.map((c) => `\`${c}\``).join(', then ')}`, { path: dir, fix: steps.join(' && '), state: r.state });
+  if (r.state === 'no_commit' || (r.state === 'no_git' && !planOff)) {
+    const a = FC.firstCommit({ dir, dataDir, cwd });
+    const steps = r.state === 'no_git' ? ['git init', ...a.steps] : a.steps;
+    const says = r.state === 'no_git' ? FC.noGitMessage(a, dir) : `${FC.noCommitMessage(a)} (in ${dir})`;
+    return row('repository', ERROR, says, { path: dir, fix: `${a.by_hand ? `${a.by_hand}; then ` : ''}${FC.listed(steps)}`, fix_commands: steps, ...(a.by_hand ? { fix_first: a.by_hand } : {}), state: r.state }); // one command at a time: Windows PowerShell 5.1 has no &&, and with ; a failed ignore step would not stop the git add
   }
   const what = { no_git: 'not a git repository: this project has the plan off, so a run works, with no worker trees', detached: `HEAD is detached at ${(r.sha || '').slice(0, 12)}: trees are cut from that commit`, branch: `on ${r.ref}, which has a commit`, unknown: 'the repository layout is not one doctor reads; belay will find out when it cuts a tree' }[r.state];
   return row('repository', OK, what, { path: dir, state: r.state });
@@ -297,10 +299,10 @@ async function run(ctx) {
   const refused = C.effective(found, 'data_dir', { dataDirOverride: C.overrideOf(ctx) }).refused;
   const dataDir = refused ? C.dataDirOf(found, { ...ctx, dataDir: `${found.dir}/${C.KEYS.data_dir.default}`, dataDirGiven: true }) : C.dataDirOf(found, ctx);
   const { rows: runConfig, parsed } = runConfigCheck(found, ctx.cwd);
-  const checks = [...configChecks(found), ...pricesChecks(found), ...runConfig, repositoryCheck(found, ctx.cwd, parsed), identityCheck(found, ctx.cwd, parsed),...(refused ? [row('config-data-dir', ERROR, refused, { path: found.path })] : []), ...storeChecks(dataDir), ...substrateChecks(found), ...embedderChecks(found), await memoryIndexCheck(dataDir), memoryProjectCheck(found), spawnRegisterCheck()];
+  const checks = [...configChecks(found), ...pricesChecks(found), ...runConfig, repositoryCheck(found, ctx.cwd, parsed, dataDir), identityCheck(found, ctx.cwd, parsed),...(refused ? [row('config-data-dir', ERROR, refused, { path: found.path })] : []), ...storeChecks(dataDir), ...substrateChecks(found), ...embedderChecks(found), await memoryIndexCheck(dataDir), memoryProjectCheck(found), spawnRegisterCheck()];
 
   const { state, blocking } = markExpected(checks, found, dataDir);
-  const fixed = ctx.fix ? applyFix(checks) : [];
+  const fixed = ctx.fix ? applyFix(checks, (dir) => require('./first-commit.cjs').makeDataDir(dir, found, ctx)) : [];
 
   const counts = { ok: 0, missing: 0, error: 0 };
   for (const c of checks) counts[c.verdict] = (counts[c.verdict] || 0) + 1;
@@ -338,4 +340,4 @@ async function run(ctx) {
   return { code: 0, text: lines.join('\n'), json: payload };
 }
 
-module.exports = { run, markExpected };
+module.exports = { run, markExpected, runConfigCheck };

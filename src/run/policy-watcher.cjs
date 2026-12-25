@@ -26,16 +26,16 @@ function createPolicyWatcher({ core, runId, enabled = false, dataDir = null }) {
     const ints = core.integration && core.integration.list ? await core.integration.list({}).then((r) => (r && r.integrations) || [], (e) => { bad(e); return []; }) : [];
     const steps = stepLog ? await stepLog.read().then((r) => r || [], (e) => { bad(e); return []; }) : [];
     const failures = await RF.readFailures(core, runId, tasks);
-    let runFailed = false;
-    const run = core.run && core.run.get ? await core.run.get({}).then((r) => (r && r.run) || null, (e) => { runFailed = true; if (!RR.isRefusal(e)) unreadable = true; return null; }) : null; // the fix caps the rounds are counted against; a failed read is unknown caps, not the default
+    let runFailed = false, life = null; // life: the present life of a run that was carried on (policy-return.cjs)
+    const run = core.run && core.run.get ? await core.run.get({}).then((r) => { life = require('./policy-return.cjs').lifeOf(r); return (r && r.run) || null; }, (e) => { runFailed = true; if (!RR.isRefusal(e)) unreadable = true; return null; }) : null; // the fix caps the rounds are counted against; a failed read is unknown caps, not the default
     const { revisions, failed: revisionsFailed } = await readRevisionsStatus(core.policy, runId, tasks);
     // The executor lists a relaunch from the worker rows of a dead builder (and the kill mark of an operator's own kill); the stall predicate asks due() the
     // same question, so it needs the same rows. Read only while a task a builder may have left open exists, as the executor does.
     let workers;
     const RLN = require('./policy-relaunch.cjs'), byId = new Map(tasks.map((t) => [t.id, t]));
-    if (core.worker && core.worker.list && RLN.mayNeed(tasks.filter((t) => t.run_id === runId), steps, runId, (t) => rootOf(t, byId))) workers = await core.worker.list({}).then((r) => (r && r.workers) || [], (e) => { bad(e); return undefined; });
+    if (core.worker && core.worker.list && (life || RLN.mayNeed(tasks.filter((t) => t.run_id === runId), steps, runId, (t) => rootOf(t, byId)))) workers = await core.worker.list({}).then((r) => (r && r.workers) || [], (e) => { bad(e); return undefined; });
     const KM = require('../core/kill-mark.cjs');
-    return { runId, tasks, integrations: ints, steps, failures, ...(run ? { run } : {}), rounds: { caps: runFailed ? { max: null, hard: null } : RF.capsOf(run) }, ...(workers ? { workers } : {}), ...(workers && dataDir ? { isKilled: (w) => KM.isKilled(dataDir, w.id, w.pid, w.pid_created) } : {}), ...(revisions ? { revisions } : {}), ...(revisionsFailed ? { revisionsFailed } : {}), ...(readFailed || runFailed ? { readFailed: true } : {}), ...((readFailed || runFailed) && !unreadable ? { refusedOnly: true } : {}) };
+    return { runId, tasks, integrations: ints, steps, failures, ...(run ? { run } : {}), ...(life ? { life } : {}), rounds: { caps: runFailed ? { max: null, hard: null } : RF.capsOf(run) }, ...(workers ? { workers } : {}), ...(workers && dataDir ? { isKilled: (w) => KM.isKilled(dataDir, w.id, w.pid, w.pid_created) } : {}), ...(revisions ? { revisions } : {}), ...(revisionsFailed ? { revisionsFailed } : {}), ...(readFailed || runFailed ? { readFailed: true } : {}), ...((readFailed || runFailed) && !unreadable ? { refusedOnly: true } : {}) };
   }
   async function poll(seen) {
     if (!enabled && !(seen && seen.policyArmed)) { lastSnap = null; return []; }

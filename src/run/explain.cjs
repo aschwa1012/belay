@@ -60,7 +60,7 @@ const liftsOf = (h) => {
   const a = TABLE[cellOf(h)];
   if (!a) return null;
   if (spent(h) && (h.step !== 'fix' || canFix(h))) return h.step === 'fix' ? ['fix'] : h.step === 'integrate' ? ['review'] : []; // a failed fix step with no fix left to make keeps the cell's words below
-  return a.filter((x) => (x !== 'fix' || (h.kind === 'E2' ? h.fixable === true : h.refuted === true)) && !(x === 'amend_plan' && spent(h)));
+  return a.filter((x) => (x !== 'fix' || (h.kind === 'E2' ? h.fixable === true : h.refuted === true)) && !(x === 'amend_plan' && (spent(h) || h.planAmended === true))); // `planAmended` (amend-halts.cjs): a plan amend was just made on this task and the halt still stands
 };
 // The exit after each such step, in the wake's few words. After a failed fix step nothing assigns a fix made without a worker, so the fix names one; after a failed
 // fix_checks the exit is a repair task made by hand (task_create with repairs: it lifts the halt as any fix of the work the orchestrator makes does), which no
@@ -81,7 +81,7 @@ function halts(exs, tasks, runId) {
     seen.add(`${t.id} ${e.exception}`);
     const origin = e.exception === 'escalation' && e.detail && e.detail.task && byId.get(e.detail.task) ? byId.get(e.detail.task) : t; // an escalation is answered on the task that escalated (a fix, a review), not on its root
     const via = origin === t ? null : origin.repairs ? 'fix' : origin.acceptance && origin.acceptance.verdict === true ? 'review' : 'fix';
-    out.push({ task: t.id, kind: e.exception, step: e.exception === 'E8' ? e.field : null, state: origin.state, merged: mergedOf(origin), fixable: !!t.review && t.review.state === 'refuted' && (t.review.fix_hard_cap_left == null || t.review.fix_hard_cap_left > 0), refuted: !!t.review && t.review.state === 'refuted' && t.review.rounds_left !== 0, capped: !!t.review && t.review.state === 'refuted' && t.review.fix_hard_cap_left != null && t.review.fix_hard_cap_left <= 0, on: origin !== t ? origin.id : null, via, capSpent: !!t.review && t.review.fix_hard_cap_left != null && t.review.fix_hard_cap_left <= 0, noTree: !(origin.worktree && origin.worktree.path && !origin.worktree.removed_at), ...(e.exception === 'E8' && /^E_RED_HEAD/.test(String((e.detail && e.detail.error) || '')) ? { redHead: true } : {}) });
+    out.push({ task: t.id, kind: e.exception, step: e.exception === 'E8' ? e.field : null, state: origin.state, merged: mergedOf(origin), fixable: !!t.review && t.review.state === 'refuted' && (t.review.fix_hard_cap_left == null || t.review.fix_hard_cap_left > 0), refuted: !!t.review && t.review.state === 'refuted' && t.review.rounds_left !== 0, capped: !!t.review && t.review.state === 'refuted' && t.review.fix_hard_cap_left != null && t.review.fix_hard_cap_left <= 0, on: origin !== t ? origin.id : null, via, capSpent: !!t.review && t.review.fix_hard_cap_left != null && t.review.fix_hard_cap_left <= 0, noTree: !(origin.worktree && origin.worktree.path && !origin.worktree.removed_at), ...(e.exception === 'E8' && /^E_RED_HEAD/.test(String((e.detail && e.detail.error) || '')) ? { redHead: true, ...(/ default_timeout( run)?$/.test(e.detail.error) ? { timeOnly: / run$/.test(e.detail.error) ? 'run' : 'task' } : {}) } : {}), ...(e.detail && e.detail.no_start ? { noStart: e.detail.failed_since ? 'failed' : e.detail.merge ? 'merge' : e.detail.run_level ? 'run' : 'task' } : {}) });
   }
   return out.sort((a, b) => (a.task < b.task ? -1 : a.task > b.task ? 1 : a.kind < b.kind ? -1 : 1));
 }
@@ -90,7 +90,17 @@ const UNKNOWN = 'belay can name no act that lifts it'; // a halt the table has n
 const orList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} or ${xs[xs.length - 1]}` : xs[0]);
 // The words for one halt's lifts: "lifted by re-assign or cancel, or plan amend". The acts made on the task itself come first as one group (named `(the fix)` when the
 // halt is answered on a fix or review filed under its root), then the plan amend (of the root work when so filed), a fix and a review.
+// A check whose command cannot start (core/check-start.cjs): other acts lift the halt too, but the same check stops the next evaluation, so the words name the one that helps.
+// `failed`: the merge check was replaced and the new one failed in the orchestrator's own merge, so what is left is a repair no step of the plan makes, as for any head nothing fixes.
+const HEAD_REPAIR = 'lifted by an integrate that passes with it: task_create tree_of it, task_assign, then integrate';
+const NO_START_EXIT = {
+  task: 'lifted by an acceptance amend to a command that can start, then task_evaluate',
+  run: 'lifted by task_evaluate, once merge_checks (locked: ask the user) can start',
+  merge: 'lifted by an integrate that passes, once merge_checks (locked: ask the user) can start',
+  failed: HEAD_REPAIR,
+};
 function phrase(h) {
+  if (h.noStart) return NO_START_EXIT[h.noStart];
   if (h.kind === 'E3' && !h.via) { // a conflict no step fixes: the conflict fix (a plan amend retakes nothing, tests/run/merge-step-exits.test.cjs), where task_create can make it
     if (h.noTree) return 'its tree is removed, so the conflict fix (tree_of) is refused'; // task_create tree_of is E_PRECONDITION; no remedy is claimed (a hand merge can land a commit nobody evaluated)
     if (h.capSpent) return 'lifted by adding fix: builder to its plan'; // task_create with repairs is E_FIX_ROUNDS (fix hard cap spent); the plan's own conflict fix is no fix round
@@ -98,13 +108,15 @@ function phrase(h) {
   }
   const acts = liftsOf(h);
   if (!acts) return UNKNOWN;
-  if (h.redHead) return 'lifted by an integrate that passes with it: task_create tree_of it, task_assign, then integrate'; // a head nothing fixes: only a later passing merge that carries the task answers it
+  if (h.timeOnly) return `lifted by ${require('./failure-words.cjs').TIME_WAY[h.timeOnly]}`;
+  if (h.redHead) return HEAD_REPAIR; // a head nothing fixes: only a later passing merge that carries the task answers it
   if (spent(h) && (h.step !== 'fix' || acts.includes('fix'))) return `lifted by ${STEP_EXIT[h.step]}`;
   const on = acts.filter((a) => ON_TASK.has(a)).map((a) => ACT[a]);
   const items = [...(on.length ? [`${orList(on)}${h.via ? ` (the ${h.via})` : ''}`] : []), ...acts.filter((a) => !ON_TASK.has(a)).map((a) => wordOf(a, h))];
   // A declared fix hard cap that is spent: the amend lifts the halt and nothing can follow it, since the core refuses every fix task for the work (fix_from_review and task_create with repairs alike).
   // No act of the orchestrator's moves the work then, so the words send the question to the user.
   const dead = h.kind === 'E2' && h.capped === true ? '; no fix can be made (hard cap spent): ask the user' : '';
+  if (!items.length) return `this amend does not lift it${dead}`; // only after a plan amend that was the one act the table holds
   return `lifted by ${items.length > 2 ? `${items.slice(0, -1).join(', ')}, or ${items[items.length - 1]}` : items.length === 2 ? `${items[0]}, or ${items[1]}` : items[0]}${dead}`;
 }
 // The lift words for a list of halts: one phrase when they agree, else each phrase under the kinds it holds for.
@@ -129,10 +141,12 @@ function escalationActs(nonself) {
   const handed = ALL5.filter((a) => !always.includes(a) && cells.every((per) => per[0].includes(a))); // per[0] is the released cell of each kind of task: the state where the hand-back still stands
   return { always, handed };
 }
-// The wake's exit sentences, longest first (the quoted reason gives way before these do).
-function escalationExits(nonself) {
+// The wake's exit sentences, longest first (the quoted reason gives way before these do). `planTask`: the id of the task whose plan the amend is made on, named when the
+// wake has room for it; without it the words still say whose plan it is (this task's, or the root work's).
+function escalationExits(nonself, planTask = null) {
   const { always, handed } = escalationActs(nonself);
-  const a = nonself ? "an amend of the root work's plan" : 'a plan amend', as = nonself ? 'root plan amend' : 'plan amend';
+  const a = planTask ? `a plan amend of ${planTask}` : nonself ? "an amend of the root work's plan" : 'a plan amend of this task';
+  const as = planTask ? `plan amend of ${planTask}` : nonself ? 'root plan amend' : 'own plan amend';
   const h = orList(handed.map((x) => SHORT[x]));
   const so = handed.length > 1 ? 'so do' : 'so does';
   if (!always.length) return [UNKNOWN];

@@ -6,7 +6,7 @@ import { clusters } from './wrap'
 
 // The estimated cost of one archive review, once the batch study has produced one. Null until then: the confirm says so.
 export const REVIEW_COST_ESTIMATE_USD: number | null = null
-// A question waits this long for its answer (the review's start button, a Memory menu button's second press); after it, or after any other press, it is gone.
+// A question waits this long for its answer (the review's start button); after it, or after any other press, it is gone.
 export const CONFIRM_MS = 8000
 
 // belay's `notes_held` notice (a standing count while any hold waits) and its `review_running` / `review_ended` notices (the store-level

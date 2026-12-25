@@ -7,14 +7,12 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 const { setup, PROJECT, RUNS } = require('./lifecycle-env.cjs');
 const { callerFor } = require('./helpers.cjs');
-const RP = require('../../src/core/retrieval-profiles.cjs');
-const provider = require('../../src/core/rerank-provider.cjs');
-const SL = require('../../src/core/search-log.cjs');
+const { DEFAULT_MODEL } = require('../../src/core/models.cjs');
+const SL= require('../../src/core/search-log.cjs');
 const { search } = require('../../src/core/memory-search.cjs');
 const { Engine } = require('../../src/core/engine.cjs');
 
 const NS = `project/${PROJECT}`;
-const RR = 'fake/log-reranker';
 let T, notes, OWN;
 const FIX = [[1, 0, 0], [0.9, 0.436, 0], [0.7, 0.714, 0], [0.2, 0.98, 0]];
 before(async () => {
@@ -28,47 +26,38 @@ const events = (kind = 'search') => T.store.db.prepare('SELECT * FROM memory_eve
 const detail = (ev) => JSON.parse(ev.message);
 const args = (over = {}) => ({ namespaces: [NS], query: 'where is the loader', query_embedding: [1, 0, 0], embedding_model: 'm', mode: 'semantic', k: 3, ...over });
 
-test('an owner-served search writes one search event with the caller, tier, query, ranks before and after, stage times and fallback', async () => {
-  provider.register(RR, { rerank: async (req) => ({ scores: req.docs.map((d, i) => ({ id: d.id, score: i })), model: RR, device: 'cpu', ms: 1 }) });
-  try {
-    const before = events().length;
-    const caller = T.who.tool('plain');
-    const tier = { profile: 'custom', embedder: RP.NANO, reranker: RR, device: 'cpu', depth: 4 };
-    const r = await search(OWN, caller, args(), { tier });
-    assert.deepStrictEqual(r.results.map(x => x.id), [notes[3], notes[2], notes[1]]);
-    const evs = events();
-    assert.strictEqual(evs.length, before + 1, 'exactly one row');
-    const ev = evs[evs.length - 1];
-    assert.strictEqual(ev.kind, 'search');
-    assert.strictEqual(ev.ok, 1);
-    assert.strictEqual(ev.run_id, RUNS.plain);
-    assert.deepStrictEqual(JSON.parse(ev.row_ids), [notes[3], notes[2], notes[1], notes[0]], 'the ranked candidate ids');
-    const d = detail(ev);
-    assert.strictEqual(d.v, 1);
-    assert.strictEqual(d.role, 'orchestrator');
-    assert.strictEqual(d.worker_id, null);
-    assert.deepStrictEqual(d.tier, { profile: 'custom', embedder: RP.NANO, reranker: RR, device: 'cpu' });
-    assert.strictEqual(d.query, 'where is the loader');
-    assert.strictEqual(d.mode, 'semantic');
-    assert.deepStrictEqual(d.namespaces, [NS]);
-    assert.deepStrictEqual(d.ranks, [
-      { id: notes[3], before: 4, after: 1 }, { id: notes[2], before: 3, after: 2 }, { id: notes[1], before: 2, after: 3 }, { id: notes[0], before: 1, after: 4 },
-    ]);
-    assert.ok(Number.isInteger(d.ms.semantic) && Number.isInteger(d.ms.rerank) && Number.isInteger(d.ms.total));
-    assert.strictEqual(d.fallback, null);
-    assert.strictEqual(ev.bytes, Buffer.byteLength(ev.message) + Buffer.byteLength(ev.row_ids));
-  } finally { provider.unregister(RR); }
+test('an owner-served search writes one search event with the caller, embedder, query, ranks, stage times and fallback', async () => {
+  const before = events().length;
+  const caller = T.who.tool('plain');
+  const r = await search(OWN, caller, args());
+  assert.deepStrictEqual(r.results.map(x => x.id), [notes[0], notes[1], notes[2]]);
+  const evs = events();
+  assert.strictEqual(evs.length, before + 1, 'exactly one row');
+  const ev = evs[evs.length - 1];
+  assert.strictEqual(ev.kind, 'search');
+  assert.strictEqual(ev.ok, 1);
+  assert.strictEqual(ev.run_id, RUNS.plain);
+  assert.deepStrictEqual(JSON.parse(ev.row_ids), notes, 'the ranked candidate ids, past the page');
+  const d = detail(ev);
+  assert.strictEqual(d.v, 1);
+  assert.strictEqual(d.role, 'orchestrator');
+  assert.strictEqual(d.worker_id, null);
+  assert.deepStrictEqual(d.tier, { embedder: DEFAULT_MODEL });
+  assert.strictEqual(d.query, 'where is the loader');
+  assert.strictEqual(d.mode, 'semantic');
+  assert.deepStrictEqual(d.namespaces, [NS]);
+  assert.deepStrictEqual(d.ranks, notes.map((id, i) => ({ id, before: i + 1, after: i + 1 })));
+  assert.ok(Number.isInteger(d.ms.semantic) && Number.isInteger(d.ms.total));
+  assert.strictEqual(d.fallback, null);
+  assert.strictEqual(ev.bytes, Buffer.byteLength(ev.message) + Buffer.byteLength(ev.row_ids));
 });
 
-test('a fallback and its cause are in the row, a long query is cut, and a secret in the query is scrubbed', async () => {
-  const tier = { profile: 'custom', embedder: RP.NANO, reranker: RR, device: 'cpu', depth: 4 };
-  await search(OWN, T.who.tool('plain'), args({ query: 'lorem ipsum dolor '.repeat(300) }), { tier });
+test('a failed half and its cause are in the row, a long query is cut, and a secret in the query is scrubbed', async () => {
+  await search(OWN, T.who.tool('plain'), args({ mode: 'hybrid', query: 'the and of '.repeat(300) }));
   const d = detail(events().pop());
   assert.strictEqual(d.query.length, SL.QUERY_MAX);
   assert.strictEqual(d.query_cut, true);
-  assert.strictEqual(d.fallback.failed[0].mode, 'rerank', 'no provider is registered for the reranker');
-  assert.strictEqual(d.fallback.failed[0].code, 'E_RERANK');
-  assert.strictEqual(d.ms.rerank >= 0, true);
+  assert.deepStrictEqual([d.fallback.failed[0].mode, d.fallback.failed[0].code], ['keyword', 'E_QUERY_SHORT'], 'only stopwords: the keyword half has nothing to rank');
   await search(OWN, T.who.tool('plain'), args({ query: 'how to log in with token=abcdef0123456789abcdef0123456789 please' }));
   const s = detail(events().pop());
   assert.ok(!s.query.includes('abcdef0123456789abcdef0123456789'), 'the secret is scrubbed from the logged query');
@@ -117,7 +106,7 @@ test('the index is logged with kind index by the owner, and not from a copy', as
   assert.strictEqual(d.for_worker, 'w-idx', 'the harness names the worker it builds the index for');
   assert.strictEqual(d.query, 'loader');
   assert.deepStrictEqual(d.ranks.map(x => x.id), out.row_ids);
-  assert.strictEqual(d.tier.embedder, RP.NANO);
+  assert.strictEqual(d.tier.embedder, DEFAULT_MODEL);
 });
 
 test('the cap prunes the oldest runs first, keeps the newest, and keeps the counter equal to what is stored', async () => {
@@ -126,7 +115,7 @@ test('the cap prunes the oldest runs first, keeps the newest, and keeps the coun
   const sum = () => Number(T.store.db.prepare("SELECT COALESCE(SUM(bytes), 0) AS n FROM memory_event WHERE kind IN ('search', 'index')").get().n);
   const runsLeft = () => T.store.db.prepare("SELECT DISTINCT run_id FROM memory_event WHERE kind = 'search' ORDER BY run_id").all().map(r => r.run_id);
   const write = (run, n, capMb) => {
-    for (let i = 0; i < n; i++) SL.record(OWN, callerFor('operator', { run_id: run }), { kind: 'search', tier: { embedder: RP.NANO }, query: `q ${run} ${i} ${'y'.repeat(400)}`, ranks: [{ id: 'a', before: 1, after: 1 }], ms: { total: 1 }, capMb });
+    for (let i = 0; i < n; i++) SL.record(OWN, callerFor('operator', { run_id: run }), { kind: 'search', embedder: DEFAULT_MODEL, query: `q ${run} ${i} ${'y'.repeat(400)}`, ranks: [{ id: 'a', before: 1, after: 1 }], ms: { total: 1 }, capMb });
   };
   const CAP = 0.01; // MB, about 10.5 KB: each row is about 700 bytes
   const settle = () => new Promise(r => setImmediate(r));
@@ -165,7 +154,7 @@ test('the prune is one DELETE at one cut-off, run after the write returns', asyn
   const real = T.store.p.bind(T.store);
   T.store.p = (sql) => { const st = real(sql); if (/^DELETE FROM memory_event/.test(sql)) return { run: (...a) => { deletes.push(sql); return st.run(...a); } }; return st; };
   try {
-    const write = (run, n) => { for (let i = 0; i < n; i++) SL.record(OWN, callerFor('operator', { run_id: run }), { kind: 'search', tier: {}, query: `q ${run} ${i} ${'y'.repeat(400)}`, ranks: [], capMb: 0.01 }); };
+    const write = (run, n) => { for (let i = 0; i < n; i++) SL.record(OWN, callerFor('operator', { run_id: run }), { kind: 'search', query: `q ${run} ${i} ${'y'.repeat(400)}`, ranks: [], capMb: 0.01 }); };
     write('p-a', 8); write('p-b', 8); write('p-c', 8);
     assert.strictEqual(deletes.length, 0, 'no delete inside the writes');
     await new Promise(r => setImmediate(r));
@@ -188,8 +177,8 @@ test('a worker cannot attribute an index row to another worker: the logged worke
 });
 
 test('the search log is off by default: a run without memory.search_log writes no search or index row, and turning it on in the levers does', async () => {
-  const ST = require('../../src/core/search-tier.cjs');
-  assert.strictEqual(ST.leversOfSearch(OWN, T.who.tool('propose')).search_log, false, 'the default');
+  const SC = require('../../src/core/search-candidates.cjs');
+  assert.strictEqual(SC.leversOfSearch(OWN, T.who.tool('propose')).search_log, false, 'the default');
   const s0 = events().length, i0 = events('index').length;
   await search(OWN, T.who.tool('propose'), args());
   await OWN.handle('memory.index', { caller: { ...T.who.harness('propose') }, query: 'loader', worker_id: 'w-off' });
@@ -218,21 +207,18 @@ test('the hand-back duplicate check (findMatches) is an internal search and is n
   assert.strictEqual(events().length, before);
 });
 
-test('a non-score order records no ranks; the rank list is capped by k and the depth', async () => {
+test('a non-score order records no ranks; a page of one still records the places of the ranked results', async () => {
   await search(OWN, T.who.tool('plain'), args({ order: 'newest' }));
   assert.deepStrictEqual(detail(events().pop()).ranks, []);
-  await search(OWN, T.who.tool('plain'), args({ k: 1 }), { levers: { rerank_depth: 1 } });
-  assert.strictEqual(detail(events().pop()).ranks.length, 1);
+  await search(OWN, T.who.tool('plain'), args({ k: 1 }));
+  assert.strictEqual(detail(events().pop()).ranks.length, notes.length);
 });
 
-test('the fallback messages in the log are scrubbed too', async () => {
-  provider.register(RR, { rerank: async () => { throw new Error('auth failed with token=abcdef0123456789abcdef0123456789'); } });
-  try {
-    await search(OWN, T.who.tool('plain'), args(), { tier: { profile: 'custom', embedder: RP.NANO, reranker: RR, device: 'cpu', depth: 4 } });
-    const ev = events().pop();
-    assert.ok(!ev.message.includes('abcdef0123456789abcdef0123456789'));
-    assert.doesNotThrow(() => JSON.parse(ev.message));
-  } finally { provider.unregister(RR); OWN._rerankFallback = null; }
+test('the fallback messages in the log are scrubbed too', () => {
+  SL.record(OWN, T.who.tool('plain'), { kind: 'search', query: 'q', fallback: { failed: [{ mode: 'semantic', code: 'E_INTERNAL', message: 'auth failed with token=abcdef0123456789abcdef0123456789' }] } });
+  const ev = events().pop();
+  assert.match(detail(ev).fallback.failed[0].message, /auth failed/);
+  assert.ok(!ev.message.includes('abcdef0123456789abcdef0123456789'));
 });
 
 test('memory.events without kinds leaves the search log out; kinds names it', async () => {
@@ -241,12 +227,6 @@ test('memory.events without kinds leaves the search log out; kinds names it', as
   assert.ok(!all.some(e => e.kind === 'search' || e.kind === 'index'));
   const asked = (await T.E.handle('memory.events', { caller, kinds: ['search', 'index'] })).events;
   assert.ok(asked.length > 0 && asked.every(e => e.kind === 'search' || e.kind === 'index'));
-});
-
-test('the rerank bound is clamped under the MCP tool timeout', () => {
-  const ST = require('../../src/core/search-tier.cjs');
-  assert.strictEqual(ST.leversOfSearch(T.E, T.who.tool('plain'), { rerank_bound_ms: 600000 }).rerank_bound_ms, 110000);
-  assert.strictEqual(ST.leversOfSearch(T.E, T.who.tool('plain'), { rerank_bound_ms: 500 }).rerank_bound_ms, 500);
 });
 
 test('a search the engine refused is logged with ok 0, the refusal code and no ranks, and still throws; an internal one is not logged', async () => {

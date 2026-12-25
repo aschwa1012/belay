@@ -101,6 +101,24 @@ test('an error turn followed by the process dying is one turn_end and one death,
   assert.match(wakeText(out.events[1]), /died during turn 1/);
 });
 
+test('a failed Codex turn: the cause is read from the words in Codex\'s program file, other words give none, and a process belay is stopping has no failed turn', () => {
+  const causeOf = (message, w = {}) => { const te = turnError.ofFailed({ turns: 2, ...w }, { error: { message } }); return te && [te.turn, te.cause || null]; };
+  for (const m of ['You\u2019ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits', 'You\'ve hit your usage limit for x. Switch to another model now', 'Your workspace is out of credits. Add credits to continue.', 'You hit your spend cap set in your workspace.', 'Quota exceeded. Check your plan and billing details.']) assert.deepStrictEqual(causeOf(m), [3, 'usage_limit'], m);
+  for (const m of ['Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.', 'unexpected status 401 Unauthorized: x']) assert.deepStrictEqual(causeOf(m), [3, 'sign_in'], m);
+  assert.deepStrictEqual(causeOf('The \'gpt-6.1-x\' model is not supported when using Codex with a ChatGPT account.'), [3, 'model_refused']);
+  for (const m of ['exceeded retry limit, last status: 429 Too Many Requests', 'Selected model is at capacity. Please try a different model.', '']) assert.deepStrictEqual(causeOf(m), [3, null], m);
+  assert.strictEqual(causeOf('You\'ve hit your usage limit.', { stopRequested: true }), null);
+});
+
+test('the wake of a death in a failed Codex turn keeps the cause within the budget, and names the leases or Codex\'s message when there is room', () => {
+  const textOf = (id, turn_error, released) => wakeText(diff({ [id]: { turns: 1, state: 'running' } }, [row(id, 1, 5, { state: 'dead', pid_alive: false, exit_code: 1, exit_signal: null, turn_error, ...(released ? { leases_released: released } : {}) })]).events[0]);
+  const lease = [{ lease_id: UUID, task_id: 't1' }];
+  assert.match(textOf('cx', { turn: 2, subtype: null }), /^belay: worker cx died during turn 2 in an error, exit code 1\. Codex's message: worker_last_reply\./);
+  assert.match(textOf('cx', { turn: 2, subtype: null, cause: 'sign_in' }, lease), /\(sign-in failed\).*on task t1; open/);
+  const long = textOf(LONG_ID, { turn: 99999, subtype: null, cause: 'sign_in' }, [...lease, ...lease]);
+  assert.ok(Buffer.byteLength(long, 'utf8') <= RE.WAKE_TEXT_MAX && long.includes('(sign-in failed)'), long);
+});
+
 test('the interactive publisher says it: same wake id, same kind, the error head in the text', async () => {
   const pipe = process.platform === 'win32' ? `\\\\.\\pipe\\belay-test-wake-${crypto.randomBytes(5).toString('hex')}` : path.join(os.tmpdir(), `belay-test-wake-${crypto.randomBytes(5).toString('hex')}.sock`);
   const s = { rows: [row('w1', 0, 1)] };

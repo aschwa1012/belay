@@ -27,12 +27,12 @@ test('--set writes several keys with one rename and returns each old and new val
   const dir = project();
   try {
     fs.writeFileSync(file(dir), JSON.stringify({ memory: { project: 'acme' } }));
-    const r = await run(dir, ['--set', 'memory.routing', '{"reviewer":"gpu-rerank"}', '--set', 'memory.routing_cpu', '{"reviewer":"cpu-rerank"}', '--set', 'mod.band', 'minimal']);
+    const r = await run(dir, ['--set', 'memory.index_max_notes', '4', '--set', 'memory.held_visibility', 'warn', '--set', 'mod.band', 'minimal']);
     assert.strictEqual(r.code, 0, r.text);
-    assert.deepStrictEqual(r.json.keys, ['memory.routing', 'memory.routing_cpu', 'mod.band']);
-    assert.deepStrictEqual(r.json.results.map((x) => [x.key, x.old.value, x.new.value]), [['memory.routing', null, { reviewer: 'gpu-rerank' }], ['memory.routing_cpu', null, { reviewer: 'cpu-rerank' }], ['mod.band', 'two-lines', 'minimal']]);
+    assert.deepStrictEqual(r.json.keys, ['memory.index_max_notes', 'memory.held_visibility', 'mod.band']);
+    assert.deepStrictEqual(r.json.results.map((x) => [x.key, x.old.value, x.new.value]), [['memory.index_max_notes', 5, 4], ['memory.held_visibility', 'withhold', 'warn'], ['mod.band', 'two-lines', 'minimal']]);
     assert.strictEqual(r.json.created, false);
-    assert.deepStrictEqual(read(dir), { memory: { project: 'acme', routing: { reviewer: 'gpu-rerank' }, routing_cpu: { reviewer: 'cpu-rerank' } }, mod: { band: 'minimal' } });
+    assert.deepStrictEqual(read(dir), { memory: { project: 'acme', index_max_notes: 4, held_visibility: 'warn' }, mod: { band: 'minimal' } });
     assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['.git', 'belay.config.json'], 'no temp file left');
   } finally { clean(dir); }
 });
@@ -75,7 +75,7 @@ test('an unknown key or a bad value refuses the whole set', async () => {
   const dir = project();
   try {
     fs.writeFileSync(file(dir), '{}');
-    for (const argv of [['--set', 'mod.pane', 'docked', '--set', 'nope.key', 'x'], ['--set', 'mod.pane', 'docked', '--set', 'mod.band', 'sideways'], ['--set', 'mod.pane', 'docked', '--set', 'memory.rerank_depth', '999']]) {
+    for (const argv of [['--set', 'mod.pane', 'docked', '--set', 'nope.key', 'x'], ['--set', 'mod.pane', 'docked', '--set', 'mod.band', 'sideways'], ['--set', 'mod.pane', 'docked', '--set', 'memory.index_max_notes', '999']]) {
       const r = await run(dir, argv);
       assert.strictEqual(r.code, 2, JSON.stringify(argv));
       assert.strictEqual(fs.readFileSync(file(dir), 'utf8'), '{}', 'the good first pair was not written either');

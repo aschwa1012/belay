@@ -10,7 +10,7 @@ const head = (s) => (typeof s !== 'string' ? s : s.length <= SPEC_HEAD ? s : `${
 // One line per check, as the release wake names them: `command npm test exit 1`, `files_within_owned`, `verdict`; a check that
 // timed out or is marked flaky says so, so neither fact is lost from a listing.
 const timedOut = (c) => c.timed_out === true || !!(c.detail && c.detail.timed_out === true);
-const label = (c) => `${c.kind === 'command' ? `command ${Array.isArray(c.argv) ? c.argv.slice(0, 3).join(' ') : '?'}${c.exit_code != null ? ` exit ${c.exit_code}` : ''}` : c.kind}${timedOut(c) ? ' timed out' : ''}${c.flaky ? ' flaky' : ''}${Array.isArray(c.concurrent) && c.concurrent.length ? ` (ran beside ${c.concurrent.length} other evaluation${c.concurrent.length === 1 ? '' : 's'})` : ''}`;
+const label = (c) => `${c.kind === 'command' ? `command ${Array.isArray(c.argv) ? c.argv.slice(0, 3).join(' ') : '?'}${c.exit_code != null ? ` exit ${c.exit_code}` : ''}` : c.kind}${timedOut(c) ? ` ${require('../core/failing-check.cjs').limitWords(c)}` : ''}${c.flaky ? ' flaky' : ''}${Array.isArray(c.concurrent) && c.concurrent.length ? ` (ran beside ${c.concurrent.length} other evaluation${c.concurrent.length === 1 ? '' : 's'})` : ''}`;
 
 // The fields of a check's detail that are receipts rather than reasons: where it ran, what was null, the full file lists.
 // `cwd` is the worktree the answer already names; a null says nothing. A passing check also loses what only a failure needs:
@@ -199,7 +199,7 @@ function integrate(row) {
   }
   if (Array.isArray(row.checks)) {
     const names = checkNames(row.checks);
-    out.checks = row.checks.map(({ cwd, ...c }, i) => {
+    out.checks = row.checks.map(({ cwd, left_files, ...c }, i) => { // left_files is the row's own check_leftovers
       if (c.passed === true) return { check: names[i], passed: true, ...(c.task_ids && c.task_ids.length ? { task_ids: c.task_ids } : {}), ...(c.source ? { source: c.source } : {}), ...(c.run_level ? { run_level: true } : {}), ...(Array.isArray(c.covered) && c.covered.length ? { also_covers: checkNames(c.covered) } : {}), ...(c.reused_from ? { reused_from: c.reused_from } : {}) };
       const k = { check: names[i] };
       for (const [f, v] of Object.entries(c)) if (!(v === null && f === 'spawn_error')) k[f] = v;

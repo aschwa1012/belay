@@ -34,7 +34,8 @@ const lessMemory = (l) => { const o = { ...l }; for (const k of ['memory_levers'
 
 function go(prompt, specExtra, envExtra = {}) {
   const dir = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-run-levers-')));
-  fs.mkdirSync(`${dir}/wt`);
+  fs.mkdirSync(`${dir}/wt/.git`, { recursive: true });
+  fs.writeFileSync(`${dir}/wt/.git/HEAD`, `${'a'.repeat(40)}\n`); // read as a repository with a commit: without one the levers carry a warning
   fs.writeFileSync(`${dir}/prompt.txt`, prompt);
   const specPath = `${dir}/spec.json`;
   fs.writeFileSync(specPath, JSON.stringify({
@@ -263,6 +264,19 @@ test('memory levers: a removed key is ignored with a warning that names the key 
   assert.strictEqual(parseLevers({ memory: { alpha: 0.7 } }).memory_warnings, undefined, 'no warning without a removed key');
 });
 
+test('memory levers: the removed search levers never stop a run, whatever their value, and those set in one place give one warning that names them all', () => {
+  const set = { profile: 'gpu-rerank', profile_cpu: 'nonsense', embedder: 7, reranker: null, routing: { reviewer: 'x' }, routing_cpu: [], rerank_depth: -1, rerank_bound_ms: 'soon', on_heavy_failure: 'pause', on_heavy_behind: 'wait', vram_headroom_gb: 99 };
+  const config = { path: 'C:/p/belay.config.json', memory: { ...set, index_max_notes: 4 } };
+  const l = parseLevers({}, { config });
+  assert.ifError(l.error);
+  assert.strictEqual(l.memory_levers.index_max_notes, 4, 'the levers beside them still count');
+  assert.strictEqual(l.memory_warnings.length, 1);
+  for (const k of Object.keys(set)) assert.ok(l.memory_warnings[0].includes(`memory.${k}`) && !(k in l.memory_levers), k);
+  assert.match(l.memory_warnings[0], /notes are searched one way.*set in C:\/p\/belay\.config\.json/);
+  const both = parseLevers({ memory: { profile: 'gpu-rerank', rules: true } }, { config: { path: 'C:/p/belay.config.json', memory: { routing: null } } }).memory_warnings;
+  assert.strictEqual(both.length, 3, 'the spec, the config, and another removed key in the spec');
+});
+
 test('compact_at_tokens was removed: null is ignored with a warning that names it, any other value is refused', () => {
   const off = parseLevers({ compact_at_tokens: null });
   assert.ifError(off.error);
@@ -296,10 +310,11 @@ test('run: a removed top-level eval key refuses the spec before anything is crea
     assert.match(refused.stderr + refused.stdout, /native_memory was removed/);
     assert.ok(!fs.existsSync(`${refused.dir}/.belay`));
   } finally { cleanup(refused.dir); }
-  const warned = go('hi\n', { memory: { rules: true } }, { NO_JSON: '1' });
+  const warned = go('hi\n', { memory: { rules: true, profile: 'gpu-rerank', routing: { reviewer: 'cpu-rerank' } } }, { NO_JSON: '1' });
   try {
     assert.strictEqual(warned.status, 0, warned.stderr);
     assert.match(warned.stderr, /belay: warning: memory.rules was removed and is ignored/);
+    assert.match(warned.stderr, /belay: warning: memory.profile and memory.routing were removed and are ignored/);
   } finally { cleanup(warned.dir); }
 });
 

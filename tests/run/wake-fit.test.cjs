@@ -23,7 +23,7 @@ const fits = (e, { ids = [], remedy = [] }) => {
   return text;
 };
 const EXIT = 'while handed back'; // every tier of the exit words has it (explain.cjs escalationExits)
-const EXIT_FULL = 'Halted: a plan amend lifts it in any state; while handed back, so do re-assign, cancel, evaluate to done or acceptance amend.';
+const EXIT_FULL = 'Halted: a plan amend of t1 lifts it in any state; while handed back, so do re-assign, cancel, evaluate to done or acceptance amend.';
 
 test('escalation: the live text, a task of its own, a fix with two ids, a review', () => {
   const t1 = fits(ex('escalation', 't2-tests', 'none', { task: 't2-tests', by: 'bld-fcb00845', kind: 'blocked', reason: 'A command (second mutation run on a scratch copy in scratch/mut, ' + LONG, planned: true }), { ids: ['t2-tests', 'bld-fcb00845'], remedy: [EXIT] });
@@ -38,6 +38,12 @@ test('escalation: the live text, a task of its own, a fix with two ids, a review
 test('escalation: a short reason is quoted whole', () => {
   const t = fits(ex('escalation', 't1', 'none', { task: 't1', by: 'w', kind: 'question', reason: 'which branch?', planned: true }), { ids: ['t1'], remedy: [EXIT_FULL] });
   assert.ok(t.includes('"which branch?"'));
+});
+
+test('escalation: the exit names the task whose plan to amend: a follow-up itself, the root work of a review', () => {
+  for (const [task, work] of [['h-orders-followup-1', 'h-orders-followup-1'], ['h-orders-review', 'h-orders']]) {
+    fits(ex('escalation', work, 'none', { task, by: 'bld-fcb00845', kind: 'question', reason: LONG, planned: true }), { ids: [task], remedy: [`plan amend of ${work}`, EXIT] });
+  }
 });
 
 test('E8: the live text keeps its code and its remedy; the middle of the error gives way', () => {
@@ -141,6 +147,7 @@ const VARIANTS = [
   ['E3', (i) => ex('E3', i.task, 'integrate', { files: 3, task: i.dt }, { table: 'integration', id: i.trig, seq: 21 }), ['Integrate conflict']],
   ['E5 could not judge', (i) => ex('E5', i.task, 'review', { executable: false, task: i.dt, left_out: `7/7 no usable verdict (task_list): ${i.rev}, ${i.wk}, ${i.shar}, ${i.by}` }, trig(i.trig)), ['(task_list)']],
   ['E5 failed', (i) => ex('E5', i.task, 'review', { task: i.dt, error: 'E_CHECKS', failing: [PLAIN.slice(0, 40), i.rev] }, trig(i.trig)), ['evaluation failed']],
+  ['E5 cannot start', (i) => ex('E5', i.task, 'none', { task: i.dt, no_start: 'pnpm', run_level: true }, trig(i.trig)), ['"pnpm"', 'cannot start', 'Replace merge_checks', 'then task_evaluate.']],
   ['E6 flaky', (i) => ex('E6', i.task, 'none', { task: i.dt, flaky: true }, trig(i.trig)), ['passed on a retry (flaky)']],
   ['E6 concurrent', (i) => ex('E6', i.task, 'none', { task: i.dt, concurrent: [{ name: PLAIN.slice(0, 50), n: 3 }] }, trig(i.trig)), ['failed beside other evaluations']],
   ['E7', (i) => ex('E7', i.task, 'none', { review: i.rev, n: 3, titles: [WIDE.slice(0, 80), PLAIN.slice(0, 40)] }, trig(i.trig)), ['holds with 3 should-fix']],
@@ -163,6 +170,8 @@ const wordsOf = (line, ids) => {
 const MIDDLE_WORDS = new Set([PLAIN, WIDE, 'so give the review to a different worker', 'the second mutation run could not finish', 'task'].join(' ').split(/\s+/).map((w) => w.replace(/^[("';:,.]+|[)"';:,.]+$/g, '')));
 const VOCAB = new Set(); // every word the builders themselves place, from builds with a one-word middle at every id length: the fixed words and their shorter tiers
 function learn() {
+  // An escalation's longest exit wordings fit only beside ids shorter than the 8 characters learned from below, so their fixed words are read from their builder.
+  for (const nonself of [false, true]) for (const t of require('../../src/run/explain.cjs').escalationExits(nonself, 'zz')) for (const w of wordsOf(t, { task: 'zz' })) VOCAB.add(w);
   const ok = { ...Object.fromEntries(ID_FIELDS.map((f) => [f, mkId(f, 8)])) };
   for (const [, build] of VARIANTS) {
     for (const L of LENGTHS) {

@@ -24,7 +24,7 @@ function busyNow(tasks, steps, runId) {
   const out = busyMap(tasks);
   const byId = new Map((tasks || []).map((t) => [t.id, t]));
   for (const s of steps || []) {
-    if (s.run_id !== runId || (s.step !== 'build' && s.step !== 'relaunch') || s.outcome !== 'started' || !s.worker_id || out.has(s.worker_id)) continue;
+    if (s.run_id !== runId || !['build', 'relaunch', 'return'].includes(s.step) || s.outcome !== 'started' || !s.worker_id || out.has(s.worker_id)) continue;
     const t = byId.get(s.task_id);
     if (t && !isReview(t) && t.state !== 'done' && t.state !== 'cancelled' && !holdsLease(t)) out.set(s.worker_id, t.id);
   }

@@ -110,7 +110,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
     // worker id for a wake), keyed by the parser's write index and removed by its own `answers_write`.
     // 5b fix round (review 2 finding 2): `wakesExpired` names a pendingWrites entry this run gave up
     // waiting on — see `expireStalePendingWrites` below.
-    wakes: [], wakesSuppressed: [], wakesExpired: [], baseline: {}, pendingWrites: [],
+    wakes: [], wakesSuppressed: [], wakesExpired: [], baseline: {}, pendingWrites: [], ...spec.history, // history: a run that goes on begins from what its earlier life left (run-history.cjs: baseline, evalSeen)
     stdinError: null,
   };
   // A write to a pipe the child has already closed fails as an asynchronous 'error' event, not a throw;
@@ -457,7 +457,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
       if (!attached || attached.ok !== true) {
         if (state.finishing) return; // already ending (e.g. the child died first)
         state.finishing = true;
-        state.endedBy = attached && attached.stage === 'pin' ? `the run's retrieval routing could not be pinned (the attach itself succeeded), so the run did not start: ${attached.error}. The orchestrator process (pid ${child.pid}) had been started for the attach; belay sent it no prompt, and the orchestrator.kill block of this receipt records the stop.` : `the run's attach write failed after this process became the store owner: ${(attached && attached.error) || 'attach refused'}`;
+        state.endedBy = `the run's attach write failed after this process became the store owner: ${(attached && attached.error) || 'attach refused'}`;
         await killChild();
         return; // the exit handler above resolves once the child actually exits
       }

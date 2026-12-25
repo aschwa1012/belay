@@ -71,8 +71,8 @@ test('a stored row that holds a removed lever key (knowledge_agent, bottle, and 
   }
   assert.deepStrictEqual(parseMemoryBlock({ knowledge_agent: false, bottle: false, bottle_bytes: 1 }).ignored, ['knowledge_agent', 'bottle', 'bottle_bytes'], 'off is accepted and named');
   assert.deepStrictEqual(parseMemoryBlock({ turn_rows: false, capture: false, summaries: 'off' }).ignored, ['capture', 'summaries', 'turn_rows'], 'so is the off value of each of the six, named');
-  const { resolveRouting } = require('../../src/core/retrieval-routing.cjs');
-  assert.doesNotThrow(() => resolveRouting({ levers: { ...DEFAULTS, knowledge_agent: true, bottle: true, bottle_bytes: 65536, capture: true, summaries: 'mechanical' }, agentTypes: ['coder'] }), 'a raw stored block reaches the routing resolver');
+  const search = { ...DEFAULTS, alpha: 0.7, profile: 'gpu-balanced', routing: { reviewer: 'gpu-rerank' }, rerank_depth: 80, on_heavy_failure: 'pause' };
+  assert.deepStrictEqual(await leversFor(coreWith(JSON.stringify(search)), 'r'), { ...DEFAULTS, alpha: 0.7 }, 'so is a row of a run that had chosen a search setup');
 });
 
 test('leversFor: a runId other than the core\'s own run is refused, not answered with the caller\'s levers', async () => {

@@ -25,7 +25,7 @@ const { callWorkerAdapter, pauseBoundMs, resumeBoundMs } = require('./adapter-pi
 const { closeRunWorkers, workersClosedBlock, finalizeCut } = require('./run-close.cjs');
 const { createEmbedderGuard } = require('../run/embedder-guard.cjs');
 const { beforeResume } = require('./run-before-resume.cjs');
-const { liveRunRow, liveRunMessage, refuseReused } = require('./run-live-guard.cjs');
+const { liveRunRow, liveRunMessage, refuseReused, refuseUsedIds } = require('./run-live-guard.cjs');
 const { attachMemory, substituteLevers, stripMarkers, countReviewRounds } = require('./run-levers.cjs');
 const fwd = (p) => String(p).split('\\').join('/');
 
@@ -85,8 +85,11 @@ async function run(ctx) {
   }
   const modeRefusal = RI.refusal(mode, parsed);
   if (modeRefusal) return usageError(modeRefusal);
+  const dataDir = C.dataDirOf(found, ctx), FC = require('./first-commit.cjs');
   const repo = require('./repo-state.cjs').repoState(parsed.worktree); // a repository with no commit fails at the first worker tree: refuse before anything is created
-  if (repo.state === 'no_commit') return usageError(`${require('./repo-state.cjs').NO_COMMIT_MESSAGE} (${parsed.worktree})`);
+  const first = () => FC.firstCommit({ dir: parsed.worktree, dataDir, cwd: ctx.cwd });
+  if (repo.state === 'no_commit') return usageError(`${FC.noCommitMessage(first())} (${parsed.worktree})`);
+  if (repo.state === 'no_git' && parsed.levers.policy_default) parsed.levers.warnings = [...(parsed.levers.warnings || []), `${FC.noGitMessage(first(), parsed.worktree)}, then start a new run. This run can research, but a task that builds will fail`]; // not refused: research works without git
   // ADR 0031: the counts say what the orchestrator was actually told; the receipt never claims a cap it was not.
   // An interactive run has no timeout (refused above), so its prompt is told none (L3).
   parsed.promptWarnings = shipped ? [] : require('./run-prompt-check.cjs').checkPrompt({ promptText: parsed.promptText, promptFile: parsed.promptFile, mode, levers: parsed.levers, timeoutMs: parsed.timeout_ms }); // a stale copy of the template: a warning, never a refusal
@@ -101,7 +104,7 @@ async function run(ctx) {
   parsed.levers.substituted = sub.substituted;
   const ce = mode === 'interactive' ? makeConsole() : null; // decision 6: the close can see a SIGHUP that arrives during it
   require('../run/exe-discovery.cjs').exportConfigured(found, C.effective); // config claude_exe/codex_exe reach every child
-  const passError = require('./pass-env.cjs').exportFrom(found); // the variables the user lets checks and git hooks have
+  const passError = require('./pass-env.cjs').exportFrom(found); // the variables the user lets agents, checks and git hooks have
   if (passError) return usageError(passError);
   const apiKey = require('./run-api-key.cjs').begin(ak, found, { json: ctx.json }); // the user's opt-in to API-key billing (flag or own variable, never a file): decided, said once on stderr, and the environment the children inherit set to match
   if (apiKey.error) return usageError(apiKey.error);
@@ -113,7 +116,6 @@ async function run(ctx) {
   if (parsed.levers.warnings && !ctx.json) process.stderr.write(parsed.levers.warnings.map((w) => `belay: warning: ${w}\n`).join('')); // removed run keys and config names no run reads, ignored
   if (parsed.levers.memory_warnings && !ctx.json) process.stderr.write(parsed.levers.memory_warnings.map((w) => `belay: warning: ${w}\n`).join('')); // removed keys, ignored; under --json the receipt's levers carry them
   if (parsed.promptWarnings.length && !ctx.json) process.stderr.write(`${parsed.promptWarnings.map((w) => `belay: warning: ${w.message}`).join('\n')}\n`); // once; under --json the receipt's prompt_warnings carries it
-  const dataDir = C.dataDirOf(found, ctx);
   const orchestratorDir = parsed.orchestratorDirRaw || fwd(path.join(os.tmpdir(), 'belay-run', parsed.runId));
   if (orchestratorDir === dataDir || orchestratorDir.startsWith(`${dataDir}/`)) {
     return usageError(`orchestrator_dir ${orchestratorDir} must not be inside the data dir ${dataDir} (api.md §1)`);
@@ -122,7 +124,7 @@ async function run(ctx) {
   const noRun = CO.refuseEarly({ flag: cont, runIdGiven: parsed.runIdGiven, dataDir });
   if (noRun) return usageError(noRun);
   // Mode W: the data dir is created here, once every usage error above has already returned.
-  fs.mkdirSync(dataDir, { recursive: true });
+  FC.makeDataDir(dataDir, found, ctx);
 
   const t0 = Date.now();
   const DT = require('../run/drive-tmp.cjs');
@@ -174,7 +176,7 @@ async function run(ctx) {
       workerId, method: 'worker.pause', params: { worker_id: workerId, caller, ...(reason ? { reason } : {}) }, boundMs: pauseBoundMs(),
     }),
     resumeWorker: (workerId, caller) => callWorkerAdapter(core, dataDir, {
-      workerId, method: 'worker.resume', params: { worker_id: workerId, caller }, boundMs: resumeBoundMs(),
+      workerId, method: 'worker.resume', params: { worker_id: workerId, caller, with_run: true }, boundMs: resumeBoundMs(),
     }),
   });
   const opCaller = { role: 'operator', run_id: parsed.runId, pid: process.pid };
@@ -232,7 +234,8 @@ async function run(ctx) {
     return { code: 1, text: renderText(receipt), json: receipt };
   }
   const reuse = await refuseReused({ core, runId: parsed.runId, cont: cont.given, refusal, renderText }) // an ended run, or one with tasks, is carried on only with --continue
-    || await CO.refuse({ core, flag: cont, runId: parsed.runId, projectDir: found.found ? found.dir : C.writeDirOf(ctx.cwd), limit: parsed.levers.budget_usd || null, refusal, renderText });
+    || await CO.refuse({ core, flag: cont, runId: parsed.runId, projectDir: found.found ? found.dir : C.writeDirOf(ctx.cwd), limit: parsed.levers.budget_usd || null, refusal, renderText })
+    || await refuseUsedIds({ core, runId: parsed.runId, plan: parsed.levers.policy_default, refusal, renderText });
   if (reuse) return reuse;
   // the embedder is warmed (or, with memory off, not) before anything is spawned; run-start-checks.cjs
   const { warm, refused } = await START.warmAtStart({ core, guard, memOff, refusal, renderText });
@@ -249,7 +252,6 @@ async function run(ctx) {
   // Step 5 (5a-2 design): run.attach is an in-process write by the owner; it cannot land on another
   // owner. `attachRow` stays null only if the write itself rejects.
   let attachRow = null;
-  let routingPin = null; // the retrieval routing the run was pinned with (run-routing.cjs), or null when it pinned nothing
   const RID = require('./run-identity.cjs').createRunIdentity(process.pid);
   // The main checkout's HEAD, fixed before the orchestrator (or any worker) exists; a spawn only reads it, and with none a reviewer's
   // spawn names why it copied nothing (silent here: a run outside a git repository has no reviews). Not inside onAttached: its git
@@ -261,8 +263,8 @@ async function run(ctx) {
   const hooksOff = ctx.json ? null : await require('../run/hooks-off.cjs').startLine({ defaults: parsed.agentDefaults, dir: parsed.worktree || projectDirNow, interactive: mode === 'interactive' });
   const limits = require('../run/agent-defaults.cjs').lostLimitsLine(parsed.agentDefaults); // said with --json too, on stderr: a limit the user set never stops applying without a word
   if (limits && ctx.json) process.stderr.write(`${limits}\n`);
-  const heldBack = ctx.json ? null : await require('./pass-env.cjs').startLine(parsed.worktree || projectDirNow);
-  for (const l of [uncommitted, hooksOff, ctx.json ? null : limits, heldBack]) if (l) RI.printer(ctx)(`${l}\n`);
+  const heldBack = ctx.json ? [] : await require('./pass-env.cjs').startLines({ defaults: parsed.agentDefaults, dir: parsed.worktree || projectDirNow });
+  for (const l of [uncommitted, hooksOff, ctx.json ? null : limits, ...heldBack]) if (l) RI.printer(ctx)(`${l}\n`);
   await require('../run/trusted-instructions.cjs').fixAnchor({ dataDir, runId: parsed.runId, projectDir: projectDirNow });
   const carried = await CO.prepare({ core, runId: parsed.runId, promptText: parsed.promptText, orchestratorDir }); // what an earlier life of this run left, told to the new orchestrator; the prompt as it is for a new run
   const harness = await require('./run-harness-facts.cjs').collect({ promptText: carried.promptText, marker: parsed.promptMarker }); // ADR 0082: once, here, so the attach waits on no git call
@@ -272,10 +274,6 @@ async function run(ctx) {
       RID.watchOrchestrator(pid); // ADR 0039: run-identity.cjs; the attach never waits on a snapshot
       attachRow = await core.run.attach({ adapter_pid: process.pid, adapter_pid_created: await RID.ownNow(), orchestrator_pid: pid, orch_effort_requested: eff.effort, max_fix_rounds: parsed.levers.max_fix_rounds, max_follow_ups: parsed.levers.max_follow_ups, max_conflict_rounds: parsed.levers.max_conflict_rounds, fix_hard_cap: parsed.levers.fix_hard_cap, fix_hard_cap_source: parsed.levers.fix_hard_cap_source, max_parallel_evaluations: parsed.levers.max_parallel_evaluations === undefined ? null : parsed.levers.max_parallel_evaluations, max_parallel_builds: parsed.levers.max_parallel_builds === undefined ? null : parsed.levers.max_parallel_builds, silent_after_ms: parsed.levers.silent_after_ms === undefined ? null : parsed.levers.silent_after_ms, allow_commit_attribution: parsed.levers.allow_commit_attribution === true ? true : null, merge_into: parsed.levers.merge_into === undefined ? null : parsed.levers.merge_into, cross_run_merge: parsed.levers.cross_run_merge === true ? true : null, ...(parsed.levers.merge_checks !== undefined ? { merge_checks: parsed.levers.merge_checks, merge_checks_locked: parsed.levers.merge_checks_locked === true } : {}), run_mode: mode, budget_usd: parsed.levers.budget_usd || null, policy_default: parsed.levers.policy_default || null, project_dir: found.found ? found.dir : C.writeDirOf(ctx.cwd), embedder_mode: parsed.levers.on_embedder_failure, harness, ...attachMemory(parsed.levers) });
       await budget.loadAttach(attachRow.run); await require('./run-api-key.cjs').record(core, apiKey, !!ce); for (const w of attachRow.warnings || []) process.stderr.write("belay run: warning: " + w + String.fromCharCode(10));
-      // ADR 0050: the routing is resolved once, here, before the orchestrator's first prompt (a heavy backlog is drained or fallen back from first).
-      try {
-        routingPin = await require('./run-routing.cjs').pinAtStart(core, { levers: parsed.levers, write: ctx.json ? null : (m) => process.stderr.write(m) }); // as the memory notice: under --json stderr carries failure receipts, so the progress goes into the receipt's retrieval block instead
-      } catch (e) { return { ok: false, stage: 'pin', error: (e && e.message) || String(e) }; } // the attach landed; the pin is what failed
       runPauseControl.adopt(attachRow.run); // the last step, with nothing awaited after it: a pause an earlier process of this run died under is held from here
       if (carried.parks) runPauseControl.bringBack(carried.parks, opCaller).catch((e) => process.stderr.write(`belay run: warning: the workers parked when the run ended could not be read: ${(e && e.message) || e}\n`));
       return { ok: true, attach: attachRow };
@@ -293,7 +291,7 @@ async function run(ctx) {
   let postFailure = null;
   let endedRow = null;
   let gotRun = null;
-  let shutdown = null, reviewWait = null;
+  let shutdown = null, reviewWait = null, mergesEnd = null;
   let stopReceipt = null;
   let closed = null;
   let memoryEnd = null, treesClosed = null, taskChecks = null, workerTemp = null;
@@ -309,7 +307,7 @@ async function run(ctx) {
       partial = await (ce ? runInteractiveOrchestrator : runOrchestrator)({
         core, runId: parsed.runId, dataDir,
         spec: {
-          worktree: parsed.worktree, promptText: carried.promptText, orchestratorDir,
+          worktree: parsed.worktree, promptText: carried.promptText, history: carried.history, orchestratorDir,
           model: parsed.model, allowedTools: parsed.allowedTools, effort: eff.effort, agentDefaults: parsed.agentDefaults,
           startupTimeoutMs: parsed.startup_timeout_ms, timeoutMs: parsed.timeout_ms,
           mcpToolTimeoutMs: parsed.mcp_tool_timeout_ms, pollMs: parsed.poll_ms, silentAfterMs: parsed.levers.silent_after_ms, // silentAfterMs: undefined unless the spec set it (orchestrator-silence.cjs: five minutes)
@@ -360,6 +358,8 @@ async function run(ctx) {
           failClose(closed.still_alive.map((w) => `worker ${w.worker_id} pid ${w.pid} is still alive after its kill${w.manual ? ` (${w.manual})` : ''}`).join(', '));
         }
       } catch (e) { failClose((e && e.message) || String(e)); }
+      mergesEnd = require('./run-merge-end.cjs').endMerges({ core, say: ctx.json ? undefined : (m) => RI.printer(ctx)(`${m}\n`) }); // a merge's checks end with the run
+      await RI.within(ce, mergesEnd, 'the end of a merge', null, () => {}); // a console that is closing keeps its time for run.end; the wait before the owner's shutdown takes what is left
       // ADR 0054 amendment 2: only now, with the adapter waited for and the workers closed, is what the orchestrator's shell left running ended.
       if (partial && typeof partial.endLeftovers === 'function') {
         try { leftovers = await partial.endLeftovers(); if (leftovers.refused.length) failClose(`could not end ${leftovers.refused.map((r) => r.pid).join(', ')} left by the orchestrator's shell: ${leftovers.refused[0].detail}`); }
@@ -404,6 +404,7 @@ async function run(ctx) {
     // ADR 0052: an archive review attached to this owner (the panel's button during the run) is waited for first; Ctrl-C or a console close cuts it.
     try { reviewWait = await require('./run-review-wait.cjs').waitForReviews({ core, fast: fastClose, ...((process.env.BELAY_TEST_MODE === '1' && ctx.reviewWaitDeps) || {}) }); } catch (e) { reviewWait = { outcome: 'error', error: (e && e.message) || String(e) }; }
     try {
+      await RI.within(ce, mergesEnd, 'the end of a merge', null, () => {}, RI.END_RESERVE_MS);
       shutdown = await RI.within(ce, core.shutdownOwner(), 'the owner shutdown', { error: 'cut by the fast close deadline' }, (m) => { postFailure = chain(postFailure, 'fast close', m); }, RI.SHUTDOWN_RESERVE_MS);
     } catch (e) {
       const msg = (e && e.message) || String(e);
@@ -470,7 +471,6 @@ async function run(ctx) {
     ended_by: endedBy, holds, polls, wakes, wakes_suppressed: wakesSuppressed, wakes_expired: wakesExpired,
     wakes_held: wakesHeld, pauses, ...(partial && partial.failed_turn ? { failed_turn: partial.failed_turn } : {}), ...(partial && partial.ended_early ? { ended_early: partial.ended_early } : {}), ...(goOn ? { continue: goOn } : {}), ...(partial && partial.stall ? { stall: partial.stall } : {}), ...(partial && partial.silence ? { orchestrator_silence: partial.silence } : {}), ...(leftovers && (leftovers.found.length || leftovers.not_taken) ? { orchestrator_leftovers: leftovers } : {}),
     stop: stopReceipt, ms: Date.now() - t0, receipt_path: null,
-    ...require('./run-routing.cjs').receiptBlock(routingPin, gotRun), // the pin as the row holds it at the end, so a fallback in force is in the receipt; under --json the start-up progress lines are here
     levers: parsed.levers, ...(apiKey.on || apiKey.ignored ? { api_key_billing: apiKey } : {}), prompt_warnings: parsed.promptWarnings, on_embedder_failure_final: guard.mode(), memory_off: guard.memoryOff(), embedder: warm, dead_trees_at_start: deadTrees, ...(endedAtStart ? { ended_at_start: endedAtStart } : {}), ...(oldScratch ? { review_scratch_at_start: oldScratch } : {}), embedder_failures: guard.events(), ...(guard.reloads().length ? { embedder_reloads: guard.reloads() } : {}), ...(embedBounds && embedBounds.length ? { embedder_bounds: embedBounds } : {}),
     review_rounds: reviewRounds.value, review_rounds_reason: reviewRounds.reason,
     workers_closed: closed ? workersClosedBlock(closed, endedRow ? (endedRow.workers_marked_dead || []) : null) : null,

@@ -221,7 +221,8 @@ function parseLevers(spec, opts = {}) {
   // A removed key the spec or the config still sets is ignored; `belay run` prints each one, naming the key and where it was set. Absent when there is none, so the receipt of an ordinary run is unchanged.
   if (mem.ignored) {
     const own = spec.memory && typeof spec.memory === 'object' ? spec.memory : {};
-    out.memory_warnings = mem.ignored.map((k) => `${ML_CORE.ignoredMessage(k)} (set in ${Object.prototype.hasOwnProperty.call(own, k) ? 'the spec' : opts.config.path})`);
+    const placeOf = (k) => (Object.prototype.hasOwnProperty.call(own, k) ? 'the spec' : opts.config.path);
+    out.memory_warnings = [...new Set(mem.ignored.map(placeOf))].flatMap((p) => ML_CORE.ignoredMessages(mem.ignored.filter((k) => placeOf(k) === p)).map((m) => `${m} (set in ${p})`));
   }
   if (derived) out.memory_project = { name: derived.name, source: derived.source, derived: true }; // the receipt names the project and where it came from
   // Notes default on but need a project: say so when there is none. Not enumerable, so the receipt is unchanged; `belay run` prints it.
@@ -256,7 +257,7 @@ function memoryChanged(block) {
   const base = ML.parseMemoryBlock(given).value;
   for (const [k, v] of Object.entries(block || {})) {
     if (k === 'project') continue;
-    if (JSON.stringify(v) !== JSON.stringify(base[k])) out.push(`${k} ${typeof v === 'object' && v !== null ? JSON.stringify(v) : v}`);
+    if (v !== base[k]) out.push(`${k} ${v}`);
   }
   return out;
 }

@@ -2,9 +2,11 @@
 // held-env.cjs — the variables belay holds back from the checks and git hooks it starts. Both run code a worker may have written, in the
 // environment of the shell that started belay, so a variable whose NAME looks like a secret is left out unless the user named it in the
 // `pass_env` setting. Only names are judged, stored and printed, never a value: a password inside DATABASE_URL still passes.
+// The same setting names what the agents get beyond their own short list (src/run/env.cjs). It is one list because a check runs what a worker
+// wrote, so a variable the checks have is within a worker's reach whatever the worker's own environment holds.
 // Pure at load.
 
-// The command that ran exports the setting here (src/cli/pass-env.cjs), so the owner's checks read one place. Names, comma-separated.
+// The command that ran exports the setting here (src/cli/pass-env.cjs), so the owner's checks and every launch read one place. Names, comma-separated.
 const PASS_VAR = 'BELAY_PASS_ENV';
 
 // A last word that names a secret, with an optional qualifier after it (OPENAI_KEY_2, SECRET_KEY_BASE, STRIPE_SECRET_TEST). KEY, PASS and PAT
@@ -36,6 +38,15 @@ function parseNames(v, where = 'pass_env') {
 
 const listOf = (text) => String(text || '').split(',').map((s) => s.trim()).filter(Boolean);
 
+// What no agent gets even when `pass_env` names it: the variables that decide who pays for Claude Code or Codex or where it connects, and
+// Claude Code's own session variables. Checks and hooks do get them. OPENAI_ is Codex's credential only: an MCP server of a Claude Code
+// agent may need it.
+const neverToAgents = (name, substrate = 'claude-code') => /^(?:ANTHROPIC_|CLAUDE|CODEX_)/i.test(name) || (substrate === 'codex' && /^OPENAI_/i.test(name));
+// The names of the run's `pass_env`, as the user wrote them.
+const passNames = (env = process.env) => listOf(env && env[PASS_VAR]);
+// Those an agent gets, in capitals.
+const passedToAgents = (env, substrate) => new Set(passNames(env).filter((n) => !neverToAgents(n, substrate)).map((n) => n.toUpperCase()));
+
 // The names in `env` that are held back. BELAY_ENV_ALLOW names variables the user already gave to every agent, so they pass here too.
 function heldNames(env = process.env) {
   const pass = new Set([...listOf(env[PASS_VAR]), ...listOf(env.BELAY_ENV_ALLOW)].map((n) => n.toUpperCase()));
@@ -54,7 +65,14 @@ const MAX_NAMED = 5;
 const some = (names) => (names.length > MAX_NAMED ? `${names.slice(0, MAX_NAMED).join(', ')} and ${names.length - MAX_NAMED} more` : names.join(', '));
 // The setting is a whole list, so the command repeats what it already holds.
 const command = (names, env = process.env) => `belay settings pass_env ${[...new Set([...listOf(env[PASS_VAR]), ...names])].join(',')}`;
-const note = (names, what) => `belay held back ${some(names)} from this ${what} (the name looks like a secret). If it is needed, the user runs \`${command(names)}\` and starts the run again.`;
+// What naming them opens to the agents: nothing is said of a name that agents never get.
+const withCodex = (n) => (neverToAgents(n, 'codex') ? `${n} (not Codex workers)` : n);
+function reads(names) {
+  const open = names.filter((n) => !neverToAgents(n)), shown = open.map(withCodex);
+  const all = open.length === names.length && shown.every((n, i) => n === open[i]);
+  return open.length ? ` Every agent can then read ${!all ? some(shown) : names.length > 1 ? 'them' : 'it'}.` : '';
+}
+const note = (names, what) => `belay held back ${some(names)} from this ${what} (the name looks like a secret). If it is needed, the user runs \`${command(names)}\` and starts the run again.${reads(names)}`;
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // How code may write a name the shell holds: as it is and, on Windows, where the letter case of a name does not matter, in capitals.
@@ -81,4 +99,4 @@ async function explain(r, cwd, held) {
   return names.length ? { ...r, held_back: note(names, 'check') } : r;
 }
 
-module.exports = { PASS_VAR, looksSecret, parseNames, heldNames, withoutHeld, some, command, note, namedIn, namedInTree, explain };
+module.exports = { PASS_VAR, looksSecret, parseNames, heldNames, withoutHeld, neverToAgents, passNames, passedToAgents, some, command, withCodex, reads, note, namedIn, namedInTree, explain };

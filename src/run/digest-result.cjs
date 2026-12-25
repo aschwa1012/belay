@@ -19,7 +19,7 @@ function nameOf(argv) {
   }
   return argv.slice(0, 3).join(' ');
 }
-const cmdOf = (c) => `${nameOf(c.argv)}${c.exit_code != null ? ` exit ${c.exit_code}` : ''}`;
+const cmdOf = (c) => `${nameOf(c.argv)} ${require('./failure-words.cjs').endOf(c)}`.trim();
 
 function reviewText(row, r) {
   const f = RW.reviewOf(row);
@@ -70,6 +70,7 @@ async function resultOf(core, r) {
     if (r.step === 'follow_up') { const id = idOf(r.row_ref, 'task'); return id ? followUpText(await Promise.resolve().then(() => core.task.get({ task_id: id })).catch(() => null), id, r) : null; } // an unreadable row keeps the plain line // the new task is the follow-up; the line already names the work it follows (`#seq follow_up <work>: ...`)
     if (r.step === 'build') return r.worker_id ? `given to ${r.worker_id}` : null;
     if (r.step === 'note_flaky') return 'flaky check noted';
+    if (r.step === 'return') return r.worker_id ? `brought ${r.worker_id} back after the run had ended` : null;
     if (r.step === 'restart_silent') return r.worker_id ? `restarted ${r.worker_id}, running again` : null; // ADR 0074 amendment 17: the worker's row showed a new process, running and no longer silent
   } catch { /* unreadable: the line keeps the outcome */ }
   return null;

@@ -251,4 +251,4 @@ function withoutInjected(env = process.env) {
   return out;
 }
 
-module.exports = { PRE, noHooks, gitEnv, findGit, gitPath, withoutInjected, filterOverrides, prepare, safeGit };
+module.exports = { PRE, NO_HOOKS, noHooks, gitEnv, findGit, gitPath, withoutInjected, filterOverrides, prepare, safeGit };

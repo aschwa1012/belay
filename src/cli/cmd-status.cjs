@@ -33,15 +33,11 @@ function renderText(receipt, dataDir = null) { // dataDir: only when --data was 
   lines.push(`established_by: ${receipt.established_by}`);
   if (receipt.run) {
     const r = receipt.run;
-    // Fix round: a run row can be alive, properly ended, or neither — still open (ended_at null) but
-    // its adapter pid is dead. That third case is exactly what api.md §4's run.attach sentence says
-    // must be "reported as it stands"; printing "ended at null: null" would fabricate an ending nothing
-    // ever wrote.
-    let life;
-    if (r.alive) life = 'alive';
-    else if (r.ended_at != null) life = `ended at ${new Date(r.ended_at).toISOString()}: ${r.exit_reason}`;
-    else life = `not running: adapter pid ${r.adapter_pid} is not alive, and the run was never ended`;
-    lines.push(`run: ${r.id} epoch ${r.epoch} ${life}`);
+    // A run row can be alive, properly ended, or neither: still open (ended_at null) with its adapter gone. That third case is closing or
+    // cut off (run-life.cjs); printing "ended at null: null" would fabricate an ending nothing ever wrote.
+    const life = receipt.run_life;
+    lines.push(`run: ${r.id} epoch ${r.epoch} ${r.alive ? 'alive' : life ? life.text : `ended at ${new Date(r.ended_at).toISOString()}: ${r.exit_reason}`}`);
+    if (life && life.next) lines.push(`next: ${life.next}`);
     if (r.background_hold) lines.push(`run: ${require('../core/run-background-hold.cjs').line(r.background_hold)}`);
     // ADR 0034: a run paused by an embedder failure says so, with the worker, the call and the cause.
     if (r.embed_bounds) lines.push(`embedder: ${r.embed_bounds} index-query embed${r.embed_bounds === 1 ? '' : 's'} hit the ${require('../core/spawn-bounds.cjs').SPAWN_EMBED_MS} ms spawn bound (E_EMBED_BOUND); those workers' index was built from the texts that had embedded (when none had, nothing is listed and the worker is told the notes could not be ranked)`);
@@ -75,7 +71,6 @@ function renderText(receipt, dataDir = null) { // dataDir: only when --data was 
   }
   if (receipt.notes_unembedded && receipt.notes_unembedded.total > 0) lines.push(require('./panel-common.cjs').unembeddedText(receipt.notes_unembedded));
   if (receipt.notes_held && receipt.notes_held.total > 0) lines.push(require('./panel-common.cjs').heldText(receipt.notes_held));
-  if (receipt.retrieval) lines.push(...require('../core/retrieval-view.cjs').lines(receipt.retrieval));
   if (receipt.notes_held && receipt.notes_held.malformed > 0) lines.push(require('./panel-common.cjs').unreadableText({ count: receipt.notes_held.malformed, closed_projects: receipt.notes_held.closed_projects }));
 
   for (const k of receipt.check_flake || []) lines.push(require('../core/check-flake.cjs').line(k)); // 0.4.0: the checks that changed outcome on one tree; facts, no verdict
@@ -123,10 +118,10 @@ async function run(ctx) {
     }
     const flaked = await core.check.flake({ limit: 10 }); const flakes = flaked.keys; // 0.4.0: the newest ten flipped keys through a partial index, and how many there are
     const notice = require('../core/memory-notice.cjs').noticeForRun(runs.find(r => r.id === runId) || null, found); // a live run's own levers win over the config file
-    const retrieval = require('../core/retrieval-view.cjs').describe(runs.find(r => r.id === runId) || null, core.ownerInfo()); // the pinned routing and any fallback in force, from the run row
     const bf = require('./belay-facts.cjs');
     const instructions = require('../core/frozen-instructions-view.cjs').summary(dataDir, runId); // read-only: the frozen record's two small files
-    const receipt = { ...st, ...(instructions ? { instructions } : {}), belay: runRow ? bf.jsonOf(await bf.factsOf(core, runRow, dataDir), runRow) : undefined, run_id_source: runIdSource, ...(flakes.length ? { check_flake: flakes, check_flake_total: flaked.total } : {}), ...(notice ? { memory_notice: notice } : {}), ...(retrieval ? { retrieval } : {}) };
+    const life = st.run ? require('./run-life.cjs').lifeOf({ ...runRow, ...st.run }, st.rungs, runs, ctx.dataDirGiven ? dataDir : null) : null; // the newer read, st.run, says whether it is alive or has ended
+    const receipt = { ...st, ...(life ? { run_life: life } : {}), ...(instructions ? { instructions } : {}), belay: runRow ? bf.jsonOf(await bf.factsOf(core, runRow, dataDir), runRow) : undefined, run_id_source: runIdSource, ...(flakes.length ? { check_flake: flakes, check_flake_total: flaked.total } : {}), ...(notice ? { memory_notice: notice } : {}) };
     // Exit 0 whenever the ladder was read, whatever the verdict: a dead system is a valid answer.
     return { code: 0, text: renderText(receipt, ctx.dataDirGiven ? dataDir : null), json: receipt };
    });
