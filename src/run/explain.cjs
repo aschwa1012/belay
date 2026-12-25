@@ -81,7 +81,7 @@ function halts(exs, tasks, runId) {
     seen.add(`${t.id} ${e.exception}`);
     const origin = e.exception === 'escalation' && e.detail && e.detail.task && byId.get(e.detail.task) ? byId.get(e.detail.task) : t; // an escalation is answered on the task that escalated (a fix, a review), not on its root
     const via = origin === t ? null : origin.repairs ? 'fix' : origin.acceptance && origin.acceptance.verdict === true ? 'review' : 'fix';
-    out.push({ task: t.id, kind: e.exception, step: e.exception === 'E8' ? e.field : null, state: origin.state, merged: mergedOf(origin), fixable: !!t.review && t.review.state === 'refuted' && (t.review.fix_hard_cap_left == null || t.review.fix_hard_cap_left > 0), refuted: !!t.review && t.review.state === 'refuted' && t.review.rounds_left !== 0, capped: !!t.review && t.review.state === 'refuted' && t.review.fix_hard_cap_left != null && t.review.fix_hard_cap_left <= 0, on: origin !== t ? origin.id : null, via, capSpent: !!t.review && t.review.fix_hard_cap_left != null && t.review.fix_hard_cap_left <= 0, noTree: !(origin.worktree && origin.worktree.path && !origin.worktree.removed_at), ...(e.exception === 'E8' && /^E_RED_HEAD/.test(String((e.detail && e.detail.error) || '')) ? { redHead: true } : {}) });
+    out.push({ task: t.id, kind: e.exception, step: e.exception === 'E8' ? e.field : null, state: origin.state, merged: mergedOf(origin), fixable: !!t.review && t.review.state === 'refuted' && (t.review.fix_hard_cap_left == null || t.review.fix_hard_cap_left > 0), refuted: !!t.review && t.review.state === 'refuted' && t.review.rounds_left !== 0, capped: !!t.review && t.review.state === 'refuted' && t.review.fix_hard_cap_left != null && t.review.fix_hard_cap_left <= 0, on: origin !== t ? origin.id : null, via, capSpent: !!t.review && t.review.fix_hard_cap_left != null && t.review.fix_hard_cap_left <= 0, noTree: !(origin.worktree && origin.worktree.path && !origin.worktree.removed_at), ...(e.exception === 'E8' && /^E_RED_HEAD/.test(String((e.detail && e.detail.error) || '')) ? { redHead: true } : {}), ...(e.detail && e.detail.no_start ? { noStart: e.detail.failed_since ? 'failed' : e.detail.merge ? 'merge' : e.detail.run_level ? 'run' : 'task' } : {}) });
   }
   return out.sort((a, b) => (a.task < b.task ? -1 : a.task > b.task ? 1 : a.kind < b.kind ? -1 : 1));
 }
@@ -90,7 +90,17 @@ const UNKNOWN = 'belay can name no act that lifts it'; // a halt the table has n
 const orList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} or ${xs[xs.length - 1]}` : xs[0]);
 // The words for one halt's lifts: "lifted by re-assign or cancel, or plan amend". The acts made on the task itself come first as one group (named `(the fix)` when the
 // halt is answered on a fix or review filed under its root), then the plan amend (of the root work when so filed), a fix and a review.
+// A check whose command cannot start (core/check-start.cjs): other acts lift the halt too, but the same check stops the next evaluation, so the words name the one that helps.
+// `failed`: the merge check was replaced and the new one failed in the orchestrator's own merge, so what is left is a repair no step of the plan makes, as for any head nothing fixes.
+const HEAD_REPAIR = 'lifted by an integrate that passes with it: task_create tree_of it, task_assign, then integrate';
+const NO_START_EXIT = {
+  task: 'lifted by an acceptance amend to a command that can start, then task_evaluate',
+  run: 'lifted by task_evaluate, once merge_checks (locked: ask the user) can start',
+  merge: 'lifted by an integrate that passes, once merge_checks (locked: ask the user) can start',
+  failed: HEAD_REPAIR,
+};
 function phrase(h) {
+  if (h.noStart) return NO_START_EXIT[h.noStart];
   if (h.kind === 'E3' && !h.via) { // a conflict no step fixes: the conflict fix (a plan amend retakes nothing, tests/run/merge-step-exits.test.cjs), where task_create can make it
     if (h.noTree) return 'its tree is removed, so the conflict fix (tree_of) is refused'; // task_create tree_of is E_PRECONDITION; no remedy is claimed (a hand merge can land a commit nobody evaluated)
     if (h.capSpent) return 'lifted by adding fix: builder to its plan'; // task_create with repairs is E_FIX_ROUNDS (fix hard cap spent); the plan's own conflict fix is no fix round
@@ -98,7 +108,7 @@ function phrase(h) {
   }
   const acts = liftsOf(h);
   if (!acts) return UNKNOWN;
-  if (h.redHead) return 'lifted by an integrate that passes with it: task_create tree_of it, task_assign, then integrate'; // a head nothing fixes: only a later passing merge that carries the task answers it
+  if (h.redHead) return HEAD_REPAIR; // a head nothing fixes: only a later passing merge that carries the task answers it
   if (spent(h) && (h.step !== 'fix' || acts.includes('fix'))) return `lifted by ${STEP_EXIT[h.step]}`;
   const on = acts.filter((a) => ON_TASK.has(a)).map((a) => ACT[a]);
   const items = [...(on.length ? [`${orList(on)}${h.via ? ` (the ${h.via})` : ''}`] : []), ...acts.filter((a) => !ON_TASK.has(a)).map((a) => wordOf(a, h))];

@@ -44,6 +44,7 @@ const clean = (s, n) => String(s == null ? '' : s).replace(/[\x00-\x1f\x7f]+/g, 
 const DEFAULT_MAX = 2;
 const CF = require('../core/conflict-fix.cjs');
 const COF = require('../core/commit-fix.cjs');
+const CS = require('../core/check-start.cjs');
 const capsOf = (run) => {
   const hard = require('../core/hard-cap.cjs').declared(run); // the default cap nobody set is not a limit of the plan
   return { max: run && run.max_fix_rounds != null ? Number(run.max_fix_rounds) : (hard == null ? DEFAULT_MAX : null), hard, conflict: CF.maxOf(run) };
@@ -112,7 +113,7 @@ function action(x, P, rf) {
       const said = ((r.checks || []).find((c) => c && c.kind === 'verdict' && c.detail) || { detail: {} }).detail.reason; // why it was not counted: a missing verdict, an invalid form, a hold with a blocking finding
       return { step: 'reask', worker: handBy(x), prompt: `belay: your hand-back of review ${x.id} carried no verdict belay can count${said ? `: ${clean(said, 600)}` : ''}. Judge the work and release the review with your verdict.` };
     }
-    if (P.fix !== 'builder') return null;
+    if (P.fix !== 'builder' || CS.firstNoStart(r.checks)) return null; // a check that cannot start is not the builder's to fix and never passes: the orchestrator is told at once (E5)
     if (failing(r).some((c) => beside(c) > 0) && !since('rerun_alone').length) return othersEvaluating(x, rf, r.evaluated_at) ? { wait: true } : { step: 'rerun_alone', worker: handBy(x) };
     const held = failing(r).map(require('../core/failing-check.cjs').heldShort).find(Boolean); // only the user can pass it, so the worker must not work around it
     return round('fix_eval', 'tests red', `${FW.sentBack(x.id, failing(r), 420)}${held ? ` Note: ${held}. If the check cannot pass without it, say so in your hand-back and do not work around it.` : ''}`, FW.lastWord(failing(r)));
@@ -185,7 +186,8 @@ function redLeft(row, work, byId, planFor) {
   return fixingPlan(byId.get(blamed), planFor) ? null : `E_RED_HEAD: ${row.id} ${String(row.head_sha || '').slice(0, 7)} ${blamed}`;
 }
 // An integration the plan made that stopped on a conflict, or whose checks failed, and no newer integration names its tasks.
-// -> { kind, integration, task (the one to fix), root, rev, step, worker, ... } | the same with { cap: true, used, max } | null.
+// -> { kind, integration, task (the one to fix), root, rev, step, worker, ... } | the same with { cap: true, used, max } | with { no_start } (a merge check that cannot start: no builder
+// can fix it, so no step is due, the branch stays held and E5 tells the orchestrator, until a later merge into the run's branch passes with the task on it) | null.
 // `planFor(task)`: { plan, rev } or null (policy-exec.cjs planOf).
 function mergeAction(i, rf, planFor) {
   if (i.acted_by !== 'policy') return null;
@@ -195,12 +197,16 @@ function mergeAction(i, rf, planFor) {
   // Superseded means a later merge of THAT task (task_ids are cumulative: a later row names the earlier tasks it carries). A later red merge that names it does not lift a failure.
   const tid = conflict ? ((i.conflict && i.conflict.task_id) || ids[0]) : failedTask(i, ids);
   if (rf.integrations.some((o) => o.id !== i.id && began(o) > began(i) && (Array.isArray(o.task_ids) ? o.task_ids : []).includes(tid) && (conflict || (moved(o, rf) && o.passed !== false && !require('../core/integration-checks.cjs').unfinishedOf(o.checks).length)))) return null; // a later merge that did not finish its checks lifts nothing
+  const ns = conflict ? null : CS.firstNoStart(i.checks); // answered by a merge that only runs the replaced checks on the same head too, which `moved` does not count
+  if (ns && rf.integrations.some((o) => began(o) > began(i) && o.into_branch === i.into_branch && o.passed === true && (Array.isArray(o.task_ids) ? o.task_ids : []).includes(tid))) return null;
   const w = rf.byId.get(tid);
   const P = fixingPlan(w, planFor);
   if (!P) return null;
   const root = rootOf(w, rf.byId);
   const batch = [...new Set((Array.isArray(i.merged) ? i.merged : []).filter((m) => m && m.by_this_call === true).map((m) => rootIdOf(rf, m.task_id)))]; // the works this call landed together
   const base = { kind: conflict ? 'conflict' : 'checks', integration: i, task: w, root, rev: P.rev, batch, cause: conflict ? 'integrate conflict' : 'integration checks failed' };
+  // The orchestrator replaced the check, and the new one started and failed: that merge is the orchestrator's own, which the plan does not carry, so the halt's words say how to repair it.
+  if (ns) return { ...base, no_start: ns.name, ...(rf.integrations.some((o) => began(o) > began(i) && o.into_branch === i.into_branch && o.state === 'evaluated' && o.passed === false && !CS.firstNoStart(o.checks) && (Array.isArray(o.task_ids) ? o.task_ids : []).includes(tid)) ? { failed_since: true } : {}) };
   // Already answered: a merge fix (fix_conflict, fix_checks) was claimed for THIS integration and its fix is out or done (and the retry follows it). Its round is the one
   // that spent the cap, so the same conflict must not read as one the cap stops; the cap is for a NEW conflict or failure after the fix. Not answered once the fix is
   // cancelled, or has been out longer than ANSWER_MAX_MS without finishing.
