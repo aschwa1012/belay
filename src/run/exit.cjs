@@ -111,14 +111,15 @@ function settle(w, code, signal, establishedBy, ctx) {
   // bound timer above forces by dropping the pipes; a backstop of one more bound covers a close that never comes. So a turn_end delivered late still finds it open.
   // A clean Codex exit handled before its stdout's turn_end was parsed (no pendingTurnEnd yet) is decided once the child's streams have closed, when that turn_end has been
   // parsed: a turn that ended is between turns (idle), a process that never ended one is dead. The close is bounded like the waiters' above.
-  if (child && state === 'dead' && w.substrate === 'codex' && code === 0 && !w.turnEnded && !w.pendingTurnEnd) {
+  // The same for an exit with an error code: the turn.failed that says why (turn-error.cjs) can still be in the pipe, and the death's row and wake are to carry it. A start that belay is ending has no such line to wait for.
+  if (child && state === 'dead' && w.substrate === 'codex' && code != null && !w.turnEnded && !w.pendingTurnEnd && !(code !== 0 && (w.turnError || w.launchFailed))) {
     let wrote = false;
     w.exitUndecided = true;
     const decide = () => {
       if (wrote) return; wrote = true; clearTimeout(t2); clearTimeout(t3);
       try {
         if (w.settledChild !== child) return;
-        w.exitUndecided = false; const st = terminalState(w); w.settledState = st; lifeWrite(w, ctx, st, 'worker.write/exit');
+        w.exitUndecided = false; const st = code === 0 ? terminalState(w) : 'dead'; /* an error code was a death when it was settled: only its row waited, and a stop asked for since does not relabel it (do-stop.cjs) */ w.settledState = st; lifeWrite(w, ctx, st, 'worker.write/exit');
       } finally { for (const r of (w.undecidedWaiters || []).splice(0)) r(); } // awaitSettled waits for this (worker-waits.cjs); it runs by the close or the two bounds above
     };
     let t3 = null;

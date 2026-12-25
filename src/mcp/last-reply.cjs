@@ -25,7 +25,9 @@ function tailLines(file) {
   } finally { fs.closeSync(fd); }
 }
 
-// The last finished reply in the stream: a Claude Code `result` event, or a Codex `agent_message` item before a turn end.
+const TE = require('../run/turn-error.cjs'); // where Codex keeps the message of a failed turn
+
+// How the last ended turn in the stream ended: a Claude Code `result` event, a Codex `agent_message` item before a turn end, or the message of a Codex turn that failed.
 function lastReply(lines) {
   let turns = 0; let found = null; let codexText = null;
   for (const l of lines) {
@@ -34,6 +36,7 @@ function lastReply(lines) {
     if (j.type === 'result') { turns += 1; found = { text: typeof j.result === 'string' ? j.result : '', is_error: !!j.is_error, subtype: j.subtype || null, event: 'result' }; }
     else if (j.type === 'item.completed' && j.item && j.item.type === 'agent_message') codexText = typeof j.item.text === 'string' ? j.item.text : '';
     else if (j.type === 'turn.completed') { turns += 1; found = { text: codexText || '', is_error: false, subtype: null, event: 'turn.completed' }; codexText = null; }
+    else if (j.type === 'turn.failed') { turns += 1; found = { text: TE.messageOf(j.error), is_error: true, subtype: null, event: 'turn.failed', note: 'this turn failed: the text is Codex\'s own error message, not a reply of the worker' }; codexText = null; }
   }
   return found ? { ...found, turns_in_tail: turns } : null;
 }
@@ -50,7 +53,7 @@ function read(dataDir, workerId) {
   if (!r) return { data_notice: NOTICE, worker_id: workerId, found: false, doing, ...midField, established_by: `no finished turn in the last ${TAIL_BYTES} bytes of its stream` };
   const bytes = Buffer.byteLength(r.text, 'utf8');
   const text = bytes > TEXT_MAX ? Buffer.from(r.text, 'utf8').subarray(0, TEXT_MAX).toString('utf8').replace(/�$/, '') : r.text;
-  return { data_notice: NOTICE, worker_id: workerId, found: true, text, bytes, truncated: bytes > TEXT_MAX, is_error: r.is_error, subtype: r.subtype, doing, ...midField, established_by: `the last ${r.event} event in ${workerId}'s recorded stream` };
+  return { data_notice: NOTICE, worker_id: workerId, found: true, text, bytes, truncated: bytes > TEXT_MAX, is_error: r.is_error, subtype: r.subtype, ...(r.note ? { note: r.note } : {}), doing, ...midField, established_by: `the last ${r.event} event in ${workerId}'s recorded stream` };
 }
 
 module.exports = { read, lastReply, TEXT_MAX, TAIL_BYTES };
