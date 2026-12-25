@@ -99,7 +99,7 @@ belay also uses one embedding model, about 252 MB, downloaded once per machine, 
 npm 12 installs from GitHub only with `--allow-git=root`; npm 11 accepts the same line.
 
 ```powershell
-npm install -g --allow-git=root github:aschwa1012/belay#v0.6.1
+npm install -g --allow-git=root github:aschwa1012/belay#v0.7.0
 cd C:\path\to\your-project                      # a git repository with a commit
 belay init --gitignore                          # writes belay.config.json, creates .belay\, offers the model download
 belay doctor                                    # should say "ready to run"
