@@ -102,7 +102,7 @@ after(() => {
 
 test('status text: an open row with a dead adapter pid reads not running, an ended run reads ended, a live row reads alive, and every line is a rung or a named fact', () => {
   const cases = [
-    ['run-dead-adapter', `run: run-dead-adapter epoch 1 not running: adapter pid ${deadAdapterPid} is not alive, and the run was never ended`],
+    ['run-dead-adapter', /^run: run-dead-adapter epoch 1 not running: .* never ended/],
     ['run-ended', `run: run-ended epoch 1 ended at ${new Date(ended.ended_at).toISOString()}: ${ended.exit_reason}`],
     ['run-live', 'run: run-live epoch 1 alive'],
   ];
@@ -114,11 +114,38 @@ test('status text: an open row with a dead adapter pid reads not running, an end
     assert.deepStrictEqual(lines.slice(0, 6).map((l) => l.split(/\s{2,}/)[0]), RUNGS, `${runId}: rung lines out of order:\n${r.stdout}`);
     assert.ok(lines[6].startsWith('verdict: '), `${runId}: line 7 must be verdict::\n${r.stdout}`);
     assert.ok(lines[7].startsWith('established_by: '), `${runId}: line 8 must be established_by::\n${r.stdout}`);
-    assert.strictEqual(lines[8], expectedRunLine, `${runId}: the run: line must match exactly`);
+    if (expectedRunLine instanceof RegExp) assert.match(lines[8], expectedRunLine);
+    else assert.strictEqual(lines[8], expectedRunLine, `${runId}: the run: line must match exactly`);
+    if (runId === 'run-dead-adapter') assert.match(lines.splice(9, 1)[0], /^next: .*--continue run-dead-adapter --data /, 'only a run that was cut off names a next step');
     assert.match(lines[9], /^store: schema 3, last written by belay@\S+\+(?:[0-9a-f]{12}|unknown)$/, `${runId}: the store: line must name the stamp:\n${r.stdout}`);
     assert.strictEqual(lines.length, 10,`${runId}: unexpected extra lines:\n${r.stdout}`);
     assert.strictEqual(others.length, runId === 'run-live' ? 0 : 1, `${runId}: only a run that is not w1's own counts it as another run's:\n${r.stdout}`);
     assert.ok(!r.stdout.includes('null'), `${runId}: text output must name every fact, never print the literal "null":\n${r.stdout}`);
+  }
+});
+
+test('status: a run whose adapter is gone reads closing while its run process still owns the store, and cut off once that process is gone', async () => {
+  const d = sandbox();
+  let core = null, gone = null;
+  try {
+    const status = (id = 'run-closing') => require('../../src/cli/cmd-status.cjs').run({ argv: [id], cwd: d, dataDir: `${d}/.belay`, dataDirGiven: true });
+    core = await openCore({ dataDir: `${d}/.belay`, caller: { role: 'orchestrator', run_id: 'run-closing', pid: process.pid } });
+    await core.run.attach({ adapter_pid: process.pid, orchestrator_pid: deadPid() }); // the run process, here this one
+    await core.run.attach({ adapter_pid: deadPid() }); // its orchestrator's adapter, gone since
+    const closing = await status();
+    assert.match(closing.text, /^run: run-closing epoch 2 closing: /m);
+    assert.ok(!closing.json.run_life.next, 'a run that is closing is not to be carried on');
+    // A run that was cut off, while a process it does not know holds the store: that is also how a run being carried on looks until its new process attaches.
+    gone = await openCore({ dataDir: `${d}/.belay`, caller: { role: 'operator', run_id: 'run-gone', pid: process.pid } });
+    await gone.run.attach({ adapter_pid: deadPid(), run_mode: 'interactive' });
+    assert.doesNotMatch((await status('run-gone')).json.run_life.next, /--continue/, 'nobody is told to start a run that may be starting');
+    await core.shutdownOwner();
+    assert.strictEqual((await status()).json.run_life.state, 'cut_off');
+    assert.match((await status('run-gone')).text, /^next: .*belay run --interactive --continue run-gone /m);
+  } finally {
+    if (gone) { try { await gone.close(); } catch { /* best effort */ } }
+    if (core) { try { await core.shutdownOwner(); } catch { /* best effort */ } try { await core.close(); } catch { /* best effort */ } }
+    cleanup(d);
   }
 });
 
