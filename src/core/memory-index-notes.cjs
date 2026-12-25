@@ -245,7 +245,7 @@ async function index(E, caller, c) {
   const sel = rank.select(E, namespaces, fresh, { text, source, queries: rq.queries, embeddingModel: rq.embeddingModel, alpha: relevance.alphaOf(lv), pathIds, pathMode, boundMs, started, deadline: started + boundMs, clock: c.clock, strict, workCap });
   const found = rowsOf(E, sel.ids);
   const live = found;
-  const rel = { scores: rank.sunk(found, sel.scores, { lv, runId: caller.run_id }), info: sel.info }; // the sinking seam (a no-op today)
+  const rel = { scores: sel.scores, info: sel.info };
 
   const prep = prepareText(text);
   // A held note is listed after every note that is not held, as a search shows it after the ranked hits (ADR 0047 amendment of 2026-11-02).

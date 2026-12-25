@@ -5,7 +5,8 @@
 //    40 characters, the words of a blocked_by on a dependency repeat what depends_on says, a status sentence is cut, and the hand-back's time, the
 //    always-true executable and holds_files flags go.
 //  - collapse: a finished task that needs nothing (done and merged with a holding review, done with no branch to merge, or cancelled) is one
-//    short row: id, state, merged, review state, and how many instruction files its work changes when it changes any.
+//    short row: id, state, merged, review state, and how many instruction files its work changes when it changes any. A fix round that is over
+//    (its newest fix done) does not keep the row long.
 //  - fit: when the answer is still over the budget, the oldest finished rows are left out and named by id in `settled_left_out`, but only if
 //    that brings the answer under the budget. Otherwise rows that still need a look are cut to a stub (id, state, what holds or blocks it),
 //    marked `stub: true`, until it fits: those blocked only by a dependency first, then open unblocked ones, released and assigned last,
@@ -15,7 +16,7 @@ const BUDGET = 9000; // bytes of the answer, under the 10 KB the orchestrator is
 const SPEC_HEAD = 40;
 const LEFT_OUT_NOTE = 140; // what the settled_left_out wrapper costs beside the ids
 // A row with any other key is not settled: a field the core adds later is a fact to show, never to hide.
-const BENIGN = new Set(['id', 'state', 'policy', 'integration', 'review', 'spec_head', 'branch', 'handoff', 'results', 'depends_on', 'repairs', 'answers', 'amended', 'holds_files']);
+const BENIGN = new Set(['id', 'state', 'policy', 'integration', 'review', 'spec_head', 'branch', 'handoff', 'results', 'depends_on', 'repairs', 'answers', 'amended', 'holds_files', 'fix_round']);
 const REVIEW_BENIGN = new Set(['state', 'id', 'fix', 'conflict', 'follow_ups_left']);
 const cut = (s, n) => (typeof s !== 'string' || s.length <= n ? s : `${s.slice(0, n - 3)}...`);
 const size = (x) => Buffer.byteLength(JSON.stringify(x));
@@ -41,6 +42,7 @@ function bound(t) {
 
 function settled(t) {
   if (!t || typeof t !== 'object') return false;
+  if (t.fix_round && !(t.fix_round.fix && t.fix_round.fix.state === 'done')) return false; // its newest fix is still open; whether the refutation was answered is the review's state, below
   if (t.state === 'cancelled') return Object.keys(t).every((k) => BENIGN.has(k));
   if (t.state !== 'done' || !Object.keys(t).every((k) => BENIGN.has(k))) return false;
   if (t.results && (t.results.passed === false || t.results.flaky || t.results.timed_out || t.results.stale || t.results.uncommitted || (t.results.commit_convention || 0) > 0)) return false;

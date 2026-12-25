@@ -155,7 +155,7 @@ async function createWithTreesOnce(E, caller, args, own, holder, opts) {
   }
   for (const it of list) { // a tree the sweep was cut inside is not handed out
     const src = typeof it.args.tree_of === 'string' ? rows.current(E.store, 'task', it.args.tree_of) : null;
-    if (src) await W.assertTreeListed(src);
+    if (src) { it.args = await require('./methods-task-amend.cjs').withBase(E, caller, it.args); await W.assertTreeListed(src); }
   }
   const shape = (written) => require('./task-schedule.cjs').annotate(E, single ? written[0] : { tasks: written }); // with when each can start and what runs beside it (F43)
 

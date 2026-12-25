@@ -380,7 +380,7 @@ describe('the pane', () => {
 })
 
 describe('the agents shape of a8c466d', () => {
-  test('elapsed time comes from started_at_ms, frozen at the end and at a pause', async ($, on) => {
+  test('elapsed time comes from started_at_ms, frozen at the end; a paused run shows how long it has been paused', async ($, on) => {
     const wd = await boot($, on)
     expect((await band($)).text).toContain('● running 42m')
     wd.w.ended = T0 - 12 * 60000
@@ -390,8 +390,9 @@ describe('the agents shape of a8c466d', () => {
     wd.w.ended = undefined
     wd.w.orchDisplay = undefined
     wd.w.paused = T0 - 2 * 60000
+    wd.w.agentOver = { orchestrator: { state: 'paused' } }
     await later(wd, 61000)
-    expect((await band($)).text).toMatch(/● (running|paused|dead) 40m/)
+    expect((await band($)).text).toContain('● paused 3m')
   })
 
   test('the tasks line has a bar and done/total; fix rounds show the notice threshold (and a hard cap only when set), never a used count', async ($, on) => {

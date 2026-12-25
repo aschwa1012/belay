@@ -226,7 +226,7 @@ function statusView(answer, facts = null, args = null) {
   if (args && args.done_full === true) return require('../run/done-read.cjs').closingAnswer(answer, facts && facts.call, args).then((a) => (a && a.closing_report ? a : statusView(a, facts))); // a run that is done now: the closing report, composed from the rows at this read (done-read.cjs); otherwise the whole status
   const h = answer && typeof answer === 'object' ? answer.notes_held : null;
   let out = !h || typeof h !== 'object' || h.total > 0 || h.malformed > 0 ? answer : (({ notes_held, ...rest }) => rest)(answer);
-  if (facts && facts.runId != null && out && Array.isArray(out.workers)) out = { ...out, workers: ofRun(out.workers, facts.runId) };
+  if (facts && facts.runId != null && out && Array.isArray(out.workers)) out = (({ other_workers, ...rest }) => ({ ...rest, workers: ofRun(rest.workers, facts.runId) }))(out); // other_workers is for the user: these are other runs'
   return facts && facts.dataDir ? require('./status-context.cjs').add(out, facts.dataDir, facts.runId) : out; // the orchestrator's status adds each worker's role and context (status-context.cjs)
 }
 
@@ -246,9 +246,10 @@ function created(row) {
 function amendedView(row) {
   if (row && row.preview === true) return row; // a preview is not a task row: it is answered as it is (task-preview.cjs)
   if (row && Array.isArray(row.tasks)) return { ...row, ...buildFirst(row.tasks), tasks: row.tasks.map((r) => { const { build_first, ...one } = amendedView(r); return one; }) }; // a batch, ADR 0062: every top-level fact the core or the adapter added (agents, merge_checks, ...) stays; only the rows are viewed
-  if (row && row.worktree && row.worktree.path && !row.worktree.inherited_from && !row.worktree.removed_at) return taskWorktree(row); // a tree this call made
+  const amends = !!row && Array.isArray(row.amended) && row.amended.length > 0;
+  if (!amends && row && row.worktree && row.worktree.path && !row.worktree.inherited_from && !row.worktree.removed_at) return taskWorktree(row); // a tree this call made
   const out = created(row);
-  if (!out || typeof out !== 'object' || !Array.isArray(row.amended) || !row.amended.length) return out;
+  if (!amends) return out;
   const { amended, ...rest } = out;
   return { ...rest, acceptance: row.acceptance, replaced: amended };
 }

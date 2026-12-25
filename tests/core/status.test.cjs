@@ -187,6 +187,45 @@ test('status.get names another run when asked, and its worker projection carries
   }
 });
 
+test('the verdict judges the workers of the run shown, by the quiet limit of that run, and counts the others', async () => {
+  const dir = sandbox();
+  let old = null, now = null;
+  try {
+    // A run whose process died without ending it: its worker row still says `starting`, over a pid that is gone.
+    old = await openCore({ dataDir: dir, caller: callerFor('orchestrator', { run_id: 'run-crashed' }), embed: false });
+    await old.run.attach({ adapter_pid: deadPid() });
+    await old.worker.write({ id: 'w-old', substrate: 'claude-code', pid: deadPid(), state: 'starting' });
+    await old.worker.write({ id: 'w-left', substrate: 'claude-code', pid: process.pid, state: 'running', mid_turn: true }); // still running
+
+    now = await openCore({ dataDir: dir, caller: callerFor('orchestrator', { run_id: 'run-now' }), embed: false });
+    await now.run.attach({ adapter_pid: process.pid });
+    await now.worker.write({ id: 'w-now', substrate: 'claude-code', pid: process.pid, state: 'running', mid_turn: true });
+    const file = path.join(dir, 'workers', 'w-now', 'stream.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '{"type":"assistant"}\n');
+    const quietFor = (ms) => { const t = new Date(Date.now() - ms); fs.utimesSync(file, t, t); };
+
+    quietFor(120000);
+    let st = await now.status.get({});
+    assert.strictEqual(st.verdict, 'alive', 'two quiet minutes, and a dead row of another run, are not a fault of this run');
+    assert.deepStrictEqual(st.workers.map((w) => w.id), ['w-now']);
+    assert.deepStrictEqual(st.other_workers, { count: 2, alive: 1, live: [{ id: 'w-left', run_id: 'run-crashed', pid: process.pid }] }, 'a worker a crashed run left running is named');
+
+    quietFor(400000);
+    assert.strictEqual((await now.status.get({})).verdict, 'degraded', 'past five minutes it is');
+    await now.run.attach({ adapter_pid: process.pid, silent_after_ms: 900000 });
+    await now.worker.write({ id: 'w-now', substrate: 'claude-code', pid: process.pid, state: 'running', mid_turn: true });
+    assert.strictEqual((await now.status.get({})).verdict, 'alive', "the run's own silent_after_ms is the limit when it is set");
+
+    // No row for the run asked about: every worker is listed, so a live one is never hidden.
+    st = await now.status.get({ run_id: 'no-such-run' });
+    assert.deepStrictEqual(st.workers.map((w) => w.id).sort(), ['w-left', 'w-now', 'w-old']);
+  } finally {
+    for (const c of [old, now]) if (c) { try { await c.shutdownOwner(); } catch { /* best effort */ } try { await c.close(); } catch { /* best effort */ } }
+    cleanup(dir);
+  }
+});
+
 test('any spelling of one data dir answers with the same canonical path', async (tcx) => {
   // The property an orchestrator depends on is not "the string round-trips" but "one directory has one
   // answer, whatever spelling reached openCore". Equality against a forward-slashed fixture alone would

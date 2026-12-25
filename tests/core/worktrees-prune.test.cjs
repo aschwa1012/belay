@@ -293,6 +293,8 @@ test('prune lists the pins, drops one only with yes and drop_pins and only when 
   assert.ok(has(fresh.removed, a.id));
   assert.deepStrictEqual(fresh.pins_dropped, [], 'the task\'s own belay/ branch does not make its fresh pin redundant');
   assert.ok(fresh.pins.every((p) => p.ref.includes(`/${a.id}/`)), '--run scopes the pins to that run');
+  assert.deepStrictEqual(fresh.pins[0].belay_branches, [a.w.branch], 'belay\'s own branch that holds it is named');
+  assert.match(require('../../src/cli/cmd-worktree.cjs').pruneText(fresh), new RegExp(`own branches also reach it \\(${a.w.branch}\\)`));
   git(repo, 'branch', 'user-keeps-a', fresh.pins[0].sha); // a branch of the user's reaches it
   const all = await prune({});
   const mineA = all.pins.find((p) => p.ref.includes(`/${a.id}/`)), mineB = all.pins.find((p) => p.ref.includes(`/${b.id}/`));

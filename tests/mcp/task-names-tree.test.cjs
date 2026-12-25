@@ -54,7 +54,7 @@ test('the first message at a spawn names the task\'s tree, gives its absolute pa
   const first = await waitFor(() => texts()[0], 'the first message');
   assert.ok(path.isAbsolute(tree));
   assert.ok(first.includes(`${MARK}${tree} (absolute path)`), first);
-  assert.ok(first.includes('by absolute path') && first.includes(`git -C ${tree}`) && first.includes('not in your current folder'), first);
+  assert.ok(first.includes('commit there and nowhere else') && first.includes(`git -C ${tree}`), first);
   assert.ok(first.includes('commit your work in your worktree, then call lease_release'), 'today\'s hand-back text is still there');
   assert.ok(!first.includes(SHARED), 'and nothing of node_modules, which is the tree\'s own');
 });

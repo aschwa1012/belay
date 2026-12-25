@@ -251,7 +251,8 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
     state.polls += 1;
     pollReadDone = true;
     // A turn end whose poll was skipped because a read the ready event or the timer started was in flight is the turn a hold from
-    // this read names, not the turn the read started at (stale). A later turn end in the same chunk as the end that started this read is neither.
+    // this read names, not the turn the read started at (stale); one skipped after the last pass's read was done is the turn this re-poll names.
+    // A later turn end in the same chunk as the end that started this read is neither.
     const turnAtCall = state.skippedTurn == null ? turnAtStart : state.skippedTurn;
     state.skippedTurn = pollAgain ? turnAtCall : null; // a turn end during the read keeps its turn for the re-poll
     if (state.finishing) return; // the run ended while this read was in flight
@@ -347,7 +348,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
       // idle period, not to the whole run (ADR 0015's evidence table counts a hold at each turn end).
       holdRecorder.reset();
       if (pollHandle) { clearTimeout(pollHandle); pollHandle = null; }
-      if (pollInFlight && !pollReadDone && !pollByTurnEnd && state.skippedTurn == null) state.skippedTurn = state.turns;
+      if (pollInFlight && (pollReadDone || !pollByTurnEnd) && state.skippedTurn == null) state.skippedTurn = state.turns;
       if (pollInFlight) pollAgain = true;
       pollOnce(true);
       return;

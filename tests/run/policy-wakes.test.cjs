@@ -208,7 +208,7 @@ test('the watcher sends one wake per exception, never again for it, and a new tr
   assert.notStrictEqual(next[0].seq, first[0].seq);
 });
 
-test('a halt covers the task and its fixes only while the exception is current, and chain scope is the seam for the open question', () => {
+test('a halt covers the task and its fixes only while the exception is current', () => {
   const W = work('W', { state: 'released', results: release({ passed: false, checks: [{ kind: 'command', argv: ['x'], passed: false, exit_code: 1 }] }) });
   const F = task('F', { repairs: 'W', state: 'open' });
   const D = task('D', { depends_on: ['W'], policy: PLAN });
@@ -216,8 +216,6 @@ test('a halt covers the task and its fixes only while the exception is current, 
   const tasks = [W, F, D, other];
   const ex = PW.derive(snap(tasks));
   assert.deepStrictEqual([...PW.haltedIds(ex, tasks)].sort(), ['F', 'W']);
-  assert.deepStrictEqual([...PW.haltedIds(ex, tasks, 'chain')].sort(), ['D', 'F', 'W']);
-  assert.strictEqual(PW.HALT_SCOPE, 'task');
   const acted = [{ ...W, state: 'assigned', seq: W.seq + 9 }, F, D, other];
   assert.deepStrictEqual([...PW.haltedIds(PW.derive(snap(acted)), acted)], [], 'the orchestrator acted: no halt');
   assert.deepStrictEqual([...PW.haltedIds([{ exception: 'E4', task_id: 'W' }, { exception: 'E9', task_id: 'W' }], tasks)], [], 'a worker death and the budget are not a task halt');

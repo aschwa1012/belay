@@ -168,6 +168,15 @@ for (const cols of [71, 50]) {
     if (cols === 71) { expect(text).toMatch(/rev\s+→\s+holds/); expect(text).toMatch(/work\s+→\s+refuted/) } else { expect(text).toContain('review holds · x'); expect(text).toContain('t-5') } // at 50 the tokens give way to the verdict: it now fits
   })
 }
+test('a verdict belay did not accept puts no verdict in the task column, and a named task keeps its whole name', async ($, on) => {
+  $ref.$ = $; $ref.on = on
+  const wd = await boot($, on, { mod: { task: 'title' }, agentOver: { 'rev-1': { task: { id: 'review-login', title: null } } }, notices: { run_id: RUN, events: [{ ...V('review-login', 'holds'), executable: false, passed: false, reason: 'its own work' }] } })
+  await openPane($, wd)
+  const text = leaves(await (await pane($, 'terminal', 110)).ui.drawn()).join(' ')
+  expect(text).toContain('review-login')
+  expect(text).not.toMatch(/→\s+holds/)
+  expect(text).toContain('not accepted')
+})
 test('mod.task title keeps the verdict', async ($, on) => {
   $ref.$ = $; $ref.on = on
   const wd = await boot($, on, { mod: { task: 'title' }, notices: { run_id: RUN, events: [V('t-5', 'holds')] } })

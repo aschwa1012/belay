@@ -444,7 +444,7 @@ async function get(E, caller, args) {
   if (args.ids !== undefined && args.ids !== null) return getMany(E, caller, args);
   if (!args.id) throw bad('memory.get needs an id', 'id');
   const view = enumArg('view', args.view, VIEWS, 'full');
-  // A read: a plain SELECT, so invariant 6 holds (retrieve() would stamp accessed_at).
+  // A read: a plain SELECT, so invariant 6 holds (nothing stamps accessed_at).
   const got = E.store.db.prepare('SELECT * FROM memory_entries WHERE id = ?').get(args.id);
   const r = got && readable(caller, reachOf(E, caller), got, gate.legacyHidden(E, caller)) ? got : null;
   if (r && W.withheldAmong(E, caller, [r]).size) return withheldAnswer(args.id);

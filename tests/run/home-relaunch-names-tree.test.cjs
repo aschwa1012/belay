@@ -35,7 +35,7 @@ test('a restart (resume), a stop then restart, and a pause then resume each tell
   const s = setup();
   try {
     await spawnHome(s, 'w-h');
-    const line = treeLine(s.task, 'claude-code');
+    const line = treeLine(s.task, 'claude-code', true); // the words for a worker that was started in a task's tree, as a coder is by default
     assert.ok(line.includes(`${s.tree} (absolute path)`), line);
     assert.ok(s.texts()[0].includes(line), 'control: the spawn text has it');
     const n0 = s.texts().length;

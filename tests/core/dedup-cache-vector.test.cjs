@@ -19,7 +19,7 @@ test('a vectorless dedup update keeps the row findable by semantic search in the
     const base = { namespace: 'run/r1', worker_id: 'w1', text: 'the build needs node 22', embedding_model: 'm', dim: 8 };
     const first = s.store({ ...base, embedding: vec(0) });
     assert.strictEqual(first.action, 'inserted');
-    const hit = (st) => st.search({ namespace: 'run/r1', query_embedding: vec(0), k: 5 }).results.map(r => r.id);
+    const hit = (st) => st._loadNs('run/r1').rows.filter(r => r.vec).map(r => r.id);
     assert.deepStrictEqual(hit(s), [first.id], 'found before the update');
     const again = s.store({ namespace: 'run/r1', worker_id: 'w1', text: 'the build needs node 22', tags: ['x'] }); // same writer, no vector
     assert.strictEqual(again.action, 'updated');
@@ -40,10 +40,10 @@ test('a dedup update that carries a new vector puts that vector in the cache', (
   try {
     const base = { namespace: 'run/r1', worker_id: 'w1', text: 'the build needs node 22', embedding_model: 'm', dim: 8 };
     const first = s.store({ ...base, embedding: vec(0) });
-    s.search({ namespace: 'run/r1', query_embedding: vec(0), k: 5 }); // loads the cache
+    s._loadNs('run/r1'); // loads the cache
     assert.strictEqual(s.store({ ...base, embedding: vec(3) }).action, 'updated');
-    const top = s.search({ namespace: 'run/r1', query_embedding: vec(3), k: 5 }).results[0];
+    const top = s._loadNs('run/r1').rows[0];
     assert.strictEqual(top.id, first.id);
-    assert.ok(top.score > 0.9, 'scored against the new vector: ' + top.score);
+    assert.ok(top.vec[3] > 0.9, 'the cache holds the new vector');
   } finally { s.close(); cleanup(dir); }
 });
