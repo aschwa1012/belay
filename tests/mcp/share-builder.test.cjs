@@ -39,7 +39,7 @@ async function rig(t, env = {}) {
   const data = `${dir}/data`;
   const op = await openCore({ dataDir: data, caller: { role: 'operator', run_id: RUN, pid: process.pid }, embed: false });
   await op.run.attach({ adapter_pid: process.pid, project_dir: repo });
-  const a = launch({ role: 'orchestrator', run: RUN, data, fake: false, noEmbed: true, env: { BELAY_CLAUDE_EXE: FAKE_CLAUDE, BELAY_POLICY_TICK_MS: '200', ...env } });
+  const a = launch({ role: 'orchestrator', run: RUN, data, fake: false, noEmbed: true, env: { BELAY_CLAUDE_EXE: FAKE_CLAUDE, BELAY_POLICY_TICK_MS: '200', FAKE_RECV_FILE: `${dir}/recv.jsonl`, ...env } });
   const cores = [];
   t.after(async () => {
     for (const c of cores) await c.close().catch(() => {});
@@ -129,6 +129,7 @@ test('two tasks on one build label: one builder takes both in turn, each in a tr
   const second = await until(async () => { const x = await row('sb-2'); return x.lease && x.lease.holder === builder.id ? x : null; }, 'the builder to be handed the second task');
   assert.ok(second.worktree && second.worktree.path && second.worktree.path !== (await row('sb-1')).worktree.path, 'a tree of its own');
   assert.strictEqual((await workers()).filter((w) => w.agent_type === 'coder').length, 1, 'still one coder');
+  await until(async () => fs.readFileSync(`${r.dir}/recv.jsonl`, 'utf8').includes(second.worktree.path), 'the second task to reach the builder'); // a hand-back before it is told would undo the assignment
   await handBack(builder.id, 'sb-2', 'b.txt');
   assert.strictEqual((await evaluated('sb-2')).results.passed, true);
 

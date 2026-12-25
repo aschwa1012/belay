@@ -168,4 +168,12 @@ function writeFile(dir, defaults) {
   return file;
 }
 
-module.exports = { DENY_FIELD, EXCLUDE_FIELD, CONNECTORS_FIELD, SURFACE_FIELD, CODEX_FIELD, CODEX_EFFORT_FIELD, CODEX_EFFORTS, TOOLS_FIELD, fieldsOf, NOT_CLAUDE, ORCHESTRATOR_MODEL, DEFAULT_EFFORT, BUILTIN, forOrchestrator, writeFile, EFFORT_LEVELS, WORKER_TYPES, AGENT_KEYS, FIELDS, parseAgentsBlock, fromConfig, pick, forWorker };
+// The line `belay run` says at its start when the config limits a type with `agents.<type>.tools` and that type launches in pass mode, which
+// does not read the list; null when no limit is lost. Only `locked` gives the list back: `deny_tools` leaves out the tools it names and no others.
+function lostLimitsLine(defaults) {
+  const lost = WORKER_TYPES.filter((t) => defaults && defaults.types && defaults.types[t] && defaults.types[t][TOOLS_FIELD] && WS.forType(defaults, t) === 'pass');
+  if (!lost.length) return null;
+  return `belay run: your tool limits do not apply to these Claude Code workers: ${lost.map((t) => `${t} (agents.${t}.tools)`).join(', ')}. They run on your own Claude Code setup, with its built-in tools. To get a limit back: ${lost.map((t) => `belay settings agents.${t}.worker_surface locked`).join('; ')}. To keep your setup and leave out single tools, name them in agents.<type>.deny_tools.`;
+}
+
+module.exports = { lostLimitsLine, DENY_FIELD, EXCLUDE_FIELD, CONNECTORS_FIELD, SURFACE_FIELD, CODEX_FIELD, CODEX_EFFORT_FIELD, CODEX_EFFORTS, TOOLS_FIELD, fieldsOf, NOT_CLAUDE, ORCHESTRATOR_MODEL, DEFAULT_EFFORT, BUILTIN, forOrchestrator, writeFile, EFFORT_LEVELS, WORKER_TYPES, AGENT_KEYS, FIELDS, parseAgentsBlock, fromConfig, pick, forWorker };
