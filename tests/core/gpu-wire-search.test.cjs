@@ -119,19 +119,3 @@ test('a heavy embed failure under on_heavy_failure fallback serves the search on
   assert.strictEqual(HT.fallbackOf(E, 'lc-plain'), null, 'the sticky fallback lives on a pinned run row (gpu-wire-write.test.cjs)');
   assert.deepStrictEqual(Object.keys(TABLE).includes(EMB4), true);
 });
-
-test('S7: memory.drainHeavy asked to probe runs the VRAM probe before any load; a refusal loads nothing, and a pass drains', async () => {
-  const GS = core('gpu-shared.cjs');
-  await R.restore(); R = rig({ probe: { vram_fail: true } }); R.install();
-  const late = T.note('a note for the probing drain', { vec: [1, 0.8, 0] });
-  const op = T.who.operator('plain');
-  await assert.rejects(E.handle('memory.drainHeavy', { caller: op, model: EMB4, namespaces: [NS], probe: true }), (e) => e.code === 'E_MODEL_ABSENT' && e.detail.cause === 'probe_refused' && e.detail.refusal.reason === 'no_gpu');
-  assert.strictEqual(GS.isOpen(), false, 'the refused probe loaded nothing in the shared child');
-  assert.ok(HD.backlogOf(E, EMB4, [NS]).some(r => r.id === late), 'the row is still behind');
-  await R.restore(); R = rig({ fake: { load_fail: true, load_fail_msg: 'Invalid GGUF magic. Expected "GGUF"' } }); R.install();
-  await assert.rejects(E.handle('memory.drainHeavy', { caller: op, model: EMB4, namespaces: [NS], probe: true }), (e) => e.code === 'E_MODEL_ABSENT' && e.detail.cause === 'model_corrupt' && e.message.includes(`${EMB4} (file m.gguf)`) && /delete its folder by hand: /.test(e.message) && !/probe refused/.test(e.message));
-  await R.restore(); R = rig(); R.install();
-  const ok = await E.handle('memory.drainHeavy', { caller: op, model: EMB4, namespaces: [NS], probe: true, headroom_gb: 0.5 });
-  assert.strictEqual(ok.done, true);
-  assert.strictEqual(HD.backlogOf(E, EMB4, [NS]).length, 0);
-});

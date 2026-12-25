@@ -20,8 +20,6 @@
 //                       gone when a worker holds it. Not a wake, and nothing is halted (a plan hands out no review you made; task_list shows the same fact at once as blocked_by)
 //   run_paused          the run row's paused_at while the run has not ended
 //   run_ended           the run row's ended_at
-//   gpu_probe_refused, model_corrupt, retrieval_warmup_failed, heavy_behind, heavy_drain_failed, reranker_warm_failed, heavy_tier_fallback
-//                       the retrieval failures the run row records (the pin's notices, a failed reranker warm-up, the heavy fallback in force): what failed, the profile served, the next step
 //   search_semantic_failed, search_rerank_failed, search_keyword_failed, search_heavy_behind_failed, search_heavy_embed_failed, search_refused_failed
 //                       a stage of the run's searches that failed, or a search refused, as the search log records it (src/cli/notices-searchlog.cjs): count, first and last time, what belay did, the next step; none when the search_log lever is off
 //   memory_wrapup       the run-end give-up record (a wrapup memory_event keyed run:gave-up): the run's end
@@ -165,16 +163,7 @@ function fixCapEvents(tasks, runId) {
   }));
 }
 
-// Retrieval failures the run row records (retrieval-view.cjs failures): one event per pin notice, failed warm-up and heavy fallback in force.
-// A run that pinned nothing has none. The message says what failed, the profile served and the next step, as the row recorded it.
 const { searchLogEvents, searchLogState, searchWasInPlay, SEARCH_LOG_OFF_FOOTER } = require('./notices-searchlog.cjs');
-function retrievalEvents(run) {
-  const v = require('../core/retrieval-view.cjs').describe(run);
-  return require('../core/retrieval-view.cjs').failures(v).map((f) => ({
-    kind: f.code, retrieval: true, ts: num(f.ts), run_id: run.id, profile: f.profile, fallback_from: f.fallback_from, reason: f.reason, agent_types: f.agent_types,
-    text: f.message, options: f.options, cause_code: f.cause_code || null, source: `run row seq ${run.seq}, retrieval_routing`,
-  }));
-}
 
 // A worker some plan steps have queued behind for a long time (queue-notice.cjs). One event per worker; a read of the step log, which a store from before it lacks.
 function queueEvents(steps, runId, now = Date.now(), still = null) {
@@ -434,7 +423,6 @@ async function run(ctx) {
     const { integrations } = await core.integration.list({}).catch((e) => { if (/no such table/i.test(String(e && e.message))) return { integrations: [] }; throw e; }); // a store from before the table has none; any other failure is the command's
     const { events: ledger } = await notes.read(() => core.memory.events({ run_id: chosen.id, kinds: ['wrapup', ...STAGE_KINDS, 'merge_checks', 'researcher_changed'] }), { events: [] });
     const { events: searchRows } = await notes.read(() => core.memory.events({ run_id: chosen.id, kinds: ['search'], search_failures: true }), { events: [] });
-    const retro = retrievalEvents(chosen);
     // The wait rows of long queues, from the whole step log (paged: a wait keeps its first claim seq, so the oldest queue is not in the newest rows). A queue is named only while its step could still be taken.
     const queue = parsed.leaveOut ? [] : [...await queueFor(core, chosen, tasks), ...unassignedEvents(tasks, chosen.id)]; // both come with a full read only (notices-unread.cjs LEFT_OUT)
     const mcChanges = require('./notices-checks.cjs').changeEvents(ledger, chosen.id, Number(chosen.life_started_at) || 0);
@@ -455,8 +443,7 @@ async function run(ctx) {
       ...reviewEvents(reviews, chosen.id),
       ...unjudgedEvents(heldNotes && heldNotes.unjudged_reports, chosen.id),
       ...strandedEvents(heldNotes && heldNotes.stranded, chosen.id),
-      ...retro,
-      ...searchLogEvents(searchRows, chosen.id, { heavyFallbackCodes: retro.filter((e) => e.kind === 'heavy_tier_fallback').map((e) => e.cause_code) }),
+      ...searchLogEvents(searchRows, chosen.id),
       ...queue,
       ...runEvents(chosen),
     ], parsed.since);
@@ -473,4 +460,4 @@ async function run(ctx) {
   }
 }
 
-module.exports = { run, unassignedEvents, fixCapEvents, retrievalEvents, heldEvents, breakerEvents, reviewEvents, unjudgedEvents, strandedEvents, stageEvents, wrapupEvents, verdictEvents, runEvents, queueEvents, queueFor, ordered, workerEvents, stallAge, renderText };
+module.exports = { run, unassignedEvents, fixCapEvents, heldEvents, breakerEvents, reviewEvents, unjudgedEvents, strandedEvents, stageEvents, wrapupEvents, verdictEvents, runEvents, queueEvents, queueFor, ordered, workerEvents, stallAge, renderText };

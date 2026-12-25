@@ -37,7 +37,7 @@ test('no read path, command or MCP module requires the client or the worker; cmd
     if (!/^(cli|mcp|run)\//.test(r)) continue;
     for (const dep of requiresOf(f)) assert.ok(!/rerank-(cpu|worker)\.cjs$/.test(dep), `${r} requires ${dep}`);
   }
-  for (const f of ['status.cjs', 'doctor.cjs', 'memory-levers.cjs', 'retrieval-profiles.cjs', 'retrieval-routing.cjs', 'models.cjs', 'model-cache.cjs']) {
+  for (const f of ['status.cjs', 'doctor.cjs', 'memory-levers.cjs', 'retrieval-profiles.cjs', 'models.cjs', 'model-cache.cjs']) {
     const p = path.join(SRC, 'core', f);
     if (fs.existsSync(p)) for (const dep of requiresOf(p)) assert.ok(!/rerank-(cpu|worker)\.cjs$/.test(dep), `core/${f} requires ${dep}`);
   }

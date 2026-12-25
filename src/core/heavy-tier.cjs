@@ -1,6 +1,6 @@
 'use strict';
 // heavy-tier.cjs — which retrieval tier a caller's searches run on (ADR 0050 decision 3), read from the routing the run was PINNED
-// with (retrieval-pin.cjs, recorded on the run row as `retrieval_routing`), and the run's sticky tier fallback (decision 6).
+// with (recorded on the run row as `retrieval_routing` by 0.7.0 and older; nothing writes one now), and the run's sticky tier fallback (decision 6).
 //
 // IDENTITY (invariant 3, ADR 0045): the agent type is read from the caller's process-bound identity, never from a request.
 //   orchestrator  the role the owner derived for the connection: the pinned tier of `orchestrator`
@@ -25,6 +25,8 @@ function pinOfRow(run) {
   try { const p = typeof run.retrieval_routing === 'string' ? JSON.parse(run.retrieval_routing) : run.retrieval_routing; return p && p.routing && p.routing.run ? p : null; } catch { return null; }
 }
 const pinOf = (E, runId) => pinOfRow(runOf(E, runId));
+// The namespaces a run's searches serve by default: its project's notes and its own run rows.
+const scopeOf = (row) => [...(row.project ? [`project/${row.project}`] : []), `run/${row.id}`];
 
 // The agent type the harness spawned `workerId` with, or null.
 function agentTypeOfWorker(E, runId, workerId) {
@@ -90,4 +92,4 @@ function tierForWorker(E, caller, workerId) {
   return tierOfType(E, caller.run_id, agentTypeOfWorker(E, caller.run_id, workerId));
 }
 
-module.exports = { pinOf, pinOfRow, pinnedTier, tierForWorker, tierOfType, agentTypeOfWorker, withDims, setFallback, fallbackOf, FALLBACK_TIER, setTestTable };
+module.exports = { scopeOf, pinOf, pinOfRow, pinnedTier, tierForWorker, tierOfType, agentTypeOfWorker, withDims, setFallback, fallbackOf, FALLBACK_TIER, setTestTable };

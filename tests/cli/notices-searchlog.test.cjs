@@ -33,13 +33,6 @@ test('searchLogEvents: one event per failed stage and code, counted, with what b
   assert.deepStrictEqual(searchLogEvents([{ seq: 1, written_at: 1, message: 'not json' }], RUN), []);
 });
 
-test('searchLogEvents: only the heavy failure the run row already tells is left out; a different code is named', () => {
-  const rows = [row(1, 1, [{ mode: 'heavy_embed', code: 'E_X', message: 'down' }]), row(2, 2, [{ mode: 'heavy_embed', code: 'E_Y', message: 'other' }])];
-  assert.strictEqual(searchLogEvents(rows, RUN).length, 2);
-  const left = searchLogEvents(rows, RUN, { heavyFallbackCodes: ['E_X'] });
-  assert.deepStrictEqual(left.map((e) => e.code), ['E_Y']);
-});
-
 test('searchLogState: off unless the levers of the run row turned the log on', () => {
   for (const lv of [null, '{}', '{"notes":true}', { search_log: false }, 'not json']) assert.strictEqual(searchLogState({ memory_levers: lv }), 'off');
   assert.strictEqual(searchLogState({ memory_levers: '{"search_log":true}' }), 'on');

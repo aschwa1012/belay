@@ -43,18 +43,6 @@ for (const policy of ['pause', 'fallback']) {
   });
 }
 
-test('memory.drainHeavy (belay memory embed --model) stops at a batch boundary once the owner is stopping', async () => {
-  await fresh();
-  // The owner reads as stopping once the first batch's vectors are in the store, so the stop arrives between two batches.
-  const rows = () => T.store.db.prepare('SELECT COUNT(*) AS n FROM memory_vectors WHERE model = ?').get(EMB4).n;
-  const base = rows();
-  const owner = { opts: {}, get stopped() { return rows() > base; } };
-  const E = engineOf(owner);
-  const r = await E.handle('memory.drainHeavy', { caller: T.who.operator('plain'), model: EMB4, namespaces: [NS], bound_ms: 60000 });
-  assert.strictEqual(r.done, false, 'the drain did not run to the end');
-  assert.ok(r.written > 0 && r.written < r.total, `written ${r.written} of ${r.total}`);
-});
-
 test('a heavy drain stops at the next batch once the owner is stopping', async () => {
   await fresh();
   const owner = { stopped: false, opts: {} };

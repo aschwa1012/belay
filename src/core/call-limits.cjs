@@ -11,7 +11,6 @@ const WRITE_TIMEOUT_MS = 30000;
 const REPING_BEFORE_LOST_MS = 2000; // E2: a live pid that missed the first ping gets one longer chance (a fork on its loop stalls it 80-365 ms)
 const PING_BEFORE_VECTOR_MS = 300; // MF3-1: the liveness ping a vector call sends before waiting its long bound
 const EVALUATE_TIMEOUT_MS = 600000; // task.evaluate runs the acceptance commands inside the owner
-const PIN_TIMEOUT_MS = 700000; // run.pinRouting: a cold load of every GPU model of the routing, under the probe's own limits
 const RELEASE_EVALUATE_TIMEOUT_MS = 12 * 3600000; // a release evaluation may queue for a slot without bound (max_parallel_evaluations), then runs its own budget
 // A merge the plan makes (a harness call that names a policy step) runs its commands for the sum of their own timeouts, at most this long from when its checks
 // start, after it holds its slot and the branch lock (methods-integration.cjs rerun). The client waits that, the slot wait (at most 240 s, evaluate-cancel.cjs WAIT)
@@ -62,8 +61,6 @@ function writeTimeoutFor(method, params) {
   if (method === 'task.worktreeCreate' || method === 'task.worktreeRemove' || method === 'task.worktreeSweep' || method === 'task.worktreePrune' || method === 'integration.remove') return WORKTREE_TIMEOUT_MS;
   if (method === 'memory.embedQuery') return EMBEDDING_READ_TIMEOUT_MS; // one embed of the query, bounded like a search's
   if (method === 'memory.embedNote') return EMBEDDING_READ_TIMEOUT_MS; // one note's embed and its comparison
-  if (method === 'run.pinRouting') return PIN_TIMEOUT_MS; // the GPU probe loads every model of the routing once
-  if (method === 'memory.drainHeavy') return Math.min(Number.isInteger(params.bound_ms) ? params.bound_ms : 20000, 120000) + 30000; // its own bound, plus the last batch and the round trip
   if (method === 'memory.store' && params.embed !== false && !params.embedding && !params.embedding_b64) return EMBEDDING_READ_TIMEOUT_MS; // embed: false needs no vector (ADR 0040)
   // ADR 0047: a hand-back carrying notes embeds each one, so it has the vector limit; one without notes does not.
   if (method === 'lease.release' && Array.isArray(params.notes) && params.notes.length) return EMBEDDING_READ_TIMEOUT_MS;
@@ -80,4 +77,4 @@ function writeTimeoutFor(method, params) {
 const RERUN_SAFE_AFTER_SEND = new Set(['memory.store', 'permission.wait']);
 const MIN_RERUN_LEFT_MS = 1000; // a memory.store re-run needs at least this much of its first limit left, or it is not re-run
 
-module.exports = { ELECTION_PING_TIMEOUT_MS, READ_TIMEOUT_MS, EMBEDDING_READ_TIMEOUT_MS, WRITE_TIMEOUT_MS, REPING_BEFORE_LOST_MS, PING_BEFORE_VECTOR_MS, EVALUATE_TIMEOUT_MS, RELEASE_EVALUATE_TIMEOUT_MS, PLAN_MERGE_CAP_MS, PLAN_MERGE_TIMEOUT_MS, isPlanCall, PIN_TIMEOUT_MS, rereadOwnerPid, rereadOwnerLock, readTimeoutFor, warmLimit, vectorLimit, writeTimeoutFor, RERUN_SAFE_AFTER_SEND, MIN_RERUN_LEFT_MS };
+module.exports = { ELECTION_PING_TIMEOUT_MS, READ_TIMEOUT_MS, EMBEDDING_READ_TIMEOUT_MS, WRITE_TIMEOUT_MS, REPING_BEFORE_LOST_MS, PING_BEFORE_VECTOR_MS, EVALUATE_TIMEOUT_MS, RELEASE_EVALUATE_TIMEOUT_MS, PLAN_MERGE_CAP_MS, PLAN_MERGE_TIMEOUT_MS, isPlanCall, rereadOwnerPid, rereadOwnerLock, readTimeoutFor, warmLimit, vectorLimit, writeTimeoutFor, RERUN_SAFE_AFTER_SEND, MIN_RERUN_LEFT_MS };
