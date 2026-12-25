@@ -60,7 +60,7 @@ const liftsOf = (h) => {
   const a = TABLE[cellOf(h)];
   if (!a) return null;
   if (spent(h) && (h.step !== 'fix' || canFix(h))) return h.step === 'fix' ? ['fix'] : h.step === 'integrate' ? ['review'] : []; // a failed fix step with no fix left to make keeps the cell's words below
-  return a.filter((x) => (x !== 'fix' || (h.kind === 'E2' ? h.fixable === true : h.refuted === true)) && !(x === 'amend_plan' && spent(h)));
+  return a.filter((x) => (x !== 'fix' || (h.kind === 'E2' ? h.fixable === true : h.refuted === true)) && !(x === 'amend_plan' && (spent(h) || h.planAmended === true))); // `planAmended` (amend-halts.cjs): a plan amend was just made on this task and the halt still stands
 };
 // The exit after each such step, in the wake's few words. After a failed fix step nothing assigns a fix made without a worker, so the fix names one; after a failed
 // fix_checks the exit is a repair task made by hand (task_create with repairs: it lifts the halt as any fix of the work the orchestrator makes does), which no
@@ -105,6 +105,7 @@ function phrase(h) {
   // A declared fix hard cap that is spent: the amend lifts the halt and nothing can follow it, since the core refuses every fix task for the work (fix_from_review and task_create with repairs alike).
   // No act of the orchestrator's moves the work then, so the words send the question to the user.
   const dead = h.kind === 'E2' && h.capped === true ? '; no fix can be made (hard cap spent): ask the user' : '';
+  if (!items.length) return `this amend does not lift it${dead}`; // only after a plan amend that was the one act the table holds
   return `lifted by ${items.length > 2 ? `${items.slice(0, -1).join(', ')}, or ${items[items.length - 1]}` : items.length === 2 ? `${items[0]}, or ${items[1]}` : items[0]}${dead}`;
 }
 // The lift words for a list of halts: one phrase when they agree, else each phrase under the kinds it holds for.
@@ -129,10 +130,12 @@ function escalationActs(nonself) {
   const handed = ALL5.filter((a) => !always.includes(a) && cells.every((per) => per[0].includes(a))); // per[0] is the released cell of each kind of task: the state where the hand-back still stands
   return { always, handed };
 }
-// The wake's exit sentences, longest first (the quoted reason gives way before these do).
-function escalationExits(nonself) {
+// The wake's exit sentences, longest first (the quoted reason gives way before these do). `planTask`: the id of the task whose plan the amend is made on, named when the
+// wake has room for it; without it the words still say whose plan it is (this task's, or the root work's).
+function escalationExits(nonself, planTask = null) {
   const { always, handed } = escalationActs(nonself);
-  const a = nonself ? "an amend of the root work's plan" : 'a plan amend', as = nonself ? 'root plan amend' : 'plan amend';
+  const a = planTask ? `a plan amend of ${planTask}` : nonself ? "an amend of the root work's plan" : 'a plan amend of this task';
+  const as = planTask ? `plan amend of ${planTask}` : nonself ? 'root plan amend' : 'own plan amend';
   const h = orList(handed.map((x) => SHORT[x]));
   const so = handed.length > 1 ? 'so do' : 'so does';
   if (!always.length) return [UNKNOWN];

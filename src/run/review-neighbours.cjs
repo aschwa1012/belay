@@ -157,4 +157,4 @@ function strip(spec) {
   return BODY.test(s.slice(i + 2 + HEADER.length, s.length - tail.length)) ? s.slice(0, i) : s;
 }
 
-module.exports = { specLine, section, strip, neighbours, HEADER, ASK, MAX_NEIGHBOURS, MAX_BYTES };
+module.exports = { rootOf, specLine, section, strip, neighbours, HEADER, ASK, MAX_NEIGHBOURS, MAX_BYTES };
