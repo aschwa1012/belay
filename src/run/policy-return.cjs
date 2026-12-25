@@ -91,16 +91,8 @@ async function run(c, env) {
   const wt = (await task(c.tree_task)).worktree || (await task(c.root_id)).worktree;
   if (wt && wt.path && (wt.removed_at || !fs.existsSync(wt.path))) return failed(`${c.worker} was not brought back: the tree of ${c.task_id} is gone (${wt.path}); task_cancel it and task_create the work again`);
   const dir = wt && wt.path ? wt.path : await require('./worker-dir.cjs').treeFor(env.core, w, c.tree_task);
-  // Who works in the tree. Reviewers of one work judge it side by side, so another one with its review open is no reason to keep a reviewer out.
-  const busyIn = async () => {
-    if (!dir) return [];
-    const others = await require('./policy-rounds-run.cjs').writersIn(env, dir, c.worker, c.root_id, null, null, c.role === 'review');
-    if (c.role !== 'review' || !others.length) return others;
-    const held = ((await env.core.task.list({})) || {}).tasks.filter((x) => x.lease && x.lease.holder_role === 'worker');
-    return others.filter((o) => { const mine = held.filter((x) => x.lease.holder === o.id); return !(mine.length && mine.every(isReview)); });
-  };
   const names = (xs) => xs.map((x) => x.id).join(', ');
-  const before = await busyIn();
+  const before = await PR.busyIn(c, env, dir);
   if (before.length) return failed(`${c.worker} was not brought back: ${names(before)} is in ${dir}; ${lift}`);
 
   const why = [], began = Date.now();
@@ -126,7 +118,7 @@ async function run(c, env) {
     if (up && ['running', 'idle'].includes(up.state)) {
       let t2 = await task(c.task_id);
       if (PR.handedBack(t2, c.worker, began)) return back(`task:${t2.id}`); // the restart waits for the first turn: a worker that was nearly finished has handed its work in
-      const woke = await busyIn();
+      const woke = await PR.busyIn(c, env, dir);
       if (woke.length) {
         let stopped = 'and was stopped again'; try { await env.stop(c.worker); } catch (e) { stopped = `and could not be stopped (${errText(e)})`; }
         return failed(`${c.worker} came back, but ${names(woke)} had begun to work in ${dir} meanwhile, ${stopped}; ${lift}`);
@@ -148,13 +140,11 @@ async function run(c, env) {
     why.push(`restart: ${errText(e)}`);
   }
   // A start that failed ends in a dead row, which releases the task: a fresh worker of the plan's spawn takes it, as after a death. A task still held is not taken over,
-  // a worker the user killed or stopped meanwhile is not replaced, and nobody is started beside somebody who began to work in the tree.
+  // and a worker the user killed or stopped meanwhile is not replaced.
   const user = await theirs(await rowOf()); if (user) return user;
   const now = await task(c.task_id);
   if (PR.handedBack(now, c.worker, began)) return back(`task:${now.id}`);
-  const woke = await busyIn();
-  if (woke.length) why.push(`${names(woke)} is in ${dir} now, so no fresh worker was started there`);
-  const fresh = !woke.length && now.state === 'open' && !now.lease ? await PR.freshOne(c, env, now, why) : null;
+  const fresh = now.state === 'open' && !now.lease ? await PR.freshOne(c, env, now, why) : null;
   return fresh || failed(`${c.worker} was not brought back: ${why.join('; ')}; ${lift}`);
 }
 

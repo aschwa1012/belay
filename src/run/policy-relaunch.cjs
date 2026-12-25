@@ -118,14 +118,27 @@ async function run(c, env) {
   return (await freshOne(c, env, t, why)) || skipped(`relaunch refused: ${why.join('; ')}`);
 }
 
+// Who works in `dir`, the tree of the work the step is for, beside the step's own worker. Reviewers of one work judge it side by side, so another one with its review open is no
+// reason to keep a reviewer out.
+async function busyIn(c, env, dir) {
+  if (!dir) return [];
+  const review = c.role === 'review';
+  const others = await require('./policy-rounds-run.cjs').writersIn(env, dir, c.worker, c.root_id, null, null, review);
+  if (!review || !others.length) return others;
+  const held = (((await env.core.task.list({})) || {}).tasks || []).filter((x) => x.lease && x.lease.holder_role === 'worker');
+  return others.filter((o) => { const mine = held.filter((x) => x.lease.holder === o.id); return !(mine.length && mine.every(isReview)); });
+}
+
 // A fresh worker of the plan's spawn on task `t`, in the place of one that could not be brought back (this step's, and policy-return.cjs's) -> the step's end, or null with the
-// reason added to `why`.
+// reason added to `why`. The tree is looked at just before: a restart that failed took a while, and nobody is started beside somebody who began to work there meanwhile.
 async function freshOne(c, env, t, why) {
   const holder = async () => ((await env.core.task.get({ task_id: c.task_id })) || {}).lease || null;
   const spawn = c.cfg && c.cfg.spawn && !(c.role !== 'review' && c.cfg.share) ? c.cfg.spawn : null; // a shared builder is not replaced by a fresh one: it would be a second builder for the label (the wake goes to the orchestrator)
   if (spawn && env.spawn) {
     const wt = (await env.core.task.get({ task_id: c.tree_task || c.task_id })).worktree; // a reviewer is spawned naming the tree of the work it judges (a Claude Code one then starts in a home folder)
     if (!wt || !wt.path || wt.removed_at) { why.push(`and ${c.task_id} has no belay worktree to start a coder in`); return null; }
+    const woke = await busyIn(c, env, wt.path);
+    if (woke.length) { why.push(`${woke.map((x) => x.id).join(', ')} is in ${wt.path} now, so no fresh worker was started there`); return null; }
     try {
       const prompt = c.role === 'review' ? await require('./fresh-reviewer.cjs').promptFor(env.core, t) : null; // a fresh re-reviewer is told the findings it is to judge
       const row = await env.spawn({ substrate: spawn.substrate || 'claude-code', worktree: wt.path, task_id: c.task_id, agent_type: spawn.agent_type, ...(spawn.model ? { model: spawn.model } : {}), ...(spawn.effort ? { effort: spawn.effort } : {}), ...(prompt ? { prompt } : {}), worker_id: spawn.worker_id || `${c.role === 'review' ? 'rev' : 'bld'}-${require('node:crypto').randomUUID().slice(0, 8)}` }); // a plan's named spawn id is used in place, as the build and review steps do
@@ -201,4 +214,4 @@ async function holdDeaths({ core, runId, events, seen, tasks, byId, polOf, rootO
   return out;
 }
 
-module.exports = { due, run, handedBack, freshOne, mayNeed, holdDeaths, verdict, builderOf, builderToRelaunch, MAX_RELAUNCHES, HOLD_MAX_MS };
+module.exports = { due, run, handedBack, busyIn, freshOne, mayNeed, holdDeaths, verdict, builderOf, builderToRelaunch, MAX_RELAUNCHES, HOLD_MAX_MS };
