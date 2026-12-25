@@ -308,12 +308,12 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
   // ADR 0023 amendment 2 decision 3: stop always wins, waiting out a pause, resume or restart in flight.
   // 6e-5/6e-6 (pause.cjs `clearParkForStop`): a stale park record is caught before any write, never overwritten.
   async function stop({ worker_id, mode = 'graceful', timeout_ms = 10000, guard = null, by = null, unless = null }) {
-    const w = await forWorker(worker_id); return LC.runOp(w, guard ? 'idle-stop' : 'stop', async () => {
+    const w = await forWorker(worker_id); return require('./cut-checks.cjs').withCut(await LC.runOp(w, guard ? 'idle-stop' : 'stop', async () => {
       if (unless) await unless(); /* a caller's own refusal, decided inside the op (policy retire: a live lease) */ if (guard && await guard()) return null; // stop_idle_on_done re-decides here, after a pause, resume or restart was waited out (idle-stop.cjs)
       const { stale, wasParked } = await PZ.clearParkForStop(w, worker_id); // wasParked: fix round #2, manager.cjs:351
       if (!stale) W.noteStoppedWhileSettled(w); // item 2 (wait.cjs:32): fixes the settled state too
       return doStop(w, mode, timeout_ms, { skipRowWrite: stale, treatPidAsDead: wasParked, by: by || (guard ? 'idle_stop' : 'unattributed') });
-    }, { waitFor: guard ? LC.IDLE_STOP_WAIT : LC.STOP_WAIT });
+    }, { waitFor: guard ? LC.IDLE_STOP_WAIT : LC.STOP_WAIT }));
   }
 
   const forWorker = require('./for-worker.cjs').createForWorker({ workers, adopting, core, root, runId, ctx, writeFilesFor, agentDefaults }); // an unknown id is looked up in the store (for-worker.cjs)

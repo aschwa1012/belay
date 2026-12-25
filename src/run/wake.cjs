@@ -164,7 +164,10 @@ function wakeText(event) {
 function wakeBody(event) {
   if (event.event === 'note_refuted' || event.event === 'scrub_alarm' || event.event === 'held_handed_over' || event.event === 'evaluated' || event.event === 'pre_close' || event.event === 'budget_pause' || event.event === 'policy_digest' || event.event === 'policy_done' || event.event === 'instructions_changed' || event.event === 'time_bound' || event.event === 'stalled' || event.event === 'read_outage') return event.text; // evaluated: release-eval.cjs, facts, and for a review its quoted words (review-wake.cjs) // note-wake.cjs: belay's own record, built from the core's facts
   if (event.event === 'death') return deathText(event);
-  if (event.event === 'operator_stop') return `belay: worker ${event.worker_id} was stopped by the operator after ${event.turn} finished turns; it takes no more turns unless restarted.`;
+  if (event.event === 'operator_stop') { // with the hand-backs nothing has checked (cut-checks.cjs)
+    const said = `belay: worker ${event.worker_id} was stopped by the operator after ${event.turn} finished turns; it takes no more turns unless restarted.`;
+    return said + require('./cut-checks.cjs').tail(event.not_checked, require('./release-eval.cjs').WAKE_TEXT_MAX - Buffer.byteLength(said, 'utf8'));
+  }
   if (event.event === 'silent') return require('./silent-wake.cjs').textOf(event); // ADR 0074 amendment 17
   // build step 6f, decision 3's own words, ids and facts only (ADR 0015 §2): no worker output.
   if (event.event === 'paused') {

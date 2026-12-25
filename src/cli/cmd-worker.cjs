@@ -243,10 +243,11 @@ function parseStopRestartArgs(sub, rest) {
 }
 
 function renderStopText(receipt) {
-  if (!receipt.stopped) return `belay worker stop: ${receipt.reason}\n`;
+  const cut = require('./not-checked.cjs').line(receipt.not_checked, receipt.stopped && !receipt.already_exited);
+  if (!receipt.stopped) return `belay worker stop: ${receipt.reason}\n${cut}`;
   const exitVal = receipt.exit_code != null ? receipt.exit_code : receipt.exit_signal;
   const how = receipt.closed_idle ? 'idle between turns, no process by design, closed' : receipt.killed ? 'killed' : (receipt.graceful ? 'graceful' : (receipt.already_exited ? 'already exited, nothing stopped' : 'already gone'));
-  return `worker ${receipt.worker_id} pid ${receipt.pid}: stopped, exit ${exitVal} after ${receipt.ms_to_exit} ms, ${how}; session ${receipt.session_id || 'none'} (${receipt.established_by})\n`;
+  return `worker ${receipt.worker_id} pid ${receipt.pid}: stopped, exit ${exitVal} after ${receipt.ms_to_exit} ms, ${how}; session ${receipt.session_id || 'none'} (${receipt.established_by})\n${cut}`;
 }
 
 function renderRestartText(receipt) {
