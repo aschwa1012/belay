@@ -21,11 +21,12 @@ function unprovenWorkers(closed) {
 
 // Returns the `worktrees_closed` block. `endedRow` is run.end's answer (null when it failed); `ce` the console (interactive)
 // or null. `late` is unused on purpose: a cut sweep is named in `skipped` and never changes the exit code.
-async function closeTrees({ core, runId, keep = false, landedOn = null, endedRow, closed, ce, late, say, deps = {} }) {
+async function closeTrees({ core, runId, keep = false, landedOn = null, endedRow, closed, ce, late, say, interrupt = null, deps = {} }) { // interrupt: a headless run's (run-interrupt.cjs)
   if (!endedRow || endedRow.ended_at == null) return empty('run_end_failed');
   if (keep) return { ...empty('keep_task_worktrees'), keep_lever: true }; // the run spec's keep_task_worktrees: nothing is judged or removed, and the receipt says so
   const fast = RI.fastOf(ce);
   if (fast && fast.requested()) return empty('fast_close');
+  if (interrupt && interrupt.requested()) return empty('interrupted');
   let interrupted = false, wake = null;
   const stop = new Promise((r) => { wake = r; });
   const onInterrupt = () => { interrupted = true; wake(); };

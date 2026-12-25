@@ -175,8 +175,13 @@ async function closeRunWorkersOnce({ core, runId, graceMs, ownPid = process.pid,
     out.unregistered_adapter_pids = [...extras];
     const t0 = Date.now();
     for (const p of extras) {
-      const left = out.adapter_wait_bound_ms - (Date.now() - t0);
-      const ms = left > 0 ? await waitPidGone(p, { timeoutMs: left }) : null;
+      let ms = null;
+      for (;;) { // with `fast`, in short slices, as above
+        const left = out.adapter_wait_bound_ms - (Date.now() - t0);
+        if (left <= 0 || (fast && fast.requested())) break;
+        ms = await waitPidGone(p, { timeoutMs: fast ? Math.min(100, left) : left });
+        if (ms !== null || !fast) break;
+      }
       if (ms === null) out.adapter_gone = false;
     }
     out.adapter_wait_ms += Date.now() - t0;
