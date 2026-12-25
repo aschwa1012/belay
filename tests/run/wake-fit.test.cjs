@@ -169,6 +169,8 @@ const wordsOf = (line, ids) => {
 const MIDDLE_WORDS = new Set([PLAIN, WIDE, 'so give the review to a different worker', 'the second mutation run could not finish', 'task'].join(' ').split(/\s+/).map((w) => w.replace(/^[("';:,.]+|[)"';:,.]+$/g, '')));
 const VOCAB = new Set(); // every word the builders themselves place, from builds with a one-word middle at every id length: the fixed words and their shorter tiers
 function learn() {
+  // An escalation's longest exit wordings fit only beside ids shorter than the 8 characters learned from below, so their fixed words are read from their builder.
+  for (const nonself of [false, true]) for (const t of require('../../src/run/explain.cjs').escalationExits(nonself, 'zz')) for (const w of wordsOf(t, { task: 'zz' })) VOCAB.add(w);
   const ok = { ...Object.fromEntries(ID_FIELDS.map((f) => [f, mkId(f, 8)])) };
   for (const [, build] of VARIANTS) {
     for (const L of LENGTHS) {

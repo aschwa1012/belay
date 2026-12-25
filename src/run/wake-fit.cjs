@@ -21,10 +21,12 @@ function escalationText(e, cut) {
   const exits = d.planned === false ? ['No plan: answer as you see fit.'] : EX.escalationExits(other); // the exit words come from explain.cjs (true in every state the task can reach), not from a list of their own
   const forms = d.planned === false ? [[heads, exits]] : [[other ? heads.slice(1) : heads, EX.escalationExits(other, e.task_id)], [heads, exits]]; // first the words that name the task whose plan to amend (the head then need not name the work too)
   const reason = require('./review-wake.cjs').clean(d.reason || 'no reason', Infinity) || 'no reason'; // the worker's words, as data: the shared cleaner (review-wake.cjs), so no quote look-alike closes the quote and no "belay:" speaks
-  for (const floor of [QUOTE_FLOOR, MIN_QUOTE]) for (const [hs, xs] of forms) for (const head of [...new Set(hs)]) { // a shorter wording before the quote falls under the floor; then the least room that still says something
-    for (const ex of floor === MIN_QUOTE ? [...xs].reverse() : xs) {
+  const size = bytes(reason);
+  // Per form: the first wording that leaves the reason whole; only when none does, the first that leaves it the floor. Then, for either form, the least room that still says something.
+  for (const [hs, xs, need] of [...forms.flatMap(([hs, xs]) => [[hs, xs, size], [hs, xs, QUOTE_FLOOR]]), ...forms.map(([hs, xs]) => [hs, [...xs].reverse(), MIN_QUOTE])]) {
+    for (const head of new Set(hs)) for (const ex of xs) {
       const room = CAP - bytes(`${head}: "". ${ex}`);
-      if (room >= Math.min(floor, bytes(reason))) return `${head}: "${cut(reason, room)}". ${ex}`;
+      if (room >= Math.min(need, size)) return `${head}: "${cut(reason, room)}". ${ex}`;
     }
   }
   return cut(`${heads[heads.length - 1]}. ${exits[exits.length - 1]}`, CAP);
