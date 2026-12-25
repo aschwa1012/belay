@@ -132,6 +132,7 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
   - review leases that end with no comparison.
 
   For work that matters, read the merged diff before you land it.
+- **belay reads how serious a finding is from its `severity` field only.** A review that holds and lists a finding of severity `blocking` is not counted. One that calls a finding blocking only in its text is.
 - **A message can wake a coder while its work is under review.** The coder waits in its session during the review, and belay delivers a message to it. A file it then changes in that tree is not stopped; the review's hand-back says the tree changed.
 - **A reviewer's notes may name no tree.** A Claude Code reviewer has no tree of its own, so belay uses the live tree of the work its task depends on when that is exactly one tree. A review whose task depends on work in two different trees records no tree for its notes and head, and a home builder whose own tree was removed while its dependency's tree is live resolves to the dependency's tree.
 - **belay can refuse a re-review because it could not read the reviewer's tree.** The refusal names the cause:

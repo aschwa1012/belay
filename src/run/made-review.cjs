@@ -47,6 +47,8 @@ const finished = (x, byId, done) => x.state === 'cancelled' || (depsOf(x).length
 // The wake keeps the START of this text when it must cut (uuid ids leave it about 30 bytes), so the count and the pointer to where the full list is read (task_list) come first and
 // the ids last, whole while they fit and otherwise the first one whole with the count of the rest.
 const ids = (a, room = 70) => { const all = a.join(', '); return Buffer.byteLength(all) <= room ? all : `${a[0]} and ${a.length - 1} more`; };
+// Whether the review was not counted because it held and listed a blocking finding (core/verdict.cjs): the wake says so for any review, of one task too.
+const contradicts = (x) => { const c = RV.checkOf(x), f = c && c.detail && c.detail.form; return !!(f && Array.isArray(f.contradicted) && f.contradicted.length); };
 function leftOut(x) {
   const c = RV.checkOf(x);
   const d = c && c.detail ? c.detail : {};
@@ -56,6 +58,7 @@ function leftOut(x) {
   if (f && f.missing && f.missing.length) return of(f.missing, 'no verdict');
   if (f && f.bad && f.bad.length) return of(f.bad, 'bad verdict');
   if (f && f.unknown && f.unknown.length) return of(f.unknown, 'not covered');
+  if (contradicts(x)) return of(f.contradicted, 'held with a blocking finding');
   return `${m}/${m} no usable verdict (task_list): ${String(d.reason || 'it handed back no verdict').replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 60)}`;
 }
 
@@ -73,4 +76,4 @@ function unassigned(x, byId) {
 
 const NOTICE = 'every task it judges is done and no worker holds it; belay hands out a review you made without a review step of its own only when you ask: task_assign it, or amend it with policy { review: { worker } } or { review: { spawn } }';
 
-module.exports = { isMade, drivenIds, treeTaskOf, candidate, finished, leftOut, unassigned, NOTICE, isReviewRow };
+module.exports = { isMade, drivenIds, treeTaskOf, candidate, finished, leftOut, contradicts, unassigned, NOTICE, isReviewRow };
