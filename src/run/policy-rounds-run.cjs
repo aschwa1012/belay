@@ -143,7 +143,7 @@ async function readyWorker(c, env, treeTask, role = 'builder', label = role) { /
   if (again) tried.push(`${c.worker} was already restarted once for this step`);
   if (env.restart && !again) {
     try {
-      const rec = await env.restart(c.worker);
+      const rec = await env.restart(c.worker, { nextTask: true }); // the task of this step is given to it once it is up
       if (rec && rec.relaunch_in_flight === true) return { res: { outcome: 'skipped', error: `E_NOT_NOW: ${c.worker} is being restarted and is not up yet; the step is taken again once it is` } };
       const back = await S.availability(env, c.worker, label);
       if (!back.text) { const res = role === 'refuter' ? await wokenBeside(c, env, back.worker, treeTask, label) : null; return res ? { res } : { worker: c.worker }; }
