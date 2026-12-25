@@ -49,6 +49,16 @@ function stderrFor(raw, max = 800) {
   return `${s.slice(0, head)}${LF}[...]${LF}${s.slice(-(max - head - 7))}`;
 }
 
+// How a check that ran out of time is said, with whose limit it was: belay's default holds for a command that states no timeout_ms, and only the
+// orchestrator can give it one. '' for a check that did not time out. The limit is on the check (a merge's) or its `detail` (an evaluation's).
+function limitWords(c) {
+  const d = { ...c, ...(c && c.detail) };
+  if (d.timed_out !== true && !(c && c.timed_out === true)) return '';
+  if (!(d.timeout_ms > 0) || d.budget_capped_ms != null) return 'timed out';
+  const s = `${Math.round(d.timeout_ms / 100) / 10} s`;
+  return d.default_timeout ? `timed out at belay's default ${s} (no timeout_ms set)` : `timed out after ${s}`;
+}
+
 // One failed check as the listing and the wake show it: { command, exit_code?, timed_out?, spawn_error?, tail }. `tail`: the end of
 // stderr, then of stdout, within `max` characters in all; nothing when the check kept no output.
 function describe(c, max = 400) {
@@ -62,7 +72,7 @@ function describe(c, max = 400) {
   const spawn = c.spawn_error || d.spawn_error || null;
   const what = c.kind && c.kind !== 'command' ? c.kind : null;
   const held = d.held_back || c.held_back; // the variables belay kept from it (held-env.cjs)
-  return { command: what || commandLine(c.argv), ...(held ? { held_back: held } : {}), ...(c.exit_code != null ? { exit_code: c.exit_code } : {}), ...(timed ? { timed_out: true } : {}), ...(spawn ? { spawn_error: spawn } : {}), ...(c.not_run ? { not_run: String(c.not_run).slice(0, 160) } : {}), ...(tail ? { tail } : {}) };
+  return { command: what || commandLine(c.argv), ...(held ? { held_back: held } : {}), ...(c.exit_code != null ? { exit_code: c.exit_code } : {}), ...(timed ? { timed_out: true } : {}), ...(timed && limitWords(c).length > 'timed out'.length ? { limit: limitWords(c) } : {}), ...(spawn ? { spawn_error: spawn } : {}), ...(c.not_run ? { not_run: String(c.not_run).slice(0, 160) } : {}), ...(tail ? { tail } : {}) };
 }
 
 // The checks of an integration row (or a task's results) that did not pass, each described.
@@ -75,7 +85,7 @@ const heldShort = (c) => String((c && ((c.detail && c.detail.held_back) || c.hel
 function oneLine(f, tailMax = 160) {
   if (!f) return '';
   const t = f.tail ? ` (${tailOf(f.tail.replace(/\s*\n\s*/g, ' | '), tailMax)})` : '';
-  return `${f.command}${f.exit_code != null ? ` exit ${f.exit_code}` : ''}${f.timed_out ? ' timed out' : ''}${f.spawn_error ? ` not run: ${f.spawn_error}` : ''}${t}${f.held_back ? ` [${heldShort(f)}; the user's setting pass_env passes it]` : ''}`;
+  return `${f.command}${f.exit_code != null ? ` exit ${f.exit_code}` : ''}${f.timed_out ? ` ${f.limit || 'timed out'}` : ''}${f.spawn_error ? ` not run: ${f.spawn_error}` : ''}${t}${f.held_back ? ` [${heldShort(f)}; the user's setting pass_env passes it]` : ''}`;
 }
 
 // A stateful filter over a stream's chunks: what keepLine keeps, so a command's captured stderr holds no progress lines. `add(s)` -> the text to keep; `end()` -> the last partial line.
@@ -91,4 +101,4 @@ function progressFilter() {
   };
 }
 
-module.exports = { cleanLines, tailOf, commandLine, stderrFor, describe, failingOf, heldShort, oneLine, progressFilter, keepLine };
+module.exports = { cleanLines, tailOf, commandLine, stderrFor, limitWords, describe, failingOf, heldShort, oneLine, progressFilter, keepLine };

@@ -82,6 +82,20 @@ test('checks belay cut at its own time limit are not told as failed tests; a rea
   assert.match(retried, /npm run slow exit 1, then stopped on a retry: "expected 3 to equal 4"\)\. Fix it/, 'the attempt that failed is told, not the one belay stopped');
 });
 
+test('a check stopped at belay\'s default limit is told with that limit and the way to a longer one; one at its own limit is a failure', () => {
+  const atDefault = { timed_out: true, timeout_ms: 120000, default_timeout: true };
+  const text = told([run('test', atDefault)]);
+  assert.match(text, /default limit of 120 s/);
+  assert.match(text, /"escalate": .*timeout_ms/);
+  assert.doesNotMatch(text, /9 minute|Fix it/);
+  assert.match(told([run('test', { timed_out: true, timeout_ms: 5000 })]), /timed out after 5 s.*Fix it/);
+  const spec = (over, ...more) => PR.mergeSpec({ kind: 'checks', task: { id: 'T' }, integration: { checks: [{ argv: ['npm', 'test'], passed: false, exit_code: 1, timed_out: true, ...over }, ...more] } }, 'r');
+  assert.match(spec(atDefault), /npm test timed out at belay's default 120 s.*"escalate".*timeout_ms in integrate checks"/);
+  assert.match(spec({ ...atDefault, run_level: true }), /"escalate".*timeout_ms in merge_checks, then in integrate checks"/, 'a merge check of the run is raised there');
+  assert.doesNotMatch(spec({ timeout_ms: 5000 }), /exit 1|"escalate"/);
+  assert.doesNotMatch(spec(atDefault, { argv: ['npm', 'run', 'lint'], passed: false, exit_code: 2 }), /change nothing/, 'another check really failed');
+});
+
 test('a command that could not start says why', () => {
   assert.match(told([run('x', { spawn_error: 'cwd does not exist: C:/w/gone' }, { executable: false, exit_code: null })]), /could not start: "cwd does not exist: C:\/w\/gone"/);
 });

@@ -109,7 +109,7 @@ function mergeText(r, who = new Map()) {
     : r.state === 'failed' ? [`  failed: ${r.error && r.error.message}`] : [];
   const missed = (r.not_merged || []).map((m) => `  not merged ${m.task_id} (${m.reason})`);
   // A stopped integration still checks what landed before it, so the checks print whatever the state.
-  const checks = r.checks ? [...r.checks.map((c) => `  ${c.passed ? 'pass' : c.not_finished ? 'UNFINISHED' : 'FAIL'} ${c.argv.join(' ')} (${c.task_ids.join(',')})`), `  passed: ${r.passed}`]
+  const checks = r.checks ? [...r.checks.map((c) => `  ${c.passed ? 'pass' : c.not_finished ? 'UNFINISHED' : 'FAIL'} ${c.argv.join(' ')} (${c.task_ids.join(',')})${c.timed_out && c.passed === false ? `: ${require('../core/failing-check.cjs').limitWords(c)}` : ''}`), `  passed: ${r.passed}`]
     : p ? ['  no checks ran on it'] : r.merged.length && r.state !== 'merging' ? [`  ${['merged', 'evaluated'].includes(r.state) ? 'merged, not checked' : 'merged work unchecked'}`] : [];
   const files = r.check_leftovers ? [`  ${require('./notices-merges.cjs').leftWords(r.check_leftovers)}`] : [];
   return [head, ...ready, ...merged, ...skippedLines(r, who), ...stop, ...missed, ...checks, ...files, ...unmoved, ...treeLeft, ...land, ''].join('\n');

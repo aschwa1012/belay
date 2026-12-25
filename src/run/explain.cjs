@@ -81,7 +81,7 @@ function halts(exs, tasks, runId) {
     seen.add(`${t.id} ${e.exception}`);
     const origin = e.exception === 'escalation' && e.detail && e.detail.task && byId.get(e.detail.task) ? byId.get(e.detail.task) : t; // an escalation is answered on the task that escalated (a fix, a review), not on its root
     const via = origin === t ? null : origin.repairs ? 'fix' : origin.acceptance && origin.acceptance.verdict === true ? 'review' : 'fix';
-    out.push({ task: t.id, kind: e.exception, step: e.exception === 'E8' ? e.field : null, state: origin.state, merged: mergedOf(origin), fixable: !!t.review && t.review.state === 'refuted' && (t.review.fix_hard_cap_left == null || t.review.fix_hard_cap_left > 0), refuted: !!t.review && t.review.state === 'refuted' && t.review.rounds_left !== 0, capped: !!t.review && t.review.state === 'refuted' && t.review.fix_hard_cap_left != null && t.review.fix_hard_cap_left <= 0, on: origin !== t ? origin.id : null, via, capSpent: !!t.review && t.review.fix_hard_cap_left != null && t.review.fix_hard_cap_left <= 0, noTree: !(origin.worktree && origin.worktree.path && !origin.worktree.removed_at), ...(e.exception === 'E8' && /^E_RED_HEAD/.test(String((e.detail && e.detail.error) || '')) ? { redHead: true } : {}), ...(e.detail && e.detail.no_start ? { noStart: e.detail.failed_since ? 'failed' : e.detail.merge ? 'merge' : e.detail.run_level ? 'run' : 'task' } : {}) });
+    out.push({ task: t.id, kind: e.exception, step: e.exception === 'E8' ? e.field : null, state: origin.state, merged: mergedOf(origin), fixable: !!t.review && t.review.state === 'refuted' && (t.review.fix_hard_cap_left == null || t.review.fix_hard_cap_left > 0), refuted: !!t.review && t.review.state === 'refuted' && t.review.rounds_left !== 0, capped: !!t.review && t.review.state === 'refuted' && t.review.fix_hard_cap_left != null && t.review.fix_hard_cap_left <= 0, on: origin !== t ? origin.id : null, via, capSpent: !!t.review && t.review.fix_hard_cap_left != null && t.review.fix_hard_cap_left <= 0, noTree: !(origin.worktree && origin.worktree.path && !origin.worktree.removed_at), ...(e.exception === 'E8' && /^E_RED_HEAD/.test(String((e.detail && e.detail.error) || '')) ? { redHead: true, ...(/ default_timeout( run)?$/.test(e.detail.error) ? { timeOnly: / run$/.test(e.detail.error) ? 'run' : 'task' } : {}) } : {}), ...(e.detail && e.detail.no_start ? { noStart: e.detail.failed_since ? 'failed' : e.detail.merge ? 'merge' : e.detail.run_level ? 'run' : 'task' } : {}) });
   }
   return out.sort((a, b) => (a.task < b.task ? -1 : a.task > b.task ? 1 : a.kind < b.kind ? -1 : 1));
 }
@@ -108,6 +108,7 @@ function phrase(h) {
   }
   const acts = liftsOf(h);
   if (!acts) return UNKNOWN;
+  if (h.timeOnly) return `lifted by ${require('./failure-words.cjs').TIME_WAY[h.timeOnly]}`;
   if (h.redHead) return HEAD_REPAIR; // a head nothing fixes: only a later passing merge that carries the task answers it
   if (spent(h) && (h.step !== 'fix' || acts.includes('fix'))) return `lifted by ${STEP_EXIT[h.step]}`;
   const on = acts.filter((a) => ON_TASK.has(a)).map((a) => ACT[a]);

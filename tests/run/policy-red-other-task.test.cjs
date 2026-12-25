@@ -199,6 +199,87 @@ test('the red a plan does carry is unchanged: b\'s own check with a fix step is 
   } finally { await e.close(); }
 });
 
+// The orchestrator's way out when a merge check only needed more time: an integrate that runs it again on the same head, with a longer limit. Whether the check runs out
+// of time is decided by a stand-in for the one command, so nothing waits; all else is the real core and git.
+const CB = require('../../src/core/check-bash.cjs');
+for (const fixState of ['done', 'cancelled']) test(`a check that a time limit cut and that passes with a longer one frees the other held work, with the plan's fix ${fixState}`, async () => {
+  const e = await M.env({ label: `red-rerun-${fixState}` });
+  const real = CB.runCheck, argv = [node, '-e', '"suite"'];
+  let slow = false; // it needs 30 s
+  CB.runCheck = async (a, cwd, ms, o) => (slow && a[2] === argv[2] && ms < 30000 ? { executable: true, exit_code: 1, ms, timed_out: true, stdout: '', stderr: '' } : real(a, cwd, ms, o));
+  try {
+    const repo = makeRepo(e.dir);
+    await e.orch.run.attach({ adapter_pid: process.pid, project_dir: repo });
+    const w = await work(e, repo, 'w', { 'w.txt': 'w\n' }, { commands: [{ argv, timeout_ms: 20000 }] }, M.PLAN);
+    slow = true;
+    await e.tick();
+    const red = (await e.h.integration.list({})).integrations.find((i) => i.passed === false);
+    assert.ok(red, 'the plan\'s merge is red');
+    await e.tick();
+    const fix = M.fixesOf(e, w.t.id)[0].id;
+    slow = false; // in a task's own tree the check is quick
+    const x = await work(e, repo, 'x', { 'x.txt': 'x\n' }, M.PASS, M.PLAN);
+    const landed = async () => { const i = (await M.rowOf(e, x.t.id)).integration; return !!i && i.state === 'merged'; };
+    if (fixState === 'done') { // handed back with nothing changed, as the builder is told to
+      await (await e.worker('build-w', w.wt)).lease.release({ lease_id: M.leaseOf(e, fix).id, reason: 'done', result: { branch: 'b', head: 'h' } });
+      assert.strictEqual((await e.h.task.evaluate({ task_id: fix, trigger: 'release' })).state, 'done');
+      await e.tick();
+      assert.strictEqual(await landed(), false, 'x is held while the head is red');
+    } else await e.orch.task.cancel({ task_id: fix, reason: 'the check only needs more time' });
+    slow = true;
+    const again = await e.orch.integration.merge({ task_ids: [w.t.id, ...(fixState === 'done' ? [fix] : [])], checks: [{ argv, timeout_ms: 60000 }] });
+    assert.deepStrictEqual([again.passed, again.head_sha], [true, red.head_sha], JSON.stringify(again.checks));
+    slow = false; // as with the longer limit in merge_checks too
+    await e.tick();
+    assert.strictEqual(await landed(), true, 'x is merged');
+  } finally { CB.runCheck = real; await e.close(); }
+});
+
+// The printed way out, followed to the letter: merge_checks when the words name it, then the check in the integrate's checks. `call`: the orchestrator's own first try
+// adds a check that states no limit either, so its merge is red for a check of the call.
+for (const kind of ['run', 'task', 'both', 'call']) test(`the words of a halt that only the default time limit made lift it: ${{ run: 'a merge check of the run', task: 'a task\'s check', both: 'a command both state', call: 'a check of the orchestrator\'s own call beside a task\'s' }[kind]}`, async () => {
+  const argv = [node, '-e', '"suite"'], mine = [node, '-e', '"mine"'], real = CB.runCheck;
+  CB.runCheck = async (a, cwd, ms, o) => ([argv[2], mine[2]].includes(a[2]) && String(cwd).includes('integrate-') && ms <= 120000 ? { executable: true, exit_code: 1, ms, timed_out: true, stdout: '', stderr: '' } : real(a, cwd, ms, o)); // it needs more than the default
+  const e = await M.env({ label: `red-words-${kind}` });
+  try {
+    const repo = makeRepo(e.dir), own = kind === 'run' ? M.PASS : { commands: [{ argv }] };
+    await e.orch.run.attach({ adapter_pid: process.pid, project_dir: repo });
+    if (kind === 'run' || kind === 'both') await e.orch.run.setMergeChecks({ merge_checks: [{ argv }] });
+    const w = await work(e, repo, 'w', { 'w.txt': 'w\n' }, own, M.without(M.PLAN, 'fix'));
+    await e.tick();
+    const [wake] = (await e.poll()).filter((x) => x.exception === 'E8');
+    const EX = require('../../src/run/explain.cjs');
+    const lift = async () => EX.liftWords(EX.halts(e.watcher.active(), await M.rowsOf(e), M.RUN));
+    const long = (a) => ({ argv: a, timeout_ms: 600000 });
+    if (kind === 'call') assert.strictEqual((await e.orch.integration.merge({ task_ids: [w.t.id], checks: [long(argv), { argv: mine }] })).passed, false);
+    await e.poll();
+    const said = await lift();
+    for (const text of [wake.text, said]) {
+      assert.match(text, /a longer timeout_ms in .*integrate checks/);
+      assert.strictEqual(/merge_checks, then/.test(text), kind === 'run' || kind === 'both', text);
+    }
+    let now = 1000000;
+    const idle = [{ id: 'nobody', run_id: M.RUN, state: 'running', turns: 1, mid_turn: 0, pid: process.pid, pid_alive: true }], stall = SW.createStallWatcher({ core: {}, runId: M.RUN, now: () => now, reminders: false }), seen = new Map();
+    stall.poll(seen, e.watcher.snapshot(), idle); now += 120000;
+    const [stalled] = stall.poll(seen, e.watcher.snapshot(), idle);
+    assert.ok(stalled && stalled.text.includes(said) && bytes(stalled.text) <= PW.WAKE_TEXT_MAX, `whole in the stall wake beside a uuid: ${stalled && stalled.text}`);
+    if (/in merge_checks, then/.test(said)) await e.orch.run.setMergeChecks({ merge_checks: [long(argv)], reason: 'it needs more time' });
+    const m = await e.orch.integration.merge({ task_ids: [w.t.id], checks: [long(argv), ...(kind === 'call' ? [long(mine)] : [])] });
+    assert.strictEqual(m.passed, true, JSON.stringify(m.checks));
+    await e.poll();
+    assert.deepStrictEqual([...(await M.halted(e))], []);
+  } finally { CB.runCheck = real; await e.close(); }
+});
+
+test('a head that only the default time limit made red is told as that, with the way to a longer one, at any id length', () => {
+  for (const run of ['', ' run']) for (const n of [8, 36, 64]) {
+    const text = PW.textOf({ exception: 'E8', task_id: 'b'.repeat(n), field: 'integrate', trigger: { table: 'policy_step', id: 's1', seq: 5 }, detail: { step: 'integrate', error: `E_RED_HEAD: ${'m'.repeat(n)} 1a2b3c4 ${'a'.repeat(n)} default_timeout${run}` }, seq: 1, key: 'k' });
+    assert.ok(bytes(text) <= 206, text);
+    assert.match(text, run ? /default 120 s.*timeout_ms in merge_checks, then in integrate checks/ : /default 120 s.*timeout_ms in integrate checks/);
+    assert.doesNotMatch(text, /tree_of/);
+  }
+});
+
 test('the red-head wake keeps the task, the way out and, as long as there is room, the merge and the head, at uuid-length ids', () => {
   const U = (c) => `${c.repeat(8)}-1111-2222-3333-444455556666`;
   const mk = (task, err) => ({ exception: 'E8', task_id: task, field: 'integrate', trigger: { table: 'policy_step', id: 's1', seq: 5 }, detail: { step: 'integrate', error: err }, seq: 1, key: 'k' });

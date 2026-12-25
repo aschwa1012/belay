@@ -58,7 +58,7 @@ const ORCHESTRATOR = [
       acceptance: S({
         commands: {
           type: 'array',
-          items: S({ argv: strs('Program and arguments, no shell'), cwd: str(), timeout_ms: int(), retries_on_fail: int('0-5; a pass after a fail is marked flaky') }, ['argv']),
+          items: S({ argv: strs('Program and arguments, no shell'), cwd: str(), timeout_ms: int('default 120000'), retries_on_fail: int('0-5; a pass after a fail is marked flaky') }, ['argv']),
         },
         files_within_owned: bool(),
         verdict: { const: true },
@@ -71,7 +71,7 @@ const ORCHESTRATOR = [
       memory_queries: strs('2 to 4 short search lines (max 160 bytes each): the commands, files, symbols or behaviours the work touches'),
       budget_usd: { type: 'number', description: 'USD limit; needs the ledger' },
       policy: POLICY_PROPERTY,
-      merge_checks: { type: 'array', items: S({ argv: strs(), cwd: str(), timeout_ms: int() }, ['argv']), description: 'Replace the run\'s merge checks (run on the merged head at every integrate; [] clears). With no spec sets only this. A locked run refuses' },
+      merge_checks: { type: 'array', items: S({ argv: strs(), cwd: str(), timeout_ms: int('default 120000') }, ['argv']), description: 'Replace the run\'s merge checks (run on the merged head at every integrate; [] clears). With no spec sets only this. A locked run refuses' },
       merge_checks_reason: str('Why; required to remove a check the spec or operator set'),
       tree_of: str('Work in that task\'s worktree (a conflict fix)'),
       worktree: { type: ['boolean', 'string'], description: 'Own tree: true from HEAD, or a base ref' },
@@ -132,7 +132,7 @@ const ORCHESTRATOR = [
       into: str(),
       base: str('If into is new; default the tasks\' base'),
       evaluate: { type: 'boolean', description: 'false skips the tasks\' re-runs' },
-      checks: { type: 'array', items: S({ argv: strs(), cwd: str(), timeout_ms: int() }, ['argv']), description: 'Extra commands run on the merged head, before the tasks re-run; all the commands of the call share one 540 s budget' },
+      checks: { type: 'array', items: S({ argv: strs(), cwd: str(), timeout_ms: int('default 120000') }, ['argv']), description: 'Extra commands run on the merged head, before the tasks re-run; all the commands of the call share one 540 s budget' },
       force: bool(),
       reason: str(),
       approved_in_chat: bool(),
