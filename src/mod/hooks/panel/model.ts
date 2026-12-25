@@ -125,7 +125,7 @@ export function normAgents(json: unknown): AgentsRead {
   const agents = arr(j.agents).map(normAgent).filter((a): a is BelayAgent => a !== null)
   const f = obj(j.footer)
   const footer: BelayPanelFooter | null = f ? {
-    agents: num(f.agents) ?? agents.length, totalCostUsd: num(f.total_cost_usd), notRecorded: num(f.cost_not_recorded) ?? 0,
+    agents: num(f.agents) ?? agents.length, totalCostUsd: num(f.total_cost_usd), notRecorded: num(f.cost_not_recorded) ?? 0, atLeast: f.cost_at_least === true,
     asOfMs: num(f.as_of_ms), highestCtxPct: num(f.highest_context_pct),
   } : null
   const tc = obj(j.tasks)
@@ -398,7 +398,7 @@ export function runLine(snap: BelayPanelSnap, now: number): Seg[] {
   const live = snap.agents.filter(isLive).length
   const busy = snap.agents.filter(isBusy).length
   const segs: Seg[] = [...runBrief(snap, now), { t: '  │  ', dim: true, brk: true }, { t: `${live} agents · ${busy} busy` }]
-  if (snap.footer) segs.push({ t: '  │  ', dim: true, brk: true }, snap.footer.totalCostUsd === null ? { t: 'no cost yet', dim: true } : { t: money(snap.footer.totalCostUsd) })
+  if (snap.footer) segs.push({ t: '  │  ', dim: true, brk: true }, snap.footer.totalCostUsd === null ? { t: 'no cost yet', dim: true } : { t: `${snap.footer.atLeast ? 'at least ' : ''}${money(snap.footer.totalCostUsd)}` })
   if (snap.footer?.asOfMs) segs.push({ t: ` @${new Date(snap.footer.asOfMs).toTimeString().slice(0, 5)}`, dim: true })
   return segs
 }

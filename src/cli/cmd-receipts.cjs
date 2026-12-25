@@ -113,6 +113,9 @@ function totalsOf(orchestrator, workers) {
     totals.not_recorded[f] = missing;
   }
   // cost_usd above is the reported total. Dollars estimated from streams (messages no result line reported) are beside it, never inside it.
+  // `cost_at_least`: a session of a carried-on run is not known, was cut short, or has only an estimate, which this total leaves out.
+  const e = orchestrator && orchestrator.cost_earlier;
+  if (e && (e.at_least || orchestrator.cost_session_usd == null)) totals.cost_at_least = true;
   const est = workers.filter(w => w.cost_estimate && typeof w.cost_estimate.usd === 'number');
   totals.cost_estimated_usd = est.length ? est.reduce((a, w) => a + w.cost_estimate.usd, 0) : null;
   totals.cost_estimated_workers = est.length;
@@ -254,7 +257,7 @@ function renderText(rc) {
     `  belay ${clean(require('../core/run-harness.cjs').line(r.harness), Infinity)}`, // ADR 0082
     ...(r.paused_at != null && r.ended_at == null ? [`  PAUSED${/embedder-failure [(]/.test(r.paused_by || '') ? ' for an embedder failure' : ''} ${iso(r.paused_at)} by ${v(r.paused_by)}`] : []),
     ...retrievalLines(rc.retrieval),
-    `orchestrator  model ${v(o.model)}  turns ${v(o.turns)}  wall ${wallText(o)}  cost ${o.cost_usd == null && o.cost_estimated_usd != null ? `not reported (interactive): estimated ${money(o.cost_estimated_usd)} from its transcript${o.cost_estimated_at_ms != null ? ` as of ${iso(o.cost_estimated_at_ms)}` : ''}${o.cost_estimated_partial ? `; ${o.cost_estimated_partial}` : ''}${o.cost_estimated_lower_bound ? `; ${o.cost_estimated_lower_bound}` : ''}` : o.cost_estimate_unavailable ? `not reported (interactive): ${o.cost_estimate_unavailable}` : money(o.cost_usd)}  (orchestrator tool calls: no column)`,
+    `orchestrator  model ${v(o.model)}  turns ${v(o.turns)}  wall ${wallText(o)}  cost ${o.cost_earlier ? `${money(o.cost_usd)}: ${o.cost_session_usd != null ? `this session ${money(o.cost_session_usd)}` : o.cost_estimated_usd != null ? `this session estimated ${money(o.cost_estimated_usd)} from its transcript, not in the figure` : 'this session not recorded'}, ${require('../core/run-lives.cjs').earlierText(o.cost_earlier)}` : o.cost_usd == null && o.cost_estimated_usd != null ? `not reported (interactive): estimated ${money(o.cost_estimated_usd)} from its transcript${o.cost_estimated_at_ms != null ? ` as of ${iso(o.cost_estimated_at_ms)}` : ''}${o.cost_estimated_partial ? `; ${o.cost_estimated_partial}` : ''}${o.cost_estimated_lower_bound ? `; ${o.cost_estimated_lower_bound}` : ''}` : o.cost_estimate_unavailable ? `not reported (interactive): ${o.cost_estimate_unavailable}` : money(o.cost_usd)}  (orchestrator tool calls: no column)`,
     tokensLine(o),
     ...(o.model_fallback ? [`  ${require('../core/model-switch.cjs').line('', o.model_fallback)}`] : []),
   ];
@@ -289,7 +292,7 @@ function renderText(rc) {
   for (const i of rc.integrate_checks || []) lines.push(RCK.integrateLine(i));
   const t = rc.totals;
   const miss = SUM_FIELDS.filter(f => t.not_recorded[f] > 0).map(f => `${f} ${t.not_recorded[f]}`).join(', ');
-  lines.push(`totals over ${t.agents} agents  cost ${money(t.cost_usd)}${t.cost_estimated_workers ? ' reported' : ''}${t.cost_estimated_workers ? `, ${money(t.cost_estimated_usd)} estimated from the streams of ${t.cost_estimated_workers} worker${t.cost_estimated_workers === 1 ? '' : 's'} (messages no result line reported), ${money(t.cost_combined_usd)} combined` : ''}  tools ${v(t.tool_calls)}`);
+  lines.push(`totals over ${t.agents} agents  cost ${t.cost_at_least && t.cost_usd != null ? 'at least ' : ''}${money(t.cost_usd)}${t.cost_estimated_workers ? ' reported' : ''}${t.cost_estimated_workers ? `, ${money(t.cost_estimated_usd)} estimated from the streams of ${t.cost_estimated_workers} worker${t.cost_estimated_workers === 1 ? '' : 's'} (messages no result line reported), ${money(t.cost_combined_usd)} combined` : ''}  tools ${v(t.tool_calls)}`);
   if (rc.budget) lines.push(`budget ${require('../core/run-budget.cjs').textOf(rc.budget)}`);
   lines.push(`  in ${v(t.input_tokens)}  out ${v(t.output_tokens)}  cache-read ${v(t.cache_read_tokens)}  cache-create ${v(t.cache_creation_tokens)}`);
   if (miss) lines.push(`  not recorded: ${miss}`);
@@ -347,6 +350,7 @@ async function run(ctx) {
       else if (e && e.priced) Object.assign(orchestrator, { cost_estimated_usd: e.usd, cost_estimated_at_ms: null, cost_estimated_source: 'the session transcript (interactive), priced when this receipt was read', ...(e.partial ? { cost_estimated_partial: e.unpriced_text } : {}), ...(e.tail_only ? { cost_estimated_lower_bound: 'at least: only the last 32 MB of the session transcript was read' } : {}) });
       else if (e && e.unpriced_text) orchestrator.cost_estimate_unavailable = `no model of it has a rate: ${e.unpriced_text}; belay agents shows it`;
     }
+    if (chosen.orch_earlier) Object.assign(orchestrator, { cost_session_usd: orchestrator.cost_usd, cost_earlier: chosen.orch_earlier, cost_usd: orchestrator.cost_usd == null && !(chosen.orch_earlier.usd > 0) ? null : (orchestrator.cost_usd || 0) + chosen.orch_earlier.usd }); // carried on: the reported cost of every life; an estimate is shown apart, never in this figure
     const receipt = {
       run_id: chosen.id, run_id_source: source,
       run: { started_at: nn(chosen.started_at), ended_at: nn(chosen.ended_at), exit_reason: nn(chosen.exit_reason), alive: !!chosen.alive, paused_at: nn(chosen.paused_at), paused_by: nn(chosen.paused_by), harness: nn(chosen.harness) },

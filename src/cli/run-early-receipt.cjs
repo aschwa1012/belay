@@ -14,7 +14,8 @@ async function write({ core, runId, dir, facts, partial, crashedBy, attachRow, i
   try {
     const { orchestrator = null, ended_by = crashedBy, ...rest } = partial || {};
     const cutShort = !orchestrator || !!orchestrator.killed_after_close || !!orchestrator.kill || orchestrator.exit_code !== 0; // as the full receipt judges it
-    const cost = await C.costBlock({ core, runId, usage: orchestrator ? orchestrator.usage : null, cutShort, thisSessionOnly: !!(attachRow && attachRow.reattached) });
+    const earlier = attachRow ? await core.run.get().then((r) => require('../core/run-lives.cjs').earlierFrom(r.epochs)).catch(() => null) : null; // a run that was carried on: what its earlier orchestrators cost
+    const cost = await C.costBlock({ core, runId, usage: orchestrator ? orchestrator.usage : null, cutShort, earlier, reattached: !!(attachRow && attachRow.reattached) });
     const store = { owner_pid: process.pid, attach: attachRow ? { epoch: attachRow.epoch, reattached: attachRow.reattached } : null, ended: null };
     fs.writeFileSync(file, `${JSON.stringify({ closing: true, run_id: runId, ...facts, ended_by, cost, orchestrator, store, ...rest, receipt_path: file }, null, 2)}\n`);
     saved = { file, cost: C.costLine(cost) };

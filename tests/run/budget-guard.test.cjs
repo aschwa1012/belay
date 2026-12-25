@@ -170,6 +170,28 @@ test('a restarted run process loads the raised limit, the overrides and the task
   assert.deepStrictEqual(o.s.pauses, ['budget (task t1, $3.50 of $3.00 reported)'], 'the task limit survived the restart');
 });
 
+test('a run carried on with a limit counts what its earlier orchestrator cost, though that life had no limit, and the record says so at once', async () => {
+  const o = spy({ run: 3 });
+  o.core.run.get = async () => ({ run: { paused_by: o.s.pausedBy }, epochs: [{ ended_at: 1, orch_cost_usd: 4, orch_turns: 2, exit_reason: 'x' }, { ended_at: null }] });
+  const g = mk(o, { runLimit: 10 });
+  await g.loadAttach({ budget_usd: 10, budget: null });
+  assert.strictEqual(o.s.written.pop().orchestrator.usd, 4);
+  await g.noteOrchestratorCost(1);
+  assert.deepStrictEqual(o.s.pauses, [], '3 + 4 + 1 of 10');
+  await g.noteOrchestratorCost(2.5);
+  assert.deepStrictEqual(o.s.pauses, ['budget (run, $9.50 of $10.00 reported)']);
+
+  // The same run carried on interactively: that session's estimate never counts, the earlier session's reported dollars still do.
+  const i = spy({ run: 3 }); i.core.run.get = o.core.run.get;
+  const gi = mk(i, { runLimit: 10, interactive: true, orchestratorEstimate: async () => ({ usd: 50, partial: false, priced: true, unpriced: [] }) });
+  await gi.loadAttach({ budget_usd: 10, budget: null });
+  await gi.onUsage({});
+  assert.deepStrictEqual(i.s.pauses, []);
+  assert.strictEqual(require('../../src/core/run-budget.cjs').blockOf({ budget_usd: 10, budget: i.s.written.pop() }, { usd: 3, unknown_turns: 0 }).spent_usd, 7);
+  i.s.run = 5.5; await gi.onUsage({});
+  assert.deepStrictEqual(i.s.pauses, ['budget (run, $9.50 of $10.00 reported)']);
+});
+
 test('a run unreadable after the guard pause keeps the breach open and says so', async () => {
   const o = spy({ run: 9.5 });
   o.core.run.get = async () => { throw new Error('gone'); };

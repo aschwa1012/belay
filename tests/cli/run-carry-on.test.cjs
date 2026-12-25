@@ -14,23 +14,25 @@ const FAKE_CLAUDE = `${ROOT}/tests/run/fakes/fake-claude.cjs`;
 const RUN = 'ended-run';
 
 // A run that was stopped while w1 worked on `half-done`: its worker is stopped and still holds the task, as an orderly end leaves it.
-async function endedRun(dataDir) {
+// `raise`: the limit it was given and the one the user raised it to; `usage`: what its orchestrator cost.
+async function endedRun(dataDir, { raise = null, usage = null } = {}) {
   const operator = await openCore({ dataDir, caller: { role: 'operator', run_id: RUN, pid: process.pid }, embed: false });
-  await operator.run.attach({ adapter_pid: process.pid });
+  await operator.run.attach({ adapter_pid: process.pid, ...(raise ? { budget_usd: raise[0] } : {}) });
+  if (raise) await operator.run.setBudget({ budget_usd: raise[1], budget: { events: [{ type: 'raise', scope: 'run', old: raise[0], new: raise[1] }] } });
   const orch = await openCore({ dataDir, caller: { role: 'orchestrator', run_id: RUN, pid: process.pid }, embed: false });
   await orch.task.create({ id: 'half-done', spec: 'work that was under way', policy: null });
   await orch.worker.write({ id: 'w1', substrate: 'claude-code', state: 'running', pid: process.pid, session_id: 's1' });
   await orch.task.assign({ task_id: 'half-done', worker_id: 'w1' });
   await orch.worker.write({ id: 'w1', state: 'stopped', exited_at: Date.now(), exit_code: 0 });
   await orch.close();
-  await operator.run.end({ exit_reason: 'the time limit was reached' });
+  await operator.run.end({ exit_reason: 'the time limit was reached', ...(usage ? { usage } : {}) });
   await operator.shutdownOwner(); await operator.close();
 }
 
-async function withSpec(body) {
+async function withSpec(body, over = {}) {
   const dir = sandbox(); const dataDir = `${dir}/.belay`;
   try {
-    const { specPath, orchestratorDir } = makeSpec(dir, { poll_ms: 200 });
+    const { specPath, orchestratorDir } = makeSpec(dir, { poll_ms: 200, ...over });
     const { run_id: _named, ...spec } = JSON.parse(fs.readFileSync(specPath, 'utf8')); // as the specs belay writes: no run_id
     fs.writeFileSync(specPath, JSON.stringify(spec));
     const go = (...flags) => {
@@ -59,6 +61,30 @@ test('an ended run goes on under its id, its orchestrator is told what was left,
   const { lineOf } = require('../../src/cli/run-continue.cjs');
   assert.match(lineOf(r.receipt.continue, RUN) || '', /--continue ended-run/);
 }));
+
+test('the earlier orchestrator\'s cost and a raised limit go on with the run: the end, the budget, belay agents and belay receipts show one figure', { timeout: 180000 }, () => withSpec(async ({ dataDir, orchestratorDir, go }) => {
+  await endedRun(dataDir, { raise: [2, 20], usage: { orch_cost_usd: 3, orch_turns: 4 } }); // over the limit of the spec: only the raise lets it go on
+  const r = go('--continue', RUN);
+  assert.strictEqual(r.status, 0, r.stderr);
+  const o = r.receipt.cost.orchestrator, total = 3 + o.session_usd;
+  assert.ok(o.session_usd > 0 && Math.abs(o.usd - total) < 1e-9, JSON.stringify(o));
+  const row = currentRunRow(dataDir, RUN), rec = JSON.parse(row.budget);
+  assert.deepStrictEqual([row.budget_usd, rec.orchestrator.base], [20, 3]);
+
+  const read = async (cmd, ...argv) => (await require(`../../src/cli/${cmd}.cjs`).run({ argv: [RUN, ...argv], cwd: ROOT, dataDir, dataDirGiven: true })).json;
+  const agents = (await read('cmd-agents', '--dir', orchestratorDir)).agents.find((a) => a.id === 'orchestrator'), receipt = (await read('cmd-receipts')).orchestrator;
+  for (const x of [agents, receipt]) assert.ok(Math.abs(x.cost_usd - total) < 1e-9 && x.cost_earlier.usd === 3, JSON.stringify(x));
+
+  // The earlier life was cut by its time limit, so its last turn may be missing: the totals are lower bounds and say so.
+  const totals = [await read('cmd-agents', '--dir', orchestratorDir), await read('cmd-receipts')].map((j) => (j.footer || j.totals).cost_at_least);
+  assert.deepStrictEqual(totals, [true, true]);
+
+  // Before the new orchestrator has ended a turn, the stream's newest result line is the earlier one's: it is not counted beside that session's own figure.
+  const { orchestratorRow } = require('../../src/cli/cmd-agents.cjs');
+  const early = (since) => orchestratorRow({ id: RUN, orch_earlier: { sessions: 1, usd: 3 }, orch_since: since, alive: true }, `${orchestratorDir}/early.jsonl`).cost_usd;
+  fs.writeFileSync(`${orchestratorDir}/early.jsonl`, '{"type":"user","timestamp":"2026-01-01T00:00:00.000Z"}\n{"type":"result","total_cost_usd":3}\n');
+  assert.deepStrictEqual([early(Date.parse('2026-01-02T00:00:00Z')), early(Date.parse('2025-12-31T00:00:00Z'))], [null, 3]);
+}, { budget_usd: 2 }));
 
 test('--continue never starts another run: an id the store does not know, one the spec contradicts, and no id at all are refused', { timeout: 180000 }, () => withSpec(async ({ dataDir, orchestratorDir, go }) => {
   await endedRun(dataDir);

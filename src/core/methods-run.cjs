@@ -259,8 +259,8 @@ async function attach(E, caller, args) {
     merge_into: mergeGiven ? args.merge_into : (carryPause ? prev.merge_into : null), run_mode: modeSet ? args.run_mode : (carryPause ? prev.run_mode : null), // same carry rule
     cross_run_merge: crossGiven ? (args.cross_run_merge === null ? null : Number(args.cross_run_merge)) : (carryPause ? prev.cross_run_merge : null), // same carry rule
     merge_checks: checksGiven ? mergeChecks : (carryPause ? prev.merge_checks : null), // same carry rule
-    budget_usd: require('./run-budget.cjs').attachLimit(args, prev, carryPause), // dollar limit; a raised limit survives a re-attach of the same life
-    budget: carryPause ? prev.budget : null,
+    budget_usd: require('./run-budget.cjs').attachLimit(args, prev, carryPause), // dollar limit; a raised limit goes on with the run
+    budget: require('./run-budget.cjs').attachRecord(args, prev), // over an ended row too: what was spent, raised and overridden is the run's, not one life's
     orch_model_fallback: carryPause && !lapsed ? prev.orch_model_fallback : null, orch_model: carryPause && !lapsed && prev.orch_model_fallback ? prev.orch_model : null, // a live switch survives a re-attach of the same life, never a revived run's fresh session
     policy_default: policyGiven ? policyDefault : (carryPause ? prev.policy_default : null), // same carry rule
     harness: require('./run-harness.cjs').record(harnessGiven ? args.harness : null, carryPause ? prev.harness : null), // ADR 0082: the build that wrote this epoch's row, never a caller's word
@@ -312,12 +312,18 @@ function lifePids(hist) {
 }
 async function listRuns(E) {
   const hist = new Map();
-  for (const r of E.store.p('SELECT id, seq, ended_at, written_at, adapter_pid, adapter_pid_created FROM run ORDER BY seq').all()) {
+  for (const r of E.store.p('SELECT id, seq, ended_at, written_at, adapter_pid, adapter_pid_created, revived_epoch, epoch, written_by, orchestrator_pid FROM run ORDER BY seq').all()) {
     if (!hist.has(r.id)) hist.set(r.id, []);
     hist.get(r.id).push(r);
   }
+  // A run that was carried on: what its earlier orchestrators cost, and when the present life began (run-lives.cjs). One row is read for each earlier life.
+  const RL = require('./run-lives.cjs');
+  const carried = (id) => {
+    const lives = RL.livesOf(hist.get(id));
+    return lives.length < 2 ? {} : { orch_earlier: RL.earlierOf(lives.slice(0, -1).map(l => E.store.p('SELECT * FROM run WHERE seq = ?').get(l[l.length - 1].seq))), orch_since: Number(lives[lives.length - 1][0].written_at) };
+  };
   const runs = rows.currentAll(E.store, 'run')
-    .map(r => parseRunRow({ ...r, alive: !!(r.ended_at == null && pidAlive(r.adapter_pid)), life_pids: lifePids(hist.get(r.id) || []), life_started_at: require('./merge-checks-log.cjs').lifeStartOf(hist.get(r.id) || []) }))
+    .map(r => parseRunRow({ ...r, ...carried(r.id), alive: !!(r.ended_at == null && pidAlive(r.adapter_pid)), life_pids: lifePids(hist.get(r.id) || []), life_started_at: require('./merge-checks-log.cjs').lifeStartOf(hist.get(r.id) || []) }))
     .sort((a, b) => b.seq - a.seq);
   return { runs };
 }

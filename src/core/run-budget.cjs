@@ -37,17 +37,34 @@ function taskLimit(E, caller, args) {
   return args.budget_usd;
 }
 
-// run.attach: a limit the spec states (`budget_explicit`; null turns it off) is used as given. Otherwise (a config default, or an attach that
-// states none) an unended life keeps what an operator raised at a resume (the record says so) before the default applies.
+const recordOf = (row) => { let r = row && row.budget; if (typeof r === 'string') { try { r = JSON.parse(r); } catch { r = null; } } return r && typeof r === 'object' ? r : null; };
+
+// The limit the spec or config gave the run at its latest start, before the user raised it at a resume. The record holds it (`given_usd`) from the second start on. In a
+// first life it is the first `old` of the raises that led to the limit in force.
+function givenLimit(row) {
+  const rec = recordOf(row);
+  if (rec && rec.given_usd !== undefined) return rec.given_usd;
+  const raises = ((recordOf(row) || {}).events || []).filter((e) => e.type === 'raise' && e.scope === 'run');
+  let limit = row.budget_usd;
+  for (let i = raises.length - 1; i >= 0 && raises[i].new === limit && raises[i].old != null; i -= 1) limit = raises[i].old;
+  return limit;
+}
+
+// run.attach: what a run that goes on (after a crash, or carried on after its end) keeps of what the user decided at a resume. The spec (or config) states a limit
+// at every start, so an unchanged one says nothing new and the raise stands; a changed one is the user's newer word and is used as given (null turns it off): what the user wrote or raised last wins.
+// An attach that states none (the orchestrator's own adapter) keeps the limit of the same life.
 function attachLimit(args, prev, carryPause) {
   if (args.budget_usd === undefined) return carryPause && prev ? prev.budget_usd : null;
-  if (args.budget_explicit === true) return args.budget_usd;
-  if (carryPause && prev && prev.budget_usd != null) {
-    let rec = prev.budget;
-    if (typeof rec === 'string') { try { rec = JSON.parse(rec); } catch { rec = null; } }
-    if (rec && Array.isArray(rec.events) && rec.events.some((e) => e.type === 'raise' && e.scope === 'run')) return prev.budget_usd;
-  }
-  return args.budget_usd;
+  return prev && args.budget_usd === givenLimit(prev) ? prev.budget_usd : args.budget_usd;
+}
+
+// The budget record the next epoch starts with (what was spent, raised and overridden). A changed limit is to be enforced, so it ends an override of the old one.
+function attachRecord(args, prev) {
+  const rec = recordOf(prev);
+  if (!rec) return null;
+  if (args.budget_usd === undefined) return JSON.stringify(rec);
+  const ends = args.budget_usd !== givenLimit(prev) && rec.overrides && rec.overrides.run;
+  return JSON.stringify({ ...rec, given_usd: args.budget_usd, ...(ends ? { overrides: { ...rec.overrides, run: false } } : {}) });
 }
 
 // After a task row is written with a limit, tell the run process (the owner's guard), if there is one.
@@ -133,6 +150,10 @@ function publishedInFlight(runRow) {
   return { orchestrator_usd: o, workers_usd: Number.isFinite(w.usd) ? w.usd : 0, by_worker: w.by_worker || {}, partial: Array.isArray(w.partial) ? w.partial : [], unpriced: Array.isArray(w.unpriced) ? w.unpriced : [] };
 }
 
+// The orchestrator's dollars that count toward the limit, from the budget record's block: the whole figure of a headless one, and in an interactive life, whose own
+// estimate never counts, what the headless orchestrators of the run's earlier lives reported (`base`).
+const reportedOf = (o) => { const v = o && (o.counted === true ? o.usd : o.base); return Number.isFinite(v) ? v : 0; };
+
 // `live` is an optional { orchestrator } a reader computed itself (belay agents prices the interactive transcript), used when the run row's
 // record carries no counted figure for it.
 function blockOf(runRow, s, live = null) {
@@ -141,8 +162,8 @@ function blockOf(runRow, s, live = null) {
   const overridden = !!(rec && rec.overrides && rec.overrides.run);
   const state = overridden ? 'overridden' : runRow.paused_by && /\[budget [(]/.test(runRow.paused_by) && runRow.paused_at != null ? 'paused' : 'under';
   let orchestrator = rec && rec.orchestrator ? rec.orchestrator : { counted: false, why: 'no figure for it has been published yet' };
-  if (live && live.orchestrator && orchestrator.counted !== true) orchestrator = live.orchestrator;
-  const orchUsd = orchestrator.counted === true && Number.isFinite(orchestrator.usd) ? orchestrator.usd : 0; // the guard pauses on ledger + this
+  if (live && live.orchestrator && orchestrator.counted !== true) orchestrator = { ...live.orchestrator, ...(orchestrator.base > 0 ? { base: orchestrator.base } : {}) };
+  const orchUsd = reportedOf(orchestrator); // the guard pauses on ledger + this
   const pub = publishedInFlight(runRow) || { orchestrator_usd: 0, workers_usd: 0, partial: [], unpriced: [] };
   const counted = !!(rec && rec.counts_in_flight === true); // run-spec lever budget_counts_in_flight: the guard pauses on reported + in flight
   const inFlightTotal = pub.orchestrator_usd + pub.workers_usd;
@@ -168,11 +189,11 @@ const statusBlock = (E, runRow) => blockOf(runRow, spendOf(E.store, runRow.id));
 // One line, every figure the reported cost per turn: "at least $4.10 of $20.00 reported (under); 6 turns report no dollars".
 function textOf(b) {
   const m = (n) => `$${(Math.round(n * 100) / 100).toFixed(2)}`;
-  const orch = b.orchestrator && b.orchestrator.counted === true && b.orchestrator.usd > 0 ? `, ${m(b.orchestrator.usd)} of it the orchestrator's${b.orchestrator.estimate ? ' (estimate from its transcript)' : ''}` : '';
+  const orch = reportedOf(b.orchestrator) > 0 ? `, ${m(reportedOf(b.orchestrator))} of it ${b.orchestrator.counted === true ? `the orchestrator's${b.orchestrator.estimate ? ' (estimate from its transcript)' : ''}` : 'earlier orchestrator sessions\''}` : '';
   const f = b.in_flight && b.in_flight.usd > 0 ? b.in_flight : null;
   const part = f && f.partial ? ', partial: a stream is not yet read to its end' : '';
   const fl = !f ? '' : f.counted ? `; ${m(f.usd)} of it in flight (estimate${part}), counted` : `; ${m(f.usd)} in flight (estimate${part}), not counted`;
   return `${b.unknown_turns ? 'at least ' : ''}${m(b.spent_usd)} of ${m(b.limit_usd)} reported${orch} (${b.state})${fl}${b.unknown_turns ? `; ${b.unknown_turns} turn${b.unknown_turns === 1 ? '' : 's'} report no dollars` : ''}${b.orchestrator_note ? `; ${b.orchestrator_note}` : ''}`;
 }
 
-module.exports = { SOFT_THRESHOLD, isLimit, checkLimit, ledgerOn, taskLimit, attachLimit, noteTask, noteRows, turnTask, spendOf, detailOf, usageSpend, setBudget, statusBlock, blockOf, publishedInFlight, textOf };
+module.exports = { SOFT_THRESHOLD, isLimit, checkLimit, ledgerOn, taskLimit, attachLimit, attachRecord, reportedOf, noteTask, noteRows, turnTask, spendOf, detailOf, usageSpend, setBudget, statusBlock, blockOf, publishedInFlight, textOf };

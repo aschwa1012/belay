@@ -17,7 +17,8 @@
 // 54, 79 ... 2044 and equals the running sum of those per-turn figures; modelUsage.<model>.costUSD
 // equals total_cost_usd on every line. The meter therefore reads the LATEST result line and never sums
 // across them. A restarted orchestrator process starts its own count, so after a restart the figure is
-// that process's alone until `run.end` writes the run row's orch_cost_usd, which wins when set.
+// that process's alone until `run.end` writes the run row's orch_cost_usd, which wins when set. What the orchestrators of a
+// carried-on run's earlier lives cost (run.list orch_earlier) is added last, by addEarlier.
 
 const C = require('./config.cjs');
 const P = require('./panel-common.cjs');
@@ -27,6 +28,7 @@ const D = require('./agents-derive.cjs');
 const HC = require('../core/hard-cap.cjs');
 const { stallAge } = require('./cmd-notices.cjs');
 const TU = require('./transcript-usage.cjs');
+const RL = require('../core/run-lives.cjs');
 
 const USAGE = 'usage: belay agents [run-id] [--dir <orchestrator_dir>] [--data <dir>] [--json]\n';
 const { scanTail, contextOf, streamPathOf, TAIL_MAX_BYTES } = require('./agents-scan.cjs'); // the stream tail read, shared with the orchestrator's status tool
@@ -65,7 +67,7 @@ const ORCH_STREAM_COST = 'latest stream result line total_cost_usd, cumulative f
 function orchestratorRow(run, streamPath, now = Date.now()) {
   const scan = scanTail(streamPath);
   const ctx = contextOf(scan);
-  const total = scan.result && typeof scan.result.total_cost_usd === 'number' ? scan.result.total_cost_usd : null;
+  const total = scan.result && typeof scan.result.total_cost_usd === 'number' && (!run.orch_earlier || RL.ofThisLife(scan, run.orch_since)) ? scan.result.total_cost_usd : null; // the stream file goes on over the lives of a run that was carried on: an earlier orchestrator's last line is in orch_earlier already
   const rowCost = run.orch_cost_usd != null && !(run.orch_turns != null && Number(run.orch_turns) === 0) ? Number(run.orch_cost_usd) : null;
   const state = run.ended_at != null ? 'ended' : (run.paused_at != null ? 'paused' : (run.alive ? 'alive' : 'not alive'));
   return {
@@ -176,11 +178,12 @@ function estimatedCost(w, rowCost) {
 function footerOf(agents) {
   const costed = agents.filter((a) => a.cost_usd != null);
   const stamped = agents.map((a) => a.result_ts_ms).filter((t) => t != null);
+  const atLeast = agents.some((a) => a.cost_earlier && (a.cost_earlier.at_least || a.cost_session_usd == null)); // a carried-on run with a session not known, cut short or not recorded yet
   return {
-    agents: agents.length,
+    agents: agents.length, ...(atLeast ? { cost_at_least: true } : {}),
     total_cost_usd: costed.length ? costed.reduce((s, a) => s + a.cost_usd, 0) : null,
     cost_not_recorded: agents.length - costed.length,
-    cost_partial: agents.some((a) => a.cost_partial || (a.cost_unpriced_text && a.cost_usd != null)),
+    cost_partial: atLeast || agents.some((a) => a.cost_partial || (a.cost_unpriced_text && a.cost_usd != null)),
     unpriced_text: agents.map((a) => a.cost_unpriced_text).filter(Boolean).join('; ') || null,
     total_in_flight_usd: agents.some((a) => a.cost_in_flight_usd != null) ? agents.reduce((n, a) => n + (a.cost_in_flight_usd || 0), 0) : null,
     cost_estimated_agents: agents.filter((a) => a.cost_estimated).length,
@@ -222,7 +225,7 @@ function renderText(rc) {
   if (rc.agents.length && require('./belay-facts.cjs').textOf(rc.belay)) lines.push(require('./belay-facts.cjs').textOf(rc.belay));
   if (!rc.agents.length) return '(no agents)\n';
   const f = rc.footer;
-  const total = f.total_cost_usd == null ? 'not recorded' : P.money(f.total_cost_usd);
+  const total = f.total_cost_usd == null ? 'not recorded' : `${f.cost_at_least ? 'at least ' : ''}${P.money(f.total_cost_usd)}`;
   lines.push(`run cost ${total}${f.unpriced_text ? ` (partial: ${f.unpriced_text})` : ''}${f.total_in_flight_usd != null ? ` + ${P.money(f.total_in_flight_usd)} in flight (estimate)` : ''}${f.cost_estimated_agents ? ' reported' : ''} over ${f.agents} agents, ${f.cost_not_recorded} with cost not recorded${f.cost_estimated_agents ? `, ${f.cost_estimated_agents} with an estimate from the stream (${f.total_cost_estimated_usd == null ? 'not priced' : P.money(f.total_cost_estimated_usd)}; combined ${P.money(f.total_cost_combined_usd)})` : ''}${f.as_of_ms != null ? `, as of ${P.iso(f.as_of_ms)}` : ''}`);
   if (rc.budget) lines.push(`budget ${require('../core/run-budget.cjs').textOf(rc.budget)}`);
   if (rc.prices_warning) lines.push(`warning: ${rc.prices_warning}`);
@@ -268,6 +271,8 @@ async function run(ctx) {
       borrowWindow(orchestrator, workers);
       const agents = [orchestrator, ...workers];
       const runTasks = [...tasksById.values()];
+      const ownCost = orchestrator.cost_usd; // this session's alone: the budget block below shows it for an interactive run
+      require('./agents-cost.cjs').addEarlier(orchestrator, chosen.orch_earlier);
       const spend = chosen.budget_usd != null ? await core.usage.spend({ run_id: chosen.id }) : null; // no query for a run without a limit
       const receipt = {
         run_id: chosen.id, run_id_source: source, ...D.modeOf(orchDir, chosen, orchestrator.stream_exists ? D.streamStart(orchStream) : null),
@@ -279,7 +284,7 @@ async function run(ctx) {
         retrieval_models: require('../core/retrieval-view.cjs').models(require('../core/retrieval-view.cjs').describe(chosen, core.ownerInfo())), // the pinned embedder and reranker with their state, from the run row
         agents, footer: footerOf(agents), owner: core.ownerInfo(), belay: require('./belay-facts.cjs').jsonOf(await require('./belay-facts.cjs').factsOf(core, chosen, dataDir, now), chosen), // what belay itself is doing (the band's and the panel's belay line)
         ...(pricesApplied.error ? { prices_warning: `${pricesApplied.error}; the built-in price table is in use` } : {}),
-        ...(chosen.budget_usd != null ? { budget: require('../core/run-budget.cjs').blockOf(chosen, spend, orchestrator.cost_basis === 'transcript, API rates' || orchestrator.cost_unpriced ? { orchestrator: { counted: false, estimate: true, usd: orchestrator.cost_usd || 0, partial: !!orchestrator.cost_unpriced, priced: orchestrator.cost_usd != null, unpriced_text: orchestrator.cost_unpriced_text || null, why: 'an estimate priced from its session transcript at API rates; it never counts toward the limit' } } : null) } : {}), // reported spend beside its limit; no query for a run without one
+        ...(chosen.budget_usd != null ? { budget: require('../core/run-budget.cjs').blockOf(chosen, spend, orchestrator.cost_basis === 'transcript, API rates' || orchestrator.cost_unpriced ? { orchestrator: { counted: false, estimate: true, usd: ownCost || 0, partial: !!orchestrator.cost_unpriced, priced: ownCost != null, unpriced_text: orchestrator.cost_unpriced_text || null, why: 'an estimate priced from its session transcript at API rates; it never counts toward the limit' } } : null) } : {}), // reported spend beside its limit; no query for a run without one
       };
       return { code: 0, text: renderText(receipt), json: receipt };
     });

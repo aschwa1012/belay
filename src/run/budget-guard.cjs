@@ -63,9 +63,9 @@ function createBudgetGuard({ core, runId, runLimit = null, source = null, pauseR
   // read when the guard checks the budget (at most every EST_GAP_MS) and recorded, labelled, for the readers. It is never added to what
   // the guard compares with the limit and never triggers or contributes to a pause (operator ruling).
   const est = { usd: 0, partial: false, priced: true, unpriced: [], at: 0, read: false, text: null };
-  const orchSpend = () => (interactive ? 0 : orch.base + orch.last); // an interactive orchestrator's estimate is shown and never counted: nobody knows how accurate it is
+  const orchSpend = () => orch.base + orch.last; // an interactive orchestrator's estimate is shown and never counted: nobody knows how accurate it is. Its `last` stays 0; `base` is what earlier headless ones reported, which counts
   // What the run row's budget record says about the orchestrator's part, so status shows the figure the guard pauses on.
-  const orchRecord = () => (interactive ? (est.read ? { counted: false, estimate: true, at: est.at, usd: est.usd, partial: est.partial, priced: est.priced, unpriced_text: est.text, why: 'an estimate priced from its session transcript at API rates; it never counts toward the limit' } : { counted: false, why: orchestratorEstimate ? 'its session transcript could not be read' : 'an interactive session is not counted' }) : { counted: true, usd: orchSpend(), base: orch.base, last: orch.last, in_flight_usd: orch.inFlight });
+  const orchRecord = () => (interactive ? { ...(orch.base > 0 ? { base: orch.base } : {}), ...(est.read ? { counted: false, estimate: true, at: est.at, usd: est.usd, partial: est.partial, priced: est.priced, unpriced_text: est.text, why: 'an estimate priced from its session transcript at API rates; it never counts toward the limit' } : { counted: false, why: orchestratorEstimate ? 'its session transcript could not be read' : 'an interactive session is not counted' }) } : { counted: true, usd: orchSpend(), base: orch.base, last: orch.last, in_flight_usd: orch.inFlight });
   const active = () => limit != null || taskLimits.size > 0;
   rec.counts_in_flight = countInFlight; // status reads it from the run row's record
   // The run's spend as the guard counts it: the ledger and the orchestrator's reported cost, plus the in-flight estimate when the lever is on.
@@ -103,18 +103,26 @@ function createBudgetGuard({ core, runId, runLimit = null, source = null, pauseR
       try { for (const t of ((await core.task.list({})) || {}).tasks || []) if (t.run_id === runId && t.budget_usd > 0) taskLimits.set(t.id, t.budget_usd); } catch { /* the record below still applies */ }
     }
     const b = runRow.budget && typeof runRow.budget === 'object' ? runRow.budget : null;
-    if (!b) { loaded = true; if (countInFlight) await flush().catch(() => {}); return; } // the lever is part of the record status reads
+    // A new run process has a new orchestrator process, whose own count starts over: what the earlier ones cost is the base. The run's rows hold it
+    // (run-lives.cjs), also when they had no limit; the record's figure is cumulative too, so the larger of the two is taken, never their sum. These are reported
+    // dollars, so they count in an interactive life as well.
+    let earlier = null;
+    try { earlier = require('../core/run-lives.cjs').earlierFrom(((await core.run.get()) || {}).epochs); } catch { /* the record below still counts */ }
+    const o = (b && b.orchestrator) || {};
+    orch.base = Math.max(earlier ? earlier.usd : 0, (Number(o.base) || 0) + (o.counted === true ? Number(o.last) || 0 : 0)); orch.last = 0;
+    const carries = orch.base > 0 && limit != null; // the plan's budget rule and status read the base from the record
+    if (!b) { loaded = true; if (carries) rec.orchestrator = orchRecord(); if (countInFlight || carries) await flush().catch(() => {}); return; } // the lever is part of the record status reads
     const stale = !!(b.in_flight_workers || (b.orchestrator && b.orchestrator.in_flight_usd));
     Object.assign(rec, b);
     rec.counts_in_flight = countInFlight; // this life's lever, not a record from an earlier one
     orch.inFlight = 0; rec.in_flight_workers = null; if (rec.orchestrator) rec.orchestrator.in_flight_usd = 0; // a figure the earlier life left is not this life's
-    if (!interactive && b.orchestrator && b.orchestrator.counted === true) { orch.base = (Number(b.orchestrator.base) || 0) + (Number(b.orchestrator.last) || 0); orch.last = 0; } // a new run process has a new orchestrator process: its own count starts over
+    if (carries) rec.orchestrator = orchRecord();
     if (!Array.isArray(rec.events)) rec.events = [];
     if (runRow.budget_usd != null) limit = runRow.budget_usd;
     if (b.overrides) { overrides.run = !!b.overrides.run; for (const t of b.overrides.tasks || []) overrides.tasks.add(t); }
     for (const [id, v] of Object.entries(b.tasks || {})) taskLimits.set(id, v);
     loaded = true;
-    if (countInFlight || stale) await flush().catch(() => {});
+    if (countInFlight || stale || carries) await flush().catch(() => {});
   }
 
   async function check(taskId) {

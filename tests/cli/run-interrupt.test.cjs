@@ -86,6 +86,20 @@ test('a held key is one press, while pressing fast still ends a close that hangs
   assert.strictEqual(play(Array.from({ length: 20 }, (_, i) => i * 200)).ended, 1200, 'a press every 200 ms');
 });
 
+test('the receipt before the close of a run that was carried on counts its earlier orchestrator', async () => {
+  const dir = sandbox();
+  const row = (o) => ({ written_by: 'operator', ended_at: null, ...o });
+  const epochs = [row({ epoch: 1, orchestrator_pid: 1, ended_at: 5, orch_cost_usd: 2, orch_turns: 1, exit_reason: 'interrupted' }), row({ epoch: 2, orchestrator_pid: 2 })];
+  const core = { run: { get: async () => ({ run: epochs[1], epochs }) }, worker: { list: async () => ({ workers: [] }) } };
+  let got = null;
+  try {
+    await require('../../src/cli/run-early-receipt.cjs').write({ core, runId: 'r', dir, facts: {}, partial: { ended_by: 'x', orchestrator: { usage: { orch_cost_usd: 1, orch_turns: 1 }, exit_code: 0 } }, crashedBy: null, attachRow: { epoch: 2, reattached: true }, interrupt: { receipt: (r) => { got = r; } } });
+    const o = JSON.parse(fs.readFileSync(got.file, 'utf8')).cost.orchestrator;
+    assert.deepStrictEqual([o.usd, o.session_usd], [3, 1]);
+    assert.match(got.cost, /1 earlier session/);
+  } finally { cleanup(dir); }
+});
+
 test('the wait for an adapter the run row does not name ends when the waits are cut', async () => {
   const ID = require('../../src/core/proc-identity.cjs');
   const core = { run: { get: async () => ({ run: { adapter_pid: null } }) }, worker: { list: async () => ({ workers: [] }) } };

@@ -32,7 +32,7 @@ export function costSegs(snap: BelayPanelSnap): Seg[] {
   const unrec = f.notRecorded ? plural(f.notRecorded, 'agent') + ' unrecorded' : ''
   if (f.totalCostUsd === null && !f.asOfMs) return [{ t: `no cost recorded yet${unrec ? ` · ${unrec}` : ''}`, dim: true }]
   return [
-    { t: money(f.totalCostUsd) },
+    { t: `${f.atLeast && f.totalCostUsd !== null ? 'at least ' : ''}${money(f.totalCostUsd)}` },
     { t: ` as of ${f.asOfMs ? hhmm(f.asOfMs) : 'unknown'}`, dim: true },
     ...(unrec ? [{ t: ` · ${unrec}`, dim: true, brk: true } as Seg] : []),
     { t: ' · moves at turn end', dim: true, brk: true },
