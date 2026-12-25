@@ -31,7 +31,7 @@ async function pinsOf(tasks, landedOn = null, st = { skip: false, note: null, ms
       if (!owners.has(ref.slice(PIN_PREFIX.length).split('/')[0])) continue; // only the pins of the tasks in scope (--run)
       const b = await G.run(repo, ['for-each-ref', '--format=%(refname:short)', '--contains', sha, 'refs/heads/']);
       // a belay/ branch is the task's own, which the sweep always keeps: it does not make the pin redundant
-      const branches = (b.ok ? b.stdout.split('\n').filter(Boolean) : []).filter((n) => !n.startsWith('belay/'));
+      const reach = b.ok ? b.stdout.split('\n').filter(Boolean) : [], branches = reach.filter((n) => !n.startsWith('belay/'));
       let l = null;
       if (!branches.length && landedOn && !st.skip) {
         const t1 = Date.now();
@@ -39,7 +39,7 @@ async function pinsOf(tasks, landedOn = null, st = { skip: false, note: null, ms
         st.ms += Date.now() - t1;
         if (l.error) { st.skip = true; st.note = st.note || `${l.error}; nothing was treated as landed`; } else if (st.ms > 10000) { st.skip = true; st.note = st.note || `landed_on ${landedOn}: the checks took more than 10 s, so the remaining pins were not checked against it and stay`; }
       }
-      pins.push({ repo, ref, sha, kept_by_branches: branches, droppable: branches.length > 0 || !!(l && l.landed), ...(l && l.landed ? { landed_on: landedOn, landed_how: l.how } : {}) });
+      pins.push({ repo, ref, sha, kept_by_branches: branches, belay_branches: reach.filter((n) => n.startsWith('belay/')), droppable: branches.length > 0 || !!(l && l.landed), ...(l && l.landed ? { landed_on: landedOn, landed_how: l.how } : {}) });
     }
   }
   return pins;
