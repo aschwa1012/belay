@@ -305,6 +305,17 @@ async function dispatchReview($: Host, project: string): Promise<void> {
 
 const firstLine = (s: string): string => (s.split('\n').map(l => l.trim()).find(l => l !== '') ?? '').slice(0, 200)
 
+// The press that answers a question (the review's start, a Memory menu button's second press) does nothing within REPEAT_MS of the question or of another such
+// press, and says so: a held Enter keeps arriving on the button under the mark, and must not answer what it only just asked.
+const REPEAT_MS = 1000
+let lastAsk = 0
+function tooSoon($: Host, now: number): boolean {
+  if (now - lastAsk >= REPEAT_MS) return false
+  lastAsk = now
+  $.ui.toast('belay: too soon after the first press, so nothing was done. Wait a second, then press again.')
+  return true
+}
+
 // The review takes two buttons, so that a repeat of one press does not start it. askReview: the button that is always drawn asks, and pressed again takes the question
 // back. reviewPress: the start button, drawn after it only while the question stands (CONFIRM_MS, for the same project), dispatches. Any other press clears
 // the question too (calm below).
@@ -316,11 +327,12 @@ async function reviewAsked($: Host): Promise<{ project: string | null; asked: bo
 }
 async function askReview($: Host): Promise<void> {
   const { project, asked, now } = await reviewAsked($)
+  lastAsk = now
   if (project) await update($, uiA, u => ({ ...u, confirm: asked ? null : { project, at: now } }))
 }
 async function reviewPress($: Host): Promise<void> {
-  const { project, asked } = await reviewAsked($)
-  if (!project || !asked) return
+  const { project, asked, now } = await reviewAsked($)
+  if (!project || !asked || tooSoon($, now)) return
   await update($, uiA, u => ({ ...u, confirm: null }))
   await dispatchReview($, project)
 }
@@ -377,10 +389,12 @@ async function memPress($: Host, a: MemAction): Promise<void> {
   const now = await $.clock.now()
   const id = actionId(a)
   if (ui.memConfirm && ui.memConfirm.id === id && now - ui.memConfirm.at <= CONFIRM_MS) {
+    if (tooSoon($, now)) return
     await update($, uiA, u => ({ ...u, memConfirm: null }))
     await dispatchMenu($, a, menu)
     return
   }
+  lastAsk = now
   await update($, uiA, u => ({ ...u, confirm: null, memConfirm: { id, text: confirmText(a, menu), at: now } }))
 }
 
