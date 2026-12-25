@@ -101,7 +101,7 @@ async function run(ctx) {
   parsed.levers.substituted = sub.substituted;
   const ce = mode === 'interactive' ? makeConsole() : null; // decision 6: the close can see a SIGHUP that arrives during it
   require('../run/exe-discovery.cjs').exportConfigured(found, C.effective); // config claude_exe/codex_exe reach every child
-  const passError = require('./pass-env.cjs').exportFrom(found); // the variables the user lets checks and git hooks have
+  const passError = require('./pass-env.cjs').exportFrom(found); // the variables the user lets agents, checks and git hooks have
   if (passError) return usageError(passError);
   const apiKey = require('./run-api-key.cjs').begin(ak, found, { json: ctx.json }); // the user's opt-in to API-key billing (flag or own variable, never a file): decided, said once on stderr, and the environment the children inherit set to match
   if (apiKey.error) return usageError(apiKey.error);
@@ -261,8 +261,8 @@ async function run(ctx) {
   const hooksOff = ctx.json ? null : await require('../run/hooks-off.cjs').startLine({ defaults: parsed.agentDefaults, dir: parsed.worktree || projectDirNow, interactive: mode === 'interactive' });
   const limits = require('../run/agent-defaults.cjs').lostLimitsLine(parsed.agentDefaults); // said with --json too, on stderr: a limit the user set never stops applying without a word
   if (limits && ctx.json) process.stderr.write(`${limits}\n`);
-  const heldBack = ctx.json ? null : await require('./pass-env.cjs').startLine(parsed.worktree || projectDirNow);
-  for (const l of [uncommitted, hooksOff, ctx.json ? null : limits, heldBack]) if (l) RI.printer(ctx)(`${l}\n`);
+  const heldBack = ctx.json ? [] : await require('./pass-env.cjs').startLines({ defaults: parsed.agentDefaults, dir: parsed.worktree || projectDirNow });
+  for (const l of [uncommitted, hooksOff, ctx.json ? null : limits, ...heldBack]) if (l) RI.printer(ctx)(`${l}\n`);
   await require('../run/trusted-instructions.cjs').fixAnchor({ dataDir, runId: parsed.runId, projectDir: projectDirNow });
   const carried = await CO.prepare({ core, runId: parsed.runId, promptText: parsed.promptText, orchestratorDir }); // what an earlier life of this run left, told to the new orchestrator; the prompt as it is for a new run
   const harness = await require('./run-harness-facts.cjs').collect({ promptText: carried.promptText, marker: parsed.promptMarker }); // ADR 0082: once, here, so the attach waits on no git call

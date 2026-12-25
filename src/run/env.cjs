@@ -76,7 +76,7 @@ function parseEnvAllow(src) {
   const names = typeof raw === 'string' ? raw.split(',').map((s) => s.trim()).filter(Boolean) : [];
   const bad = names.filter((n) => ENV_ALLOW_REFUSED.some((re) => re.test(n)));
   if (bad.length) {
-    const e = new Error(`BELAY_ENV_ALLOW names ${bad.join(', ')}, which are credential, billing or redirect variables and are never passed to a launch; remove them from the list`);
+    const e = new Error(`BELAY_ENV_ALLOW names ${bad.join(', ')}, which are credential, billing or redirect variables and are never passed to a launch from there; remove them from the list. The setting pass_env (belay settings pass_env <names>) gives agents and checks a key they need`);
     e.code = 'E_ARGS';
     throw e;
   }
@@ -112,6 +112,7 @@ const CODEX_RUST_LOG = 'codex_core=debug,codex_rmcp_client=debug,rmcp=info';
 function buildEnv(base, { substrate = 'claude-code', cwd = null, mcpToolTimeoutMs = null, workerId = null, interactive = false, orchestrator = false, tempDir = null, connectorsOff = false, connectorsOn = false } = {}) {
   const src = base || process.env;
   const extra = parseEnvAllow(src);
+  for (const n of require('../core/held-env.cjs').passedToAgents(src, substrate)) extra.add(n); // the names of the user's pass_env setting, less those that decide who pays
   const optIn = apiKeyAllowed(src);
   const out = {};
   for (const [k, v] of Object.entries(src)) {

@@ -199,7 +199,7 @@ function effective(found, key) {
   const out = {
     key, value: dflt, source: 'default', default: dflt, allowed: sh.allowed, type: sh.text,
     describe: kindOf(key) === 'memory' ? 'notes lever: the default every run inherits; the run spec\'s memory block overrides it key by key'
-      : key === PASS_ENV ? 'the environment variables the checks and git hooks belay starts get although their names look like secrets (a last word such as KEY, TOKEN, SECRET or PASSWORD); all others of that kind are held back. Read when a run starts'
+      : key === PASS_ENV ? 'the variables of your shell that belay may pass on: to every agent, their shells and MCP servers included, and to the checks and git hooks, which otherwise get none whose name looks like a secret (a last word such as KEY, TOKEN, SECRET or PASSWORD). ANTHROPIC_*, CLAUDE* and CODEX_* go to checks and hooks only, and OPENAI_* never to Codex. Read when a run starts'
       : fieldOf(key) === AD.DENY_FIELD ? 'the built-in tools this agent type leaves out when worker_surface is pass, beside the agent and messaging tools; a spawn\'s allowed_tools cannot name them'
       : fieldOf(key) === AD.EXCLUDE_FIELD ? 'what a pass-mode agent leaves out: tools and MCP tool names, MCP server names, plugin names, instruction-file paths; a list set on a type adds to workers.exclude'
       : fieldOf(key) === AD.CONNECTORS_FIELD ? 'the claude.ai account connectors (mail, chat, calendar, files) a pass-mode agent may have, by name; none by default. A worker type\'s list replaces workers.connectors; a spawn can only narrow it'
