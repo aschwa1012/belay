@@ -213,10 +213,10 @@ function brk(line) {
     if (Array.from(cur + t.replace(/\s+$/, '')).length > room()) flush();
     cur += t;
     while (Array.from(cur).length > room()) {
-      const cps = Array.from(cur);
-      const head = cps.slice(0, room()).join('');
+      const cps = Array.from(cur), n = room(); // read once: the push below makes the next line's room smaller
+      const head = cps.slice(0, n).join('');
       out.push((out.length ? '    ' : '') + head);
-      cur = cps.slice(room()).join('');
+      cur = cps.slice(n).join('');
     }
   }
   flush();
