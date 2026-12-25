@@ -87,6 +87,27 @@ test('the notices list says when it was never read, is not current, or lacks the
   assert.strictEqual(partial.held.count, 2, 'the held notes last read stand');
 });
 
+test('a round that left the notes out keeps the last full read of them, and the notes are due after a minute or a failed read', () => {
+  const watch = { runId: 'r-1', dataDir: 'C:/d', cli: null, node: null, orchDir: null, fixed: false, error: null };
+  const round = (prev, now, notices, awaiting = null) => F.buildSnapshot({ watch, prev, now, agents: { json: { run_id: 'r-1', agents: [] } }, notices, awaiting, transcript: null, settings: null });
+  const dead = { kind: 'worker_dead', ts: 5, worker_id: 'w1', exit_code: 1 };
+  const events = [{ kind: 'notes_held', count: 1, awaiting_operator: 1, by_project: { acme: 1 }, by_ground: { reported: 1 } }, { kind: 'notes_unembedded', ts: 3, count: 2, by_project: { acme: 2 } }];
+  const list = { json: { entries: [{ note_id: 'n1', awaiting_operator: true }] } };
+  const left = { json: { events: [dead], left_out: { kinds: ['notes_held', 'notes_unembedded'] } } };
+  const whole = round(null, 1000, { json: { events } }, list);
+  const quick = round(whole, 6000, left);
+  assert.deepStrictEqual(quick.notices.map((n) => n.kind), ['notes_unembedded', 'worker_dead']);
+  assert.deepStrictEqual(quick.held, whole.held, 'the list is as it was read, not marked as carried over');
+  assert.strictEqual(quick.noticesUnread, null);
+  assert.deepStrictEqual([F.notesDue(null, 0), F.notesDue(quick, 60999), F.notesDue(quick, 61000)], [true, false, true]);
+  assert.strictEqual(F.notesDue(round(quick, 11000, { error: 'belay notices r-1 exit 1' }), 12000), true);
+  assert.strictEqual(F.notesDue(round(quick, 11000, { json: { events } }, { error: 'x' }), 12000), true, 'the waiting notes did not come');
+  const refused = round(quick, 11000, { json: { events: [], not_read: { what: 'notes', cause: 'root_in_window' } } });
+  assert.strictEqual(F.notesDue(round(quick, 11000, { json: { events: [], not_read: { what: 'notes', cause: null } } }), 12000), true, 'a check that could not be made is');
+  assert.strictEqual(F.notesDue(refused, 12000), false, 'a refused check is not asked again every round');
+  assert.strictEqual(round(refused, 16000, left).noticesUnread.gap, 'notes', 'and what it said stands');
+});
+
 test('roundParts: a round the verb cut at its own deadline is slow, so the panel backs off', () => {
   const r = F.roundParts({ json: { partial: true, parts: { agents: { json: {} }, notices: { json: {} }, awaiting: null, transcript: null, settings: null } } });
   assert.strictEqual(r.slow, true);

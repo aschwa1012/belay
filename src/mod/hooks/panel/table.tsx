@@ -6,6 +6,7 @@ import { cells, clipCells, wrapParts } from './wrap'
 import { clip, Line, pad, padName, shortModel, tp, type Act, type Ctx, type Els } from './base'
 import { ATTN, ERR, OK } from './theme'
 import { hhmm } from './sections'
+import { name } from './merges'
 import { agentNote, doingLine, silentText, stoppedText } from './activity'
 
 type Cols = { mark: number; agent: number; id: number; model: boolean; task: number; ctx: number; ctxMode: CtxMode; cache: number; cost: number }
@@ -92,7 +93,7 @@ function taskSegs(a: BelayAgent, snap: BelayPanelSnap, room: number): Seg[] {
   const kept = fitSegs([{ t: '' }, ...tail], Math.max(1, room - 6)).slice(1)
   const label = Math.max(1, room - cells(kept.map(x => x.t).join('')))
   if (!a.task) return fitSegs([{ t: 'no task', dim: true }, ...kept], room)
-  const id = a.task.id.slice(0, 8)
+  const id = name(a.task.id)
   const title = (a.task.title ?? '').trim()
   const both = title ? `${id} ${title}` : id
   if (cells(both) <= label) return [...(title ? [{ t: id, dim: true }, { t: ` ${title}` }] : [{ t: id, dim: true }]), ...kept]

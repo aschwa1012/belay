@@ -1,5 +1,337 @@
 # Changelog
 
+## 0.7.0
+
+belay now runs its agents on your own Claude Code setup by default. The
+orchestrator and the Claude Code workers load your settings, plugins,
+skills, hooks, MCP servers and instruction files, as a session of your
+own does. belay settings worker_surface locked brings the fixed launch
+of earlier versions back.
+New settings leave single tools, servers, plugins or files out. The
+default models are Opus 5.6 and Sonnet 5.6, which need Claude Code
+2.1.354. Headless runs say when they pause, why they failed and how to
+go on, and no longer end while the orchestrator's own background work
+runs. Checks run in Git's bash, a check that plainly reinstalls packages
+no longer empties your node_modules, and work is judged with your own
+line-ending settings.
+
+Upgrade note (from 0.6.1)
+- update Claude Code to 2.1.354 or later first. belay refuses an older
+  one for every worker and for both kinds of orchestrator (the floor was
+  2.1.280). This holds for a run that uses only Codex workers too,
+  because the orchestrator is always Claude Code. belay doctor now reads
+  the installed version and says "not ready to run" when it is too old
+- end open runs before you upgrade
+- install with this line, on npm 11 and 12:
+  npm install -g --allow-git=root github:aschwa1012/belay#v0.7.0
+  npm 12 refuses the old line, without --allow-git=root, with EALLOWGIT
+- the store needs nothing from you. The schema version stays 3. 0.7.0
+  adds one nullable column to the run row (background_hold) the first
+  time a store owner opens the store. A store 0.7.0 has written still
+  opens and reads in 0.6.1
+- the default models changed: Opus 5.6 for the orchestrator, reviewers,
+  researchers and the archive review, Sonnet 5.6 for coders and testers.
+  They cost the same per token as the 5.5 models. On a Claude Enterprise
+  plan both are off until an administrator turns them on; until then set
+  the 5.5 models, for example belay settings agents.coder.model
+  claude-sonnet-5-5 and belay settings agents.reviewer.model
+  claude-opus-5-5. A model you had set stays
+- belay now states effort medium for coders, testers, Claude Code
+  workers with no type and the headless orchestrator, which had no
+  stated level before. Reviewers and researchers stay at high. A level
+  you set wins, and an interactive orchestrator keeps your own level
+  unless you give it one
+- worker_surface defaults to "pass" (it was "locked"). If you never set
+  it, your next run loads your own setup: your hooks run in every agent,
+  your plugins and MCP servers start in every agent, and your global
+  CLAUDE.md applies to all of them. To keep the old launch in a project:
+  belay settings worker_surface locked. For one agent type: belay
+  settings agents.<type>.worker_surface locked. belay's own clean-up
+  jobs and Codex workers launch locked whatever the setting says
+- your own hooks and plugins now run in belay's agents too, once for
+  each agent and several at the same time. Look at what they do before
+  your first run: a hook that sends a message, or a plugin that starts a
+  server, does so in every agent. workers.exclude leaves single plugins
+  out; belay has no setting that leaves out single hooks
+- an API key in your Claude Code settings (apiKeyHelper, or a key under
+  env) now gets every Claude Code worker and every headless orchestrator
+  refused at its start: belay runs on the subscription, and the old
+  default never loaded those settings. Remove the key from your settings
+  or your environment, or start the run with --allow-api-key, which
+  bills that key. A locked agent does not load it. An interactive
+  orchestrator is not refused and uses the key
+- check your config for agents.<type>.tools. That limit does not apply
+  to a worker that runs on your own setup, so with the new default it
+  stops working: a type you had held to a few tools gets all the
+  built-in and MCP tools of your setup, except its deny_tools and the
+  tools that start agents or message sessions. belay run says so once at
+  its start ("your tool limits do not apply to these Claude Code
+  workers: ..."). To get the limit back: belay settings
+  agents.<type>.worker_surface locked. To keep your setup and leave out
+  single tools, name them in agents.<type>.deny_tools
+- a run carried on with --continue after the upgrade: the workers it
+  already had stay locked while the config does not set worker_surface.
+  The orchestrator and new workers launch on your setup
+- if you had already set worker_surface "pass", the same line now
+  reaches reviewers, researchers and both orchestrators too, and
+  agents.orchestrator.worker_surface, which 0.6.1 accepted and ignored,
+  takes effect. A coder now starts in its task's tree instead of a
+  folder of its own. belay no longer freezes your global CLAUDE.md:
+  Claude Code loads it itself. The copies 0.6.1 made stay in .belay as
+  instructions-<run id>-global.md until you delete them
+- a researcher in pass mode can run commands (Bash, PowerShell, Monitor)
+  and has no Edit, Write or NotebookEdit. It is asked to change nothing,
+  not prevented: see the known limits. A locked researcher is unchanged
+- a headless run whose orchestrator's last turn failed (a usage limit,
+  an outage, an expired login) now exits 1, also when every task it made
+  is done. It exited 0 before. A script that reads the exit code sees
+  the difference
+- a headless run stays open while a background subagent or shell command
+  of its orchestrator runs, for at most 30 minutes from that work's
+  start, or until timeout_ms or a stop. A server or watcher the
+  orchestrator leaves running used to be ended about 10 seconds after
+  its last turn; it now holds a run with no timeout_ms for up to 30
+  minutes
+- merge commits belay makes are titled "Merge branch '<branch>'" with
+  the commit's subject after it, where they said "belay: merge task <id>
+  (<branch>)". A script that looks for the old title finds nothing
+- the orchestrator prompt templates are rewritten and carry
+  <!-- belay-prompt 0.7.0 -->, so belay run reports a prompt_file copied
+  from 0.6.1 or earlier as older. Make a fresh copy with belay prompt
+  --interactive (or --headless) --out <file> --force and re-add your own
+  text. Two placeholders are new, {{docs_dir}} and {{auto_memory_line}};
+  a copy without them still runs
+- going back to 0.6.1: it refuses, at run start, a belay.config.json
+  that holds workers.exclude, workers.connectors, or an exclude,
+  connectors or deny_tools under agents.<type>, and names the key. It
+  also refuses a 5.6 model under memory.scrub_model or
+  memory.archive_review_model. Remove them first. It cannot relaunch a
+  worker 0.7.0 spawned in pass mode (tools_record_invalid; a stop still
+  works)
+
+Added
+- pass mode for every Claude Code agent. Reviewers, and any worker on a
+  review task, read only your user-level settings, so nothing in the
+  tree they judge loads (no CLAUDE.md, .claude/settings, .mcp.json,
+  skills or agents from it); they get the project's CLAUDE.md as it was
+  when the run started. Both orchestrators, headless and interactive,
+  run on your setup and keep Claude Code's auto memory as you have it
+  set. Workers never have auto memory
+- agents.<type>.deny_tools: built-in tools a worker type leaves out in
+  pass mode. Built in: Edit, Write and NotebookEdit for a researcher,
+  nothing for the other types
+- workers.exclude, and agents.<type>.exclude, which adds to it: lists of
+  tools, mcp_servers, plugins and instructions a pass-mode agent leaves
+  out. An excluded MCP server is not started. The lists of
+  agents.orchestrator reach both orchestrators
+- workers.connectors, and agents.<type>.connectors, which replaces it
+  for that type: the claude.ai account connectors (mail, chat, calendar,
+  files) a pass-mode worker may have, by name. None unless you name
+  them. The headless orchestrator reads only
+  agents.orchestrator.connectors; the interactive one is your own
+  session and keeps yours. worker_spawn takes connectors, which can only
+  narrow the list (E_CONNECTOR_NOT_ALLOWED otherwise)
+- in pass mode a spawn's allowed_tools narrows the built-in tools
+- what an orchestrator's session had is in the run's run.json, as
+  orchestrator.surface_record
+- git-ignored Claude Code files (CLAUDE.md, CLAUDE.local.md, .mcp.json
+  and .claude at the top of the repository) are copied into each new
+  task tree, so a worker has them there. Files named like secrets are
+  left out. When coders or testers run in pass mode, the start of a run
+  names such files that have uncommitted edits, or are neither committed
+  nor ignored, since the trees do not have those changes
+- belay notices and the panel say when a task's work changes files that
+  steer an agent (CLAUDE.md, AGENTS.md, .mcp.json, .claude), with the
+  git command that shows the change, and the orchestrator is told.
+  Nothing is stopped
+- belay notices and the panel say when files changed while a researcher
+  ran commands. They do not say who changed them
+- the panel lists merges that are still open: one prepared for a branch
+  you have checked out, and one that conflicted or failed
+- belay status says when background work of the orchestrator holds a
+  headless run open, what it is, and when belay stops waiting
+- a headless run prints one line when it is paused: why, and the command
+  that resumes it
+- the end of a run names finished tasks whose work was to be merged and
+  is not on the run's branch
+- belay run says in one line when disableAllHooks in your or the
+  project's settings switches hooks off, because belay's own guards are
+  hooks and are then off too
+- belay run --interactive can start in manual, plan or accept-edits
+  mode. Switching the mode with Shift+Tab before the first message used
+  to end the session
+
+Changed
+- a coder or tester in pass mode starts in the tree of its first task,
+  so Claude Code loads that tree's CLAUDE.md, rules, settings, hooks,
+  servers and skills itself. It stays there for later tasks, works in
+  other trees by full path, and is told which instruction files differ
+- in pass mode belay's effort level for a worker or the headless
+  orchestrator wins over CLAUDE_CODE_EFFORT_LEVEL in the env block of
+  your settings. In your own interactive session yours wins
+- a run that ends on its own waits for a git call belay is running, such
+  as a merge or a worktree change, instead of cutting it off. A stop or
+  Ctrl+C during the wait ends it at once
+- the guides now say that a budget pause comes once the cost of finished
+  turns reaches 90% of the limit, so one long turn can pass the limit
+- workers given a task to build are told that node_modules in the task's
+  tree is a link to yours, and never to run npm ci there
+- the orchestrator prompts are easier to read: a word list at the top,
+  the wake codes explained once, everything that keeps a headless run
+  open in one list, and a section on the worker surface settings
+- Claude Code workers now refuse messages from your other Claude
+  sessions. Before, such a message gave a running worker a turn and it
+  acted on it. A worker in pass mode with workers.allow_subagents: true
+  can still receive them, and so can the orchestrator
+- settling a held note in the panel: after archive, release or reoffer
+  you pick a reason from buttons instead of typing it. Text typed there
+  could reach the prompt and be sent. The confirm button comes after the
+  reasons, so a repeated Enter does not settle the note. For a reason in
+  your own words the panel shows the belay memory held settle command
+  and copies it
+- starting the archive review from the panel, which costs money, takes a
+  button of its own that appears after you ask. An Enter held after you
+  settled a note could start a review before
+- in the panel's Memory menu, and at the button that starts the archive
+  review, a second press within a second of the first does nothing and
+  says so. An Enter held after archiving a note could change a memory
+  setting before
+
+Fixed
+- on many Windows machines the first bash on PATH is Windows' launcher
+  for Linux, and every check written with bash failed although the work
+  was right. belay's checks now use the bash of your Git install
+- a task check or merge check that ran npm ci, a yarn or pnpm install,
+  or rm -rf node_modules went through the link in the tree and emptied
+  or changed your own node_modules. belay now removes the link first
+  when it recognizes such a command
+- a task tree in which npm install had made a real node_modules folder
+  could not be removed, with --force either, so full copies piled up
+- core.autocrlf and the other line-ending keys set in your own or the
+  repository's git config lost to the system's when belay judged work.
+  Right work could be refused at the merge, and a change of line endings
+  only was left out
+- an unchanged submodule could be listed as uncommitted work for the
+  same reason
+- the check that a worker stayed within the files it owns could name
+  files nobody had touched, when git had converted their line endings at
+  checkout
+- background work the headless orchestrator had started was killed when
+  its turn ended, and the run exited 1
+- a wake that a UserPromptSubmit hook of yours blocked was recorded as
+  delivered. belay now records the drop, sends a halt, a death or a done
+  once more, and says a wake dropped for good on the panel's status line
+- a run whose process died while it was paused could not be resumed
+  after belay run --continue. It now stays paused until belay resume
+- a repository with a commit-msg hook that enforces a format refused
+  belay's merges. The message now starts as git's own does, which such
+  hooks usually let pass
+- the panel wrote "NOTICES none" when it had not been able to read them.
+  It now says what was not read and what to do, and belay notices
+  answers what it can
+- a hold in a headless run's run.json could carry the wrong turn number
+- when a plan has no review step and the orchestrator merges the work
+  itself, belay no longer keeps reporting the run as stalled, and it
+  sends the done message
+- a fine-grained GitHub token (it starts with github_pat) that stood on
+  its own in a note was stored as it was. It is now removed, like other
+  GitHub tokens
+
+Known limits
+- belay is not a sandbox. Your hooks, plugins and MCP servers run in
+  every pass-mode agent as they do for you. A deny list names built-in
+  tools only: an MCP tool of your own that edits files is not denied
+- a researcher in pass mode can run commands, and a command can write
+  any file and reach the web. belay asks it not to and reports files
+  that changed meanwhile; it does not prevent it, and does not see every
+  change (a git-ignored file, for one). To go back: belay settings
+  agents.researcher.worker_surface locked
+- when hooks are switched off (disableAllHooks), belay's guards against
+  pushing, git stash, killing processes by name and starting other
+  sessions are off for pass-mode agents, and an interactive orchestrator
+  in pass mode has no belay panel and is not told when a worker finishes
+  or fails. belay does not switch hooks back on
+- "merge_into": "allowed" in a run spec lets the orchestrator merge into
+  any branch of yours without asking, not only the one your brief names
+- a pass-mode worker stays in its first task's tree. A hook of your
+  project that acts on "the project folder" then acts on that tree, also
+  while the worker works in another
+- deny rules in your project's Claude Code settings reach coders and
+  testers in pass mode. A rule written with ./ covers every task tree;
+  one that begins with a single slash covers only the tree the worker
+  started in. Neither covers your own checkout: a worker can still read
+  a file there, such as .env. Reviewers and locked agents do not load
+  the project's rules at all
+- agents of one run can follow different versions of CLAUDE.md while you
+  have uncommitted edits. Coders and testers in pass mode do not see the
+  edits. Reviewers and locked agents get the file as it was on disk when
+  the run started. An orchestrator in pass mode reads it from disk when
+  its session starts. Commit it before you start a run
+- a single skill cannot be left out. Leave out the plugin that brings it
+  under plugins in workers.exclude, or the Skill tool under tools, which
+  takes all skills away
+- agents get only part of your shell's environment, so an MCP server or
+  hook that reads a key from the shell can fail in a run. Checks and git
+  hooks get all of it, keys included. docs/known-limits.md says how to
+  give a server its key
+- an account connector belay has not seen before costs a worker one
+  extra start, and refuses the start of a headless orchestrator; the
+  message says how to deny it
+- an interactive orchestrator in pass mode is not checked for an API key
+  set in your own Claude Code settings
+- belay does not see, review or remove what a pass-mode orchestrator
+  writes to auto memory
+- a worker that runs npm ci in its tree still empties your own
+  node_modules: it is told not to, not stopped. belay recognizes a
+  reinstalling check by its text only, and misses one inside a script
+  file
+- a default Next.js 16 project does not build in a task's tree; next
+  build --webpack does
+- an ended run cannot be resumed. A run started again is not told what
+  the first one did
+- do not stop a paused run you want to carry on. A headless run that was
+  paused with workers parked, ended with belay stop and started again
+  with --continue stays open and prints nothing. Use belay resume
+  <run-id> while it is paused (with --budget <usd> after a budget
+  pause). If it is already stopped, start a new run under another run
+  id; docs/known-limits.md has another way
+- a crash can leave handed-back work unchecked. If a run crashes after a
+  worker hands its task back and before belay has checked it, --continue
+  does not check it: the task stays released, nothing reviews or merges
+  it, and the run can end with exit code 0. The work is still on the
+  task's branch. docs/known-limits.md says how to have it checked
+- when belay restarts a worker that died during a planned task and it
+  hands back within about 30 seconds, belay can give it the same task
+  again, or stop it and wake the orchestrator for nothing. No work is
+  lost
+- a run often leaves its workers' temp folders behind under
+  %TEMP%\belay\<run-id>, also when it ends well. They can hold copies of
+  project files and the output of commands. A later run removes them
+  once they have been idle for a day, or delete the folder yourself when
+  that run has ended. The parked workers of a paused run keep theirs on
+  purpose
+- the exit_code line of the receipt is the orchestrator's own. It can
+  say 0 when belay run exits 1, for example after a failed turn: a
+  script should read belay run's exit code or the ended_by line
+- with a budget set, the levers line of the receipt lists cost_ledger as
+  different from the defaults, although you did not set it: a budget
+  turns it on
+- if a row above leaves the panel while it asks whether to start the
+  archive review, a new press of Enter can, rarely, still start it. In
+  the Memory menu two presses more than a second apart change a setting
+- a worker still shows up in the list of your Claude sessions. A session
+  that sends it a message is told that the message is in the worker's
+  inbox, although the worker refuses it. By Claude Code's documentation
+  the same holds for a hook or script of the worker's own that posts to
+  its session's socket: the message is dropped (not tried)
+- belay's merge commits do not follow a rule your project has for commit
+  subjects: belay cuts the subject at 100 characters and adds no type
+  prefix
+- a reviewer's quote about a note is stored as written, with any token
+  in it, and notes already stored are not changed. If a token may have
+  been written into a note, revoke it
+- docs/known-limits.md has the full list, with what to do for each
+
 ## 0.6.1
 
 A worker can run on your own Claude Code setup, and a run can bill an

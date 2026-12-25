@@ -23,7 +23,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, Timer } from 'claude-code'
 import type { BelayMenu as BelayMenuT, BelayPanelMenu, BelayPanelSettled, BelayPanelSnap, BelayPanelWatch } from '../../types/index'
-import { argvFor, buildSnapshot, sameWatch, fatalSnapshot, fwd, launcherLine, isWindowsPath, needsRun, parseRan, parseRunFile, projectRootOf, rebindDue, rebindTarget, watchOfRunFile, refreshEvery, repoCliGuess, roundParts, type Ran, type RunFileRead } from './fetch'
+import { argvFor, buildSnapshot, sameWatch, fatalSnapshot, fwd, launcherLine, isWindowsPath, needsRun, notesDue, parseRan, parseRunFile, projectRootOf, rebindDue, rebindTarget, watchOfRunFile, refreshEvery, repoCliGuess, roundParts, type Ran, type RunFileRead } from './fetch'
 import { CONFIRM_MS, reviewProject, SETTLE_ACTIONS, SETTLE_REASONS, SETTLE_UNKNOWN, PENDING_STALE_MS, pruneSettled, settleCommand, settleArgs, settleKind, settleLine, settledActive, shortId, type SettleAction } from './held'
 import { COMMAND_TIMEOUT_MS, MEM_TIMEOUT_MS, MENU_EVERY_MS, MENU_OPEN_EVERY_MS, ROUND_TIMEOUT_MS, SETTINGS_EVERY_MS, START_TIMEOUT_MS, TRANSCRIPT_TAIL } from './limits'
 import { calm, DEFAULT_SETTINGS, DEFAULT_UI, noticesSeen } from './model'
@@ -59,6 +59,7 @@ let inflight = false
 let lastFetchAt = 0
 let lastRunState: BelayPanelSnap['runState'] = null // the last run state any read gave, kept across failed reads
 let lastSettingsAt = 0
+let notesForce = false // an action in the panel asks the next round to read the notes too, whenever they were last read
 let timeoutStreak = 0
 let backoffUntil = 0
 let lastMenuAt = 0
@@ -67,6 +68,9 @@ let unwatched = false // the person ran /belay unwatch: a null watch is then del
 let lastRebindAt = 0
 let menuInflight = false // the menu read runs beside the rounds, never inside one, and one at a time
 const starting = new Set<string>() // projects whose launcher is running now (up to START_TIMEOUT_MS); the store's claim is the authority past that
+
+// What the person did shows at once: the next round starts on the next tick, back-off or not, and reads the notes too.
+function readNow(): void { notesForce = true; lastFetchAt = 0; backoffUntil = 0 }
 
 // null: there is no run file. Anything else that goes wrong with an existing file is an error state.
 async function readRunFile($: Host): Promise<RunFileRead | null> {
@@ -140,14 +144,14 @@ async function runJson($: Host, cli: string[], args: string[], dataDir: string |
 
 // One round: `belay panel-read`, one process that runs the reads the panel needs (agents, notices, the awaiting list while a held note waits,
 // the transcript for a headless run, settings when they are due) one after another and answers with all of them. A part that timed out ends
-// the round inside the verb; what was read stays, what was not read is kept from before (buildSnapshot with prev).
-async function fetchSnapshot($: Host, watch: BelayPanelWatch, prev: BelayPanelSnap | null, o: { withSettings: boolean; now: number; open: boolean }): Promise<{ snap: BelayPanelSnap; timedOut: boolean }> {
+// the round inside the verb; what was read stays, what was not read is kept from before (buildSnapshot with prev). Most rounds leave the notes out (notesDue).
+async function fetchSnapshot($: Host, watch: BelayPanelWatch, prev: BelayPanelSnap | null, o: { withSettings: boolean; withNotes: boolean; now: number; open: boolean }): Promise<{ snap: BelayPanelSnap; timedOut: boolean }> {
   if (watch.error) return { snap: fatalSnapshot(watch.error, null, o.now), timedOut: false }
   const r = await resolveCli($, watch)
   if ('error' in r) return { snap: fatalSnapshot(r.error, watch.runId, o.now), timedOut: false }
   const cli = r.cli
   const tail = o.open ? TRANSCRIPT_TAIL.pane : TRANSCRIPT_TAIL.band
-  const got = await runJson($, cli, ['panel-read', ...(watch.runId ? [watch.runId] : []), ...(watch.orchDir ? ['--dir', watch.orchDir] : []), ...(tail === null ? [] : ['--tail', String(tail)]), ...(watch.fixed ? ['--fixed'] : []), ...(prev?.mode ? ['--prev-mode', prev.mode] : []), ...(prev?.runId ? ['--prev-run', prev.runId] : []), ...(o.withSettings ? ['--settings'] : [])], watch.dataDir, null, ROUND_TIMEOUT_MS)
+  const got = await runJson($, cli, ['panel-read', ...(watch.runId ? [watch.runId] : []), ...(watch.orchDir ? ['--dir', watch.orchDir] : []), ...(tail === null ? [] : ['--tail', String(tail)]), ...(watch.fixed ? ['--fixed'] : []), ...(prev?.mode ? ['--prev-mode', prev.mode] : []), ...(prev?.runId ? ['--prev-run', prev.runId] : []), ...(o.withSettings ? ['--settings'] : []), ...(o.withNotes ? [] : ['--without-notes'])], watch.dataDir, null, ROUND_TIMEOUT_MS)
   const { parts, slow } = roundParts(got)
   return { snap: buildSnapshot({ watch, prev, now: o.now, ...parts }), timedOut: slow }
 }
@@ -184,7 +188,8 @@ async function setOpen($: Host, open: boolean): Promise<void> {
   // Opening the panel is the person seeing the notices (decision 3): they are marked seen, unless NOTICES is folded.
   const seen = open ? [...new Set([...ui.seen, ...noticesSeen(snap?.notices ?? [], ui).map(n => n.key)])].slice(-200) : ui.seen
   await update($, uiA, u => ({ ...u, open, placed, seen }))
-  lastFetchAt = 0; backoffUntil = 0 // opening or closing the pane, like a press, reads at once, back-off or not
+  if (open) readNow()
+  else { lastFetchAt = 0; backoffUntil = 0 } // closing the pane reads at once too, back-off or not, but asks for no notes
   $.ui.invalidate('ui.render')
 }
 
@@ -202,7 +207,10 @@ async function tick($: Host): Promise<void> {
       try {
         const prev = known
         const settingsDue = !prev || now - lastSettingsAt >= SETTINGS_EVERY_MS
-        const { snap, timedOut: slow } = await fetchSnapshot($, watch, prev, { withSettings: settingsDue, now, open: ui.open })
+        const withNotes = notesForce || notesDue(prev, now)
+        notesForce = false // before the read: an action during it asks again, for a read that starts after it
+        const { snap, timedOut: slow } = await fetchSnapshot($, watch, prev, { withSettings: settingsDue, withNotes, now, open: ui.open })
+        if (!sameWatch(await read($, watchA), watch)) return // another run is watched since this round began: its answer is about the old one, and nothing of it is kept
         // Back off while commands keep timing out: 10 s, doubling to 60 s; one success resets it.
         const backOff = slow || snap.stale // a failed agents read backs off like a timeout, so a store that keeps failing is not hammered
         if (snap.runState) lastRunState = snap.runState // a failed read keeps the last known state: an ended run stays at the slow refresh
@@ -211,6 +219,8 @@ async function tick($: Host): Promise<void> {
         if (settingsDue) lastSettingsAt = now
         if (askLayout(prev) !== askLayout(snap)) await update($, uiA, u => (u.ask && !u.ask.sent ? { ...u, ask: null } : u)) // before the new rows are drawn (held.ts askLayout)
         await update($, snapA, () => snap)
+        // The rounds of a run that is over are a minute apart: one that left the notes out is followed at once by one that reads what the run's end wrote.
+        if (!withNotes && !slow && (snap.runState === 'ended' || snap.runState === 'dead')) readNow()
         // The Memory menu is read while it is open, after a write, and (for the badge) while the settings name a heavy profile or a routing.
         const everyMs = ui.memTab !== null ? MENU_OPEN_EVERY_MS : MENU_EVERY_MS
         if (!slow && !menuInflight && (menuForce || ((ui.memTab !== null || snap.memWanted) && now - lastMenuAt >= everyMs))) {
@@ -240,7 +250,8 @@ async function tick($: Host): Promise<void> {
         }
       } finally {
         inflight = false
-        lastFetchAt = await $.clock.now()
+        const ended = await $.clock.now()
+        lastFetchAt = notesForce ? 0 : ended // the person acted during the round: the next one starts at once
       }
     }
     $.ui.invalidate('ui.render') // the cache countdown ticks locally between fetches
@@ -270,6 +281,7 @@ async function watchRun($: Host, next: BelayPanelWatch): Promise<void> {
   lastFetchAt = 0
   lastRunState = null
   lastSettingsAt = 0
+  notesForce = true // a round of the old watch still running is followed at once by the first of this one
   lastMenuAt = 0
   menuForce = false
   menuInflight = false // a read of the old watch may still finish; it writes the atom below only if it finishes after this reset, which a later read corrects
@@ -303,10 +315,21 @@ async function dispatchReview($: Host, project: string): Promise<void> {
     $.ui.toast(launcherLine(res.exitCode, res.stdout, res.stderr, project))
   } catch (err) {
     $.ui.toast(`belay: the review launcher did not answer (${firstLine(err instanceof Error ? err.message : String(err)) || 'no reason given'}): whether it started is unknown; the notes line shows a running review`)
-  } finally { starting.delete(project) }
+  } finally { starting.delete(project); readNow() }
 }
 
 const firstLine = (s: string): string => (s.split('\n').map(l => l.trim()).find(l => l !== '') ?? '').slice(0, 200)
+
+// The press that answers a question (the review's start, a Memory menu button's second press) does nothing within REPEAT_MS of the question or of another such
+// press, and says so: a held Enter keeps arriving on the button under the mark, and must not answer what it only just asked.
+const REPEAT_MS = 1000
+let lastAsk = 0
+function tooSoon($: Host, now: number): boolean {
+  if (now - lastAsk >= REPEAT_MS) return false
+  lastAsk = now
+  $.ui.toast('belay: too soon after the first press, so nothing was done. Wait a second, then press again.')
+  return true
+}
 
 // The review takes two buttons, so that a repeat of one press does not start it. askReview: the button that is always drawn asks, and pressed again takes the question
 // back. reviewPress: the start button, drawn after it only while the question stands (CONFIRM_MS, for the same project), dispatches. Any other press clears
@@ -319,11 +342,12 @@ async function reviewAsked($: Host): Promise<{ project: string | null; asked: bo
 }
 async function askReview($: Host): Promise<void> {
   const { project, asked, now } = await reviewAsked($)
+  lastAsk = now
   if (project) await update($, uiA, u => ({ ...u, confirm: asked ? null : { project, at: now } }))
 }
 async function reviewPress($: Host): Promise<void> {
-  const { project, asked } = await reviewAsked($)
-  if (!project || !asked) return
+  const { project, asked, now } = await reviewAsked($)
+  if (!project || !asked || tooSoon($, now)) return
   await update($, uiA, u => ({ ...u, confirm: null }))
   await dispatchReview($, project)
 }
@@ -356,7 +380,7 @@ async function dispatchMenu($: Host, a: MemAction, menu: BelayMenuT): Promise<vo
   }
   if (ok && a.kind === 'saveRouting') await update($, uiA, u => ({ ...u, routeDraft: null }))
   lastSettingsAt = 0 // what was written shows on the next round
-  lastFetchAt = 0; backoffUntil = 0
+  readNow()
   menuForce = true
   $.ui.invalidate('ui.render')
 }
@@ -380,10 +404,12 @@ async function memPress($: Host, a: MemAction): Promise<void> {
   const now = await $.clock.now()
   const id = actionId(a)
   if (ui.memConfirm && ui.memConfirm.id === id && now - ui.memConfirm.at <= CONFIRM_MS) {
+    if (tooSoon($, now)) return
     await update($, uiA, u => ({ ...u, memConfirm: null }))
     await dispatchMenu($, a, menu)
     return
   }
+  lastAsk = now
   await update($, uiA, u => ({ ...u, confirm: null, memConfirm: { id, text: confirmText(a, menu), at: now } }))
 }
 
@@ -537,7 +563,7 @@ async function recheckNote($: Host, id: string): Promise<void> {
   if (settling.has(id)) { $.ui.toast(`belay: note ${shortId(id)} is being settled; wait for it to finish.`); return }
   const at = await $.clock.now()
   await update($, settledA, m => (m[id] && (m[id]!.pending !== true || at - m[id]!.at > PENDING_STALE_MS) ? { ...m, [id]: { label: 're-checking', at } } : m))
-  lastFetchAt = 0; backoffUntil = 0
+  readNow()
   $.ui.invalidate('ui.render')
 }
 
@@ -547,7 +573,7 @@ async function markSettled($: Host, id: string, line: string): Promise<void> {
   const at = await $.clock.now() // stamped after the process returned; the API has only the epoch clock (no monotonic one), so this is compared with fetchedAt in the same clock
   const k = settleKind(line)
   await update($, settledA, m => pruneSettled({ ...m, [id]: { label: k.label, at, ...(k.kind === 'unknown' ? { unknown: true as const } : {}) } }, id))
-  lastFetchAt = 0; backoffUntil = 0
+  readNow()
   $.ui.invalidate('ui.render')
 }
 

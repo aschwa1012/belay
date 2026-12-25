@@ -8,7 +8,7 @@ import type {
 } from '../../types/index'
 import { cells, clipCells } from './wrap'
 import { agentsReadState, bandBelay, bandTail, belayView, normAgentExtras, normBelay, pausedText } from './activity'
-import { mergeNotice } from './merges'
+import { mergeNotice, name } from './merges'
 import { normRetrievalModels } from './warm'
 import { ctxColor, CTX_WARN_PCT, ERR, MUTED, OK, WARN } from './theme'
 
@@ -110,7 +110,7 @@ function normAgent(raw: unknown): BelayAgent | null {
     ctxTokens: num(a.context_tokens), ctxWindow: num(a.context_window), ctxPct: num(a.context_pct),
     costUsd: num(a.cost_usd), costSource: str(a.cost_source), costBasis: str(a.cost_basis),
     cache: normCache(a.cache), task,
-    launchMode: str(a.permission_mode) ?? str(a.launch_mode), version: str(a.claude_code_version) ?? str(a.version),
+    launchMode: str(a.permission_mode), version: str(a.claude_code_version),
     pid: num(a.pid), startedAtMs: num(a.started_at_ms), exitedAtMs: num(a.exited_at_ms), ...normAgentExtras(a),
   }
 }
@@ -128,15 +128,14 @@ export function normAgents(json: unknown): AgentsRead {
     agents: num(f.agents) ?? agents.length, totalCostUsd: num(f.total_cost_usd), notRecorded: num(f.cost_not_recorded) ?? 0,
     asOfMs: num(f.as_of_ms), highestCtxPct: num(f.highest_context_pct),
   } : null
-  const run = obj(j.run) ?? {}
-  const tc = obj(j.tasks) ?? obj(run.tasks)
+  const tc = obj(j.tasks)
   const held = new Set(agents.filter(a => a.task).map(a => a.task!.id)).size
   const tasks = tc ? { done: num(tc.done), total: num(tc.total), held } : held ? { done: null, total: null, held } : null
   return {
-    runId: str(j.run_id), mode: modeOf(str(j.mode) ?? str(run.mode)),
+    runId: str(j.run_id), mode: modeOf(str(j.mode)),
     startedAtMs: num(j.started_at_ms), pausedAtMs: num(j.paused_at_ms), pausedBy: str(j.paused_by), belay: normBelay(j.belay), endedAtMs: num(j.ended_at_ms),
     tasks, maxFixRounds: num(j.max_fix_rounds), fixHardCap: num(j.fix_hard_cap), fixHardCapSource: str(j.fix_hard_cap_source),
-    embedder: str(j.embedder) ?? str(run.embedder), retrievalModels: normRetrievalModels(j.retrieval_models), agents, footer,
+    embedder: str(j.embedder), retrievalModels: normRetrievalModels(j.retrieval_models), agents, footer,
   }
 }
 
@@ -179,17 +178,21 @@ export function normNotices(json: unknown): BelayNotice[] {
       mk('stalled', w ?? '?', `${w} stalled · no event for ${age === null ? '?' : dur(age, true)}`, `pid ${e.pid ?? '?'}`, `belay logs ${w}`)
     } else if (kind === 'review_verdict') {
       const t = str(e.task_id) ?? '?'
-      const holds = e.verdict === 'holds' || (e.passed === true && e.verdict == null)
-      const refuted = e.verdict === 'refuted' || (e.passed === false && e.executable !== false)
-      if (!holds && !refuted) continue
-      mk(holds ? 'holds' : 'refuted', t, `review ${holds ? 'holds' : 'refuted'}${str(e.judged_by) ? ` · ${str(e.judged_by)}` : ''}`, t.slice(0, 8), null, null, t)
+      const by = str(e.judged_by) ? ` · ${str(e.judged_by)}` : ''
+      if (e.executable === false) { // the reviewer gave a verdict and belay did not take it (its own work, a stale hand-back): it counts for nothing, so it is drawn as neither
+        if (e.verdict === 'holds' || e.verdict === 'refuted') mk('changed', t, `review verdict "${e.verdict}" not accepted${by} · ${str(e.reason) ?? 'reason not recorded'}`, name(t), null, null, t)
+        continue
+      }
+      const holds = e.passed !== false && (e.verdict === 'holds' || (e.passed === true && e.verdict == null))
+      if (!holds && e.verdict !== 'refuted' && e.passed !== false) continue
+      mk(holds ? 'holds' : 'refuted', t, `review ${holds ? 'holds' : 'refuted'}${by}`, name(t), null, null, t)
     } else if (kind === 'instructions_changed') {
       const t = str(e.task_id) ?? '?'
       const paths = arr(e.paths).map(p => str(p)).filter((p): p is string => !!p)
       if (!paths.length) continue
       const more = (num(e.count) ?? paths.length) - Math.min(2, paths.length)
       const merged = !str(e.merged_into) ? 'not merged' : e.review_held === true ? 'merged, review holds' : e.review_held === false ? 'merged, no review holds' : 'merged'
-      mk('changed', `${t}:${str(e.digest) ?? ''}`, `${t.slice(0, 8)} changes ${paths.slice(0, 2).map(p => clean(p, 60)).join(', ')}${more > 0 ? ` +${more}` : ''} · ${merged}`, '', str(e.command), w, t)
+      mk('changed', `${t}:${str(e.digest) ?? ''}`, `${name(t)} changes ${paths.slice(0, 2).map(p => clean(p, 60)).join(', ')}${more > 0 ? ` +${more}` : ''} · ${merged}`, '', str(e.command), w, t)
     } else if (kind === 'researcher_changed') {
       const paths = arr(e.paths).map(p => str(p)).filter((p): p is string => !!p)
       if (!paths.length) continue
@@ -358,8 +361,10 @@ export const isReviewWorker = (a: BelayAgent): boolean => /^archreview-/.test(a.
 export const isLive = (a: BelayAgent): boolean => a.state !== 'done' && !(a.state === 'dead' && isReviewWorker(a))
 export const isBusy = (a: BelayAgent): boolean => ['running', 'waiting', 'stalled', 'permission'].includes(a.state)
 
-// Elapsed run time: frozen at the end, at the pause while one is set, and where the orchestrator was first read dead.
+// The time beside the run's state: how long a paused run has been paused, else the run's elapsed time, frozen at the end and where the orchestrator
+// was first read dead.
 export function elapsedMs(snap: BelayPanelSnap, now: number): number | null {
+  if (snap.runState === 'paused' && snap.pausedAtMs !== null) return Math.max(0, now - snap.pausedAtMs)
   if (snap.startedAtMs === null) return null
   return (snap.endedAtMs ?? snap.pausedAtMs ?? snap.frozenAtMs ?? now) - snap.startedAtMs
 }

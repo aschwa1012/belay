@@ -409,3 +409,13 @@ test('P23: two applications of one unsupported verdict queue the note once (queu
   assert.strictEqual(X.heldRows(a.note).length, 1, 'one queue row');
   assert.strictEqual(events('note_review').filter((e) => e.ok === 1 && e.key.includes(rt) && e.key.endsWith(':' + a.note)).length, 1);
 });
+
+test('P24: a verdict on a report counts after the reporter took a next task, and the hold names the reporter\'s stream', async () => {
+  const a = await written('w-a29', 'K29');
+  const tb = await reported('w-b29', a.note);
+  await X.startTask('w-b29', UP); // the next task; one stream file holds every task its worker had
+  assert.strictEqual((await briefOf(tb)).reports[0].head_sha, X.head);
+  const out = await apply(await review('rev-29', tb, { report_verdicts: UPHELD(a.note) }));
+  assert.strictEqual(out.report_verdicts.applied.length, 1, JSON.stringify(out.report_verdicts));
+  assert.match(hold(a.note).b.report_verdicts[0].cites[0].where, /workers\/w-b29\/stream\.jsonl$/);
+});

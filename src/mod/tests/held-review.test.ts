@@ -18,6 +18,7 @@ describe('the review acts for the watched run only when it must', () => {
     await openPane($, wd)
     const { ui } = await pane($)
     await ui.press({ key: 'review-ask' })
+    await later(wd, 1000)
     await ui.press({ key: 'review' })
     await later(wd, 100)
     return wd
@@ -55,20 +56,6 @@ describe('the review acts for the watched run only when it must', () => {
     expect(wd.spawned.length).toBe(1)
     expect(wd.toasts.at(-1)).toContain('unknown')
     expect(wd.toasts.at(-1)).toContain('timed out')
-  })
-  test('a live run whose close waits says so, with the CLI note', async ($, on) => {
-    const waits = { exitCode: 0, stdout: JSON.stringify({ started: true, project: 'acme', pid: 7, job: 'j', run_live: true, close_waits: true, closing_note: 'the close of this run waits for the review' }), stderr: '' }
-    const wd = await press($, on, { launchers: [waits] })
-    expect(wd.toasts.at(-1)).toContain('started: pid 7')
-    expect(wd.toasts.at(-1)).toContain("this run's close waits for it")
-    expect(wd.toasts.at(-1)).toContain('note: the close of this run waits for the review')
-    expect(wd.toasts.at(-1)).not.toContain('warning')
-  })
-  test('an older CLI closing_warning is still shown, and says nothing of waiting', async ($, on) => {
-    const old = { exitCode: 0, stdout: JSON.stringify({ started: true, project: 'acme', pid: 7, job: 'j', closing_warning: 'this run is live; its close cuts the review off' }), stderr: '' }
-    const wd = await press($, on, { launchers: [old] })
-    expect(wd.toasts.at(-1)).toContain('warning: this run is live; its close cuts the review off')
-    expect(wd.toasts.at(-1)).not.toContain('close waits')
   })
   test('a warning the launcher returns is in the toast', async ($, on) => {
     const warned = { exitCode: 0, stdout: JSON.stringify({ started: true, project: 'acme', pid: 7, job: 'j', closing_warning: 'this run is live; its close cuts the review off' }), stderr: '' }
@@ -170,6 +157,10 @@ describe('notes held for the archive reviewer', () => {
     expect(asked).toContain('3 notes held in acme')
     expect(asked).toContain('dispatch the Opus archive reviewer?')
     expect(asked).toContain('cost: measured after first run')
+    for (let i = 0; i < 4; i++) { await ui.press({ key: 'review' }); await later(wd, 900) } // each too soon after the one before
+    expect(wd.spawned).toEqual([])
+    expect(wd.toasts.at(-1)).toContain('too soon')
+    await later(wd, 100)
     await ui.press({ key: 'review' })
     await later(wd, 10)
     expect(wd.spawned.length).toBe(1)
@@ -187,6 +178,7 @@ describe('notes held for the archive reviewer', () => {
     await openPane($, wd)
     const { ui } = await pane($)
     await ui.press({ key: 'review-ask' })
+    await later(wd, 1000)
     await ui.press({ key: 'review' })
     await later(wd, 10)
     expect(wd.toasts).toContain('belay: the review was not started (exit 1): E_BUSY: an archive review of acme is already running (pid 77, job archreview-r-1)')
@@ -257,6 +249,7 @@ describe('notes held for the archive reviewer', () => {
     expect(a.text).toContain('acme, zeta')
     expect(a.text).toContain('(zeta first)')
     await a.ui.press({ key: 'review-ask' })
+    await later(wd, 1000)
     await a.ui.press({ key: 'review' })
     await later(wd, 10)
     expect(wd.spawned[0]).toContain('zeta')

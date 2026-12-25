@@ -45,7 +45,8 @@ function createRunHold({ child, getIdle, onDeadline, writeStdinLine, wakeText, p
     timeoutTimer = setTimeout(() => onDeadline('timeout'), ms);
     timeoutDeadline = Date.now() + ms;
   }
-  function clearTimeoutClock() { if (timeoutTimer) { clearTimeout(timeoutTimer); timeoutTimer = null; } }
+  // A stopped clock has no deadline: read against the wall clock, a long pause would look like time used up (time-wake.cjs).
+  function clearTimeoutClock() { if (timeoutTimer) { clearTimeout(timeoutTimer); timeoutTimer = null; } timeoutDeadline = null; }
   function getTimeoutRemaining() { return timeoutDeadline == null ? null : Math.max(0, timeoutDeadline - Date.now()); }
 
   // The orchestrator's start (its ready and run clocks and its prompt) goes through `begin`: at once, or at the resume when the run is

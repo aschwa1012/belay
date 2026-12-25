@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { err } = require('./errors.cjs');
 const G = require('./git.cjs');
-const { NO_HOOKS } = require('./git-safe.cjs');
+const { noHooks } = require('./git-safe.cjs');
 
 const same = (a, b) => G.samePath(a, b);
 const below = (p, dir) => { const a = G.fwd(p).replace(/\/+$/, ''), b = G.fwd(dir).replace(/\/+$/, ''); return same(a, b) || same(a.slice(0, b.length + 1), `${b}/`); };
@@ -109,7 +109,8 @@ async function pinHead(rec, owner) {
   const ok = await G.run(rec.repo, ['check-ref-format', ref]);
   if (!ok.ok) throw fail(`${ref} is not a valid ref name`);
   // hooks off, as every belay git read has them (a reference-transaction hook is the repository's code): a rejecting hook cannot make a pin fail
-  const w = await G.run(rec.repo, ['-c', `core.hooksPath=${NO_HOOKS}`, 'update-ref', ref, sha, '']);
+  const off = await noHooks(rec.repo, G.GIT_TIMEOUT_MS).catch((e) => { throw fail(e.message); });
+  const w = await G.run(rec.repo, [...off, 'update-ref', ref, sha, '']);
   const back = await G.run(rec.repo, ['rev-parse', '--verify', '--quiet', ref]);
   if (!back.ok || back.stdout.trim() !== sha) throw fail(w.ok ? `${ref} reads back as another value` : `git update-ref: ${(w.stderr || '').split('\n')[0]}`);
   return { ref, sha };

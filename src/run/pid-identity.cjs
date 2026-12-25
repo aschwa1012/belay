@@ -162,6 +162,7 @@ async function verifiedLive(w, { snapshot = () => P.snapshotShared({ kind: 'live
 // The kill sequence for a worker record (ADR 0039 decision 3): handle when live, else its row's identity.
 // -> { tree, pidKill, identity, refused, descendants_not_killed }; a refusal is a result, never a throw.
 async function killWorker(w) {
+  w.killSent = true; // before the kill: the exit can be seen before it returns (cost-carry.cjs reads this; the next launch clears it)
   return P.killProcess(targetOf(w)).catch((e) => ({ tree: null, pidKill: { signalled: false, error: 'EIDENTITY' }, identity: null, refused: { refused: 'identity', kind: 'unverifiable', detail: (e && e.message) || String(e) } }));
 }
 

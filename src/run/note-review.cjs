@@ -48,11 +48,8 @@ async function reviewTail(ctx, w) {
   // A brief that lists none is a capture too (an empty one): this attempt's reviewer was shown no note, whatever an earlier attempt was shown.
   try { await ctx.core.memory.noteBriefCapture({ review_task_id: w.taskId, notes: briefNotes(T.listedNotes(brief)) }); } catch (e) { w.lastError = { where: 'memory.noteBriefCapture', code: codeOf(e), message: e && e.message }; return ''; }
   if (!brief.notes.length && !brief.refuted_shown.length && !(brief.reports || []).length) return '';
-  let streams = [];
-  try {
-    const list = ((await ctx.core.worker.list({})).workers || []).filter((x) => x.run_id === ctx.runId && brief.reviewed_tasks.includes(x.task_id));
-    streams = list.map((x) => ({ worker_id: x.id, task_id: x.task_id, stream_path: fwd(path.join(ctx.dataDir, 'workers', x.id, 'stream.jsonl')) }));
-  } catch { streams = []; }
+  const streams = (brief.workers || []).filter((x) => x.run_id === ctx.runId)
+    .map((x) => ({ worker_id: x.worker_id, task_id: x.task_id, stream_path: fwd(path.join(ctx.dataDir, 'workers', x.worker_id, 'stream.jsonl')) }));
   return `\n\n${T.reviewerTail(brief, streams)}`.replace(/\n+$/, '\n');
 }
 

@@ -48,7 +48,7 @@ const P = require('./panel-common.cjs');
 const U = require('./notices-unread.cjs'); // `not_read` beside the events: the notes could not be read, and why
 const { openCore } = require('../core/index.cjs');
 
-const USAGE = 'usage: belay notices [run-id] [--since <ms|iso>] [--stall-ms <n>] [--data <dir>] [--json]\n';
+const USAGE = 'usage: belay notices [run-id] [--since <ms|iso>] [--stall-ms <n>] [--without-notes] [--data <dir>] [--json]\n';
 const DEFAULT_STALL_MS = 300000; // ADR 0036 decision 5: five minutes, operator 2026-10-04
 const STALL_STATES = ['starting', 'running'];
 
@@ -64,10 +64,11 @@ function parseSince(raw) {
 }
 
 function parseArgs(argv) {
-  let since = null, stallMs = DEFAULT_STALL_MS;
+  let since = null, stallMs = DEFAULT_STALL_MS, leaveOut = false;
   const rest = [];
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
+    if (a === '--without-notes') { leaveOut = true; continue; } // the panel's reads between its full ones (notices-unread.cjs)
     if (a === '--since') {
       const raw = argv[i += 1];
       const t = raw === undefined ? null : parseSince(raw);
@@ -84,7 +85,7 @@ function parseArgs(argv) {
   }
   if (rest.length > 1) return { error: `belay notices takes zero or one argument, a run id; got ${rest.length}` };
   if (rest.length === 1 && rest[0] === '') return { error: 'the run id is an empty string' };
-  return { runId: rest[0], since, stallMs };
+  return { runId: rest[0], since, stallMs, leaveOut };
 }
 
 const num = (x) => (x == null ? null : Number(x));
@@ -414,15 +415,15 @@ async function run(ctx) {
   try {
     return await core.readBatch(async () => { // one store copy for every read below
     const { chosen, source } = await P.chooseRun(core, parsed.runId);
-    const notes = U.reader(); // the memory reads may be refused where the others are not: the rest is still answered, and the gap is said
+    const notes = U.reader({ leaveOut: parsed.leaveOut }); // the memory reads may be refused where the others are not: the rest is still answered, and the gap is said
     const unembedded = await notes.read(() => core.memory.unembedded({}), null);
     const heldNotes = await notes.read(() => core.memory.held({ reports: true, reviews: true }), null, { optional: 'held notes' }); // one read: counts, unjudged reports and review claims
     const reviews = heldNotes && heldNotes.reviews ? { reviews: heldNotes.reviews } : null;
     if (!chosen) {
       if (!parsed.runId) {
         const events = ordered([...unembeddedEvents(unembedded, null), ...heldEvents(heldNotes, null), ...breakerEvents(heldNotes && heldNotes.breakers, null), ...reviewEvents(reviews, null), ...unjudgedEvents(heldNotes && heldNotes.unjudged_reports, null), ...strandedEvents(heldNotes && heldNotes.stranded, null)], parsed.since);
-        const empty = { run_id: null, run_id_source: source, since: parsed.since, stall_ms: parsed.stallMs, events, count: events.length, ...(notes.gap() ? { not_read: notes.gap() } : {}) };
-        return { code: 0, text: renderText(events, null, notes.gap()), json: empty };
+        const empty = { run_id: null, run_id_source: source, since: parsed.since, stall_ms: parsed.stallMs, events, count: events.length, ...notes.leftOut(), ...(notes.gap() ? { not_read: notes.gap() } : {}) };
+        return { code: 0, text: renderText(events, parsed.leaveOut ? U.LEFT_OUT_TEXT : null, notes.gap()), json: empty };
       }
       const message = `no run row exists for ${parsed.runId}`;
       return { code: 1, text: `belay notices: ${P.clean(message)}\n`, json: { error: { code: 'E_NOT_FOUND', message, run_id: parsed.runId } } };
@@ -435,7 +436,7 @@ async function run(ctx) {
     const { events: searchRows } = await notes.read(() => core.memory.events({ run_id: chosen.id, kinds: ['search'], search_failures: true }), { events: [] });
     const retro = retrievalEvents(chosen);
     // The wait rows of long queues, from the whole step log (paged: a wait keeps its first claim seq, so the oldest queue is not in the newest rows). A queue is named only while its step could still be taken.
-    const queue = await queueFor(core, chosen, tasks);
+    const queue = parsed.leaveOut ? [] : [...await queueFor(core, chosen, tasks), ...unassignedEvents(tasks, chosen.id)]; // both read the tasks' plan, which an unchecked reader is not shown
     const mcChanges = require('./notices-checks.cjs').changeEvents(ledger, chosen.id, Number(chosen.life_started_at) || 0);
     const events = ordered([
       ...permissionEvents(requests, chosen.id),
@@ -457,14 +458,13 @@ async function run(ctx) {
       ...retro,
       ...searchLogEvents(searchRows, chosen.id, { heavyFallbackCodes: retro.filter((e) => e.kind === 'heavy_tier_fallback').map((e) => e.cause_code) }),
       ...queue,
-      ...unassignedEvents(tasks, chosen.id),
       ...runEvents(chosen),
     ], parsed.since);
     const receipt = {
       run_id: chosen.id, run_id_source: source, since: parsed.since, stall_ms: parsed.stallMs,
-      events, count: events.length, owner: core.ownerInfo(), search_log: searchLogState(chosen), ...(notes.gap() ? { not_read: notes.gap() } : {}),
+      events, count: events.length, owner: core.ownerInfo(), search_log: searchLogState(chosen), ...notes.leftOut(), ...(notes.gap() ? { not_read: notes.gap() } : {}),
     };
-    return { code: 0, text: renderText(events, receipt.search_log === 'off' && searchWasInPlay(chosen) ? SEARCH_LOG_OFF_FOOTER : null, notes.gap()), json: receipt };
+    return { code: 0, text: renderText(events, parsed.leaveOut ? U.LEFT_OUT_TEXT : receipt.search_log === 'off' && searchWasInPlay(chosen) ? SEARCH_LOG_OFF_FOOTER : null, notes.gap()), json: receipt };
     });
   } catch (e) {
     return { code: 1, text: `belay notices: ${P.clean(e.message, 200)}\n`, json: { error: { code: e.code || 'E_INTERNAL', message: e.message } } };

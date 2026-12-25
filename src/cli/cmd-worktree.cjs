@@ -6,6 +6,7 @@
 //   worktrees  (mode R) the tasks' recorded worktrees and the integration rows, read from the store or its copy; no git runs.
 // The contract is in src/cli/belay.cjs: run(ctx) -> { code, text, json }, never printing, never calling process.exit.
 
+const fs = require('node:fs');
 const path = require('node:path');
 const C = require('./config.cjs');
 const { keptHint } = require('./prune-hint.cjs');
@@ -73,9 +74,10 @@ const wtLine = (t) => {
 // were not run (only when none of the checks it ran is a run-level one). A merge that hands back an earlier merge a run's plan made
 // (`existing`) landed nothing now and ran those checks then, so it prints neither line. `who` maps a refuting review's id to the
 // worker that gave the verdict.
+// A prepared merge landed nothing, so its tasks are `prepared_tasks` (write, below): the user reads their review state before landing them.
 function skippedLines(r, who) {
   if (r.existing) return [];
-  const landed = r.merged.filter((m) => m.by_this_call !== false && !m.already);
+  const landed = isPrepared(r) ? r.prepared_tasks || [] : r.merged.filter((m) => m.by_this_call !== false && !m.already);
   if (!landed.length) return [];
   const word = (m) => {
     const v = m.review_at_merge;
@@ -89,16 +91,52 @@ function skippedLines(r, who) {
   return [`  review at merge: ${landed.map((m) => `${m.task_id} ${word(m)}`).join('; ')}`, ...(ranRunChecks ? [] : ["  the run's merge checks were not run"])];
 }
 
+// The branch is checked out, so the merge was built and kept for the user to take; the branch itself did not move.
+const isPrepared = (r) => r.applied === 'prepared' && !!r.prepared;
+
 function mergeText(r, who = new Map()) {
-  const head = `integration ${r.id} into ${r.into_branch} at ${r.worktree}: ${r.state}`;
+  const p = isPrepared(r) ? r.prepared : null;
+  const head = p ? `integration ${r.id} into ${r.into_branch}: prepared, not merged. ${r.into_branch} did not move, because it is checked out${p.checkout ? ` at ${p.checkout}` : ''}`
+    : `integration ${r.id} into ${r.into_branch} at ${r.worktree}: ${r.state}`;
+  const ready = p ? [`  prepared ${p.task_ids.join(', ')} in commit ${p.sha}`] : [];
+  const land = p ? [`  to land it, run${p.checkout ? ` in ${p.checkout}` : ''}: ${p.ff_command}`, `  git refuses that line once ${r.into_branch} has moved (another merge, a commit of yours): then run this belay command again for a new one`] : [];
+  const unmoved = !p && r.target === 'user' && r.state === 'evaluated' && r.applied === 'none' && r.error && r.error.message ? [`  ${r.error.message}`] : [];
+  const treeLeft = [r.error && r.error.tree_not_removed, r.removal && r.removal.leftover_note].filter(Boolean).map((n) => `  the temporary tree: ${n}`);
   const merged = r.merged.map((m) => `  merged ${m.task_id} (${m.branch})${m.already ? ' already' : ''}`);
   const stop = r.state === 'conflict' ? [`  conflict in task ${r.conflict.task_id}: ${r.conflict.files.join(', ')}; merge aborted, tree ${r.conflict.tree_clean ? 'clean' : 'NOT clean'}`]
     : r.state === 'failed' ? [`  failed: ${r.error && r.error.message}`] : [];
   const missed = (r.not_merged || []).map((m) => `  not merged ${m.task_id} (${m.reason})`);
   // A stopped integration still checks what landed before it, so the checks print whatever the state.
   const checks = r.checks ? [...r.checks.map((c) => `  ${c.passed ? 'pass' : c.not_finished ? 'UNFINISHED' : 'FAIL'} ${c.argv.join(' ')} (${c.task_ids.join(',')})`), `  passed: ${r.passed}`]
-    : r.merged.length && r.state !== 'merging' ? ['  merged work unchecked'] : [];
-  return [head, ...merged, ...skippedLines(r, who), ...stop, ...missed, ...checks, ''].join('\n');
+    : p ? ['  no checks ran on it'] : r.merged.length && r.state !== 'merging' ? [`  ${['merged', 'evaluated'].includes(r.state) ? 'merged, not checked' : 'merged work unchecked'}`] : [];
+  return [head, ...ready, ...merged, ...skippedLines(r, who), ...stop, ...missed, ...checks, ...unmoved, ...treeLeft, ...land, ''].join('\n');
+}
+
+// The folders of a tree that are still on disk: its own path, and the private name a removal gives it first (tree-aside.cjs).
+function leftAt(treePath) {
+  const { isAsideOf } = require('../core/tree-aside.cjs'), dir = path.dirname(treePath);
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { /* no folder: nothing is left */ }
+  return names.map((n) => C.fwd(path.join(dir, n))).filter((p) => p === C.fwd(treePath) || isAsideOf(p, treePath));
+}
+
+// What a removal did. Files left on disk are not a removal: the text names them and the exit is 1. belay has recorded the removal by then, so a
+// repeat finds nothing to remove and the rest is the user's to delete. A link still in the folder is named first: a recursive delete can go through it.
+function removedResult(what, row, tree, branch, tail) {
+  const m = row.removal || {};
+  if (m.already) {
+    const still = tree.leftover ? leftAt(tree.path) : []; // that removal left files: said here too, while they are there
+    return { code: still.length ? 1 : 0, text: `${what}: its worktree was already removed, through task ${m.removed_through}${still.length ? `, but NOT fully: files are left on disk at ${still.join(' and ')}` : ''}\n`, json: row };
+  }
+  const pin = m.kept_by ? `head pinned as ${m.kept_by.ref}; ` : '';
+  if (m.leftover) {
+    const links = (tree.junctions || []).map((j) => j.path).filter((p) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } });
+    const hand = `delete what is left by hand once no program uses it${links.length ? `, and first take out the link(s) ${links.join(', ')}, not what they lead to` : ''}`;
+    return { code: 1, text: `${what}: NOT fully removed, files are left on disk: ${m.leftover_note}. A repeat of this command finds nothing to remove: ${hand}\n  ${pin}branch ${branch} ${tail}\n`, json: row };
+  }
+  const n = (m.junctions_unlinked || []).length;
+  const did = m.already_gone ? `worktree ${tree.path} was already gone from the disk, now recorded as removed` : `worktree ${tree.path} removed (${n} junction(s) unlinked first)`;
+  return { code: 0, text: `${what}: ${did}; ${pin}branch ${branch} ${tail}\n`, json: row };
 }
 
 // What a prune did, or (without --yes) would do: one line per tree, then the kept trees with their reasons.
@@ -120,7 +158,9 @@ function pruneText(r) {
   if (r.landed_note) lines.push(`  ${r.landed_note}`);
   for (const x of r.runs.filter((y) => y.reason === 'no_run_row')) lines.push(`  run ${x.run_id}: no run has that id`);
   if (!r.runs.length) lines.push('  no run records a tree that is still there');
-  const pinNote = (p) => `${p.ref} (${p.sha.slice(0, 12)}) ${p.droppable ? `${p.kept_by_branches.length ? `also reached by ${p.kept_by_branches.join(', ')}` : `landed on ${p.landed_on}`}; --yes --drop-pins drops it` : 'no branch reaches it; it is the only keeper and is never dropped'}`;
+  const few = (l) => `${l.slice(0, 3).join(', ')}${l.length > 3 ? ` and ${l.length - 3} more` : ''}`;
+  const held = (p) => ((p.belay_branches || []).length ? `only belay's own branches also reach it (${few(p.belay_branches)}); it is never dropped` : 'no branch reaches it; it is the only keeper and is never dropped');
+  const pinNote = (p) => `${p.ref} (${p.sha.slice(0, 12)}) ${p.droppable ? `${p.kept_by_branches.length ? `also reached by ${p.kept_by_branches.join(', ')}` : `landed on ${p.landed_on}`}; --yes --drop-pins drops it` : held(p)}`;
   if (r.pins.length) lines.push(`${r.pins.length} pin(s) in refs/belay/kept/:`, ...r.pins.map((p) => `  pin ${pinNote(p)}`));
   for (const p of r.pins_dropped) lines.push(`  dropped pin ${p}`);
   if (r.removed.length || r.would_remove.length || iRem.length || iWould.length) lines.push('A tree that a process belay does not track (an editor, a terminal) works in is kept whole (in_use); once the process is gone, belay worktree remove <task-id> finishes a task\'s tree and belay worktree remove --integration <id> finishes an integration tree.');
@@ -147,21 +187,35 @@ async function write(ctx, core) {
       if (opts.integration) {
         if (rest.length) return usageError('worktree', 'remove --integration takes no task id');
         const row = await core.integration.remove({ id: opts.integration, ...(opts.force ? { force: true } : {}), ...(opts['take-over'] ? { take_over: true } : {}) });
-        return { code: 0, text: `integration ${row.id}: removed ${row.worktree}; branch ${row.into_branch} kept\n`, json: row };
+        if (row.prepared_ref_deleted) return { code: 0, text: `integration ${row.id}: belay no longer keeps the merge it prepared for ${row.into_branch} (commit ${row.prepared.sha}); ${row.into_branch} was not changed\n`, json: row };
+        return removedResult(`integration ${row.id}`, row, { path: row.worktree, junctions: row.junctions }, row.into_branch, 'kept');
       }
       if (rest.length !== 1) return usageError('worktree', 'remove needs exactly one task id');
       const row = await core.task.worktreeRemove({ task_id: rest[0], ...(opts.force ? { force: true } : {}), ...(opts['delete-branch'] ? { delete_branch: true } : {}) });
       const b = row.removal.branch_deleted ? 'deleted' : `kept${row.removal.branch_kept ? ` (${row.removal.branch_kept})` : ''}`;
-      return { code: 0, text: `task ${row.id}: worktree removed (${row.removal.junctions_unlinked.length} junction(s) unlinked first); ${row.removal.kept_by ? `head pinned as ${row.removal.kept_by.ref}; ` : ''}branch ${row.worktree.branch} ${b}\n`, json: row };
+      return removedResult(`task ${row.id}`, row, row.worktree, row.worktree.branch, b);
     }
     if (sub === 'merge') {
       if (!rest.length) return usageError('worktree', 'merge needs at least one task id');
-      const row = await core.integration.merge({
+      let row = await core.integration.merge({
         task_ids: rest, ...(opts.into ? { into: opts.into } : {}), ...(opts.base ? { base: opts.base } : {}), ...(opts['no-evaluate'] ? { evaluate: false } : {}), ...(opts['take-over'] ? { take_over: true } : {}),
       });
-      const good = row.state === 'merged' || (row.state === 'evaluated' && row.passed === true);
+      const prepared = isPrepared(row); // nothing landed, whatever its checks said: exit 1
+      // Exit 0: the branch holds the work and nothing the user asked for failed. With --no-evaluate no check was asked for; one that ran anyway still counts.
+      const unasked = !!opts['no-evaluate'] && row.passed === null && !(row.checks || []).length && row.merged.length > 0;
+      const good = !prepared && (row.state === 'merged' || (row.state === 'evaluated' && (row.passed === true || unasked)));
+      if (prepared) {
+        const tasks = [];
+        for (const id of row.prepared.task_ids) {
+          try {
+            const rv = (await core.task.get({ task_id: id })).review || { state: null, review_id: null };
+            tasks.push({ task_id: id, review_at_merge: { state: rv.state, review_id: rv.review_id, ...(rv.unreviewed_fix ? { unreviewed_fix: rv.unreviewed_fix } : {}) } });
+          } catch { /* not read: nothing is said about its review */ }
+        }
+        row = { ...row, prepared_tasks: tasks };
+      }
       const who = new Map();
-      for (const m of row.merged) {
+      for (const m of prepared ? row.prepared_tasks : row.merged) {
         const v = m.review_at_merge;
         if (!v || v.state !== 'refuted' || !v.review_id || who.has(v.review_id)) continue;
         try { const rv = await core.task.get({ task_id: v.review_id }); if (rv && rv.handoff && typeof rv.handoff.by === 'string') who.set(v.review_id, rv.handoff.by); } catch { /* the id names it instead */ }

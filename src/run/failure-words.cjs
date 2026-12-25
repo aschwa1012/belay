@@ -1,0 +1,84 @@
+'use strict';
+// failure-words.cjs — why a hand-back did not pass, in the words a fix round gives its builder (policy-rounds.cjs fix_eval). It says which files
+// lie outside the task's owned paths, and tells a check belay itself cut at its time limit from one that failed. A file name, a line of output and
+// a start error are not belay's own text: they pass through the shared cleaner and stand between double quotes (review-wake.cjs), so they read as
+// data. Pure: the failing checks of a results row in, text out.
+
+const RW = require('./review-wake.cjs');
+const { ACCEPTANCE_BUDGET_MS } = require('../core/evaluate.cjs');
+
+const FILES_SHOWN = 5, FILES_ROOM = 200; // names are shown whole while they fit; the first is always shown, cut to the room
+const CAUSE_ROOM = 120;
+
+const detailOf = (c) => c.detail || {};
+// What the evaluation's shared time limit did to a command: 'stopped' it, left it 'not run', or null.
+const limited = (c) => (c.kind !== 'command' ? null : detailOf(c).budget_ms != null ? 'not run' : detailOf(c).budget_capped_ms != null && detailOf(c).timed_out ? 'stopped' : null);
+// The attempt of a stopped command that ran to its end and failed before the retry belay stopped, or null. Nothing else is read as a failure of a
+// stopped command: its output is kept in part only, so neither a failure in it nor the absence of one can be told from what is left.
+const failedAttempt = (c) => (detailOf(c).attempts || []).find((a) => !a.timed_out && a.exit_code !== 0) || null;
+
+function pathList(paths, most, room) {
+  const shown = [];
+  for (const p of paths.slice(0, most)) {
+    const s = RW.qPath(p, room);
+    if (shown.length && shown.join(', ').length + s.length > room) break;
+    shown.push(s);
+  }
+  return `${shown.join(', ')}${paths.length > shown.length ? `, and ${paths.length - shown.length} more` : ''}`;
+}
+
+function howOf(c) {
+  const d = detailOf(c), cut = limited(c), before = cut && failedAttempt(c);
+  if (before) return `${before.exit_code != null ? `exit ${before.exit_code}` : 'failed'}, then stopped on a retry`;
+  if (cut) return cut;
+  const cause = c.executable === false && (d.spawn_error || d.reason);
+  if (cause) return `could not start: ${RW.q(cause, CAUSE_ROOM)}`;
+  return `${c.exit_code != null ? `exit ${c.exit_code}` : ''}${d.timed_out ? ' timed out' : ''}`.trim();
+}
+
+function checkName(c) {
+  if (c.kind === 'command') {
+    const how = howOf(c);
+    return `command ${Array.isArray(c.argv) ? require('../core/check-dedup.cjs').label(c.argv, 90) : '?'}${how ? ` ${how}` : ''}${c.run_level ? ' (a merge check of the run)' : ''}`;
+  }
+  const outside = c.kind === 'files_within_owned' && Array.isArray(detailOf(c).outside) ? detailOf(c).outside : [];
+  if (outside.length) return `${outside.length} changed file${outside.length === 1 ? '' : 's'} outside the task's owned paths: ${pathList(outside, FILES_SHOWN, FILES_ROOM)}`;
+  return c.kind || '?';
+}
+
+function limitLine(bad) {
+  const cut = bad.filter(limited);
+  if (!cut.length) return '';
+  const ms = cut.map((c) => detailOf(c).budget_ms).find((n) => n != null) || ACCEPTANCE_BUDGET_MS;
+  return `belay stopped the checks at its own ${Math.round(ms / 60000)} minute limit for all checks of a hand-back`;
+}
+
+// The last line of output of the first command that ran to its end and failed; for one belay stopped on a retry, that of the attempt before.
+function lastOutput(bad) {
+  const outputOf = (c) => { const from = limited(c) ? failedAttempt(c) || {} : detailOf(c); return String(from.stderr_tail || from.stdout_tail || ''); };
+  const text = bad.map(outputOf).find((t) => t.trim()) || '';
+  return text.split('\n').map((l) => l.trim()).filter(Boolean).pop() || '';
+}
+
+// The limit first, then the owned-paths check, then the commands, then the last output in the room that is left: what a cut takes is the least of it.
+function whyFailed(bad, max) {
+  const names = [...bad].sort((a, b) => (a.kind === 'command') - (b.kind === 'command')).map(checkName).join(', ') || 'no executable check ran';
+  const head = RW.qcut([limitLine(bad), names].filter(Boolean).join(': ').replace(/[\x00-\x1f\x7f]+/g, ' '), max); // a command's own arguments can hold a control character
+  const last = lastOutput(bad), room = max - Buffer.byteLength(head) - 2;
+  return last && room > 20 ? `${head}: ${RW.q(last, room)}` : head;
+}
+
+// The short cause the cap's wake carries: the last output, else what stopped or failed.
+const lastWord = (bad) => lastOutput(bad) || limitLine(bad) || bad.map(checkName).join(', ') || 'no executable check ran';
+
+// The whole sentence a fix round opens with. When belay's own limit is the only thing that stood in the way, belay has no result: it says neither that something
+// failed nor that nothing did, and leaves it to the builder to look. Every release runs every check again under the same limit, so one with nothing changed would
+// spend the rounds for nothing: it goes to the orchestrator, whose answer an escalation waits for (policy-wakes.cjs), because the checks are not the builder's to change.
+const onlyLimit = (bad) => bad.length > 0 && bad.every((c) => limited(c) && !failedAttempt(c));
+function sentBack(taskId, bad, max) {
+  const why = whyFailed(bad, max);
+  if (!onlyLimit(bad)) return `belay: your hand-back of task ${taskId} failed belay's own evaluation (${why}). Fix it in your worktree, commit, and release the task again.`;
+  return `belay: the checks of your hand-back of task ${taskId} did not finish (${why}). belay has no result for these checks, so it cannot say whether anything is wrong: run them in your worktree. If one fails, or your change made them slow, fix that, commit, and release the task again. If neither, the same limit would stop them again: release the task with "escalate": { "kind": "blocked", "reason": "the checks need longer than belay's limit" } in the result, and the orchestrator decides.`;
+}
+
+module.exports = { checkName, pathList, sentBack, lastWord };

@@ -153,6 +153,14 @@ test('N7: a review task\'s brief lists the notes to judge, the verdict shape, th
   assert.strictEqual(await NR.reviewTail(ctxFor(null), { id: `scrub-x`, taskId: t.id }), '', 'a belay job never gets a review brief');
 });
 
+test('N7a: the brief names the writer\'s stream, for the reviewed task, after the writer took a next task', async () => {
+  const w = await written('wr-7a');
+  await written('wr-7a', 0);
+  const rt = await call('task.create', orch, { spec: 'review', depends_on: [w.task.id], acceptance: { verdict: true } });
+  const text = await NR.reviewTail(ctxFor(null), { id: 'rv-7a', taskId: rt.id });
+  assert.ok(text.includes(`worker wr-7a (task ${w.task.id}): `), text);
+});
+
 test('N7b: a brief that lists no note is still captured, empty, for the lease it was rendered for', async () => {
   const dep = (await written('wr-7zw', 0)).task; // a task that wrote no note
   await call('worker.write', orch, { id: 'rv-7z', substrate: 'claude-code', pid: process.pid, state: 'running', session_id: 's', last_event_at: Date.now() });
