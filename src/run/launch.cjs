@@ -54,8 +54,9 @@ function resolveExe(exePath) {
 function mcpServerPath() {
   return fwd(path.resolve(__dirname, '..', 'mcp', 'belay-mcp.cjs'));
 }
+// The user's own settings file, in the folder Claude Code reads it from: CLAUDE_CONFIG_DIR when set, which every launch passes on (env.cjs).
 function userSettingsPath() {
-  return fwd(path.join(os.homedir(), '.claude', 'settings.json'));
+  return `${require('./worker-surface.cjs').configDir({ home: os.homedir(), env: process.env })}/settings.json`;
 }
 function workerDir(dataDir, workerId) {
   if (!isPathId(workerId)) throw Object.assign(new Error(pathIdMessage('worker_id', workerId)), { code: 'E_ARGS', detail: { field: 'worker_id' } }); // the last guard: no caller joins an id into the data dir unchecked
