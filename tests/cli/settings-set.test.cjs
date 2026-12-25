@@ -83,6 +83,42 @@ test('an unknown key or a bad value refuses the whole set', async () => {
   } finally { clean(dir); }
 });
 
+test('a list as PowerShell hands it over (A,B as "A B"): tools are split, one connector with a space is stored and said with the form for several', async () => {
+  const dir = project();
+  try {
+    assert.strictEqual((await run(dir, ['agents.coder.deny_tools', 'NotebookEdit WebSearch'])).code, 0);
+    assert.strictEqual((await run(dir, ['agents.coder.tools', 'Read Grep'])).code, 0);
+    assert.deepStrictEqual(read(dir).agents.coder, { deny_tools: ['NotebookEdit', 'WebSearch'], tools: ['Read', 'Grep'] });
+    const one = await run(dir, ['workers.connectors', 'Gmail Slack']);
+    assert.deepStrictEqual(read(dir).workers.connectors, ['Gmail Slack']);
+    assert.match(one.text, /stored as one connector named "Gmail Slack".*belay settings workers\.connectors "Gmail,Slack"\n/);
+    const set = await run(dir, ['--set', 'workers.connectors', 'Google Calendar']);
+    assert.match(set.text, /stored as one connector named "Google Calendar"/);
+    const three = await run(dir, ['workers.connectors', 'Gmail Google Calendar']);
+    assert.match(three.text, /stored as one connector/);
+    assert.doesNotMatch(three.text, /belay settings/, 'which words belong together is not known, so no command is offered');
+    const two = await run(dir, ['workers.connectors', 'Gmail,Google Calendar']);
+    assert.deepStrictEqual(read(dir).workers.connectors, ['Gmail', 'Google Calendar']);
+    assert.doesNotMatch(two.text, /stored as/);
+  } finally { clean(dir); }
+});
+
+test('JSON whose double quotes the shell removed is refused with how to write them, whole or in pieces; other bad JSON is still called that', async () => {
+  const dir = project();
+  try {
+    for (const [words, why] of [[['{tools:[NotebookEdit]}'], /without its double quotes/], [['{tools: [], mcp_servers: [claude.ai', 'Gmail]}'], /without its double quotes/],
+      [['{"mcp_servers":["claude.ai', 'Gmail"]}'], /in pieces/]]) { // the last: backslashes, and no space outside the names
+      const r = await run(dir, ['workers.exclude', ...words]);
+      assert.strictEqual(r.code, 2);
+      assert.match(r.json.error, why);
+      assert.ok(r.json.error.includes(String.raw`belay settings workers.exclude '{\"mcp_servers\": [\"claude.ai Gmail\"]}'`), r.json.error);
+    }
+    assert.match((await run(dir, ['workers.exclude', '{"tools":'])).json.error, /is not JSON/);
+    assert.match((await run(dir, ['mod.band', 'one', 'line'])).json.error, /too many arguments/);
+    assert.deepStrictEqual(fs.readdirSync(dir), ['.git'], 'nothing was written');
+  } finally { clean(dir); }
+});
+
 test('the FINAL block is judged once: a prerequisite may come from a later pair, and a bad final block refuses all', async () => {
   const dir = project();
   try {

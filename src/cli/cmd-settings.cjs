@@ -49,8 +49,9 @@ const USAGE = [
   '          null returns a key to the built-in roster default; it cannot select the substrate\'s own default',
   '      workers.exclude | agents.<type>.exclude   what a pass-mode agent leaves out, as a JSON object of the lists tools, mcp_servers, plugins, instructions;',
   '          a type\'s lists add to workers.exclude; the orchestrator\'s apply to both orchestrators in pass mode;',
-  '          an mcp_servers entry is the exact server name (claude.ai Gmail) and keeps that server from connecting',
-  '      workers.connectors | agents.<type>.connectors   the claude.ai account connectors a pass-mode agent may have, comma-separated names (none by default);',
+  '          an mcp_servers entry is the exact server name (claude.ai Gmail) and keeps that server from connecting;',
+  '          put single quotes round the JSON, and in Windows PowerShell 5.1 also a backslash before each double quote and a space after each colon',
+  '      workers.connectors | agents.<type>.connectors   the claude.ai account connectors a pass-mode agent may have, comma-separated names in quotes (none by default);',
   '          a worker type\'s list replaces workers.connectors; the headless orchestrator reads only agents.orchestrator.connectors',
   '      pass_env   names of your shell\'s variables, comma-separated, that belay may pass to every agent (so to its MCP servers), check and git hook;',
   '          every agent can read them; it replaces the whole list, and takes names only, never values',
@@ -186,8 +187,11 @@ function writeSetting(found, key, rawValue, ctx) {
     created,
     ...(mappedFrom !== undefined ? { mapped_from: mappedFrom } : {}),
   };
+  const note = K.storedNote(key, rawValue, value);
+  if (note) receipt.note = note;
   const text = `${key}: ${JSON.stringify(old.value)} (${old.source}) -> ${JSON.stringify(value)}\n`
     + (mappedFrom !== undefined ? `${JSON.stringify(mappedFrom)} is the 0.2.0 name of ${JSON.stringify(value)}; wrote ${JSON.stringify(value)}\n` : '')
+    + (note ? `${note}\n` : '')
     + `${created ? 'created' : 'updated'} ${file}\n`;
   return { code: 0, text, json: receipt };
 }
@@ -237,9 +241,10 @@ function writeSettings(found, pairs, ctx) {
     if (JSON.stringify(now.value) !== JSON.stringify(K.expectedValue(key, values[i])) || now.source !== K.expectedSource(key, values[i], file)) {
       return fail(`wrote ${file} but reading it back gave ${JSON.stringify(now.value)} from ${now.source} for ${key}`, key, { written: true, path: file });
     }
-    results.push({ key, old: { value: olds[i].value, source: olds[i].source, ...(olds[i].invalid ? { invalid: olds[i].invalid } : {}) }, new: { value: now.value, source: now.source } });
+    const note = K.storedNote(key, pairs[i][1], values[i]);
+    results.push({ key, old: { value: olds[i].value, source: olds[i].source, ...(olds[i].invalid ? { invalid: olds[i].invalid } : {}) }, new: { value: now.value, source: now.source }, ...(note ? { note } : {}) });
   }
-  const text = `${results.map((r) => `${r.key}: ${JSON.stringify(r.old.value)} (${r.old.source}) -> ${JSON.stringify(r.new.value)}`).join('\n')}\n${created ? 'created' : 'updated'} ${file}\n`;
+  const text = `${results.map((r) => `${r.key}: ${JSON.stringify(r.old.value)} (${r.old.source}) -> ${JSON.stringify(r.new.value)}${r.note ? `\n${r.note}` : ''}`).join('\n')}\n${created ? 'created' : 'updated'} ${file}\n`;
   return { code: 0, text, json: { keys: results.map((r) => r.key), results, path: file, created } };
 }
 
@@ -256,7 +261,7 @@ async function run(ctx) {
   if (key !== undefined && !SETTING_NAMES.includes(key)) {
     return usageError(unknownKey(key));
   }
-  if (extra !== undefined) return usageError('too many arguments');
+  if (extra !== undefined) return usageError(K.brokenJson(key, ctx.argv.slice(1)) || 'too many arguments');
 
   const found = C.discover(ctx.cwd);
   if (key === undefined) return listResult(found, ctx.json);
