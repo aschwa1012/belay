@@ -144,4 +144,16 @@ function leftBy(E, tree, dirty) {
   return `; the checks of integration ${by.id} left them (${kept.slice(0, 5).join(', ')}), and belay did not remove them: ${why}`;
 }
 
-module.exports = { tidy, put, ofRow, leftBy };
+// For the same refusal, when the last integration in the tree was cut short with its process: '' or how to get out. Cut in a git merge, the merge is still
+// open there; cut later, in its checks, there is none to abort and the files are what the checks left.
+async function cutHere(E, tree) {
+  const here = rows.currentAll(E.store, 'integration').filter((r) => r.worktree && G.samePath(r.worktree, tree)).sort((a, b) => b.seq - a.seq), last = here[0];
+  if (!last || last.state !== 'abandoned') return '';
+  const maker = here.find((r) => r.created_worktree && !r.removed_at); // belay removes the tree only by the merge that made it; none: the user's own tree, and no removal is named
+  const remove = maker ? `, or remove the worktree (belay worktree remove --integration ${maker.id} --force; what was merged stays on the branch)` : '';
+  return (await G.run(tree, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'])).ok
+    ? `; integration ${last.id} was abandoned mid-merge here: run git merge --abort in ${tree}${remove}`
+    : `; integration ${last.id} ended here before its result was recorded, and its checks may have left them. Look first, then undo them (delete a new file; put a changed or staged one back with git restore --staged --worktree <file>)${remove}`;
+}
+
+module.exports = { tidy, put, ofRow, leftBy, cutHere };

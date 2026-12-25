@@ -78,25 +78,38 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
 
   // Once per adapter life, at its first pass: a claim still `started` whose claimant is no longer alive (pid and creation time) belongs to a life that
   // ended mid-step; a live claimant's claim, ours or another adapter's on the same run, is left alone. A claim with no claimant is a dead one's. Its effect may have landed: the row stamped with the claim's trigger (policy.list's `effect`) is
-  // named, else the claim is an interrupted exception. It is never resumed or retried.
-  async function sweep(steps) {
+  // named, else the claim is an interrupted exception. It is never resumed or retried. A merge the live store owner still runs (`in_flight`) is left for a later pass.
+  async function sweep(steps, tasks) {
     const out = [];
+    let left = false;
+    const merged = (s) => s.outcome === 'started' && s.step === 'integrate' && !!s.effect, byId = new Map(tasks.map((t) => [t.id, t]));
+    const ints = steps.some(merged) ? await read(g.integration.list, 'integrations', []) : [];
+    const redOf = (s) => (merged(s) ? RF.redLeft(ints.find((i) => `integration:${i.id}` === s.effect), byId.get(s.task_id), byId, (t) => planOf(t, byId)) : null);
     const seen = new Map();
     const live = async (pid, created) => { const k = `${pid}|${created}`; if (!seen.has(k)) { const me = await ownId(); seen.set(k, pid === me.pid && String(created) === String(me.created) ? true : await alive(pid, created)); } return seen.get(k); };
     for (const s of steps) {
       if (s.run_id !== runId || s.outcome !== 'started') continue;
       if (s.claimant_pid && await live(s.claimant_pid, s.claimant_created)) continue;
+      if (s.in_flight) { left = true; continue; }
       try {
         // A return the end of the run cut off is no failure of the task: the next life has a return of its own, which a halt would hold back.
         if (s.step === RET.STEP) { await g.policy.finish({ seq: s.seq, outcome: 'skipped', error: 'the run ended before the worker was back' }); out.push(s.seq); continue; }
-        await g.policy.finish(s.effect
+        const red = redOf(s);
+        await g.policy.finish(red
+          ? { seq: s.seq, outcome: 'exception', row_ref: s.effect, error: red }
+          : s.effect
           ? { seq: s.seq, outcome: 'done', row_ref: s.effect }
+          : s.ended // the merge has a result, and this work's step ends on it as it would have in the live run
+          ? { seq: s.seq, ...s.ended }
+          : /^integration:/.test(s.partial || '') // the way out stands last: a wake cut to its size keeps the end
+          ? { seq: s.seq, outcome: 'exception', row_ref: s.partial, error: `interrupted: ${s.partial}, the merge of step ${s.step}, ended with the process that ran it, before its result was recorded; belay does not resume a step: call integrate again` }
           : s.partial
           ? { seq: s.seq, outcome: 'exception', row_ref: s.partial, error: `interrupted: the adapter that claimed step ${s.step} on ${s.trigger_table}:${s.trigger_id}:${s.trigger_seq} ended after writing ${s.partial} and before the step's last write (its assignment); belay does not resume a step, so check and act` }
-          : { seq: s.seq, outcome: 'exception', error: `interrupted: the adapter that claimed step ${s.step} on ${s.trigger_table}:${s.trigger_id}:${s.trigger_seq} ended before it finished it and wrote nothing that carries its stamp; belay does not resume a step, so check and act` });
+          : { seq: s.seq, outcome: 'exception', error: `interrupted: the adapter that claimed step ${s.step} on ${s.trigger_table}:${s.trigger_id}:${s.trigger_seq} ended before it finished it and wrote nothing that carries its stamp; belay does not resume a step${MERGING.has(s.step) ? ': call integrate again' : ', so check and act'}` });
         out.push(s.seq);
       } catch (e) { log(`policy sweep ${s.seq}: ${errText(e)}`); }
     }
+    swept = !left;
     return out;
   }
 
@@ -319,7 +332,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     const out = { steps: [], swept: [], held: null };
     const steps = await readSteps();
     const tasks = await read(g.task.list, 'tasks', []);
-    if (!swept) { out.swept = await sweep(steps); swept = true; }
+    if (!swept) out.swept = await sweep(steps, tasks);
     if (!tasks.some((t) => t.run_id === runId && parse(t.policy))) return out;
     const got = await g.run.get({}), run = got.run, life = RET.lifeOf(got);
     if (!run || run.ended_at != null) { out.held = 'ended'; return out; }

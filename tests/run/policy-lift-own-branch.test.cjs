@@ -40,6 +40,14 @@ for (const stepName of ['integrate', 'fix_conflict', 'fix_checks', 'fix_commit']
   }
 }
 
+test('a merge cut short with its process: the merge made again lifts it, also when it finds the work on the branch already', () => {
+  const again = [integ(OWN, { merged: [{ ...merged('W')[0], already: true, by_this_call: false }] })];
+  for (const [step, how] of [['integrate', 'integration:i0, the merge, ended'], ['rerun_merge', 'integration:i0, the merge, ended'], ['rerun_merge', 'the adapter ended and wrote nothing']]) {
+    assert.deepStrictEqual(e8(snap(stepRow(step, `interrupted: ${how}: call integrate again`), again)).map((e) => !!e.lifted), [true], step);
+  }
+  assert.deepStrictEqual(e8(snap(stepRow('integrate', 'E_GIT: x'), again)).map((e) => !!e.lifted), [false], 'any other failure needs the work to land');
+});
+
 test('the lift needs the merge to come after the step, as before', () => {
   const s = snap(stepRow('integrate', 'E_GIT: x'), [integ(OWN, { written_at: 40 })]);
   assert.deepStrictEqual(e8(s).map((e) => !!e.lifted), [false]);
