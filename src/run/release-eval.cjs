@@ -175,8 +175,8 @@ async function run(w, ctx, ev) {
       }
       const row = await core.task.evaluate({ task_id: t.id, worktree: tree, trigger: 'release', cancel_key: ev.key });
       out.push(summaryOf(row, await workOf(core, row)));
-      // ADR 0058 decision 8: the stop waits for the worker's queue itself, and this is not on it.
-      if (row.state === 'done' && ctx.stopIdleOnDone && ctx.manager && !ev.cancelled) { out[out.length - 1].stop_idle_on_done = true; w.idleStopping = ctx.manager.idleStop(row).then((r) => { if (r) w.idleStop = r; }, () => {}); }
+      // ADR 0058 decision 8: the worker is stopped once the whole chain has ended (below), never while a later hand-back of it is still to be checked.
+      if (row.state === 'done' && ctx.stopIdleOnDone && ctx.manager && !ev.cancelled) { out[out.length - 1].stop_idle_on_done = true; w.idleStopOwed = row; }
     } catch (e) {
       const reason = e && e.detail && e.detail.reassigned ? 'the task was re-assigned while its checks ran' : (e && e.message) || e;
       recordFailure(ctx, w, t.id, e && e.detail && e.detail.cancelled ? 'E_CANCELLED' : (e && e.code) || 'E_INTERNAL', reason, ev.turn);
@@ -185,6 +185,8 @@ async function run(w, ctx, ev) {
     }
   }
   ev.done = true; // in the same tick the loop ends: from here a later hand-back starts a new chain instead of joining this one
+  const owed = w.idleStopOwed; w.idleStopOwed = null; // a done row of this chain, or one whose idle stop was refused while it ran (idle-stop.cjs)
+  if (owed && ctx.manager && !ev.cancelled) w.idleStopping = ctx.manager.idleStop(owed).then((r) => { if (r) w.idleStop = r; }, () => {}); // the stop waits for the worker's queue itself, and this is not on it
   return out;
 }
 
@@ -195,7 +197,7 @@ function startRelease(w, ctx) {
   const pending = w.releaseIds && w.releaseIds.turn === w.turns ? w.releaseIds.ids : null;
   w.releaseIds = null; // from here on w.evaluation (or nothing) is what is reported
   if (!pending) return null;
-  if (refused(w, ctx) || !usable(ctx)) { // announced at the turn's end, then an operation, a park or a stop took the worker: nothing starts, and the run process is told now
+  if (refused(w, ctx) || !usable(ctx)) { w.idleStopOwed = null; // announced at the turn's end, then an operation, a park or a stop took the worker: nothing starts, and the run process is told now
     // A park or the run manager closing is a cancel, as the same park a moment later would be (no wake, no re-run); an operation or a stop is a failure.
     const cancel = w.parkRequested || (ctx.shutdownFlags && (ctx.shutdownFlags.closing || ctx.shutdownFlags.closed));
     for (const id of pending) recordFailure(ctx, w, id, cancel ? 'E_CANCELLED' : 'E_NOT_STARTED', cancel ? 'a park or the run manager closing' : 'an operation held the worker when its release evaluation was to start', w.turns);
@@ -221,7 +223,7 @@ function startRelease(w, ctx) {
 function cancelEvaluation(w, by) {
   const ev = w.evaluation;
   if (!ev) return null;
-  w.evaluation = null;
+  w.evaluation = null; w.idleStopOwed = null;
   ev.cancelled = by || 'a lifecycle operation';
   if (typeof ev.cancelCommit === 'function') Promise.resolve(ev.cancelCommit(ev.cancelled)).catch(() => {}); // a hand-back commit in flight ends with its git call
   if (ev.signalCancel) ev.signalCancel();
