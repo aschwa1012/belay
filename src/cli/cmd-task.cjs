@@ -43,7 +43,9 @@ function parseAssignArgs(argv) {
 // The answer, then the other work of the previous holder whose checks were cut when it had to be stopped.
 function renderText(receipt) {
   const s = receipt.previous_holder;
-  return assignText(receipt) + (s ? require('./not-checked.cjs').line(s.not_checked, s.how === 'stopped') : '');
+  const n = s && s.not_sent_on, sh = s && s.shares_tree && s.shares_tree.waiting ? s.shares_tree : null; // sh: it still holds work in the directory the task is worked in, and does not go on with it
+  const left = n ? `${s.worker_id} was not told to go on with ${n.tasks.join(', ')}, which it still holds${sh ? ` in ${sh.path}, the directory the new holder works in` : ''}: ${n.reason}. ${n.paused ? 'It is told when it is resumed' : n.restarting ? 'It is told when it has restarted' : `Tell it with: belay message ${s.worker_id} "go on with your work"`}\n` : '';
+  return assignText(sh ? { ...receipt, previous_holder: { ...s, shares_tree: undefined } } : receipt) + left + (s ? require('./not-checked.cjs').line(s.not_checked, s.how === 'stopped') : '');
 }
 
 function assignText(receipt) {

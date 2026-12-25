@@ -12,6 +12,7 @@ const { holdForLaunch, leaseField, leaseNote, lostNote } = require('./restart.cj
 const RG = require('./relaunch-guard.cjs'); // ADR 0026 amendment 2: a death during a relaunch keeps its lease
 const MI = require('./message-interrupt.cjs'); // the interrupt option
 const MT = require('./midturn.cjs'); // what a mid-turn message says, from the stream's turn boundaries
+const QT = require('./quiet-turn.cjs'); // whether the end of a notice's turn wakes
 
 const now = () => Date.now();
 
@@ -22,7 +23,7 @@ async function taskLease(w, core) {
 }
 
 function createMessage({ core, ctx, forWorker, refuseIfPaused, sendStdin, launch, guarded, writeRow }) {
-  return async function message({ worker_id, text: given, interrupt, stand_down = false }) { // stand_down: from stand-down.cjs only
+  return async function message({ worker_id, text: given, interrupt, stand_down = false, then_on = false, sent_on = false }) { // stand_down, and then_on (a notice after which the worker is sent on with its other work) and sent_on (that second message): from stand-down.cjs only
     let text = given;
     const w = await forWorker(worker_id);
     if (interrupt !== undefined && typeof interrupt !== 'boolean') fail('E_ARGS', 'message interrupt must be true or false', { worker_id });
@@ -33,14 +34,14 @@ function createMessage({ core, ctx, forWorker, refuseIfPaused, sendStdin, launch
     if (w.substrate === 'claude-code') {
       W.assertTakesMessage(w, fail, P.pidAlive); // a live stdin
       if (interrupt) { // cut the running turn first; the same refusals run again before the text is written (message-interrupt.cjs)
-        const send = async (t) => { const { sent } = await W.turnStarted(w, ctx, () => sendStdin(w, t)); w.lastEventAt = now(); return sent; };
+        const send = async (t) => { const { sent } = await W.turnStarted(w, ctx, () => { const b = sendStdin(w, t); if (then_on) QT.holdEnd(w); return b; }); w.lastEventAt = now(); return sent; };
         return { worker_id, ...(await MI.interruptMessage({ w, text, send, standDown: stand_down, lease: () => taskLease(w, core), checks: () => { refuseIfPaused(w); LC.refuseMessageDuringOp(w); W.assertTakesMessage(w, fail, P.pidAlive); } })) };
       }
       const wasMid = MT.isMid(w); const wasTool = MT.toolOpen(w); // read before the write: a write clears turnEnded
       // A message starts a turn, mid-turn again until the next `result` (`launch` resets this per process).
       // 5b fix round, finding 4: the send runs INSIDE turnStarted, before its own await, so no window is
       // left between the liveness check above and the write for a death to land in.
-      const { sent: bytes } = await W.turnStarted(w, ctx, () => sendStdin(w, text));
+      const { sent: bytes } = await W.turnStarted(w, ctx, () => { const b = sendStdin(w, text); if (sent_on) QT.settleEnd(w, true); return b; });
       w.lastEventAt = now();
       if (wasMid) MT.noteWrite(w, w.turns + 1, wasTool); // worker_last_reply reports what became of it
       return { worker_id, channel: 'stdin', bytes, pid: w.pid, turn: w.turns + 1, ...MT.plainFacts(w, wasMid, wasTool) };

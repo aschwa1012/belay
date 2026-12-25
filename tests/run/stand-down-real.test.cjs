@@ -57,7 +57,7 @@ test('a holder of two tasks that loses one: the notice names only the lost task 
   const a = await r.compose.assign({ task_id: T.id, worker_id: 'w2' });
   assert.deepEqual(a.previous_holder.still_holds, [U.id]);
   const notice = r.received().find((x) => /no longer yours/.test(x.text)).text;
-  assert.match(notice, new RegExp(`You still hold ${U.id}: that work is yours, go on with it`));
+  assert.match(notice, new RegExp(`You still hold ${U.id}: that work stays yours.*End this turn now`));
   assert.doesNotMatch(notice, /tree/, 'it is not told to keep away from a tree its other task lives in');
   assert.equal(await r.holder(U.id), 'w1');
   assert.equal(r.m._worker('w1').taskId, U.id, 'its record follows the task it still holds');
