@@ -19,6 +19,7 @@ const { outputTails, DEFAULT_COMMAND_TIMEOUT_MS, ACCEPTANCE_BUDGET_MS } = requir
 const { notMerged, stale, checkName } = require('./integration-state.cjs');
 const { pidAlive } = require('./lock.cjs');
 const INC = require('./integration-incremental.cjs');
+const LEFT = require('./check-leftovers.cjs');
 const CD = require('./check-dedup.cjs');
 const ID = require('./proc-identity.cjs');
 const MUG = require('./merge-user-gate.cjs');
@@ -35,7 +36,7 @@ const hookChanged = (r) => { const m = (r.merged || []).find((x) => x && x.hook_
 // `reused_checks` names each check that was not run because it passed at this very head (integration-incremental.cjs).
 const reusedOf = (r) => { const l = (r.checks || []).filter((c) => c && c.reused_from).map((c) => ({ argv: c.argv, reused_from: c.reused_from })); return l.length ? { reused_checks: l } : {}; };
 const unfinishedNames = (r) => { const u = require('./integration-checks.cjs').unfinishedOf(r.checks); return u.length ? { checks_unfinished: u.map((c) => checkName(c)) } : {}; };
-const view = (r) => (r ? { ...r, ...unfinishedNames(r), ...hookChanged(r), ...reusedOf(r), created_worktree: r.created_worktree == null ? null : !!r.created_worktree, passed: r.passed == null ? null : !!r.passed, not_merged: notMerged(r), stale: stale(r), left_out: leftOut(r) } : null);
+const view = (r) => (r ? { ...r, ...unfinishedNames(r), ...hookChanged(r), ...reusedOf(r), ...LEFT.ofRow(r), created_worktree: r.created_worktree == null ? null : !!r.created_worktree, passed: r.passed == null ? null : !!r.passed, not_merged: notMerged(r), stale: stale(r), left_out: leftOut(r) } : null);
 
 // The process that wrote a `merging` row is gone, or is this one. A row this process wrote is not in flight, since the caller
 // holds the in-process lock every merge into that branch holds. Another live pid may be an owner that was stopped without
@@ -125,7 +126,7 @@ async function integrationTree(E, repo, into, args, tasks, abandoned = []) {
     if (d.length) {
       // A tree an abandoned integration left mid-merge says how to get out, since nothing else will clear it.
       const hookLeft = rows.currentAll(E.store, 'integration').find((r) => r.into_branch === into && G.samePath(r.worktree, found.path) && r.error && r.error.hook_left_uncommitted);
-      const why = hookLeft ? `; a hook left them after integration ${hookLeft.id} (${hookLeft.error.hook_left_uncommitted.slice(0, 5).join(', ')})` : '';
+      const why = hookLeft ? `; a hook left them after integration ${hookLeft.id} (${hookLeft.error.hook_left_uncommitted.slice(0, 5).join(', ')})` : LEFT.leftBy(E, found.path, d);
       const out = abandoned.length ? `; integration ${abandoned.join(', ')} was abandoned mid-merge here: run git merge --abort in ${found.path}, or remove the tree (belay worktree remove --integration <id> --force)` : '';
       throw err('E_PRECONDITION', `${into} is checked out at ${found.path} with ${d.length} uncommitted path(s); belay merges only into a clean tree${why}${out}`, { path: found.path, dirty: d.slice(0, 50), abandoned });
     }
@@ -380,9 +381,10 @@ async function merge(E, caller, args) {
       try {
         const listed = new Set(tasks.map((t) => t.id));
         const older = [...landed].filter((id) => !listed.has(id)).map((id) => rows.current(E.store, 'task', id)).filter(Boolean);
-        const reuse = INC.reuseFor(E, repo, into, out.head_sha, (await G.dirtyPaths(tree.path)).length === 0);
+        const clean = (await G.dirtyPaths(tree.path)).length === 0;
+        const reuse = INC.reuseFor(E, repo, into, out.head_sha, clean);
         const endSpan = EC.beginSpan(`integration ${base.id}`); // ADR 0061 section 4 (b): it ran beside the evaluations that overlapped it, and they beside it
-        try { out.checks = await require('./activity.cjs').within({ dir: E.dataDir, task_ids: [...landed], integration_id: base.id }, () => rerun(args.evaluate === false ? [] : [...tasks, ...older].filter((t) => landed.has(t.id)), tree.path, reuse, out.head_sha, (a, b) => EC.during(`integration ${base.id}`, a, b), extra, claim ? { capMs: CL.PLAN_MERGE_CAP_MS } : untilOf(t0call), E.store)); } finally { endSpan(); }
+        try { out.checks = await require('./activity.cjs').within({ dir: E.dataDir, task_ids: [...landed], integration_id: base.id }, () => rerun(args.evaluate === false ? [] : [...tasks, ...older].filter((t) => landed.has(t.id)), tree.path, reuse, out.head_sha, (a, b) => EC.during(`integration ${base.id}`, a, b), extra, claim ? { capMs: CL.PLAN_MERGE_CAP_MS } : untilOf(t0call), E.store)); } finally { endSpan(); if (clean) LEFT.put(out.checks, await LEFT.tidy(E, tree.path, into, out.head_sha)); } // or the next merge finds this tree dirty and is refused
         out.passed = require('./integration-checks.cjs').headPassed(out.checks);
         if (!stop) {
           if (!out.checks.length) out.error = { message: 'the merged tasks declare no acceptance commands, so nothing was re-run and nothing is proven' };
