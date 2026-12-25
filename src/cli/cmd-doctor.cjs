@@ -85,6 +85,15 @@ function claudeRow(check, r, st, from) {
   return row(check, OK, `${file}; it says it is Claude Code ${version} (belay needs ${floor} or later). It was read, not started, so this does not establish that it runs`, extra);
 }
 
+// The Node that runs belay against the floor package.json states. npm only warns about it at the install, and nothing refuses a run for it, so an
+// old one is said at the top as "check first", not as a run that cannot start. `version` is given by a test.
+function nodeCheck(version = process.versions.node) {
+  const floor = /\d+(\.\d+)*/.exec(require('../../package.json').engines.node)[0];
+  const extra = { path: process.execPath, version };
+  if (require('../run/ready.cjs').compareVersions(version, floor) < 0) return row('node-version', ERROR, `Node.js ${version} runs belay (${process.execPath}), and belay needs ${floor} or later: install Node.js 24 from https://nodejs.org, then open a new terminal`, extra);
+  return row('node-version', OK, `Node.js ${version} runs belay (it needs ${floor} or later)`, extra);
+}
+
 function substrateChecks(found) {
   const L = require('../run/launch.cjs');
   const ED = require('../run/exe-discovery.cjs');
@@ -229,6 +238,13 @@ const STATE_LINE = {
   in_use: () => null,
 };
 
+// The lines above the table: the state, then what can make a run fail and does not stop it from starting.
+const CHECK_FIRST = ['node-version', 'git-identity'];
+function topLines(checks, state, blocking) {
+  const first = CHECK_FIRST.filter((n) => checks.some((c) => c.check === n && c.verdict !== OK));
+  return [STATE_LINE[state](blocking), first.length ? `check first: ${first.join(', ')} (see below)` : null].filter(Boolean);
+}
+
 // The `prices` block of belay.config.json, checked as `belay run` checks it: a bad block refuses the run.
 function pricesChecks(found) {
   if (!found.found || found.parse_error || !found.config || found.config.prices === undefined) return [];
@@ -299,7 +315,7 @@ async function run(ctx) {
   const refused = C.effective(found, 'data_dir', { dataDirOverride: C.overrideOf(ctx) }).refused;
   const dataDir = refused ? C.dataDirOf(found, { ...ctx, dataDir: `${found.dir}/${C.KEYS.data_dir.default}`, dataDirGiven: true }) : C.dataDirOf(found, ctx);
   const { rows: runConfig, parsed } = runConfigCheck(found, ctx.cwd);
-  const checks = [...configChecks(found), ...pricesChecks(found), ...runConfig, repositoryCheck(found, ctx.cwd, parsed, dataDir), identityCheck(found, ctx.cwd, parsed),...(refused ? [row('config-data-dir', ERROR, refused, { path: found.path })] : []), ...storeChecks(dataDir), ...substrateChecks(found), ...embedderChecks(found), await memoryIndexCheck(dataDir), memoryProjectCheck(found), spawnRegisterCheck()];
+  const checks = [nodeCheck(), ...configChecks(found), ...pricesChecks(found), ...runConfig, repositoryCheck(found, ctx.cwd, parsed, dataDir), identityCheck(found, ctx.cwd, parsed),...(refused ? [row('config-data-dir', ERROR, refused, { path: found.path })] : []), ...storeChecks(dataDir), ...substrateChecks(found), ...embedderChecks(found), await memoryIndexCheck(dataDir), memoryProjectCheck(found), spawnRegisterCheck()];
 
   const { state, blocking } = markExpected(checks, found, dataDir);
   const fixed = ctx.fix ? applyFix(checks, (dir) => require('./first-commit.cjs').makeDataDir(dir, found, ctx)) : [];
@@ -324,7 +340,7 @@ async function run(ctx) {
 
   const width = Math.max(...checks.map((c) => c.check.length));
   const notYet = checks.filter((c) => c.expected && c.verdict === MISSING).length;
-  const top = [STATE_LINE[state](blocking), checks.some((c) => c.check === 'git-identity' && c.verdict !== OK) ? 'check first: git-identity (see below)' : null].filter(Boolean);
+  const top = topLines(checks, state, blocking);
   const lines = [
     ...(top.length ? [...top, ''] : []),
     found.found ? `config: ${found.path}` : 'config: none found',
@@ -340,4 +356,4 @@ async function run(ctx) {
   return { code: 0, text: lines.join('\n'), json: payload };
 }
 
-module.exports = { run, markExpected, runConfigCheck };
+module.exports = { run, markExpected, runConfigCheck, nodeCheck, topLines };

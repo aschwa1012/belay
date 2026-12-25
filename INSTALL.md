@@ -153,6 +153,7 @@ It is followed by the config, store and mode lines, one row per check with its e
 - `not yet` rows (`store-db`, `memory-index`) are normal before the first run.
 - `missing codex-binary` is normal without Codex. It does not stop a run.
 - `not ready to run: <checks> need action` names what to fix, and each row says how.
+- `check first: <checks>` names what does not stop a run from starting but can make it fail: a Node.js older than belay needs, or no name and email for git.
 - `belay doctor` changes nothing. `belay doctor --fix` only creates a missing data folder.
 
 ## 9. First run
