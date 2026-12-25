@@ -302,7 +302,7 @@ function derive(snap) {
     if (!un.length || (rf && i.acted_by === 'policy' && RF.rerunMergeAction(i, rf, planFor))) continue; // the plan re-checks it first: E13 wakes only if that cannot finish either
     if (!un.length || ints.some((o) => o.id !== i.id && o.run_id === runId && o.into_branch === i.into_branch && Number(o.began_seq ?? o.seq) > Number(i.began_seq ?? i.seq) && !['failed', 'conflict', 'abandoned'].includes(o.state))) continue;
     const ids = Array.isArray(i.task_ids) ? i.task_ids : [], tid = ids[ids.length - 1], t = byId.get(tid) || { id: tid };
-    add('E13', byId.get(tid) ? rootOf(t, byId) : t, { table: 'integration', id: i.id, seq: Number(i.seq) || 0 }, 'merge', { merge: true, again: i.acted_by === 'policy' && !!i.trigger && i.trigger.table === 'integration', task: tid, commands: un.map((c) => require('../core/check-dedup.cjs').label(c.argv, 40)) }, { key: i.id, seq: Number(i.seq) || 0 });
+    add('E13', byId.get(tid) ? rootOf(t, byId) : t, { table: 'integration', id: i.id, seq: Number(i.seq) || 0 }, 'merge', { merge: true, again: i.acted_by === 'policy' && !!i.trigger && i.trigger.table === 'integration' && !un.some((c) => c.cancelled), task: tid, commands: un.map((c) => require('../core/check-dedup.cjs').label(c.argv, 40)) }, { key: i.id, seq: Number(i.seq) || 0 });
   }
 
   // E14: a merge the user made by hand left the run's branch red. The plan carries only its own merges, and the run is not done on a red head: without this nobody hears of it. Not a halt.

@@ -150,15 +150,19 @@ const unregister = (key, c) => { if (LIVE.get(key) === c) LIVE.delete(key); };
 // The refusal an evaluation that was cancelled ends with; nothing has been written.
 const cancelled = (task, c) => err('E_BUSY', `the evaluation of task ${task.id} was cancelled (${c.by || 'by the run manager'}) before it wrote anything`, { task_id: task.id, op: 'evaluate', cancelled: true, by: c.by });
 
+// A call still waiting for a slot leaves the queue and is refused `why` (an error, or a function of its task), having run nothing. -> whether one was waiting.
+function leaveQueue(key, why) {
+  const i = typeof key === 'string' && key ? GATE.waiting.findIndex((w) => w.key === key) : -1;
+  if (i < 0) return false;
+  const [w] = GATE.waiting.splice(i, 1);
+  clearTimeout(w.timer);
+  w.reject(typeof why === 'function' ? why(w.task) : why);
+  return true;
+}
+
 // task.evaluateCancel { cancel_key, by? } -> { cancel_key, cancelled, killed }. An unknown key (already finished) is cancelled: false.
 async function evaluateCancel(E, caller, args) {
-  const qi = typeof args.cancel_key === 'string' && args.cancel_key ? GATE.waiting.findIndex((w) => w.key === args.cancel_key) : -1;
-  if (qi >= 0) { // still waiting for a slot: it leaves the queue and its evaluation ends cancelled, having run nothing
-    const [w] = GATE.waiting.splice(qi, 1);
-    clearTimeout(w.timer);
-    w.reject(cancelled(w.task, { by: typeof args.by === 'string' ? args.by : null }));
-    return { cancel_key: args.cancel_key, cancelled: true, killed: [], queued: true };
-  }
+  if (leaveQueue(args.cancel_key, (task) => cancelled(task, { by: typeof args.by === 'string' ? args.by : null }))) return { cancel_key: args.cancel_key, cancelled: true, killed: [], queued: true };
   const c = LIVE.get(args.cancel_key);
   if (!c) {
     pruneEarly();
@@ -170,4 +174,4 @@ async function evaluateCancel(E, caller, args) {
   return { cancel_key: args.cancel_key, cancelled: true, killed };
 }
 
-module.exports = { WAIT, budgetAfter, beginSpan, queuedFor, acquire, limitFor, GATE, register, unregister, cancelled, evaluateCancel, joinOrRun, pruneEarly, runningFor, during, LIVE, EARLY, RUNNING, SPANS, EARLY_TTL_MS };
+module.exports = { WAIT, budgetAfter, beginSpan, queuedFor, acquire, limitFor, GATE, register, unregister, cancelled, leaveQueue, evaluateCancel, joinOrRun, pruneEarly, runningFor, during, LIVE, EARLY, RUNNING, SPANS, EARLY_TTL_MS };

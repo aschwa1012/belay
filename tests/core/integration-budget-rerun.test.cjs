@@ -135,6 +135,9 @@ test('the merge E13 text per state: no wake while the plan re-runs; the orchestr
   assert.match(t2, /[Hh]ead unchecked.*integrate again.*split/, t2);
   assert.doesNotMatch(t2, /[Hh]alts nothing|narrow/);
   assert.ok(Buffer.byteLength(t2) + 15 <= 221, `${Buffer.byteLength(t2)} bytes`);
+  const ended = row('i2', 60, [{ ...un, cancelled: true }], { began_seq: 60, trigger: { table: 'integration', id: 'i1', seq: 30 } });
+  const t3 = PW.wakeOf(PW.derive(snap([i1, ended], [claim('i1', 'integration:i2')]))[0]).text;
+  assert.doesNotMatch(t3, /split/, 'a re-run that the end of the run cut is not a check that does not fit');
 });
 
 test('a real failure found by the re-check (no commit merged, head equal to base) still makes the branch red', () => {
