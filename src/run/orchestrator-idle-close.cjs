@@ -6,7 +6,8 @@
 const { isMidTurn } = require('./wake.cjs');
 
 async function idleClose(c) {
-  const { state, rows, runId, pending_deaths, turnAtCall, hold, awaitingWakeIds, callWatcher, bg = null, recordHold, preClose, writeWake, closeThenKillOnDeadline, policyWatcher = null, flushDigest = null, stall = null, silence = null, turnError = null } = c;
+  const { state, rows, runId, pending_deaths, turnAtCall, hold, awaitingWakeIds, callWatcher, bg = null, recordHold, preClose, writeWake, closeThenKillOnDeadline, policyWatcher = null, flushDigest = null, stall = null, silence = null, turnError = null, over = null, budgetClose = null } = c; // over: the last turn took the run past its budget's threshold (budget-close.cjs)
+  state.closeNextPass = false;
   // A plan's step due or in flight holds the close too (policy-close-hold.cjs): belay's own next step is not left to a closing run.
   const planHolds = policyWatcher ? (state.policyHold || (state.policyHold = require('./policy-close-hold.cjs').createPolicyCloseHold())).holds(policyWatcher.snapshot(), { exceptions: policyWatcher.active() }) : [];
   const busy = rows.filter((w) => w.run_id === runId && isMidTurn(w)).map((w) => w.id);
@@ -30,10 +31,12 @@ async function idleClose(c) {
     const st = stall ? await stall.atClose(policyWatcher && policyWatcher.snapshot(), rows) : null; if (state.finishing) return true; // ADR 0074 amendment 3: open tasks nobody is assigned are named once before the close; that write holds it until read
     if (st) { if (flushDigest) await flushDigest.write(st); else writeWake(st); return false; } // the steps no digest has shown ride it (digest-wake.cjs carry)
     const pre = await preClose.check({ isPaused: hold.isPaused, afterDone: !!(policyWatcher && policyWatcher.doneCurrent && policyWatcher.doneCurrent()) }); if (state.finishing) return true; // once; never closes in the pass that read
+    state.closeNextPass = pre.ran && !pre.wake;
     let sil = null; // an open turn that has been silent for the run's threshold (orchestrator-silence.cjs) is closed like an idle one; its ended_by says so
     if (pre.wake) { if (flushDigest) await flushDigest.write(pre.wake); else writeWake(pre.wake); } else if (!pre.ran && !hold.isPaused() && (state.idle || (sil = silence && silence.check()))) {
       if (flushDigest && await flushDigest()) return false; // ADR 0074 amendment 2: steps no wake carried are written alone before the close; that write holds it until it is read
       if (state.finishing) return true;
+      if (over) { const may = await budgetClose.mayEnd(); if (state.finishing) return true; if (!may) return false; over.end(); } // something is left after all: the caller pauses the run
       if (sil && !silence.check()) return false; // a line arrived while the digest was read: the turn is moving again
       const failed = !sil && turnError ? turnError.reason('no worker was mid-turn, so the run ended') : null;
       state.endedEarly = sil ? 'silent' : failed ? 'failed_turn' : null;

@@ -130,11 +130,12 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
   const leftovers = require('./orchestrator-leftovers.cjs').createLeftovers({ child, P, state, core, runId }); // ADR 0054 amendment 2
   const preClose = require('./pre-close-wake.cjs').createPreCloseNotice({ core, runId }); // ADR 0065 amendment 1
   const callWatcher = require('./call-wake.cjs').createCallWatcher({ core, runId });
-  const { writeStdinLine, writeWake } = require('./orchestrator-writes.cjs').createWrites({ child, state, parser, silence, t0, getHold: () => hold, planned: { value: () => planned.value() }, dataDir, runId, wakeText });
+  const { writeStdinLine, writeWake } = require('./orchestrator-writes.cjs').createWrites({ child, state, parser, silence, t0, getHold: () => hold, planned: { value: () => planned.value() }, dataDir, runId, wakeText, defer: (ev) => budgetClose.defer(ev) });
   const bg = require('./orchestrator-bg.cjs').createOrchestratorBg(); // its own background work holds the idle close (orchestrator-bg.cjs)
   const bgNote = require('./background-hold-note.cjs').createBackgroundHoldNote({ core, log: (m) => streamFiles.stderr(`belay: ${m}\n`) });
   const outage = require('./headless-outage.cjs').create({ runId, writeWake }); // a store that cannot be read, told to the orchestrator (headless-outage.cjs)
   const policyWatcher = require('./policy-wakes.cjs').createPolicyWatcher({ core, runId, enabled: !!spec.policy, dataDir }); // ADR 0073: the exceptions of a run under a plan
+  const budgetClose = require('./budget-close.cjs').createBudgetClose({ budget: spec.budgetWake || null, core, runId, state, exceptions: () => policyWatcher.active(), getWriteWake: () => writeWake }); // a finished run ends though its last turn reached the budget
   const planned = require('./planned.cjs').createPlanned({ core, runId }); // whether the run has a plan, read from the store (the same rule on every delivery path)
   const noteWatcher = require('./note-wake.cjs').createNoteWatcher({ core, runId, enabled: !!spec.notes }); // wave 4: a refuted note wakes the orchestrator (notes runs only)
   let readyTimer = null, sigintHandler = null;
@@ -261,6 +262,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
 
     if (failReason !== null) {
       if (state.idle) recordHold(turnAtCall, null, awaitingWakeIds(), `worker.list failed: ${failReason}`);
+      await budgetClose.notEnded(await budgetClose.over()); if (state.finishing) return; // nothing can be said about the workers: a run over its budget is paused
       pollHandle = setTimeout(pollOnce, pollMs);
       return;
     }
@@ -278,9 +280,12 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
     await require('./digest-wake.cjs').writeAll(evs, { core, dataDir, runId, state, writeWake, armed: () => !!policyWatcher.snapshot() || planned.value() }); // ADR 0058 amendment 4: a turn_end carries its release evaluation; ADR 0074 amendment 2: the steps belay took follow the wakes
     outage.read(policyWatcher.snapshot()); if (state.finishing) return; // a wake's own write may have found the child already gone
 
+    const over = await budgetClose.over(); if (state.finishing) return; // the last turn end took the run past its budget: end it or pause it, below
     if (pollAgain) { pollHandle = setTimeout(pollOnce, pollMs); return; } // a turn ended after the read: decide on the re-poll's rows
     state.heldByBackground = false; // set by the idle close when nothing but the orchestrator's background work holds it
-    if ((state.idle || silence.check()) && await require('./orchestrator-idle-close.cjs').idleClose({ silence, turnError, state, rows, runId, pending_deaths, turnAtCall, hold, awaitingWakeIds, callWatcher, bg, recordHold, preClose, writeWake, closeThenKillOnDeadline, policyWatcher, stall: require('./stall-wake.cjs').of(state, { core, runId, planned: () => planned.value() }), flushDigest: require('./digest-wake.cjs').closer({ core, dataDir, runId, state, writeWake, armed: () => !!policyWatcher.snapshot() || planned.value() }) })) return;
+    state.closeNextPass = false;
+    if ((state.idle || silence.check()) && await require('./orchestrator-idle-close.cjs').idleClose({ over, budgetClose, silence, turnError, state, rows, runId, pending_deaths, turnAtCall, hold, awaitingWakeIds, callWatcher, bg, recordHold, preClose, writeWake, closeThenKillOnDeadline, policyWatcher, stall: require('./stall-wake.cjs').of(state, { core, runId, planned: () => planned.value() }), flushDigest: require('./digest-wake.cjs').closer({ core, dataDir, runId, state, writeWake, armed: () => !!policyWatcher.snapshot() || planned.value() }) })) return;
+    await budgetClose.notEnded(over, state.closeNextPass); if (state.finishing) return;
     await bgNote.sync(state.heldByBackground ? bg.holding() : null, hold.getTimeoutRemaining()); if (state.finishing) return;
     pollHandle = setTimeout(pollOnce, pollMs);
   }
@@ -386,7 +391,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
       settled = true;
       clearTimers();
       streamFiles.close();
-      expireStalePendingWrites(); for (const ev of require('./release-eval.cjs').drainHeld(state.evalSeen)) state.wakesSuppressed.push({ ...ev, reason: 'the run ended while this turn end was held for its release evaluation' }); // recorded either way
+      expireStalePendingWrites(); budgetClose.flush(); for (const ev of require('./release-eval.cjs').drainHeld(state.evalSeen)) state.wakesSuppressed.push({ ...ev, reason: 'the run ended while this turn end was held for its release evaluation' }); // recorded either way
       const out = {
         orchestrator: orchestratorBlock(), ended_by: state.endedBy, holds: state.holds, polls: state.polls,
         wakes: state.wakes, wakes_suppressed: state.wakesSuppressed, wakes_expired: state.wakesExpired,

@@ -128,8 +128,31 @@ function createBudgetGuard({ core, runId, runLimit = null, source = null, pauseR
     if (countInFlight || stale || carries || lastSession) await flush().catch(() => {});
   }
 
+  // The breach a headless orchestrator's own turn end finds is not paused for at once when nothing is left to do: the idle close is asked first whether it would end the
+  // run now (budget-close.cjs). `asks`: the turn ends not decided yet, oldest first. Each is opened in the same tick as the turn end, so no wake can start a turn in between
+  // (`undecided`); `known` says whether there is a breach to answer for, `answer` is 'end', 'pause' or 'gone' (the loop ended otherwise). A check that is no turn end but runs before the decision answers for the turn end too.
+  let owes = null; // set by the headless loop: whether a task is unfinished or waits to land
+  const asks = [];
+  let ended = null; // { spent_usd, limit_usd, soft_threshold }: the run ends over its threshold because nothing was left to do
+  const later = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
+  function openAsk() { const a = { known: later(), answer: later(), done: later() }; asks.push(a); return a; }
+  function closeAsk(a) { const i = asks.indexOf(a); if (i >= 0) asks.splice(i, 1); a.known.resolve(null); a.done.resolve(); }
+  // -> true when the run ends instead of being paused.
+  async function endsInstead(c) {
+    const a = asks[0];
+    if (!a || !owes || (await owes().catch(() => true))) return false; // work is left, or it could not be read: paused at once, as ever
+    a.known.resolve({ pause: () => { a.answer.resolve('pause'); return a.done.promise; }, end: () => a.answer.resolve('end') });
+    const answer = await a.answer.promise;
+    if (answer !== 'end') return answer === 'gone';
+    ended = { spent_usd: c.spent, limit_usd: c.limit, soft_threshold: SOFT_THRESHOLD };
+    rec.events.push({ type: 'ended', at: Date.now(), scope: 'run', limit: c.limit, spent: c.spent });
+    await flush().catch(() => {});
+    return true;
+  }
+  async function overAtTurnEnd() { while (asks.length) { const over = await asks[0].known.promise; if (over) return over; } return null; }
+
   async function check(taskId) {
-    if (open) return;
+    if (open || ended) return;
     const c = { scope: null };
     if (limit != null && !overrides.run) {
       const { s, total, inFlight } = await runSpent();
@@ -139,7 +162,7 @@ function createBudgetGuard({ core, runId, runLimit = null, source = null, pauseR
       const s = await core.usage.spend({ task_id: taskId });
       if (s.usd >= SOFT_THRESHOLD * taskLimits.get(taskId)) Object.assign(c, { scope: 'task', task_id: taskId, limit: taskLimits.get(taskId), spent: s.usd, unknown: s.unknown_turns });
     }
-    if (!c.scope) return;
+    if (!c.scope || (c.scope === 'run' && await endsInstead(c))) return;
     open = { scope: c.scope, task_id: c.task_id || null };
     lastAuth = null;
     const why = `budget (${c.scope === 'task' ? `task ${c.task_id}` : 'run'}, ${usd(c.spent)} of ${usd(c.limit)} reported${c.inFlight ? ' + in flight (estimate)' : ''})`;
@@ -192,7 +215,10 @@ function createBudgetGuard({ core, runId, runLimit = null, source = null, pauseR
     if (cost < orch.last) orch.base += orch.last;
     orch.last = cost; orch.inFlight = 0; // the turn ended: its reported cost replaces the estimate
     publish(); // the run row carries it for status and for a restarted run process; the in-flight figure goes with it
-    return schedule(null);
+    const a = owes && loaded && !open && !ended && !overrides.run ? openAsk() : null;
+    const p = schedule(null);
+    if (a) p.then(() => closeAsk(a));
+    return p;
   }
 
   // What the run row's record carries about turns in flight, and one write of it. Written only when the figure moved by a material
@@ -308,7 +334,9 @@ function createBudgetGuard({ core, runId, runLimit = null, source = null, pauseR
     onUsage, onTaskBudget, noteOrchestratorCost, noteOrchestratorLine, tick, authorizeResume, loadAttach, recheck, active,
     // the one wake a budget pause sends, taken once; the orchestrator's launcher writes it past the run's hold
     takeWakes() { return wakes.splice(0).map((w) => ({ event: 'budget_pause', worker_id: `budget:${runId}`, turn: 0, seq: 0, id: w.id, text: w.text, unheld: true })); },
-    settled: () => Promise.all([...pending]).then(() => undefined),
+    // The loop is over when this is awaited: a breach nobody will answer any more (the run ended by its time limit or a stop meanwhile) must not keep the end waiting.
+    settled: () => { for (const a of asks) a.answer.resolve('gone'); return Promise.all([...pending]).then(() => undefined); },
+    askAtTurnEnd(fn) { owes = fn; }, undecided: () => asks.length > 0, overAtTurnEnd, endedOver: () => ended, // budget-close.cjs
     state: () => ({ limit, tasks: Object.fromEntries(taskLimits), overrides: { run: overrides.run, tasks: [...overrides.tasks] }, open, record: rec }),
   };
 }

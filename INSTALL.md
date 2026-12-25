@@ -245,6 +245,7 @@ A headless run has no chat. The orchestrator works from a brief in a file.
      - The same number decides when a worker is called silent.
    - **`budget_usd`** is a spend limit in dollars at API rates.
      - Once the cost of finished turns reaches 90% of the limit, belay pauses the run: its workers are parked and the plan starts no new step. A turn's cost counts only when the turn ends, so one long turn can take the run to the limit or past it before the pause. The run is not stopped.
+     - A headless run whose last turn reaches the 90% with nothing left to do is not paused: it ends, and its receipt says so.
      - A paused run waits until you resume it. Without `--json`, its console prints one line that says why it paused and how to resume it: `belay resume <run-id> --budget <usd>` or `--over-budget`.
      - A headless orchestrator's spend counts toward the limit; an interactive one's does not.
      - Codex turns report no dollars and count as unknown.
