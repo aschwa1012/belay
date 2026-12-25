@@ -33,7 +33,7 @@ const round2 = (n) => Math.round(n * 100) / 100;
 function orchestratorOf(run) {
   const o = run && run.budget && run.budget.orchestrator;
   if (o && Number.isFinite(o.usd)) {
-    const est = `an estimate priced from its session transcript at API rates, as of its last read${o.partial ? '; PARTIAL: some of its use is not priced, so the true figure is higher' : ''}`;
+    const est = `an estimate priced from its session transcript at API rates, as of its last read${o.partial ? '; PARTIAL: some of its use is not priced, so the true figure is higher' : ''}${o.base > 0 ? `; earlier sessions of the run reported $${round2(o.base).toFixed(2)} more, not in this figure` : ''}`;
     return { orchestrator_usd: round2(o.usd), orchestrator_basis: o.counted === true ? 'reported by its finished turns; the turn now running is not in it' : est };
   }
   if (o && o.counted === false && typeof o.why === 'string' && o.why) return { orchestrator_usd: null, orchestrator_basis: `no figure: ${name(o.why)}` }; // a run with a budget whose orchestrator has no estimate yet says why itself

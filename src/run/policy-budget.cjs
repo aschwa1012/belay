@@ -10,7 +10,7 @@
 //     changes this function and nothing else. Today's behaviour is option (c) of that question: the 0.3.3 lever as configured (reported spend,
 //     and the in-flight estimate only when the run's record counts it). It is not the recommended option (a); nothing here is ruled.
 
-const { SOFT_THRESHOLD } = require('../core/run-budget.cjs');
+const { SOFT_THRESHOLD, reportedOf } = require('../core/run-budget.cjs');
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 const usd = (n) => `$${(Math.round(n * 100) / 100).toFixed(2)}`;
@@ -27,7 +27,7 @@ async function spendForGuard(run, readers, taskId = null, taskLimit = null) {
   const overrides = rec.overrides || {};
   const out = [];
   if (num(run.budget_usd) > 0 && !overrides.run) {
-    const reported = num((await readers.spend(null)).usd) + (rec.orchestrator && rec.orchestrator.counted === true ? num(rec.orchestrator.usd) : 0);
+    const reported = num((await readers.spend(null)).usd) + reportedOf(rec.orchestrator);
     const inFlight = rec.counts_in_flight === true ? num(rec.orchestrator && rec.orchestrator.in_flight_usd) + num(rec.in_flight_workers && rec.in_flight_workers.usd) : 0;
     const spent = reported + inFlight;
     out.push({ scope: 'run', limit: run.budget_usd, soft, reported, in_flight: inFlight, spent, over: spent >= soft * run.budget_usd });

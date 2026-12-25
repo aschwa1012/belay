@@ -7,7 +7,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const G = require('../core/git.cjs');
-const { SOFT_THRESHOLD } = require('../core/run-budget.cjs');
+const RB = require('../core/run-budget.cjs');
+const { SOFT_THRESHOLD } = RB;
 
 const NAMED = 30; // the tasks the orchestrator is told by name; it lists the rest itself
 const HOW = 'belay run [<spec.json>] [--interactive] --continue <run-id>';
@@ -39,14 +40,17 @@ const usd = (n) => `$${(Math.ceil(n * 100) / 100).toFixed(2)}`;
 const fold = (p) => path.resolve(String(p)).split('\\').join('/').toLowerCase();
 
 // With the store open and nothing spawned -> the refusal text, or null. `id`: the one on the command line, null for a spec's own.
-async function refusalOf({ core, runId, id, projectDir, limit }) {
-  const { run } = await core.run.get();
+async function refusalOf({ core, runId, id, projectDir, limit: given }) {
+  const { run, epochs } = await core.run.get();
   if (!run) return id === null ? null : `there is no run ${runId} in this project's store, so there is nothing to carry on; \`belay status\` names the last run`;
   if (id !== null && run.project_dir && fold(run.project_dir) !== fold(projectDir)) return `run ${runId} belongs to ${run.project_dir}, not to ${projectDir}: start it again from that folder`;
   // Past the threshold the plan refuses each step that sends work, for good, before the budget guard's pause can land. A run that never ended keeps its own budget record.
-  if (run.ended_at != null && limit != null) {
-    const { usd: spent } = await core.usage.spend({});
-    if (spent >= SOFT_THRESHOLD * limit) return `run ${runId} has already spent ${usd(spent)} on its workers, and with a budget of ${usd(limit)} it would pause at once: set "budget_usd" above ${usd(spent / SOFT_THRESHOLD)}, then start it again`;
+  // The limit is the one the attach will write: a raise or an override made at a resume goes on with the run. What earlier orchestrators reported counts, as in the guard (budget-guard.cjs).
+  const limit = RB.attachLimit({ budget_usd: given }, run, false), over = JSON.parse(RB.attachRecord({ budget_usd: given }, run) || '{}').overrides;
+  if (run.ended_at != null && limit != null && !(over && over.run)) {
+    const earlier = require('../core/run-lives.cjs').earlierFrom(epochs, { all: true });
+    const spent = (await core.usage.spend({})).usd + (earlier ? earlier.usd : 0);
+    if (spent >= SOFT_THRESHOLD * limit) return `run ${runId} has already spent ${usd(spent)}, and with a budget of ${usd(limit)} it would pause at once: set "budget_usd" above ${usd(spent / SOFT_THRESHOLD)}, then start it again`;
   }
   return null;
 }

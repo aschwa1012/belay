@@ -87,6 +87,8 @@ export type BelayPanelFooter = {
   agents: number
   totalCostUsd: number | null
   notRecorded: number
+  /** A session of a run that was carried on is not known or was cut short: the figure is a lower bound. */
+  atLeast?: boolean
   asOfMs: number | null
   highestCtxPct: number | null
 }

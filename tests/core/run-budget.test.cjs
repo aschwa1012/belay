@@ -124,17 +124,26 @@ test('a paused run starts no new work for the orchestrator, whatever paused it; 
   await call('run.setPaused', operator, { paused: false });
 });
 
-test('an interactive run (the owner says it does not gate) leaves the orchestrator assign alone; attachLimit honours an explicit spec value', async () => {
+test('an interactive run (the owner says it does not gate) leaves the orchestrator assign alone', async () => {
   await call('run.setPaused', operator, { paused: true, at: Date.now(), by: 'operator:1' });
   fakeOwner.opts.gateOnPause = false;
   try { await call('task.assign', orch, { task_id: 'tp', worker_id: 'wp' }).catch((e) => assert.notStrictEqual(e.code, 'E_PAUSED')); }
   finally { delete fakeOwner.opts.gateOnPause; await call('run.setPaused', operator, { paused: false }); }
-  const prev = { budget_usd: 20, budget: JSON.stringify({ events: [{ type: 'raise', scope: 'run' }] }) };
-  assert.strictEqual(RB.attachLimit({ budget_usd: 10, budget_explicit: true }, prev, true), 10, 'the spec says so');
-  assert.strictEqual(RB.attachLimit({ budget_usd: null, budget_explicit: true }, prev, true), null, 'null turns it off');
-  assert.strictEqual(RB.attachLimit({ budget_usd: 10 }, prev, true), 20, 'a config default keeps the recorded raise');
-  assert.strictEqual(RB.attachLimit({ budget_usd: 10 }, prev, false), 10, 'a new life takes the default');
-  assert.strictEqual(RB.attachLimit({}, prev, true), 20, 'an attach that states none keeps it');
+});
+
+test('a run that goes on keeps a raised limit and an override while the spec states the same limit; a changed limit replaces both', () => {
+  const raised = (limit, ...steps) => ({ budget_usd: limit, budget: JSON.stringify({ events: steps.map(([old, next]) => ({ type: 'raise', scope: 'run', old, new: next })), overrides: { run: true, tasks: ['t1'] } }) });
+  const twice = raised(30, [10, 20], [20, 30]);
+  const limit = (args, prev = twice, same = false) => RB.attachLimit(args, prev, same);
+  assert.deepStrictEqual([10, 20, 15, null].map((usd) => limit({ budget_usd: usd })), [30, 20, 15, null], 'only the limit the run was given (10) leaves the raises standing');
+  assert.strictEqual(limit({ budget_usd: 10 }, raised(40, [10, 20])), 10, 'a raise that a later spec replaced is over');
+  assert.deepStrictEqual([limit({}, twice, true), limit({}, twice, false)], [30, null], 'an attach that states none keeps the limit of the same life');
+  // The same numbers over several starts: the limit the user wrote or raised last wins, also when a new spec limit equals an earlier raise.
+  const next = (row, usd) => ({ budget_usd: RB.attachLimit({ budget_usd: usd }, row, false), budget: RB.attachRecord({ budget_usd: usd }, row) });
+  const spec20 = next(raised(20, [10, 20]), 20);
+  assert.deepStrictEqual([spec20, next(spec20, 10), next(next(raised(20, [10, 20]), 10), 10)].map((r) => r.budget_usd), [20, 10, 20]);
+  const over = (usd) => JSON.parse(RB.attachRecord({ budget_usd: usd }, twice)).overrides;
+  assert.deepStrictEqual([over(10), over(50)], [{ run: true, tasks: ['t1'] }, { run: false, tasks: ['t1'] }]);
 });
 
 test('run.assertNotPaused refuses the orchestrator while paused and lets the operator and an ungated run through', async () => {

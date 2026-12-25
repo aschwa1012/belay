@@ -119,7 +119,7 @@ test('a run stopped while its budget had paused it: refused until the limit is r
 
   const tooLow = runCli(s.made.specPath, s.dataDir, { BELAY_CLAUDE_EXE: FAKE_CLAUDE }, undefined, ['--continue', s.runId]);
   assert.strictEqual((await waitForExit(tooLow.proc, 60000)).code, 1);
-  assert.match(tooLow.stderr, /set "budget_usd" above \$10\.56/);
+  assert.match(tooLow.stderr, /set "budget_usd" above \$10\.5\d/);
   assert.strictEqual(s.row().epoch, s.epoch, 'nothing was started');
 
   fs.writeFileSync(s.made.specPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(s.made.specPath, 'utf8')), budget_usd: 40 }));

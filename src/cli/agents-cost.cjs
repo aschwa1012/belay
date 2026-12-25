@@ -52,6 +52,16 @@ function orchestratorEstimate(orchDir, run) {
   return { usd: u.cost_usd, priced: u.cost_usd != null, partial: (u.unpriced || []).length > 0, unpriced_text: (u.unpriced || []).length ? UP.unpricedText(u.unpriced) : null, tail_only: !!u.tail_only, file };
 }
 
+// The orchestrator's row of a run that was carried on: `cost_usd` becomes the sum over its lives, `cost_session_usd` keeps the present one's (null: not recorded
+// yet) and `cost_earlier` the rest. `e`: run.list's orch_earlier; without it, or with no figure for any earlier life, only the words change.
+function addEarlier(orch, e) {
+  if (!e) return;
+  const RL = require('../core/run-lives.cjs'), before = RL.totalOf(e), own = orch.cost_usd;
+  orch.cost_session_usd = own; orch.cost_earlier = e;
+  if (before != null) orch.cost_usd = (own || 0) + before;
+  if (orch.cost_usd != null) orch.cost_source = `${own == null ? 'this session not recorded yet' : `this session $${own.toFixed(2)}, ${orch.cost_source}`}; ${RL.earlierText(e)}`;
+}
+
 // A worker's role: a review task's verdict makes it a reviewer; otherwise the agent type it was spawned with, when it had one.
 function roleFor(w, task) {
   if (task && task.acceptance && task.acceptance.verdict === true) return { role: 'reviewer', role_source: `task ${task.id} acceptance.verdict` };
@@ -59,4 +69,4 @@ function roleFor(w, task) {
   return { role: null, role_source: null };
 }
 
-module.exports = { applyTranscriptCost, localInFlight, inFlightFor, orchestratorEstimate, roleFor };
+module.exports = { addEarlier, applyTranscriptCost, localInFlight, inFlightFor, orchestratorEstimate, roleFor };

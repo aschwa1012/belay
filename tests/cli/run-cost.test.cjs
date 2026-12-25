@@ -31,9 +31,16 @@ test('an interactive estimate, a cut-short orchestrator and a resumed run are "a
   const est = await line([claude('a', 0.5)], { usage: null, estimator: async () => ({ usd: 2, priced: true, partial: false }) });
   assert.match(est, /^cost: at least \$2\.50 .*launched session file only/);
   assert.match(await line([claude('a', 0.25)], { cutShort: true }), /^cost: at least \$1\.25 .*last turn may be unreported/);
-  assert.match(await line([claude('a', 0.25)], { thisSessionOnly: true }), /^cost: at least \$1\.25 .*this session only/);
+  assert.match(await line([claude('a', 0.25)], { reattached: true }), /^cost: at least \$1\.25 .*this session only/);
   const row = { ...claude('a', 0.3), cost_estimate: { messages: 2, usd: 0.1, unpriced_models: [], truncated: false } };
   assert.match(await line([row]), /^cost: about \$1\.40 /);
+});
+
+test('a run that was carried on: the earlier orchestrators are in the figure and named apart; one not known makes it "at least"', async () => {
+  const earlier = { sessions: 1, usd: 2, estimated_usd: null, unknown: 0, at_least: false };
+  assert.match(await line([claude('a', 0.25)], { earlier }), /^cost: total \$3\.25: orchestrator \$3\.00 \(this session \$1\.00, 1 earlier session \$2\.00\)/);
+  assert.match(await line([], { earlier: { ...earlier, usd: 0, estimated_usd: 2, at_least: true } }), /^cost: at least \$3\.00 .*1 earlier session at least \$2\.00 estimated/);
+  assert.match(await line([], { earlier: { ...earlier, usd: 0, unknown: 1, at_least: true } }), /^cost: at least \$1\.00 .*1 earlier session, cost not known/);
 });
 
 test('no cost known is "unknown", and a failed read is named', async () => {
