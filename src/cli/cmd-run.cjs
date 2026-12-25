@@ -306,7 +306,7 @@ async function run(ctx) {
       partial = await (ce ? runInteractiveOrchestrator : runOrchestrator)({
         core, runId: parsed.runId, dataDir,
         spec: {
-          worktree: parsed.worktree, promptText: carried.promptText, orchestratorDir,
+          worktree: parsed.worktree, promptText: carried.promptText, history: carried.history, orchestratorDir,
           model: parsed.model, allowedTools: parsed.allowedTools, effort: eff.effort, agentDefaults: parsed.agentDefaults,
           startupTimeoutMs: parsed.startup_timeout_ms, timeoutMs: parsed.timeout_ms,
           mcpToolTimeoutMs: parsed.mcp_tool_timeout_ms, pollMs: parsed.poll_ms, silentAfterMs: parsed.levers.silent_after_ms, // silentAfterMs: undefined unless the spec set it (orchestrator-silence.cjs: five minutes)

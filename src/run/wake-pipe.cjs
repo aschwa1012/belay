@@ -44,8 +44,8 @@ function wakePipeName(dataDir, runId, nonce) {
 const wakeId = (runId, ev) => `${runId}:${ev.worker_id}:${ev.event}:${ev.turn}:${ev.seq == null && ev.key != null ? ev.key : ev.seq}`;
 
 function startWakePublisher({
-  core, runId, notes = false, budgetWake = null, dataDir = null, pipeName, pollMs = 1000, isHeld = () => false, onRelease = null, heartbeatMs = HEARTBEAT_MS, now = () => Date.now(), deliveredFile = null, readBound = null, awakeTimer = null,
-}) {
+  core, runId, notes = false, budgetWake = null, dataDir = null, pipeName, pollMs = 1000, isHeld = () => false, onRelease = null, heartbeatMs = HEARTBEAT_MS, now = () => Date.now(), deliveredFile = null, readBound = null, awakeTimer = null, history = null,
+}) { // history: a run that goes on begins from what its earlier life left (run-history.cjs)
   if (!core || !core.worker || typeof core.worker.list !== 'function') throw new Error('startWakePublisher: core.worker.list is required');
   if (!runId) throw new Error('startWakePublisher: runId is required');
   if (!pipeName) throw new Error('startWakePublisher: pipeName is required');
@@ -60,9 +60,9 @@ function startWakePublisher({
   const queue = []; // derived while held
   const dropped = []; // wakes found but never published because the publisher stopped first; stop() and a pass that ends after it record them
   const stats = { polls: 0, errors: 0, published: 0, held_max: 0, last_error: null, released: [], replayed: 0 }; // released: claims given back undelivered when the publisher stopped; replayed: claimed lines sent past the retained cap, for the receipt
-  let baseline = {};
+  let baseline = history ? history.baseline : {};
   const deadPids = require('./dead-pids.cjs').createDeadPids({ graceMs: DEATH_GRACE_MS, adapterAlive: (pid) => !!pid && require('../core/lock.cjs').pidAlive(pid) });
-  const evalSeen = new Map(); // ADR 0058: release evaluations already carried by a wake
+  const evalSeen = history ? history.evalSeen : new Map(); // ADR 0058: release evaluations already carried by a wake
   const planned = require('./planned.cjs').createPlanned({ core, runId }); // whether the run has a plan, from the store: the same rule as the headless run and the adapter
   const noteWatcher = require('./note-wake.cjs').createNoteWatcher({ core, runId, enabled: !!notes }); // wave 4: a refuted note
   const callWatcher = require('./call-wake.cjs').createCallWatcher({ core, runId }); // a still_running integrate or task_evaluate

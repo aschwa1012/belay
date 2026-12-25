@@ -56,7 +56,12 @@ function diffWorkers({ prev, rows, runId, nowMs, graceMs, orphanGraceMs = graceM
       base = { turns: 0, state: deathIsNews ? 'starting' : row.state };
       next[row.id] = base;
     }
-    const justParked = base.state !== 'paused' && row.state === 'paused';
+    // A run that goes on (run-history.cjs): `old_pid` is the process this worker had in the earlier life. While the row still names it, an end of it is that
+    // life's: told only when it left a task without a worker (a worker with none is seen in `status`). Once it names another, the worker was started again,
+    // and whatever is said of that process is news, also when it reads as the old one ended.
+    const old = 'old_pid' in base && base.old_pid === (row.pid == null ? null : row.pid);
+    const was = 'old_pid' in base && !old ? null : base.state;
+    const justParked = was !== 'paused' && row.state === 'paused';
     // Fix round (finding 6), narrowed by build step 6i design item 1 (C2): a park reuses the ordinary
     // graceful stop, which can write an intermediate `stopping` row that already carries the interrupted
     // turn's bumped count. A `stopping` row with `park_turns` set (this park's own turns-at-acceptance,
@@ -86,7 +91,7 @@ function diffWorkers({ prev, rows, runId, nowMs, graceMs, orphanGraceMs = graceM
       if (errorOf(row, settledTurns)) ev.turn_error = row.turn_error;
       events.push(ev);
     }
-    if (base.state !== 'dead' && row.state === 'dead') {
+    if (was !== 'dead' && row.state === 'dead' && !(old && !(row.leases_released || []).length)) {
       events.push({
         worker_id: row.id, event: 'death', turn: turns, seq: row.seq,
         life: `${Number.isInteger(row.pid) ? row.pid : 0}:${row.pid_created == null ? 0 : row.pid_created}`, // the process this death ends: the key a second delivery path shares (run-digest.cjs lifeOf)
@@ -98,7 +103,7 @@ function diffWorkers({ prev, rows, runId, nowMs, graceMs, orphanGraceMs = graceM
     }
     // A stop the operator asked for (the row's stopped_by is set by the harness from the control pipe, never from a model's words) wakes once.
     // The orchestrator's own stop, belay's closes (retire, idle_stop, restart, run_close) and a park are not announced.
-    if (base.state !== 'stopped' && row.state === 'stopped' && row.stopped_by === 'operator') {
+    if (was !== 'stopped' && row.state === 'stopped' && row.stopped_by === 'operator') {
       events.push({ worker_id: row.id, event: 'operator_stop', turn: turns, seq: row.seq });
     }
     // ADR 0074 amendment 17: a live worker whose row says it went silent (silent-worker.cjs) wakes once for that silence, keyed by when it began.
@@ -108,7 +113,7 @@ function diffWorkers({ prev, rows, runId, nowMs, graceMs, orphanGraceMs = graceM
     // transition (starting -> running, running -> idle between Codex turns) is silent too: `idle`
     // wakes only through the turns-grew check above, never through a state-transition check of its
     // own.
-    const entry = { turns: settledTurns, state: row.state, ...(sil !== null ? { silent_since: sil } : {}) };
+    const entry = { turns: settledTurns, state: row.state, ...(old ? { old_pid: base.old_pid } : {}), ...(sil !== null ? { silent_since: sil } : {}) };
     // 5b-4: a non-terminal row whose pid this poll's own check found dead is a pending death until
     // the detector's row lands or the grace elapses. Not for a row that just reached `dead` or
     // `stopped` this very poll (its own event above is the record now, and a terminal row is never

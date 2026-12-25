@@ -110,7 +110,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
     // worker id for a wake), keyed by the parser's write index and removed by its own `answers_write`.
     // 5b fix round (review 2 finding 2): `wakesExpired` names a pendingWrites entry this run gave up
     // waiting on — see `expireStalePendingWrites` below.
-    wakes: [], wakesSuppressed: [], wakesExpired: [], baseline: {}, pendingWrites: [],
+    wakes: [], wakesSuppressed: [], wakesExpired: [], baseline: {}, pendingWrites: [], ...spec.history, // history: a run that goes on begins from what its earlier life left (run-history.cjs: baseline, evalSeen)
     stdinError: null,
   };
   // A write to a pipe the child has already closed fails as an asynchronous 'error' event, not a throw;
