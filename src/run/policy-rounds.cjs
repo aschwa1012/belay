@@ -10,7 +10,7 @@
 //   reask        a reviewer that released with no verdict is asked again, once per review (no round, a bound of its own)
 //   fix_conflict an integrate conflict goes to the builder of the conflicting task as a fix task (not a fix round: its own bound, max_conflict_rounds; conflict-fix.cjs)
 //   fix_checks   integration checks that failed go to the builder as a fix task (a round)
-//   fix_commit   a done hand-back with no commit past its base (or work left uncommitted) goes to the builder as a fix task (a round)
+//   fix_commit   a done hand-back with no commit past its base (or work left uncommitted) goes to the builder as a fix task (a round); a done fix left uncommitted too (no round: commit-fix.cjs)
 //   rerun_merge  a merge whose checks did not finish in the call's budget is checked again, only those, with a full budget (no round, once per integration)
 //   note_flaky   a pass on a retry is recorded as a fact (no round, no wake)
 // A round is counted on the work the chain began from, against the run's max_fix_rounds (and fix_hard_cap): the fix tasks (`repairs`) other than the plan's conflict fixes, and
@@ -43,6 +43,7 @@ const clean = (s, n) => String(s == null ? '' : s).replace(/[\x00-\x1f\x7f]+/g, 
 // A run that states neither lever gets the documented max_fix_rounds default (2): the rounds are never unbounded.
 const DEFAULT_MAX = 2;
 const CF = require('../core/conflict-fix.cjs');
+const COF = require('../core/commit-fix.cjs');
 const capsOf = (run) => {
   const hard = require('../core/hard-cap.cjs').declared(run); // the default cap nobody set is not a limit of the plan
   return { max: run && run.max_fix_rounds != null ? Number(run.max_fix_rounds) : (hard == null ? DEFAULT_MAX : null), hard, conflict: CF.maxOf(run) };
@@ -68,7 +69,7 @@ const stepRounds = (rf, rootId, only) => rf.steps.filter((s) => (only ? s.step =
 const chainTasks = (rf, rootId) => rf.tasks.filter((t) => t.repairs && !(t.follows_up && t.follows_up.root) && rootOf(t, rf.byId).id === rootId);
 const isConflictFix = (rf, t) => t.conflict_fix === true; // derived by the core on the task view (conflict-fix.cjs)
 const conflictTasks = (rf, rootId) => chainTasks(rf, rootId).filter((t) => isConflictFix(rf, t)).length;
-const fixTasks = (rf, rootId) => chainTasks(rf, rootId).filter((t) => !isConflictFix(rf, t)).length;
+const fixTasks = (rf, rootId) => chainTasks(rf, rootId).filter((t) => !isConflictFix(rf, t) && !COF.isFixAsk(t, rf.byId)).length;
 const conflictLeft = (rf, rootId) => conflictTasks(rf, rootId) < (rf.caps.conflict != null ? rf.caps.conflict : CF.DEFAULT_MAX_CONFLICT_ROUNDS);
 const used = (rf, rootId) => fixTasks(rf, rootId) + stepRounds(rf, rootId);
 const left = (rf, rootId) => { const u = used(rf, rootId); const { max, hard } = rf.caps; return (max == null || u < max) && (hard == null || u < hard); };
@@ -250,25 +251,49 @@ function mergeFixOf(rf, rootId) {
   const f = s ? rf.byId.get(s.row_ref.slice(5)) : null;
   return f && f.state === 'done' ? f : null;
 }
-// A done work whose judged head is its base (it committed nothing), or whose judged content is not all committed: integrate merges only a commit.
+// A done work whose judged head is its base (it committed nothing), or whose judged content is not all committed: integrate merges only a commit. Of a fix only the second is
+// read: its branch has the work's commits, and a fix may rightly change nothing. The ask itself (a commit fix) is never asked again.
 function noCommit(x) {
-  const r = x && x.results; const base = x && x.worktree && x.worktree.base_sha;
-  if (!x || x.state !== 'done' || x.repairs || isReviewTask(x) || !r || r.trigger !== 'release' || !x.handoff || !(Number(r.evaluated_at) >= Number(x.handoff.at))) return null;
+  const r = x && x.results; const base = x && !x.repairs && x.worktree && x.worktree.base_sha;
+  if (!x || x.state !== 'done' || COF.isCommitFix(x) || isReviewTask(x) || !r || r.trigger !== 'release' || !x.handoff || !(Number(r.evaluated_at) >= Number(x.handoff.at))) return null;
   if (base && r.head_sha === base) return `nothing new on your branch since ${String(base).slice(0, 8)}`;
   if (r.uncommitted === true) return `uncommitted changes (${(r.uncommitted_paths || []).slice(0, 3).join(', ')})`;
   return null;
 }
-const commitFixOf = (rf, x) => { const s = rf.steps.filter((k) => k.step === 'fix_commit' && k.task_id === x.id && (k.outcome === 'done' || k.outcome === 'superseded') && /^task:/.test(k.row_ref || '')).pop(); return s ? rf.byId.get(s.row_ref.slice(5)) : null; };
-// Review and merge of such a work wait until its commit fix is done.
-const commitHeld = (x, rf) => !!noCommit(x) && !(commitFixOf(rf, x) && commitFixOf(rf, x).state === 'done');
-// -> { step: 'fix_commit', worker, spec } | { cap: true, ... } | null; taken once per work (the fix task is the round, a `repairs` row).
+// The step is claimed on the task it asks about (its trigger); for a fix its `task_id` is the root work, as for every other fix task.
+const asksOf = (rf, x) => rf.steps.filter((s) => s.step === 'fix_commit' && (s.trigger_id || s.task_id) === x.id && !reopened(s));
+// The ask made for `x`: the task an ended step names, else by its own origin (a step that ended in an exception, or was put back before it handed the ask over, has written it too).
+const commitFixOf = (rf, x) => { const s = asksOf(rf, x).filter((k) => (k.outcome === 'done' || k.outcome === 'superseded') && /^task:/.test(k.row_ref || '')).pop(); return (s && rf.byId.get(s.row_ref.slice(5))) || COF.askFor(rf.tasks, x.id); };
+// Whether the run has moved past a done fix, so it is not asked to commit any more: it is merged, a review judges it, or a later fix of the work stands (a run upgraded in the middle has such fixes).
+function movedPast(x, rf) {
+  if (x.integration && x.integration.state === 'merged') return true;
+  const root = rootIdOf(rf, x.id);
+  return rf.tasks.some((t) => t.id !== x.id && t.state !== 'cancelled' && (isReviewTask(t) ? (t.depends_on || []).includes(x.id)
+    : !!t.repairs && !COF.isCommitFix(t) && Number(t.created_seq) > Number(x.created_seq) && rootIdOf(rf, t.id) === root));
+}
+// Review and merge of such a work wait until its commit fix is done. A fix (`P`: its plan) waits only while the ask is owed or out: no plan to ask, or an ask that was cancelled or failed, holds nothing.
+function commitHeld(x, rf, P = null) {
+  if (!noCommit(x)) return false;
+  const f = commitFixOf(rf, x);
+  if (!x.repairs) return !(f && f.state === 'done');
+  if (movedPast(x, rf)) return false;
+  if (f) return f.state !== 'done' && f.state !== 'cancelled';
+  const taken = asksOf(rf, x);
+  return taken.length ? taken.some((s) => s.outcome === 'started') : !!P && P.fix === 'builder';
+}
+// The done fix of work `x` that waits for its commit, or null. `planOf(task)`: the task's plan or null.
+const heldFixOf = (x, rf, planOf) => rf.tasks.find((t) => t.repairs && t.state === 'done' && rootIdOf(rf, t.id) === x.id && commitHeld(t, rf, planOf(t))) || null;
+// What the ask says of files a check or test left or changed. The commit comes first, so that git restore cannot lose the builder's own edits, and a tracked file is never deleted.
+// A Codex worker is told something else (policy-rounds-run.cjs CODEX_WORDS): belay commits its whole tree.
+const LEFTOVERS = 'Commit everything that is yours first. Then look at what git status still lists. A tracked file that only a check or test changed: put it back with git restore <file>, never delete it. A new file: delete it only if your own run of a check just created it. If you are not sure about a file, leave it as it is and name it in your hand-back.';
+// -> { step: 'fix_commit', worker, spec } | { cap: true, ... } | null; taken once per work (the fix task is the round, a `repairs` row) and once per fix (no round).
 function commitAction(x, P, rf) {
   const why = noCommit(x);
-  if (!why || P.fix !== 'builder' || rf.steps.some((s) => s.step === 'fix_commit' && s.task_id === x.id && !reopened(s))) return null;
-  if (!left(rf, x.id)) return capFact(rf, x.id, 'no commit since base', why);
-  return { step: 'fix_commit', worker: handBy(x), spec: `Task ${x.id} was handed back done, but ${why}: commit your work in your worktree (git add, git commit), run your checks, and release the task again.` };
+  if (!why || P.fix !== 'builder' || asksOf(rf, x).length || (x.repairs && movedPast(x, rf))) return null;
+  if (!x.repairs && !left(rf, x.id) && !COF.askFor(rf.tasks, x.id)) return capFact(rf, x.id, 'no commit since base', why); // an ask already written is its round: the retake hands it over (step-wait.cjs carry)
+  return { step: 'fix_commit', worker: handBy(x), spec: `Task ${x.id} was handed back done, but ${why}: commit your work in your worktree (git add, git commit), run your checks, and release the task again. ${LEFTOVERS}` };
 }
-const isMergeFix = (rf, t) => rf.steps.some((s) => MERGE_FIX_STEPS.has(s.step) && s.row_ref === `task:${t.id}`) || require('./step-wait.cjs').isMergeSideFix(t); // a merge fix still waiting to be handed over, or landed unnamed, is one too: by the task's own origin
+const isMergeFix = (rf, t) => rf.steps.some((s) => MERGE_FIX_STEPS.has(s.step) && s.row_ref === `task:${t.id}`) || COF.isCommitFix(t) || require('./step-wait.cjs').isMergeSideFix(t); // a merge fix still waiting to be handed over, or landed unnamed, is one too: by the task's own origin
 
 // The text of a merge-side fix task (the spec): belay's facts only.
 function mergeSpec(m, runId) {
@@ -314,4 +339,4 @@ function cutOff(unread, workers, inHand, recorded) {
     .map((t) => ({ id: `cut:${t.id}:${t.handoff.at}`, cut: true, kind: 'release_failed', code: t.handoff.commit && t.handoff.commit.error ? 'E_COMMIT' : 'E_NOT_STARTED', task_id: t.id, worker_id: t.handoff.by, run_id: t.run_id, written_at: Number(t.handoff.at), seq: Number(t.seq) || 0, message: JSON.stringify({ by: 'the worker ended before its hand-back was evaluated', seq: Number(t.seq) || 0 }) }));
 }
 
-module.exports = { rootIdOf, rerunMergeAction, headRow, blamedOf, failedTask, fixingPlan, conflictTasks, waitingIds, redOf, RERUN_STEPS, commitAction, commitHeld, noCommit, readFailures, ctxOf, capsOf, action, flakyDue, mergeAction, mergeFixOf, isMergeFix, mergeSpec, stepRounds, used, left, failing, checkName, ROUND_STEPS, MERGE_FIX_STEPS, SENDING, STEP_NAMES, REASK_MAX };
+module.exports = { rootIdOf, rerunMergeAction, headRow, blamedOf, failedTask, fixingPlan, conflictTasks, waitingIds, redOf, RERUN_STEPS, commitAction, commitHeld, heldFixOf, noCommit, LEFTOVERS, readFailures, ctxOf, capsOf, action, flakyDue, mergeAction, mergeFixOf, isMergeFix, mergeSpec, stepRounds, used, left, failing, checkName, ROUND_STEPS, MERGE_FIX_STEPS, SENDING, STEP_NAMES, REASK_MAX };

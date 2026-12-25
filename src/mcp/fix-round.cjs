@@ -18,7 +18,8 @@ function of(work, tasks) {
   if (!work || work.repairs || isReview(work)) return null;
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const rootOf = (t) => { for (let n = 0; t.repairs && byId.has(t.repairs) && n < 100; n++) t = byId.get(t.repairs); return t.id; };
-  const fixes = tasks.filter((t) => t.repairs && t.state !== 'cancelled' && !isReview(t) && rootOf(t) === work.id);
+  const { isFixAsk } = require('../core/commit-fix.cjs'); // the ask to commit a fix is not a newer fix: the row keeps naming the fix and the refutation it answers
+  const fixes = tasks.filter((t) => t.repairs && t.state !== 'cancelled' && !isReview(t) && rootOf(t) === work.id && !isFixAsk(t, byId));
   if (!fixes.length) return null;
   const chain = new Set([work.id, ...fixes.map((f) => f.id)]);
   // Every fix repairs the original work, so a later round is told by what it waits for: a fix that depends on another fix is newer than it, handed back or not.

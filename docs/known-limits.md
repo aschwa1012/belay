@@ -107,6 +107,7 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
 ## Plans
 
 - **The plan's fix rounds stop at a limit.** After `max_fix_rounds` fix rounds (two per task by default) the plan makes no more and wakes the orchestrator, which decides whether another round is worth it. Fixes for a merge conflict count apart, at most `max_conflict_rounds` per task (three by default).
+- **Files that a check leaves behind can still stop a merge.** If a check leaves files in the task's folder that git does not ignore, the merge is still refused, and the refusal names the task.
 - **An exception halts the plan for that task.** When belay wakes the orchestrator about a task, it takes no more steps on that task until the orchestrator acts on it or amends its plan.
 - **An early evaluation leaves the plan.** A task the orchestrator evaluates before its worker hands back is outside the plan: the orchestrator is woken and does its review and merge itself. A task it assigns by hand only skips the plan's build step; the plan still reviews, fixes and merges it.
 - **A worker spawned by hand is not stopped when its work is done**, unless the run sets `stop_idle_on_done`. A worker the plan spawned is stopped once its work is merged or cancelled.

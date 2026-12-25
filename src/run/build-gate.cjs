@@ -135,6 +135,8 @@ function mergeBlock(x, ctx) {
   const missing = x.review.panel && x.review.panel.pending ? `; waiting for review ${x.review.panel.pending.join(', ')}, which ${x.review.panel.pending.length === 1 ? 'has' : 'have'} not answered` : x.review.unreviewed_fix ? `; fix ${x.review.unreviewed_fix} has no review: review it (a review that depends_on the fix), or merge by hand` : ''; // a work with several reviews holds when every one holds; a fix made by hand is covered by no review yet
   if (x.review.state !== 'holds') return { code: 'review_not_holding', text: `${x.review.state === 'refuted' ? 'its review refuted it: its builder fixes it first' : `its review is ${x.review.state}`}${missing}` };
   if (isMerged(x) && !(mf && !isMerged(mf)) && !unmergedFixOf(x, ctx, mf)) return { code: 'merged', text: 'merged' };
+  const hf = rf ? RF.heldFixOf(x, rf, (t) => PW.policyOf(t, ctx.byId)) : null; // a fix left uncommitted would be refused by the merge: its builder commits it first
+  if (hf) return { code: 'no_commit', task: hf.id, text: `fix ${hf.id} was handed back with ${RF.noCommit(hf)}; its builder is asked to commit` };
   const short = require('./review-panel.cjs').shortOf(x, PW.policyOf(x, ctx.byId), ctx.byId, PW); // a plan that lists reviewers: never fewer holding reviews by different workers than it lists, whatever the claims say
   if (short) return { code: 'reviews_short', text: shortText(short) };
   const R = ctx.byId.get(x.review.review_id);

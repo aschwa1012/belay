@@ -51,7 +51,7 @@ function carriage(snap, { executable = false } = {}) {
     redHead = red;
     const held = [];
     if (red) held.push({ root: red.root, all: true });
-    for (const x of mine(tasks, runId)) if (RF.commitHeld(x, rf)) held.push({ root: x.id, all: false });
+    for (const x of mine(tasks, runId)) if (RF.commitHeld(x, rf, x.repairs ? PW.policyOf(x, byId) : null)) held.push({ root: PW.rootOf(x, byId).id, all: false });
     if (held.length) {
       const rootId = (id) => (byId.get(id) ? PW.rootOf(byId.get(id), byId).id : id);
       const live = [...(snap.steps || []).filter((st) => st.run_id === runId && st.outcome === 'started' && ROUNDS.has(st.step)).map((st) => rootId(st.task_id)),

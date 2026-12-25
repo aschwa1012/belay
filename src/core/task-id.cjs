@@ -1,6 +1,6 @@
 'use strict';
 // task-id.cjs — the id of a task that belay makes itself, read from the work it belongs to instead of a random one:
-//   <work>-fix-N, <work>-conflict-N (a fix the plan made for a merge conflict), <work>-followup-N, <work>-review (then -review-2, ...).
+//   <work>-fix-N, <work>-conflict-N (a fix the plan made for a merge conflict), <work>-commit-N (the ask to commit a fix, commit-fix.cjs), <work>-followup-N, <work>-review (then -review-2, ...).
 // <work> is the root of the work: a fix of a fix is <root>-fix-2, a follow-up is <root>-followup-N, a review of a fix is <fix id>-review.
 // A task made by hand with no `id` and none of these relations keeps a generated id. Pure but for reading the store.
 //
@@ -34,7 +34,8 @@ function kindOf(E, caller, args, own) {
   if (own && own.follows_up && typeof own.follows_up.root === 'string') return { kind: 'followup', work: own.follows_up.root };
   if (typeof args.repairs === 'string' && args.repairs) {
     const claim = require('./policy-stamp.cjs').openClaim(E, caller);
-    return { kind: claim && claim.step === 'fix_conflict' ? 'conflict' : 'fix', work: rootOf(E.store, args.repairs) };
+    const ask = require('./commit-fix.cjs').claimAsksFix(claim, (id) => rows.current(E.store, 'task', id));
+    return { kind: claim && claim.step === 'fix_conflict' ? 'conflict' : ask ? 'commit' : 'fix', work: rootOf(E.store, args.repairs) };
   }
   const dep = Array.isArray(args.depends_on) && args.depends_on.length === 1 ? args.depends_on[0] : null;
   if (args.acceptance && args.acceptance.verdict === true && typeof dep === 'string' && dep) return { kind: 'review', work: dep };
