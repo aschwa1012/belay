@@ -71,7 +71,9 @@ function patchKey(text) {
   return crypto.createHash('sha1').update(out.join('\n').trim()).digest('hex');
 }
 
-const DIFF = ['--no-color', '--no-renames', '--binary']; // --binary: a binary change carries its bytes, not the line "Binary files differ"
+// --binary: a binary change carries its bytes, not the line "Binary files differ". --submodule=short: the same form in the diff and the log,
+// whatever diff.submodule says, and no second diff inside the submodule.
+const DIFF = ['--no-color', '--no-renames', '--binary', '--submodule=short'];
 
 // Does one commit of the target since the fork point carry the branch's whole change?
 async function samePatch(repo, target, sha) {
