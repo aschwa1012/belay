@@ -321,7 +321,7 @@ This leaves your data. Remove it by hand if you want it gone:
 
 **`MCP server(s) the user excluded are present: <name>`.** A server named in `exclude.mcp_servers` still connected. A server that a plugin brings may not be stopped by its own name (not measured): exclude the plugin. Or take the name out of `exclude`.
 
-**An MCP server or hook works in your own sessions but not in a run.** With `worker_surface` set to `locked`, none of yours load. Otherwise it may read a variable from your shell that belay does not pass on. Put the key itself, not `${NAME}`, in the server's own `env` entry in your user-level configuration, never in a `.mcp.json` you commit. [Known limits](docs/known-limits.md) has the other ways, and what each one exposes.
+**An MCP server or hook works in your own sessions but not in a run.** With `worker_surface` set to `locked`, none of yours load. Otherwise it may read a variable from your shell that belay does not pass on. Name the variable with `belay settings pass_env <NAME>` and start the run again; every worker can then read it. To keep the key from the agents' shells, put the key itself, not `${NAME}`, in the server's own `env` entry in your user-level configuration, never in a `.mcp.json` you commit. [Known limits](docs/known-limits.md) has the other ways, and what each one exposes.
 
 **`worker_spawn: connector(s) <name> are not allowed for this worker` (`E_CONNECTOR_NOT_ALLOWED`).** The orchestrator asked for a connector that the config's list for that worker type does not include. A spawn may narrow the list, never widen it. Add the connector to that type's `connectors` if it has one, otherwise to `workers.connectors`, and start again, or have the orchestrator leave it out.
 

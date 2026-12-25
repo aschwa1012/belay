@@ -54,7 +54,7 @@ test('a failed check that names a held variable, or whose project does, says wha
   assert.match(read.detail.held_back, /belay settings pass_env ZZ_FAKE_API_KEY/);
   assert.strictEqual(read.detail.stderr_tail.trim(), '401', 'the check\'s own last line stays the last line');
   assert.ok(!JSON.stringify([named, read]).includes(VALUE));
-  assert.match(await P.startLine(repo), /pass_env ZZ_FAKE_API_KEY/);
+  assert.match((await P.startLines({ defaults: { types: {}, surface: 'locked' }, dir: repo })).join('\n'), /pass_env ZZ_FAKE_API_KEY/);
 });
 
 test('a git hook does not get a held variable, and its failure says what to set', async () => {
