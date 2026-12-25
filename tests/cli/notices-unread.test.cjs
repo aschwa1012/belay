@@ -37,5 +37,10 @@ test('with the memory reads refused, the other notices are answered and the gap 
     assert.strictEqual(r.json.not_read.cause, 'root_in_window');
     assert.match(r.text.replace(/\s+/g, ' '), /NOT READ: notes.*Start menu/);
     assert.strictEqual(asked.length, 1, 'a refused check is not asked again in the same command');
+    const quick = await N.run({ argv: [RUN, '--without-notes'], cwd: ROOT, dataDir, dataDirGiven: true });
+    assert.strictEqual(asked.length, 1, '--without-notes asks for nothing that needs the check');
+    assert.deepStrictEqual(quick.json.events.map((e) => e.kind), ['worker_dead']);
+    assert.strictEqual(quick.json.not_read, undefined, 'left out on purpose is not a failed read');
+    assert.ok(quick.json.left_out.kinds.includes('notes_held'));
   } finally { if (read) proto._read = read; cleanup(dir); }
 });

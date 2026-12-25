@@ -58,9 +58,9 @@ test('a headless run with settings due: every part is read once, in order, with 
 
 test('the run id the panel names goes to every read, and agents is not asked for another', async () => {
   const f = fakes({ agents: ok(AGENTS()), notices: ok({ events: [] }) });
-  await go(['r-9', '--tail', '50'], f);
+  await go(['r-9', '--tail', '50', '--without-notes'], f);
   assert.deepStrictEqual(f.calls[0].argv, ['r-9']);
-  assert.deepStrictEqual(f.calls[1].argv, ['r-9']);
+  assert.deepStrictEqual(f.calls[1].argv, ['r-9', '--without-notes'], 'the notices read alone is told to leave the notes out');
   assert.deepStrictEqual(f.calls[2].argv, ['r-9', '--tail', '50']);
 });
 
@@ -187,7 +187,7 @@ test('no option reaches a write: an unknown or write-shaped flag is a usage erro
   }
   assert.strictEqual(f.calls.length, 0, 'none of them read anything');
   // Every flag the parser knows, and what each does: none of them is a verb or a path to write.
-  const known = ['--dir', '--tail', '--prev-mode', '--prev-run', '--fixed', '--settings'];
+  const known = ['--dir', '--tail', '--prev-mode', '--prev-run', '--fixed', '--settings', '--without-notes'];
   const src = require('node:fs').readFileSync(require.resolve('../../src/cli/cmd-panel-read.cjs'), 'utf8');
   const named = [...src.matchAll(/a === '(--[a-z-]+)'/g)].map((m) => m[1]).sort();
   assert.deepStrictEqual(named, [...known].sort(), 'the parser names exactly these flags');

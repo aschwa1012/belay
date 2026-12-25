@@ -4,7 +4,7 @@
 import type { BelayAgent, BelayHeld, BelayReadIssue, BelayPanelSnap, BelayPanelWatch } from '../../types/index'
 import { countAwaiting, normAwaiting, normHeld } from './held'
 import { DEFAULT_SETTINGS, normAgents, normNotices, normTranscript, parseMemoryNotice, parseSettings, heavyConfigured, type AgentsRead } from './model'
-import { noticesUnread } from './unread'
+import { leftOutKinds, noticesUnread } from './unread'
 
 export type RunFile = { role: string; runId: string; dataDir: string; cli: string; node: string; orchDir: string | null }
 export type RunFileRead = { file: RunFile } | { error: string }
@@ -98,7 +98,7 @@ export function parseRan(args: string[], r: { exitCode: number; stdout: string }
 export function fatalSnapshot(message: string, runId: string | null, now: number): BelayPanelSnap {
   return {
     fetchedAt: now, runId, mode: null, runState: null, stale: false, fatal: message, transcriptOk: false, transcriptAt: null,
-    startedAtMs: null, pausedAtMs: null, frozenAtMs: null, endedAtMs: null, tasks: null, maxFixRounds: null, fixHardCap: null, fixHardCapSource: null, embedder: null, retrievalModels: [], agents: [], footer: null, notices: [], noticesUnread: noticesUnread(null, null), held: null, transcript: null,
+    startedAtMs: null, pausedAtMs: null, frozenAtMs: null, endedAtMs: null, tasks: null, maxFixRounds: null, fixHardCap: null, fixHardCapSource: null, embedder: null, retrievalModels: [], agents: [], footer: null, notices: [], noticesUnread: noticesUnread(null, null), notesAt: null, held: null, transcript: null,
     settings: DEFAULT_SETTINGS, memoryNotice: null, memWanted: false, errors: [], readIssues: [], goodAt: null,
   }
 }
@@ -152,7 +152,9 @@ export function buildSnapshot(p: Parts): BelayPanelSnap {
   const stale = ag === null
   if (ag && ag.runId === null && p.watch.runId === null) errors.push('no belay run found (this session\'s directory has no belay store, or the store has no runs)')
   const nj = take(p.notices, 'notices') // null: the round was cut short by a timeout, so the earlier notices stand
-  const notices = nj !== undefined ? normNotices(nj) : (prev?.notices ?? [])
+  const left = leftOutKinds(nj) // the kinds this round left out on purpose: those of the last full read stand, in their place by time
+  const notices = nj === undefined ? (prev?.notices ?? []) : !left ? normNotices(nj)
+    : [...normNotices(nj), ...(prev?.notices ?? []).filter(n => left.includes(n.kind))].sort((a, b) => (a.ts ?? Number.MAX_VALUE) - (b.ts ?? Number.MAX_VALUE))
   const unread = noticesUnread(p.notices, prev)
   const notesRead = nj !== undefined && unread === null // the held line comes from the notes: without them the earlier one stands
   // belay-run.json means this is the orchestrator's own window; otherwise the run's mode, null when unknown.
@@ -172,6 +174,12 @@ export function buildSnapshot(p: Parts): BelayPanelSnap {
     }
   }
   const aw = take(p.awaiting ?? null, 'awaiting list')
+  const held = left ? (prev?.held ?? null) : heldWith(notesRead ? normHeld(nj) : (prev?.held ?? null), aw, prev?.held ?? null, p.now)
+  // A full read that failed, or whose list of waiting notes did not come, is asked for again by the next round, not a minute later. So is one whose
+  // notes could not be read with no `cause`; a cause is the check's own refusal of this terminal, which the next round would only get again.
+  const listMissing = notesRead && !left && (held?.awaiting ?? 0) > 0 && aw === undefined
+  const gap = (nj as { not_read?: { cause?: unknown } } | null | undefined)?.not_read
+  const notesAt = nj === undefined || listMissing || (gap && !gap.cause) ? null : left ? (prev?.notesAt ?? null) : p.now
   const sj = take(p.settings, 'settings')
   const settings = sj !== undefined ? parseSettings(sj) : (prev?.settings ?? DEFAULT_SETTINGS)
   // The settings read sees the config file only. A run answers for itself (its launch recorded the notice, or none: notes on, notes
@@ -202,7 +210,7 @@ export function buildSnapshot(p: Parts): BelayPanelSnap {
     retrievalModels: ag ? ag.retrievalModels : (prev?.retrievalModels ?? []),
     agents: ag ? ag.agents : (prev?.agents ?? []),
     footer: ag ? ag.footer : (prev?.footer ?? null),
-    notices, noticesUnread: unread, held: heldWith(notesRead ? normHeld(nj) : (prev?.held ?? null), aw, prev?.held ?? null, p.now), transcript, settings, memoryNotice,
+    notices, noticesUnread: unread, notesAt, held, transcript, settings, memoryNotice,
     memWanted: sj !== undefined ? heavyConfigured(sj) : (prev?.memWanted ?? false), errors, readIssues, goodAt: readIssues.length ? (prev?.goodAt ?? null) : p.now,
   }
 }
@@ -218,6 +226,11 @@ export function refreshEvery(open: boolean, runState: BelayPanelSnap['runState']
   if (runState === 'ended' || runState === 'dead') return ENDED_EVERY_MS
   return open ? PANE_EVERY_MS : BAND_EVERY_MS
 }
+
+// How often a round reads the notes too. While a run is live, a read of the notes makes its store owner check who asks, by listing every network connection
+// and process of the host (about a second), so the rounds between leave them out. An action in the panel asks for them at once (index.tsx readNow).
+export const NOTES_EVERY_MS = 60000
+export const notesDue = (prev: BelayPanelSnap | null, now: number): boolean => !prev || prev.notesAt == null || now - prev.notesAt >= NOTES_EVERY_MS || now < prev.notesAt
 
 export type RoundParts = Pick<Parts, 'agents' | 'notices' | 'transcript' | 'settings' | 'awaiting'>
 
