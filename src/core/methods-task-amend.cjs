@@ -112,7 +112,32 @@ function treeOf(E, id, runTop, caller) {
   return { ...rec, inherited_from: rec.inherited_from || src.id };
 }
 
+// Where a task made with `tree_of` and no `base` starts: the newest commit in the tree that finished work on its branch was judged on, so that work's files
+// are not charged to the new task. Never the head itself: a cancelled task's commits, or commits nobody judged, stay the new task's to answer for, since
+// its merge takes them. Finished work is a start only when it is merged or its review holds: neither can be taken back. A review still open or refuted, or a
+// plan, can be withdrawn after the new task is made, and its merge would then take work nobody looked at. -> the arguments, with `base` when one is found.
+// A task a policy step makes states its own base or keeps the tree's, and a review is judged on its verdict: both are left as they are.
+async function withBase(E, caller, args) {
+  if (typeof args.tree_of !== 'string' || args.base != null || (args.acceptance && args.acceptance.verdict === true)) return args;
+  if (require('./policy-stamp.cjs').stepOf(caller) !== null) return args;
+  const src = rows.current(E.store, 'task', args.tree_of);
+  const rec = src && require('./methods-worktree.cjs').active(src);
+  if (!rec || !rec.branch || !rec.base_sha) return args;
+  const J = require('./judged.cjs'), TD = require('./task-derived.cjs');
+  const ctx = TD.context(E);
+  const settled = J.onBranch(E, src).filter((t) => {
+    if (t.acceptance && t.acceptance.verdict === true) return false;
+    const d = TD.of(t, ctx);
+    return (d.review && d.review.state === 'holds') || (d.integration && d.integration.state === 'merged');
+  }).map(J.judgedOf);
+  if (!settled.length) return args;
+  const trees = new Set(settled.map((j) => j.tree).filter(Boolean)), heads = new Set(settled.filter((j) => !j.tree).map((j) => j.head)); // as judged.cjs commitOf: the content, or an old row's head
+  const log = await require('./git.cjs').run(rec.path, ['log', '--topo-order', '--format=%H %T', 'HEAD', `^${rec.base_sha}`, '--']);
+  const hit = log.ok ? log.stdout.split('\n').map((l) => l.trim().split(' ')).find(([sha, tree]) => heads.has(sha) || trees.has(tree)) : null; // not readable: the tree's own base, as before
+  return hit ? { ...args, base: hit[0] } : args;
+}
+
 // The run's repository for a tree_of check, read before task.create reads anything else (it runs git).
 const runRepo = (E, caller) => require('./methods-worktree.cjs').repoOf(E, caller, undefined, 'task.create tree_of');
 
-module.exports = { amend, treeOf, runRepo, checkAcceptance };
+module.exports = { amend, treeOf, withBase, runRepo, checkAcceptance };
