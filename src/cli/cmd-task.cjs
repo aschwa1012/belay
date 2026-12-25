@@ -40,7 +40,13 @@ function parseAssignArgs(argv) {
   return { taskId: rest[0], workerId: rest[1], ttlMs };
 }
 
+// The answer, then the other work of the previous holder whose checks were cut when it had to be stopped.
 function renderText(receipt) {
+  const s = receipt.previous_holder;
+  return assignText(receipt) + (s ? require('./not-checked.cjs').line(s.not_checked, s.how === 'stopped') : '');
+}
+
+function assignText(receipt) {
   if (!receipt.assigned) return `belay task assign: ${receipt.reason || receipt.error.message}\n`;
   const l = receipt.new_lease;
   const s = receipt.previous_holder;

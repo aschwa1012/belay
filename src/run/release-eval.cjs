@@ -149,18 +149,19 @@ function recordFailure(ctx, w, taskId, code, message, turn, extra = null) {
   }).catch(() => {});
 }
 
+const moved = (ev) => (ev.operatorMove ? { operator_move: true } : null); // the stop came from a task the operator moved (stand-down.cjs): the one cancel that wakes
 async function run(w, ctx, ev) {
   const core = ctx.core;
   const out = [];
   // One evaluation at a time per worker, in order: a hand-back released while this runs joins ev.task_ids (startRelease).
   for (ev.next = 0; ev.next < ev.task_ids.length; ev.next += 1) {
     const t = { id: ev.task_ids[ev.next] };
-    if (ev.cancelled) { out.push({ task_id: t.id, cancelled: true, by: ev.cancelled }); recordFailure(ctx, w, t.id, 'E_CANCELLED', ev.cancelled, ev.turn); continue; }
+    if (ev.cancelled) { out.push({ task_id: t.id, cancelled: true, by: ev.cancelled }); recordFailure(ctx, w, t.id, 'E_CANCELLED', ev.cancelled, ev.turn, moved(ev)); continue; }
     try {
       if (w.substrate === 'codex') { // Codex cannot commit in its sandbox: belay does, before the hand-back is judged
         const c = await require('./handback-commit.cjs').handBack(w, ctx, t.id, ev);
         if (c && c.made === false && c.error) { // nothing was committed that should have been: the work is not judged as if it were, and the task stays released
-          if (ev.cancelled) { out.push({ task_id: t.id, cancelled: true, by: ev.cancelled }); recordFailure(ctx, w, t.id, 'E_CANCELLED', ev.cancelled, ev.turn); continue; } // a stop ended the commit: that is the cancel, not a refusal
+          if (ev.cancelled) { out.push({ task_id: t.id, cancelled: true, by: ev.cancelled }); recordFailure(ctx, w, t.id, 'E_CANCELLED', ev.cancelled, ev.turn, moved(ev)); continue; } // a stop ended the commit: that is the cancel, not a refusal
           const words = gitWords(c.error); // the recorded reason is git's first line, shortened and cleaned: the wake quotes it
           recordFailure(ctx, w, t.id, 'E_COMMIT', words, ev.turn, c.reason ? { why: String(c.reason).slice(0, 20) } : null);
           out.push({ task_id: t.id, error: 'E_COMMIT', message: String(c.error).slice(0, 200), reason: words, commit_why: c.reason || null, worker_id: w.id });
@@ -180,7 +181,7 @@ async function run(w, ctx, ev) {
       if (row.state === 'done' && ctx.stopIdleOnDone && ctx.manager && !ev.cancelled) { out[out.length - 1].stop_idle_on_done = true; w.idleStopOwed = row; }
     } catch (e) {
       const reason = e && e.detail && e.detail.reassigned ? 'the task was re-assigned while its checks ran' : (e && e.message) || e;
-      recordFailure(ctx, w, t.id, e && e.detail && e.detail.cancelled ? 'E_CANCELLED' : (e && e.code) || 'E_INTERNAL', reason, ev.turn);
+      recordFailure(ctx, w, t.id, e && e.detail && e.detail.cancelled ? 'E_CANCELLED' : (e && e.code) || 'E_INTERNAL', reason, ev.turn, moved(ev));
       out.push(e && e.detail && e.detail.cancelled ? { task_id: t.id, cancelled: true, by: e.detail.by || ev.cancelled }
         : { task_id: t.id, error: (e && e.code) || 'E_INTERNAL', message: String(reason).slice(0, 200) });
     }
@@ -322,7 +323,7 @@ function turnEndText(head, tail, evs, evaluating) {
 async function enrichWakes(core, runId, events, seen, { holdMs = 0, now = Date.now, workers = null, dataDir = null, activity = null, forecaster = forecastTask, exitCeilingMs = FORECAST_EXIT_CEILING_MS, log = (m) => process.stderr.write(`${m}\n`) } = {}) {
   const pending = seen.pending || (seen.pending = new Map());
   const held = seen.held || (seen.held = new Map());
-  if (!events.some((e) => e.event === 'turn_end' || e.event === 'death' || e.event === 'silent') && !pending.size && !held.size && !(seen.deathHeld && seen.deathHeld.size) && !(seen.silentHeld && seen.silentHeld.size)) return events;
+  if (!events.some((e) => ['turn_end', 'death', 'silent', 'operator_stop'].includes(e.event)) && !pending.size && !held.size && !(seen.deathHeld && seen.deathHeld.size) && !(seen.silentHeld && seen.silentHeld.size)) return events;
   let tasks = null;
   try { tasks = ((await core.task.list({})) || {}).tasks || []; } catch { /* nothing is attached and nothing lands this poll */ }
   if (!tasks) { TH.unread(seen, events); const flushed = [...held.values()].map((h) => h.ev).concat([...(seen.deathHeld || new Map()).values(), ...(seen.silentHeld || new Map()).values()].map((h) => h.ev)); held.clear(); if (seen.deathHeld) seen.deathHeld.clear(); if (seen.silentHeld) seen.silentHeld.clear(); return flushed.concat(events); }
@@ -368,7 +369,8 @@ async function enrichWakes(core, runId, events, seen, { holdMs = 0, now = Date.n
   // A failure ends the attempt of its own turn: a hand-back gets a new attempt after every cancel or error, so a failure from an earlier turn
   // (stale, not yet read) is not this attempt's. `turn` is the turn_end turn the attempt belongs to.
   const failedOf = (t, turn) => t.handoff && fails.find((f) => f.task_id === t.id && !seen.failedIds.has(f.id) && Number(f.written_at) >= Number(t.handoff.at) && !(Number(f.turn) < Number(turn)));
-  const failure = (f) => { seen.failedIds.add(f.id); return f.code === 'E_CANCELLED' ? null : { task_id: f.task_id, error: f.code, seq: Number(f.seq) || 0, ...(f.code === 'E_COMMIT' ? commitFacts(f) : {}) }; }; // a cancel is the lifecycle call's own doing: no wake
+  const cutByMove = []; // told below in a wake of their own, under a plan too: the plan makes no cancelled evaluation up
+  const failure = (f) => { seen.failedIds.add(f.id); if (f.code === 'E_CANCELLED' && f.operator_move) cutByMove.push(f); return f.code === 'E_CANCELLED' ? null : { task_id: f.task_id, error: f.code, seq: Number(f.seq) || 0, ...(f.code === 'E_COMMIT' ? commitFacts(f) : {}) }; }; // a cancel is the lifecycle call's own doing: no wake
   const t0 = now();
   const liveWorkers = workers ? new Set(workers.filter((r) => r.run_id === runId && r.pid_alive === true && !["stopped", "dead", "paused"].includes(r.state)).map((r) => r.id)) : null;
   const out = [];
@@ -392,6 +394,7 @@ async function enrichWakes(core, runId, events, seen, { holdMs = 0, now = Date.n
     out.push(h.ev);
   };
   for (const ev of events) {
+    if (ev.event === 'operator_stop') require('./cut-checks.cjs').mark(ev, tasks.filter((t) => unevaluated(t, runId, ev.worker_id)), fails, held.get(ev.worker_id), pending); // the work whose checks the stop cut, under a plan too: nothing runs them again
     if (held.has(ev.worker_id)) release(ev.worker_id);
     if (ev.event !== 'turn_end') { out.push(ev); continue; }
     const evs = []; const ing = []; let sawPolicy = false; const took = []; const own = TH.handedBy(seen, tasks, runId, ev);
@@ -445,6 +448,7 @@ async function enrichWakes(core, runId, events, seen, { holdMs = 0, now = Date.n
       if (!taken(t)) { if (!follow.has(p.worker_id)) follow.set(p.worker_id, []); follow.get(p.worker_id).push({ task_id: id, error: 'E_NOT_STARTED', seq: Number(t.seq) || 0 }); }
     }
   }
+  out.push(...require('./cut-checks.cjs').movedWakes(cutByMove, (wid) => tasks.filter((t) => unevaluated(t, runId, wid)), fails, held, pending, WAKE_TEXT_MAX));
   for (const [wid, evs] of follow) {
     const head = `belay: worker ${wid}'s hand-back:`;
     const text = cut(`${head}${clause(evs, WAKE_TEXT_MAX - Buffer.byteLength(head, 'utf8'))}`, WAKE_TEXT_MAX);
@@ -466,9 +470,9 @@ function recordForecast(core, runId, t, fc) {
 // The release_failed events of this run, read only when a hand-back is awaiting its evaluation (nothing is read otherwise).
 async function releaseFailures(core, runId, seen, pending, held, events, tasks) {
   if (!seen.failedIds) seen.failedIds = new Set();
-  const awaiting = pending.size || held.size || (events.some((e) => e.event === 'turn_end') && tasks.some((t) => t.run_id === runId && t.state === 'released' && t.handoff));
+  const awaiting = pending.size || held.size || (events.some((e) => e.event === 'turn_end' || e.event === 'operator_stop') && tasks.some((t) => t.run_id === runId && t.state === 'released' && t.handoff));
   if (!awaiting || !core.memory || typeof core.memory.events !== 'function') return [];
-  try { return (((await core.memory.events({ run_id: runId, kinds: ['release_failed'] })) || {}).events || []).filter((e) => e.kind === 'release_failed').map((e) => { let m = {}; try { m = JSON.parse(e.message) || {}; } catch { /* no turn */ } return { ...e, turn: m.turn !== undefined ? m.turn : e.turn }; }); } catch { return []; }
+  try { return (((await core.memory.events({ run_id: runId, kinds: ['release_failed'] })) || {}).events || []).filter((e) => e.kind === 'release_failed').map((e) => { let m = {}; try { m = JSON.parse(e.message) || {}; } catch { /* no turn */ } return { ...e, turn: m.turn !== undefined ? m.turn : e.turn, operator_move: m.operator_move === true }; }); } catch { return []; }
 }
 
 // The headless idle close (orchestrator.cjs) holds while a watched evaluation runs for a worker of this run that is still live:
