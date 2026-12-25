@@ -288,22 +288,28 @@ async function readFailures(core, runId, tasks = null, inHand = null) {
   if (!core || !core.memory || typeof core.memory.events !== 'function') return [];
   let out;
   try { out = (((await core.memory.events({ run_id: runId, kinds: ['release_failed'] })) || {}).events || []).map((e) => ({ ...e, task_id: e.task_id || (Array.isArray(e.row_ids) ? e.row_ids[0] : null) })); } catch { return []; }
-  const unread = (tasks || []).filter((t) => t.run_id === runId && unreadHand(t, out));
+  const recordOf = (t) => out.filter((f) => f.task_id === t.id && Number(f.written_at) >= Number(t.handoff.at));
+  const unread = (tasks || []).filter((t) => t.run_id === runId && unreadHand(t) && recordOf(t).every((f) => BY_THE_END.has(f.code)));
   if (!unread.length || !core.worker || !core.worker.list) return out;
-  try { return out.concat(cutOff(unread, ((await core.worker.list({})) || {}).workers || [], inHand)); } catch { return out; } // unknown: asked again on the next read
+  let cut;
+  try { cut = cutOff(unread, ((await core.worker.list({})) || {}).workers || [], inHand, (t) => recordOf(t).length > 0); } catch { return out; } // unknown: asked again on the next read
+  const ids = new Set(cut.map((f) => f.task_id));
+  return out.filter((f) => !ids.has(f.task_id)).concat(cut); // one entry for such a hand-back: the end's own record gives way
 }
 
-// A hand-back that no evaluation has read and that has no failure record.
-const unreadHand = (t, fails) => t.state === 'released' && !!t.handoff && !t.handoff.stood_down && !(t.results && Number(t.results.evaluated_at) >= Number(t.handoff.at))
-  && !fails.some((f) => f.task_id === t.id && Number(f.written_at) >= Number(t.handoff.at));
+// A hand-back that no evaluation has read.
+const unreadHand = (t) => t.state === 'released' && !!t.handoff && !t.handoff.stood_down && !(t.results && Number(t.results.evaluated_at) >= Number(t.handoff.at));
+// The failure records that stopping a worker leaves on its hand-back: the evaluation cancelled, not begun, or lost with the store's owner. When it was the end of the run that
+// stopped the worker (`run_close`), they say no more than that the run ended, and the evaluation is made up too. After any other stop, and for a dead worker, a record is final.
+const BY_THE_END = new Set(['E_CANCELLED', 'E_NOT_STARTED', 'E_OWNER_LOST']);
 // The run manager evaluates a hand-back when its worker's turn ends. When the run ended or crashed before that, no turn end comes and nothing would. (A worker that
 // dies within the run is looked after by the run manager itself, late-handback.cjs.) `unread`: such hand-backs; `inHand(workerId)`: whether this process still evaluates for that worker. -> one entry
 // each, in the shape of a release_failed event, `cut: true`. A worker that may still run (any other state, a paused one, or no row) is waited for, and one that
 // the user or the orchestrator stopped is theirs: belay starts nothing on its work.
-const gone = (w) => w.state === 'dead' || (w.state === 'stopped' && w.stopped_by === 'run_close');
-function cutOff(unread, workers, inHand) {
+const closed = (w) => w.state === 'stopped' && w.stopped_by === 'run_close';
+function cutOff(unread, workers, inHand, recorded) {
   const byId = new Map(workers.map((w) => [w.id, w]));
-  return unread.filter((t) => { const w = byId.get(t.handoff.by); return !!w && gone(w) && !(inHand && inHand(w.id)); })
+  return unread.filter((t) => { const w = byId.get(t.handoff.by); return !!w && (closed(w) || (w.state === 'dead' && !recorded(t))) && !(inHand && inHand(w.id)); })
     .map((t) => ({ id: `cut:${t.id}:${t.handoff.at}`, cut: true, kind: 'release_failed', code: t.handoff.commit && t.handoff.commit.error ? 'E_COMMIT' : 'E_NOT_STARTED', task_id: t.id, worker_id: t.handoff.by, run_id: t.run_id, written_at: Number(t.handoff.at), seq: Number(t.seq) || 0, message: JSON.stringify({ by: 'the worker ended before its hand-back was evaluated', seq: Number(t.seq) || 0 }) }));
 }
 
