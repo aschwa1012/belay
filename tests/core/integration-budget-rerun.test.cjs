@@ -171,6 +171,27 @@ test('a checks-only call at the same head (evaluate: false, a passing extra chec
   assert.ok(RF.redOf(rf, planFor), 'still red');
 });
 
+test('an integrate that moves nothing clears a red head only when a time limit cut every failed check and each passed with a longer one', () => {
+  const cut = { ...bad, timed_out: true, timeout_ms: 120000 }, green = (c, timeout_ms) => ({ ...c, passed: true, timed_out: false, exit_code: 0, timeout_ms });
+  const red = (...checks) => row('i1', 30, checks);
+  const again = (checks) => row('i2', 60, checks, { began_seq: 60, acted_by: null, head_sha: 'h30', base_sha: 'h30' });
+  const Y = T('Y', { seq: 7, state: 'done', policy: PLAN, policy_rev: 1, handoff: { by: 'by', at: 1 }, results: rel(2), review: { state: 'holds', review_id: 'RY' } });
+  const RY = T('RY', { seq: 8, state: 'done', acceptance: { verdict: true }, depends_on: ['Y'], handoff: { by: 'rv', at: 3 }, results: rel(4) });
+  const fix = T('F', { seq: 9, state: 'released', repairs: 'X', acted_by: 'policy', trigger: { table: 'integration', id: 'i1', seq: 30 }, handoff: { by: 'bx', at: 50 } });
+  const answered = { ...claim('i1', 'task:F'), step: 'fix_checks' };
+  const merges = (ints) => { const s = snap(ints, [answered]); s.tasks.push(Y, RY, fix); return due(s).filter((c) => c.step === 'integrate').map((c) => c.task_id); };
+  assert.deepStrictEqual(merges([red(cut)]), [], 'held while the head is red');
+  assert.deepStrictEqual(merges([red(cut), again([green(cut, 600000)])]), ['Y'], 'the other held work is merged');
+  const other = { argv: ['node', 'other'], task_ids: ['X'], passed: false, exit_code: 1, timeout_ms: 120000 };
+  for (const [why, ints] of [
+    ['a check that failed by itself, repeated until it passes', [red({ ...bad, timeout_ms: 120000 }), again([green(bad, 600000)])]],
+    ['the same limit', [red(cut), again([green(cut, 120000)])]],
+    ['another check', [red(cut), again([green(other, 600000)])]],
+    ['a pass that was only reused', [red(cut), again([{ ...green(cut, 600000), reused_from: 'i0' }])]],
+    ['a real failure beside it', [red(cut, other), again([green(cut, 600000), green(other, 600000)])]],
+  ]) assert.deepStrictEqual(merges(ints), [], `still held: ${why}`);
+});
+
 test('a later merge that did not finish does not drop an earlier real failure\'s fix round', () => {
   const failed = row('i1', 30, [bad]);
   const later = row('i2', 60, [un], { began_seq: 60, task_ids: ['X', 'Y'] });

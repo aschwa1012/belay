@@ -66,7 +66,7 @@ If the merged head is red and the plan's own repair round (`fix_checks`) cannot 
 A task is made with `mcp__belay__task_create`:
 
 - `spec`: what is to be done, in plain words.
-- `acceptance`: the checks that prove the task done. `commands` is a list of `{ argv, cwd, timeout_ms }`, run in the task's tree (`cwd` is relative to it); the task is proven when every command exits 0. `files_within_owned: true` also requires every changed file to be in `files_owned`. `handoff: { required: ["findings", "summary"] }` passes when the hand-back's result carries each field (research needs no commands).
+- `acceptance`: the checks that prove the task done. `commands` is a list of `{ argv, cwd, timeout_ms }`, run in the task's tree (`cwd` is relative to it); the task is proven when every command exits 0. A command with no `timeout_ms` (milliseconds) is stopped after 120 s and counts as failed, in the run's merge checks too: set it for anything slower. `files_within_owned: true` also requires every changed file to be in `files_owned`. `handoff: { required: ["findings", "summary"] }` passes when the hand-back's result carries each field (research needs no commands).
 - `files_owned`: paths, relative to the tree, that the task may change.
 - `depends_on`: task ids that must be `done` first. Give one only for a real ordering (B needs A's code), never because two tasks own the same files.{{memory_queries_line}}
 - `worktree: true` makes the task's own tree before the task is written, and `tasks: [...]` creates up to 10 tasks in one call, all or nothing.

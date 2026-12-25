@@ -19,7 +19,7 @@ function nameOf(argv) {
   }
   return argv.slice(0, 3).join(' ');
 }
-const cmdOf = (c) => `${nameOf(c.argv)}${c.exit_code != null ? ` exit ${c.exit_code}` : ''}`;
+const cmdOf = (c) => `${nameOf(c.argv)} ${require('./failure-words.cjs').endOf(c)}`.trim();
 
 function reviewText(row, r) {
   const f = RW.reviewOf(row);

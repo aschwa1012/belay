@@ -341,8 +341,10 @@ async function runAcceptance(acceptance, worktree, filesOwned, { base, baseSourc
       checks.push({ kind: 'command', argv: c.argv, ...(c.run_level ? { run_level: true, not_finished: true } : {}), executable: false, exit_code: null, ms: 0, passed: false, detail: { cwd, reason: `not run: the evaluation's commands share a budget of ${budgetMs} ms and it was spent`, budget_ms: budgetMs } });
       continue;
     }
+    let roomLeft = left; // for the attempt that ran last
     const once = async (room) => {
       let mine = null;
+      roomLeft = room;
       const r = await require('./check-bash.cjs').runCheck(c.argv, cwd, Math.min(own, room), { links, keep: 'ends', register: 'check', activity: true, ...(cancel ? { onChild: (ch) => { mine = ch; cancel.live.add(ch); if (cancel.cancelled) killTree(ch); } } : {}) });
       if (mine) cancel.live.delete(mine);
       return r;
@@ -363,6 +365,7 @@ async function runAcceptance(acceptance, worktree, filesOwned, { base, baseSourc
       kind: 'command', argv: c.argv, ...(c.run_level ? { run_level: true } : {}), ...(c.run_level && r.timed_out && left < own ? { not_finished: true } : {}), executable: r.executable, exit_code: r.exit_code, ms: attempts.reduce((s, a) => s + a.ms, 0),
       passed: ok(r), ...(flaky ? { flaky: true } : {}), ...(concurrent.length ? { concurrent } : {}),
       detail: { cwd, timed_out: r.timed_out, signal: r.signal || null, tree_kill: r.tree_kill || null, pipes_dropped: r.pipes_dropped || null, spawn_error: r.spawn_error || null, ...outputTails(r), ...(r.held_back ? { held_back: r.held_back } : {}), stdout_bytes: r.stdout_bytes ?? null, stderr_bytes: r.stderr_bytes ?? null, ...(left < own ? { budget_capped_ms: left } : {}),
+        ...(r.timed_out && roomLeft >= own ? { timeout_ms: own, ...(Number(c.timeout_ms) > 0 ? {} : { default_timeout: true }) } : {}), // its own limit ended it: the one it states, or belay's default
         ...(attempts.length > 1 ? { attempts: attempts.map((a) => ({ exit_code: a.exit_code, timed_out: a.timed_out, ms: a.ms, ...(ok(a) ? {} : { stderr_tail: a.stderr.slice(-200) }) })) } : {}) },
     });
   }

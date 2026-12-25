@@ -35,4 +35,4 @@ function unrerun(integrations, runId) {
 // The words for the done wake: what happened, never "passed" for the check that did not run.
 const words = (list) => `halt lifted by hand, ${list.slice(0, 2).map((x) => x.name).join(', ')}${list.length > 2 ? ` and ${list.length - 2} more` : ''} not re-run`;
 
-module.exports = { unrerun, words };
+module.exports = { unrerun, words, ranAgain };
