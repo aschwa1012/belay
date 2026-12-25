@@ -5,7 +5,8 @@ import type { BelayNotice } from '../../types/index'
 import { arr, clean, str } from './model'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-/i
-const name = (id: string): string => (UUID.test(id) ? id.slice(0, 8) : clean(id, 40))
+// A task's id as the panel writes it: a generated one by its first 8 characters, a name the orchestrator chose whole.
+export const name = (id: string): string => (UUID.test(id) ? id.slice(0, 8) : clean(id, 40))
 const some = (xs: string[], n: number): string => `${xs.slice(0, n).join(', ')}${xs.length > n ? ` +${xs.length - n}` : ''}`
 const strings = (x: unknown): string[] => arr(x).map(v => str(v)).filter((v): v is string => v !== null)
 

@@ -124,7 +124,8 @@ function handSatisfied(items, mine) {
 const stepOwed = (it) => !it.sat.has(it.k) && !it.served.has(it.k);
 
 // The entry of the plan that backs the review held by `worker`: the entry whose step made a review that worker holds (found through the step log), else the entry that names it, else
-// none (a single entry is always the one). Never a guess at the first entry: a replacement of a listed reviewer is made from ITS entry.
+// none (a single entry is always the one). Never a guess at the first entry: a replacement of a listed reviewer is made from ITS entry. A review nobody holds (the death of its reviewer
+// released the lease) is the worker's its step gave it to.
 function entryOf(plan, steps, tasks, worker) {
   const { entries } = require('../core/review-entries.cjs');
   const es = entries(plan.review);
@@ -135,7 +136,7 @@ function entryOf(plan, steps, tasks, worker) {
     const r = byId.get(refOf(s));
     const prefix = r && r.depends_on && r.depends_on.length === 1 ? `${r.depends_on[0]}|review|` : null;
     const k = prefix && s.trigger_table === 'run' && String(s.trigger_id).startsWith(prefix) ? parseInt(String(s.trigger_id).slice(prefix.length), 10) : null;
-    if (k !== null && es[k] && (handBy(r) === worker || (r.lease && r.lease.holder === worker))) return es[k];
+    if (k !== null && es[k] && (handBy(r) === worker || (r.lease && r.lease.holder === worker) || (r.state === 'open' && !holderOf(r) && s.worker_id === worker))) return es[k];
   }
   return es.find((e) => e.worker === worker || (e.spawn && e.spawn.worker_id === worker)) || null;
 }

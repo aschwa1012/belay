@@ -45,7 +45,8 @@ async function create(E, caller, args, own = {}) {
     // A plan set or changed later: say what the plan now spawns for this task, as a create does.
     return args.policy !== undefined ? { ...amended, agents: require('./task-agents.cjs').of(E.store, [amended], amended.run_id) } : amended;
   }
-  const runTop = args.tree_of != null ? await AM.runRepo(E, caller) : null; // the only await: everything below is one turn
+  if (args.tree_of != null) args = await AM.withBase(E, caller, args); // judged for its own change, not for the finished work already in that tree
+  const runTop = args.tree_of != null ? await AM.runRepo(E, caller) : null;
   if (args.tree_of != null && typeof args.tree_of === 'string') { const src = rows.current(E.store, 'task', args.tree_of); if (src) await require('./methods-worktree.cjs').assertTreeListed(src); } // a tree the sweep was cut inside is not handed out
   const made = require('./methods-task-new.cjs').one(E, caller, args, own, runTop);
   require('./run-budget.cjs').noteRows(E, caller, made); // the run process learns of a task limit once the row is written

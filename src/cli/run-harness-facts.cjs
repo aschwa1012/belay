@@ -15,7 +15,7 @@ const GIT_MS = 15000;
 async function dirtyOf(root = ROOT) {
   if (!fs.existsSync(path.join(root, '.git'))) return null;
   try {
-    const r = await require('../core/git-safe.cjs').safeGit(['status', '--porcelain'], root, GIT_MS, { register: null });
+    const r = await require('../core/git-safe.cjs').safeGit(['status', '--porcelain'], root, GIT_MS, { register: null, lineEndings: true });
     return r.executable && r.exit_code === 0 && !r.timed_out ? String(r.stdout).trim() !== '' : null;
   } catch { return null; } // not read: the record says null, and the run starts
 }

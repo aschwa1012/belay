@@ -26,11 +26,18 @@ function usageError(message) {
   return { code: 2, text: `belay memory: ${message}\n\n${R.usageText()}`, json: { error: message } };
 }
 
-async function resolveRunId(core, argRunId) {
-  let runs = [];
+// A named run with no run row is refused, unless --namespace says where to look: rows can outlive or lack their run (an import).
+async function resolveRunId(core, argRunId, opts) {
+  let runs = null;
   try { ({ runs } = await core.run.list({})); } catch (e) { if (!argRunId) throw e; } // a named run needs the list only for its project
   const projectOf = (r) => (r ? defaultSearchProject(r.project, r.memory_levers) : null); // the core's own rule for where a run's default search goes
-  if (argRunId) return { runId: argRunId, runIdSource: 'argument', project: projectOf(runs.find(r => r.id === argRunId)) };
+  if (argRunId) {
+    const row = runs && runs.find(r => r.id === argRunId);
+    if (runs && !row && !opts.namespaces) {
+      throw Object.assign(new Error(`no run row exists for ${argRunId}; list runs with belay status`), { code: 'E_NOT_FOUND', detail: { run_id: argRunId } });
+    }
+    return { runId: argRunId, runIdSource: 'argument', project: projectOf(row), unread: !runs };
+  }
   if (!runs.length) return { runId: null, runIdSource: 'none', project: null };
   const chosen = runs.find(r => r.alive) || runs[0];
   return { runId: chosen.id, runIdSource: 'run.list', project: projectOf(chosen) };
@@ -42,6 +49,36 @@ function namespaceArgs(opts, runId) {
   if (opts.namespaces && opts.namespaces.length === 1) return { namespace: opts.namespaces[0] };
   if (opts.namespaces) return { namespaces: opts.namespaces };
   return runId ? { namespace: `run/${runId}` } : {};
+}
+
+// Where search, list and export look. With no --namespace that is what the core's default search covers for the run
+// (notes-scope-rule.cjs): its project's namespace when the run has the notes lever on and a project, else the run's own records.
+// --namespace run/<id> asks for those on purpose. `verb` is the stem of the line that says where it looked ("search" gives
+// "searched ... searches"); `scope` is the JSON's word for it, absent when --namespace chose.
+function scopeOf(opts, { runId, project, unread }, verb) {
+  if (opts.namespaces) return { args: namespaceArgs(opts, runId), json: {}, inProject: false, line: () => '' };
+  if (project === null) {
+    const why = unread ? 'its own records only: the run list could not be read, so its project is not known' : 'its own records: the run has no project or its notes lever is off';
+    const line = runId ? `${verb}ed run/${runId} (${why})\n` : '';
+    return { args: namespaceArgs(opts, runId), json: { scope: runId ? 'run' : 'none' }, inProject: false, line: () => line };
+  }
+  return {
+    args: { namespace: `project/${project}` },
+    json: { scope: 'project' },
+    inProject: true,
+    line: (types = []) => {
+      const where = `${verb}ed project/${project}${types.length === 1 && types[0] === 'note' ? ' notes' : ''} (the project of run ${runId})`;
+      if (verb === 'export') return `${where}\n`; // an export counts the run's own records and names them itself, when there are any
+      return `${where}; --namespace run/${runId} ${verb}${verb === 'search' ? 'es' : 's'} that run's own records\n`;
+    },
+  };
+}
+
+// The filter of a search or a list: in a project's namespace, its notes unless --type asks for something else.
+function scopedFilter(opts, scope) {
+  const filter = R.filterOf(opts);
+  if (scope.inProject && filter.types === undefined) filter.types = ['note'];
+  return filter;
 }
 
 // Method names that a build without this ADR's core work does not have yet fail by name, not as a
@@ -57,37 +94,34 @@ function need(core, group, name) {
 
 async function doSearch(core, parsed) {
   const { opts } = parsed;
-  const { runId, runIdSource, project } = await resolveRunId(core, parsed.positional[1]);
-  // With no --namespace a search covers what the core's default covers for that run (notes-scope-rule.cjs): its project's notes when the run has
-  // the notes lever on and a project, else the run's own records. --namespace run/<id> asks for those on purpose.
-  const projectScope = !opts.namespaces && project !== null;
-  const args = { query: parsed.positional[0], ...(projectScope ? { namespace: `project/${project}` } : namespaceArgs(opts, runId)) };
+  const chosen = await resolveRunId(core, parsed.positional[1], opts);
+  const scope = scopeOf(opts, chosen, 'search');
+  const args = { query: parsed.positional[0], ...scope.args };
   if (opts.k != null) args.k = opts.k;
   if (opts.mode) args.mode = opts.mode;
   if (opts.index) args.view = 'index';
-  const filter = R.filterOf(opts);
-  if (projectScope && filter.types === undefined) filter.types = ['note'];
+  const filter = scopedFilter(opts, scope);
   if (Object.keys(filter).length) args.filter = filter;
   const result = await core.memory.search(args);
   // The warning stays the first key of the JSON, as the core put it first in its result.
   const { warning, ...rest } = result;
-  const json = { ...(warning !== undefined ? { warning } : {}), run_id: runId, run_id_source: runIdSource, ...(opts.namespaces ? {} : { scope: projectScope ? 'project' : (runId ? 'run' : 'none') }), ...rest };
+  const json = { ...(warning !== undefined ? { warning } : {}), run_id: chosen.runId, run_id_source: chosen.runIdSource, ...scope.json, ...rest };
   const noneRan = Array.isArray(result.modes_run) && result.modes_run.length === 0;
-  const scopeLine = !projectScope && !opts.namespaces && runId ? `searched run/${runId} (its own records: the run has no project or its notes lever is off)\n` : projectScope ? `searched project/${project}${filter.types.length === 1 && filter.types[0] === 'note' ? ' notes' : ''} (the project of run ${runId}); --namespace run/${runId} searches that run's own records\n` : '';
-  return { code: noneRan ? 1 : 0, text: R.renderSearchText(result, opts.index ? 'index' : 'full') + scopeLine, json };
+  return { code: noneRan ? 1 : 0, text: R.renderSearchText(result, opts.index ? 'index' : 'full') + scope.line(filter.types), json };
 }
 
 async function doList(core, parsed) {
   const { opts } = parsed;
-  const { runId, runIdSource } = await resolveRunId(core, parsed.positional[0]);
-  const args = { ...namespaceArgs(opts, runId) };
+  const chosen = await resolveRunId(core, parsed.positional[0], opts);
+  const scope = scopeOf(opts, chosen, 'list');
+  const args = { ...scope.args };
   if (opts.limit != null) args.limit = opts.limit;
   if (opts.offset != null) args.offset = opts.offset;
   if (opts.index) args.view = 'index';
-  const filter = R.filterOf(opts);
+  const filter = scopedFilter(opts, scope);
   if (Object.keys(filter).length) args.filter = filter;
   const result = await core.memory.list(args);
-  return { code: 0, text: R.renderListText(result, opts.index ? 'index' : 'full'), json: { run_id: runId, run_id_source: runIdSource, ...result } };
+  return { code: 0, text: R.renderListText(result, opts.index ? 'index' : 'full') + scope.line(filter.types), json: { run_id: chosen.runId, run_id_source: chosen.runIdSource, ...scope.json, ...result } };
 }
 
 async function doShow(core, parsed) {
@@ -147,11 +181,11 @@ async function listAll(core, args) {
   return out;
 }
 
-// The rows of the chosen namespaces, oldest first, in full and without vectors. By default only live rows go:
+// The ids of the rows an export of the chosen namespaces takes, oldest first. By default only live rows go:
 // a refuted, superseded or expired row is left out and counted, because an import writes every row it reads as
 // a new unverified row with no supersedes link, which would bring a dead claim back as a live one. `--all`
 // exports them too; import then skips the refuted and superseded ones itself.
-async function exportRows(core, args, all) {
+async function selectRows(core, args, all) {
   const listed = await listAll(core, args);
   const skipped = { refuted: 0, superseded: 0, expired: 0 };
   let keep = listed;
@@ -166,7 +200,12 @@ async function exportRows(core, args, all) {
       return !why;
     });
   }
-  const ids = keep.map(r => r.id);
+  return { ids: keep.map(r => r.id), skipped };
+}
+
+// Those rows in full, without vectors.
+async function exportRows(core, args, all) {
+  const { ids, skipped } = await selectRows(core, args, all);
   const rows = [];
   for (let i = 0; i < ids.length; i += CHUNK) {
     const got = await need(core, 'memory', 'get_many')({ ids: ids.slice(i, i + CHUNK) });
@@ -181,15 +220,26 @@ async function exportRows(core, args, all) {
 
 async function doExport(core, parsed, ctx) {
   const { opts } = parsed;
-  const { runId } = await resolveRunId(core, parsed.positional[0]);
-  const args = namespaceArgs(opts, runId);
+  // Every type of row in the scope, not only the notes.
+  const chosen = await resolveRunId(core, parsed.positional[0], opts);
+  const scope = scopeOf(opts, chosen, 'export');
+  const args = { ...scope.args };
   const filter = R.filterOf(opts);
   if (Object.keys(filter).length) args.filter = filter;
   const { rows, skipped } = await exportRows(core, args, !!opts.all);
+  // The run's own records (its decisions, its summary) are not in its project's namespace: count what the named command would export.
+  const own = scope.inProject ? (await selectRows(core, { ...args, namespace: `run/${chosen.runId}` }, !!opts.all)).ids.length : 0;
+  const ownJson = own ? { run_records_left_out: own } : {};
+  const ownText = own ? `${own} record${own === 1 ? '' : 's'} of run ${chosen.runId} ${own === 1 ? 'is' : 'are'} not in this export; belay memory export --namespace run/${chosen.runId}${opts.since_ms === undefined ? '' : ` --since ${opts.since_ms}`}${opts.all ? ' --all' : ''} exports ${own === 1 ? 'it' : 'them'}\n` : '';
   // No clock in the header: the same rows export to the same bytes, so a seed file's hash is stable.
   const header = { export: 1, written_by: 'operator', schema_version: SCHEMA_VERSION, rows: opts.all ? 'all' : 'live', count: rows.length };
   const body = `${[header, ...rows].map(r => JSON.stringify(r)).join('\n')}\n`;
-  if (!opts.out) return { code: 0, text: body, json: { header, rows, ...(opts.all ? {} : { skipped }) } };
+  // Without --out the text is the export itself, so what it may lack goes to stderr (under --json, the JSON has it).
+  if (!opts.out) {
+    const lacks = ownText || (chosen.unread ? scope.line() : '');
+    if (lacks && !ctx.json) process.stderr.write(`belay memory export: ${lacks}`);
+    return { code: 0, text: body, json: { ...scope.json, ...ownJson, header, rows, ...(opts.all ? {} : { skipped }) } };
+  }
   const out = path.resolve(ctx.cwd, opts.out);
   try {
     fs.writeFileSync(out, body, { flag: 'wx' }); // an export never overwrites a file
@@ -198,10 +248,10 @@ async function doExport(core, parsed, ctx) {
     const message = exists ? `${out} exists; export never overwrites` : `cannot write ${out}: ${e.code || e.message}`;
     return { code: 1, text: `belay memory export: ${message}\n`, json: { error: { code: exists ? 'E_EXISTS' : e.code || 'E_INTERNAL', message } } };
   }
-  const receipt = { out, count: rows.length, bytes: Buffer.byteLength(body), sha256: sha256(body), header, ...(opts.all ? {} : { skipped }) };
+  const receipt = { out, count: rows.length, bytes: Buffer.byteLength(body), sha256: sha256(body), ...scope.json, ...ownJson, header, ...(opts.all ? {} : { skipped }) };
   const left = opts.all ? 0 : skipped.refuted + skipped.superseded + skipped.expired;
   const leftText = left ? `\nleft out ${left} row${left === 1 ? '' : 's'} that ${left === 1 ? 'is' : 'are'} not live: refuted ${skipped.refuted}, superseded ${skipped.superseded}, expired ${skipped.expired} (--all exports them)` : '';
-  return { code: 0, text: `exported ${rows.length} row${rows.length === 1 ? '' : 's'} to ${out}  bytes: ${receipt.bytes}  sha256: ${receipt.sha256.slice(0, 12)}${leftText}\n`, json: receipt };
+  return { code: 0, text: `exported ${rows.length} row${rows.length === 1 ? '' : 's'} to ${out}  bytes: ${receipt.bytes}  sha256: ${receipt.sha256.slice(0, 12)}${leftText}\n${scope.line()}${ownText}`, json: receipt };
 }
 
 // The file, read and split before any store is opened: a file that cannot be read or is not an export

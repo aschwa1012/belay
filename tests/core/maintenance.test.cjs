@@ -1,7 +1,6 @@
 'use strict';
-// maintenance.test.cjs — the owner behaviours the prototype measured and the lift had to keep:
-// the TTL sweep, the idle TRUNCATE checkpoint that stops the WAL growing without bound (C3 watched it
-// reach 30 MB), and VACUUM INTO as the only backup path.
+// maintenance.test.cjs — the owner's upkeep of the store: the TTL sweep, the idle TRUNCATE checkpoint that
+// stops the WAL growing without bound (it once reached 30 MB), and the heartbeat row.
 
 const { test } = require('node:test');
 const assert = require('node:assert');
@@ -10,7 +9,6 @@ const path = require('node:path');
 const { core, sandbox, cleanup, callerFor, sleep } = require('./helpers.cjs');
 
 const { openCore } = core('index.cjs');
-const { Store } = core('store.cjs');
 
 // Teardown that runs whether the body passed or failed (a live owner pipe keeps the process alive). Every step
 // runs; the body's own error wins, else the first teardown error is thrown. `c` is null once the body closed it.
@@ -83,33 +81,6 @@ test('the WAL is truncated once the owner goes idle', async () => {
     const stats = await c.memory.stats({});
     assert.strictEqual(stats.n, 300);
     assert.strictEqual(stats.wal_bytes, 0);
-  } catch (e) { err = e; }
-  await down(c, dir, err);
-});
-
-test('backup is VACUUM INTO, and the copy passes its own integrity check', async () => {
-  const dir = sandbox();
-  let c, err;
-  try {
-    c = await openCore({ dataDir: dir, caller: callerFor('orchestrator'), embed: false });
-    for (let i = 0; i < 50; i++) await c.memory.store({ namespace: 'bk', text: `row ${i}`, embedding: vec(i), embedding_model: 'm', dim: 2 });
-    await c.shutdownOwner();
-    await c.close();
-    c = null;
-
-    const s = new Store(path.join(dir, 'memory.db'));
-    try {
-      const dest = path.join(dir, 'backup', 'copy.db');
-      const r = s.backup(dest);
-      assert.strictEqual(r.dest, dest);
-      assert.ok(r.bytes > 0);
-      assert.ok(!fs.existsSync(dest + '-wal'), 'VACUUM INTO leaves no sidecars beside the backup');
-      const b = new Store(dest);
-      try {
-        assert.deepStrictEqual(b.integrity(), ['ok']);
-        assert.strictEqual(b.count(), 50);
-      } finally { b.close(); }
-    } finally { s.close(); }
   } catch (e) { err = e; }
   await down(c, dir, err);
 });

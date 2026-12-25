@@ -42,6 +42,7 @@ for (const prefix of PREFIXES) {
       } else { // the scrubber and the archive reviewer spawn through the stage helper, with its own arguments
         const got = await require('../../src/run/stage-job.cjs').runChild({ manager: m, workerId: `${prefix}t1`, worktree: sb.worktree, model: 'claude-haiku-5-5', capUsd: 0.05, wallMs: 30000, prompt: 'hi', label: prefix });
         assert.strictEqual(got.error, null, String(got.error && got.error.message));
+        assert.ok(!fs.existsSync(require('../../src/run/worker-temp.cjs').dirFor('run-surface-job', `${prefix}t1`)), 'its temp folder went with it, without a manager shutdown');
       }
       const rec = m._worker(`${prefix}t1`);
       assert.deepStrictEqual(rec.readyEvidence.builtins, [...JOB_TOOLS].sort());

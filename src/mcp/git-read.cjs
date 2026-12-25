@@ -10,7 +10,8 @@
 //   platform's search (a planted git.exe in the worktree was not picked up by Node 24 on this host either way).
 // - The environment drops every inherited GIT_* variable (GIT_DIR, GIT_CONFIG_PARAMETERS and GIT_CONFIG_COUNT inject
 //   config) and sets GIT_CONFIG_NOSYSTEM, GIT_ATTR_NOSYSTEM, GIT_OPTIONAL_LOCKS=0 (status refreshes no index: reading
-//   never writes, invariant 6), GIT_TERMINAL_PROMPT=0, GIT_NO_LAZY_FETCH=1 and a `cat` pager.
+//   never writes, invariant 6), GIT_TERMINAL_PROMPT=0, GIT_NO_LAZY_FETCH=1 and a `cat` pager. status and diff leave
+//   GIT_CONFIG_NOSYSTEM out: they compare files on disk, so they need the system's line-ending settings.
 // - `--no-pager` and belay's own `-c` settings: no fsmonitor program, no signature check (gpg), no pager, no index
 //   refresh by diff, no hooks, and no clean, smudge or process filter from the repository's own config (filterOverrides);
 //   submodules are not read (`--ignore-submodules=all`).
@@ -125,7 +126,7 @@ async function resolveWorktree(args, { runWorktree = null, taskWorktree = null }
 // One git process, bounded in output and time. Resolves { code, out, total, kept, errTail, ms } or rejects E_GIT for a
 // spawn failure or a timeout. On a timeout the pipes are destroyed (a filter or a submodule's git holding them open
 // cannot keep the call waiting), git and its descendants are killed (killGitTree: the root by its handle, the rest by
-// identity, ADR 0039), and the call rejects once that kill answers, or after KILL_WAIT_MS, naming what was killed. `system`: read with the system config (filterOverrides' read of the system filters only).
+// identity, ADR 0039), and the call rejects once that kill answers, or after KILL_WAIT_MS, naming what was killed. `system`: read with the system config (filterOverrides' read, and a status or diff).
 function run(git, argv, { cwd, env, timeoutMs, maxOut, system = false }) {
   const t0 = Date.now();
   return new Promise((resolve, reject) => {
@@ -238,7 +239,8 @@ async function gitRead(args, { runWorktree = null, taskWorktree = null, env = pr
   const t0 = Date.now();
   const filters = await filterOverrides(run, git, worktree, env, timeoutMs);
   const argv = [...base.slice(0, PRE_LEN), ...filters, ...base.slice(PRE_LEN)];
-  const r = await run(git, argv, { cwd: worktree, env, timeoutMs, maxOut });
+  const system = a.op === 'status' || a.op === 'diff'; // they compare the files on disk, whose line endings the system config may decide
+  const r = await run(git, argv, { cwd: worktree, env, timeoutMs, maxOut, system });
   if (r.code !== 0) throw Object.assign(new Error(`git_read: git ${a.op} exited ${r.code}: ${r.errTail.trim().split('\n').pop() || 'no stderr'}`), { code: 'E_GIT', detail: { reason: 'exit', exit_code: r.code, argv: ['git', ...argv], worktree, stderr: r.errTail } });
   let out = r.out.toString('utf8');
   const truncated = r.total > r.kept;

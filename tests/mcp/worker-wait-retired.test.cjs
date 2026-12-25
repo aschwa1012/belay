@@ -47,17 +47,6 @@ test('a worker cannot call it either, and the refusal names the role it once bel
   assert.match(r.structuredContent.message, /orchestrator/, 'the refusal names the role it belongs to');
 });
 
-test('--experimental-worker-wait is still accepted, and changes nothing', async (t) => {
-  // It gated a wait tool in an earlier probe. Older probe drivers still pass it, so it stays accepted and inert rather than
-  // becoming an unknown-argument exit that would make those receipts unreproducible.
-  const a = launch({ role: 'orchestrator', data: `${sandboxDir('wait-flag')}/store`, extra: ['--experimental-worker-wait'] });
-  t.after(async () => { await a.close(); a.kill(); });
-  await a.initialize();
-  const names = (await a.list()).map((x) => x.name);
-  assert.equal(names.length, tools.toolsFor('orchestrator').length);
-  assert.ok(!names.includes('worker_wait'));
-});
-
 test('the listing is inside the budget without it, and the name stays in the retired list', () => {
   const bytes = tools.listingBytes('orchestrator');
   const budget = tools.BUDGET.orchestrator;

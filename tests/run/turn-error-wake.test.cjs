@@ -14,6 +14,8 @@ const { pathToFileURL } = require('node:url');
 
 const RE = require('../../src/run/release-eval.cjs');
 const { diffWorkers, wakeText } = require('../../src/run/wake.cjs');
+const turnError = require('../../src/run/turn-error.cjs');
+const { createParser } = require('../../src/run/parsers.cjs');
 const { startWakePublisher } = require('../../src/run/wake-pipe.cjs');
 const { waitFor } = require('../helpers/wait.cjs');
 
@@ -30,6 +32,23 @@ test('the wake for an error turn names the error and its subtype; without a subt
   assert.strictEqual(wakeText({ worker_id: 'w1', event: 'turn_end', turn: 4, turn_error: TE(4) }), 'belay: worker w1 ended turn 4 in an error (error_during_execution).');
   assert.strictEqual(wakeText({ worker_id: 'w1', event: 'turn_end', turn: 4, turn_error: TE(4, null) }), 'belay: worker w1 ended turn 4 in an error.');
   assert.strictEqual(wakeText({ worker_id: 'w1', event: 'turn_end', turn: 4 }), 'belay: worker w1 finished turn 4.');
+});
+
+test('a turn that failed on the API names the cause in belay\'s own words, never "success" and never the error\'s text', () => {
+  // The result line as Claude Code writes it when the API fails the turn: subtype success, is_error, the message in `result`.
+  const wakeOf = (result, extra = {}) => {
+    const [e] = createParser('claude-code').pushChunk(`${JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result, ...extra })}\n`).events;
+    return wakeText({ worker_id: 'w1', event: 'turn_end', turn: 3, turn_error: turnError.of({ turns: 3 }, { ...e, at: 1 }, false) });
+  };
+  const said = (why) => `belay: worker w1 ended turn 3 in an error${why}.`;
+  assert.strictEqual(wakeOf('You\'ve hit your session limit · resets 3pm (someone@example.com)', { api_error_status: 429 }), said(' (usage limit)'));
+  for (const m of ['You\'re out of extra usage', 'Your org is out of usage', 'Credit balance too low']) assert.strictEqual(wakeOf(m, { api_error_status: 429 }), said(' (usage limit)'));
+  assert.strictEqual(wakeOf(undefined, { subtype: 'error_during_execution', errors: ['[ede_diagnostic] x', 'Error: Authentication required'] }), said(' (error_during_execution)'), 'an error subtype keeps its own word');
+  assert.strictEqual(wakeOf('Not logged in· Please run /login'), said(' (sign-in failed)'));
+  assert.strictEqual(wakeOf('API Error: Repeated 529 Overloaded errors'), said(' (Claude overloaded)'));
+  assert.strictEqual(wakeOf('Request rejected (429)', { api_error_status: 429 }), said(' (API error)'), 'a 429 alone is not called a usage limit');
+  assert.strictEqual(wakeOf('something new'), said(''));
+  assert.strictEqual(wakeText({ worker_id: 'w1', event: 'turn_end', turn: 3, turn_error: TE(3, 'success') }), said(''), 'a row stored before the cause was kept');
 });
 
 test('the head is never cut: a 64-character id, turn 99999, the longest subtype and a maximal clause fit the mod\'s own budget', async () => {

@@ -466,7 +466,7 @@ async function runInteractiveOrchestrator({ core, runId, dataDir, spec, onAttach
       requested: { model, permission_mode: permissionMode, effort },
       run_start: runStart,
       actual: { ...actual, resumed: resumedNote },
-      tools: { requested: toolsRequested(), verified: 'unverified' },
+      tools: { requested: pass ? null : toolsRequested(), verified: 'unverified' }, // a pass launch asks for no list: every built-in tool of the user's setup
       plugin: { name: plugin.name, path: plugin.dir, hash_at_spawn: plugin.hash, files: plugin.files, hash_at_exit: pluginAtExit, unchanged: pluginAtExit === plugin.hash, unreadable: state.pluginUnreadable, unreadable_live_checks: state.pluginUnreadableLive, changed_files: pluginTouched },
       wake: wakePub ? wakePub.stats() : null,
       console_events: ce.events.slice(),

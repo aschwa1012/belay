@@ -169,7 +169,7 @@ function fakeCore(over = {}) {
   const core = {
     calls,
     closed: false,
-    run: { list: rec('run.list', { runs: [{ id: 'run-z', alive: true }] }) },
+    run: { list: rec('run.list', { runs: [{ id: 'run-z', alive: true }, { id: 'run-q', alive: false }] }) },
     memory: {
       search: rec('memory.search', { warning: null, results: [], scanned: 0, model: null, dim: null, modes_run: ['keyword'], modes_failed: [], absence_established: false }),
       list: rec('memory.list', { rows: [] }),
@@ -219,6 +219,46 @@ test('memory search with no flags covers what the core\'s default covers for the
     assert.strictEqual(x.json.scope, 'run');
     assert.ok(x.text.endsWith('searched run/run-q (its own records: the run has no project or its notes lever is off)\n'), x.text);
   }
+});
+
+test('memory list with no --namespace covers what search covers: the project notes of the chosen or named run, else the run\'s own records, and says where it looked', async () => {
+  const run = (id, project) => ({ id, alive: id === 'run-p', project, memory_levers: JSON.stringify({ project, notes: true }) });
+  const mk = () => { const c = fakeCore(); c.run.list = async () => ({ runs: [run('run-p', 'acme'), run('run-o', 'other'), run('run-n', null)] }); return c; };
+  const cases = [
+    [[], { namespace: 'project/acme', filter: { types: ['note'] } }, 'project', /^\(no rows\)\nlisted project\/acme notes/],
+    [['run-o', '--type', 'decision'], { namespace: 'project/other', filter: { types: ['decision'] } }, 'project', /listed project\/other \(/],
+    [['run-n'], { namespace: 'run/run-n' }, 'run', /listed run\/run-n /],
+    [['--namespace', 'run/run-p'], { namespace: 'run/run-p' }, undefined, /^\(no rows\)\n$/],
+  ];
+  for (const [argv, args, scope, text] of cases) {
+    const core = mk();
+    const r = await runMem(['list', ...argv], core);
+    assert.deepStrictEqual(callOf(core, 'memory.list')[1], args, argv.join(' '));
+    assert.strictEqual(r.json.scope, scope);
+    assert.match(r.text, text);
+  }
+});
+
+test('memory search, list and export refuse a run id with no run row; a --namespace decides without one, and a run list that cannot be read claims nothing about the run', async () => {
+  for (const argv of [['search', 'loader', 'run-typo'], ['list', 'run-typo'], ['export', 'run-typo']]) {
+    const r = await runMem(argv, fakeCore());
+    assert.strictEqual(r.code, 1);
+    assert.match(r.text, new RegExp(`belay memory ${argv[0]}: no run row exists for run-typo`));
+  }
+  const named = await runMem(['list', 'run-typo', '--namespace', 'run/run-typo'], fakeCore());
+  assert.strictEqual(named.code, 0);
+  const unread = fakeCore();
+  unread.run.list = async () => { throw new Error('unreadable'); };
+  const u = await runMem(['list', 'run-typo'], unread);
+  assert.strictEqual(u.code, 0);
+  assert.match(u.text, /run list could not be read/);
+  assert.doesNotMatch(u.text, /lever is off/);
+});
+
+test('memory list says which part of the whole it shows when the page is cut', () => {
+  const rows = [{ id: 'm3', text: 'c' }, { id: 'm4', text: 'd' }];
+  assert.match(RENDER.renderListText({ rows, total: 9, truncated: true, next_offset: 4 }, 'full'), /showing 3-4 of 9/);
+  assert.doesNotMatch(RENDER.renderListText({ rows, total: 2 }, 'full'), /showing/);
 });
 
 test('memory flag table: every flag reaches the core call as the filter or argument the ADR names', async () => {
@@ -359,7 +399,6 @@ test('memory list and timeline render rows; show exits 1 naming each missing id 
   assert.match(l.text, /status\s+id\s+namespace\s+worker_id\s+task_id\s+type\s+title/);
   assert.match(l.text, /verified\s+m1/);
   assert.match(l.text, /unverified\s+m2.*second body/);
-  assert.strictEqual((await runMem(['list'], fakeCore())).text, '(no rows)\n');
 
   const t = await runMem(['timeline', 'm2'], fakeCore({ timeline: async () => ({ anchor: rows[1], before: [rows[0]], after: [], scope: 'task', scope_key: 't1' }) }));
   assert.strictEqual(t.code, 0);

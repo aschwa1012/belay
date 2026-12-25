@@ -180,9 +180,9 @@ describe('what a note press may do', () => {
     const wd = await boot($, on, world(3))
     await openPane($, wd)
     const { ui } = await pane($)
-    await ui.press({ key: 'review' }) // asks
+    await ui.press({ key: 'review-ask' }) // asks
     await ui.press({ key: key(1) }) // any other press cancels
-    await ui.press({ key: 'review' }) // so this asks again, it does not dispatch
+    await expect(ui.press({ key: 'review' })).rejects.toThrow() // so there is nothing to start
     await later(wd, 100)
     expect(wd.spawned).toEqual([])
   })
@@ -217,20 +217,20 @@ describe('two notes that share an 8-character prefix', () => {
     const { ui } = await pane($)
     await ui.press({ key: 'note:aaaaaaaa-2222' })
     await ui.press({ key: 'archive-aaaaaaaa-2222' })
-    await ui.input({ key: 'reason:aaaaaaaa-2222', text: 'because' })
+    await ui.press({ key: 'why:wrong-aaaaaaaa-2222' })
     const confirm = leaves(await ui.drawn()).find(l => l.includes('? reason:'))
-    expect(flat(confirm ?? '').trim()).toBe('Archive "second twin" (aaaaaaaa)? reason: because') // the title tells the twins apart
+    expect(flat(confirm ?? '').trim()).toBe('Archive "second twin" (aaaaaaaa)? reason: wrong') // the title tells the twins apart
   })
 })
 
 describe('opening another note mid-flow drops the pending settle', () => {
-  test('the Input of the first note is gone once the second is opened, and pressing the first again shows buttons', async ($, on) => {
+  test('the confirm of the first note is gone once the second is opened, and pressing the first again shows buttons', async ($, on) => {
     const wd = await boot($, on, world(3))
     await openPane($, wd)
     const { ui } = await pane($)
     await ui.press({ key: key(1) })
     await ui.press({ key: `archive-${idOf(1)}` })
-    await ui.input({ key: `reason:${idOf(1)}`, text: 'because' }) // the confirm stage of note 1
+    await ui.press({ key: `why:wrong-${idOf(1)}` }) // the confirm stage of note 1
     await ui.press({ key: key(2) })
     await expect(ui.press({ key: `commit:${idOf(1)}` })).rejects.toThrow()
     await ui.press({ key: key(1) })

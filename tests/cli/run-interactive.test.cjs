@@ -28,7 +28,7 @@ const { closeRunWorkers } = require('../../src/cli/run-close.cjs');
 
 const { ROOT, fwd, sleep, sandbox, cleanup, waitUntil, currentRunRow, releaseCore } = H;
 const H2 = require('./run-interactive-helpers.cjs');
-const { FAKE, MARKER, makeSpec, fakeGate, start, sleeper, withRun } = H2;
+const { FAKE, MARKER, makeSpec, fakeGate, start, sleeper, withRun, lockedProject } = H2;
 
 
 // ---------------------------------------------------------------- mode selection
@@ -99,8 +99,8 @@ test('interactive run, claude exits 0: launch facts, receipt, run row closed, be
   assert.match(rc.ended_by, /^claude exited \(code 0\)$/);
   assert.strictEqual(rc.orchestrator.exit_code, 0);
   assert.strictEqual(rc.orchestrator.interactive.tools.verified, 'unverified');
-  // The receipt records the list the launch passed, never the workers' list by assumption.
-  assert.deepStrictEqual(rc.orchestrator.interactive.tools.requested, require('../../src/run/surface.cjs').ORCHESTRATOR_TOOLS);
+  // The receipt records the list the launch passed: none, on the user's own setup.
+  assert.strictEqual(rc.orchestrator.interactive.tools.requested, null);
   assert.deepStrictEqual(rc.orchestrator.interactive.console_events, []);
   assert.strictEqual(rc.orchestrator.interactive.gate.debug.ok, true);
   assert.strictEqual(rc.orchestrator.interactive.gate.session.ok, true);
@@ -130,9 +130,9 @@ test('interactive run, claude exits 0: launch facts, receipt, run row closed, be
   assert.ok(Number.isFinite(gate.seen[0].spawnedAt) && gate.seen[0].spawnedAt > 0 && gate.seen[0].assistantMs === undefined);
   assert.ok(fwd(rec.cwd).toLowerCase() === r.wt.toLowerCase());
 
-  // ONE system prompt file: the spawn-time CLAUDE.md copy, then the run's prompt, and no positional prompt.
+  // The run's prompt with no copy of CLAUDE.md (Claude Code loads it), and no positional prompt.
   const sys = fs.readFileSync(captured[0].appendSystemPromptFile, 'utf8');
-  assert.ok(sys.indexOf('WORKTREE-INSTRUCTIONS-SENTINEL') >= 0 && sys.indexOf('the interactive prompt') > sys.indexOf('WORKTREE-INSTRUCTIONS-SENTINEL'));
+  assert.ok(sys.includes('the interactive prompt') && !sys.includes('WORKTREE-INSTRUCTIONS-SENTINEL'));
   assert.strictEqual(rec.argv[rec.argv.length - 1], rc.orchestrator.interactive.debug_file, `a positional prompt reached the argv: ${JSON.stringify(rec.argv)}`);
 
   // The run row: closed, with the cause the receipt names.
@@ -435,18 +435,18 @@ test('belay pause against an interactive run is accepted (ADR 0023 amendment 5):
 // The gate must be the new contract (firstMessage, current(), projectsDir): the old one never settles against this stub's debug log, so a strict exit (L2) cannot pass.
 const hasReal = fs.existsSync(`${ROOT}/src/run/interactive-surface.cjs`) && fs.readFileSync(`${ROOT}/src/run/interactive-surface.cjs`, 'utf8').includes('firstMessage') && typeof require('../../src/run/launch.cjs').orchestratorInteractiveArgv === 'function';
 
-test('with the real argv builder and gate (skipped until they are merged): a clean surface passes, a leaking one is killed', { skip: !hasReal && 'interactive-surface.cjs / orchestratorInteractiveArgv not merged on this branch' }, async (t) => withRun(t, async (dir) => {
+test('with the real argv builder and gate (skipped until they are merged): a clean surface passes, a leaking one is killed when locked', { skip: !hasReal && 'interactive-surface.cjs / orchestratorInteractiveArgv not merged on this branch' }, async (t) => withRun(t, async (dir) => {
   const cfg = `${dir}/claude-config`;
-  const real = (env) => {
+  const real = (env, cwd = ROOT) => {
     const { specPath, runId } = makeSpec(dir);
     const saved = { ...process.env };
     Object.assign(process.env, { BELAY_CLAUDE_EXE: FAKE, CLAUDE_CONFIG_DIR: cfg, FAKE_RECORD_FILE: `${dir}/rec.json`, FAKE_HOLD_MS: '1500', ...env });
-    return cmdRun.run({ argv: [specPath], cwd: ROOT, dataDir: `${dir}/.belay`, json: true }).finally(() => { process.env = saved; }).then((x) => ({ x, runId }));
+    return cmdRun.run({ argv: [specPath], cwd, dataDir: `${dir}/.belay`, json: true }).finally(() => { process.env = saved; }).then((x) => ({ x, runId }));
   };
   const ok = await real({});
   assert.strictEqual(ok.x.code, 0, ok.x.text);
   fs.rmSync(`${dir}/.belay`, { recursive: true, force: true });
-  const leak = await real({ FAKE_LEAK: '1', FAKE_NEVER_EXIT: '1' });
+  const leak = await real({ FAKE_LEAK: '1', FAKE_NEVER_EXIT: '1' }, lockedProject(dir));
   assert.strictEqual(leak.x.code, 1);
   assert.match(leak.x.json.ended_by, /surface gate failed/);
 }));
@@ -454,11 +454,11 @@ test('with the real argv builder and gate (skipped until they are merged): a cle
 // ---------------------------------------------------------------- finalize: claude exited, so both files are final
 
 // The real gate, argv builder and fake claude. `env` steers the fake; the run is driven in this process.
-async function realRun(dir, env) {
+async function realRun(dir, env, cwd = ROOT) {
   const { specPath } = makeSpec(dir);
   const saved = { ...process.env };
   Object.assign(process.env, { BELAY_CLAUDE_EXE: FAKE, CLAUDE_CONFIG_DIR: `${dir}/claude-config`, FAKE_RECORD_FILE: `${dir}/rec.json`, FAKE_HOLD_MS: '2000', ...env });
-  try { return await cmdRun.run({ argv: [specPath], cwd: ROOT, dataDir: `${dir}/.belay`, json: true }); } finally { process.env = saved; }
+  try { return await cmdRun.run({ argv: [specPath], cwd, dataDir: `${dir}/.belay`, json: true }); } finally { process.env = saved; }
 }
 const skipReal = !hasReal && 'interactive-surface.cjs / orchestratorInteractiveArgv not merged on this branch';
 
@@ -472,8 +472,8 @@ test('finalize: claude exits 2 s after a clean first message, well inside surfac
   assert.strictEqual(g.session.ok, true);
 }));
 
-test('finalize: a leak line that lands as claude exits fails the run and the receipt names the check', { skip: skipReal }, async (t) => withRun(t, async (dir) => {
-  const res = await realRun(dir, { FAKE_LATE_LEAK: '1' });
+test('finalize: a leak line that lands as claude exits fails a locked run and the receipt names the check', { skip: skipReal }, async (t) => withRun(t, async (dir) => {
+  const res = await realRun(dir, { FAKE_LATE_LEAK: '1' }, lockedProject(dir));
   assert.strictEqual(res.code, 1, res.text);
   assert.match(res.json.ended_by, /^surface gate failed \(debug\): skills/);
   assert.strictEqual(res.json.orchestrator.interactive.gate.debug.ok, false);
