@@ -60,9 +60,8 @@ function checkPresent(entry, root = cacheRoot()) {
   return { present: !missing.length && !wrong.length, dir, missing, wrong_size: wrong, manifest_sha: manifestSha };
 }
 
-// A model folder being deleted is first renamed to `<root>/.tomb-<name>-<pid>-<time>`, so a delete either moves the whole folder or leaves it
-// alone (Windows refuses a rename while a file in it is open). A tombstone that outlived its delete (its removal failed) is swept by the next delete
-// or fetch. Returns the number removed; never throws.
+// `belay embedder delete`, in 0.7.0 and older, renamed a model folder to `<root>/.tomb-<name>-<pid>-<time>` before it removed it. A tombstone that
+// outlived its delete (its removal failed) is swept by the next fetch. Returns the number removed; never throws.
 const TOMB = '.tomb-';
 function sweepTombstones(root = cacheRoot()) {
   let n = 0;

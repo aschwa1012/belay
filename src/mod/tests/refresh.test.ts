@@ -55,7 +55,7 @@ describe('the header card', () => {
 
 describe('colour', () => {
   test('section headings are bold with no colour, so the approval colour stays on approvals', async ($, on) => {
-    const wd = await boot($, on)
+    const wd = await boot($, on, { embedder: 'ok' }) // MEMORY is drawn only with an embedder state
     await openPane($, wd)
     const { ui, text } = await pane($, 'terminal', 70)
     for (const h of ['AGENTS', 'NOTICES', 'MEMORY', 'ORCHESTRATOR']) {
@@ -148,26 +148,29 @@ describe('notices', () => {
 })
 
 describe('the memory row', () => {
-  test('MEMORY is one line: the menu button and the run\'s embedder, beside the notes', async ($, on) => {
+  test('MEMORY is one line with the run\'s embedder and no button, beside the notes', async ($, on) => {
     const wd = await boot($, on, { embedder: 'ok' })
     await openPane($, wd)
     const { ui } = await pane($, 'terminal', 70)
-    expect(flat((await ui.find({ key: 'smem-h' }))?.text ?? '')).toBe('MEMORY ◇ memory menu embedder ok')
+    expect(flat((await ui.find({ key: 'smem-h' }))?.text ?? '')).toBe('MEMORY embedder ok')
+    expect(await ui.find({ key: 'mem' })).toBeUndefined()
     expect((await ui.find({ type: 'Text', text: /^ok$/ }))?.props.color).toBe('success')
     const t = words(await ui.drawn())
     expect(t.indexOf('MEMORY')).toBeGreaterThan(t.indexOf('AGENTS'))
     expect(t.indexOf('MEMORY')).toBeLessThan(t.indexOf('NOTICES'))
     expect((await ui.find({ key: 'pt' }))?.text).not.toContain('embedder') // the embedder left the tasks line
   })
-  test('on a narrow pane the embedder goes under the row, whole, and on a very narrow one the button too', async ($, on) => {
+  test('on a narrow pane the embedder goes under the heading, whole', async ($, on) => {
     const wd = await boot($, on, { embedder: 'warming' })
     await openPane($, wd)
-    const { ui } = await pane($, 'terminal', 32)
-    expect(flat((await ui.find({ key: 'smem-h' }))?.text ?? '')).toBe('MEMORY ◇ memory menu')
-    expect((await ui.find({ key: 'smem-e2' }))?.text).toBe('embedder warming')
-    const tiny = await pane($, 'terminal', 18)
-    expect(flat((await tiny.ui.find({ key: 'smem-h' }))?.text ?? '').trim()).toBe('MEMORY')
-    expect(await tiny.ui.find({ key: 'mem' })).toBeDefined()
+    const { ui } = await pane($, 'terminal', 22)
+    expect((await ui.find({ key: 'smem-h' }))?.text).toBe('MEMORY')
+    expect((await ui.find({ key: 'smem-s0' }))?.text).toBe('embedder warming')
+  })
+  test('without an embedder state there is no MEMORY row', async ($, on) => {
+    const wd = await boot($, on)
+    await openPane($, wd)
+    expect(await (await pane($, 'terminal', 70)).ui.find({ key: 'smem-h' })).toBeUndefined()
   })
 })
 

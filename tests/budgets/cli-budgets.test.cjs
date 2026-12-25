@@ -248,7 +248,7 @@ test('budgets: config path, settings and doctor each add under 500 ms to the hos
   assertGate(result);
 });
 
-test('budgets: status, tasks, receipts, memory stats and reads (held --awaiting, a hybrid search among them), logs (with --memory too) and memory menu (with --badge) each add under 500 ms to the host floor, interleaved, on a dead store', () => {
+test('budgets: status, tasks, receipts, memory stats and reads (held --awaiting, a hybrid search among them) and logs (with --memory too) each add under 500 ms to the host floor, interleaved, on a dead store', () => {
   const result = interleaved({
     spawnFloor: makeSpawnFloor(),
     commands: {
@@ -267,9 +267,6 @@ test('budgets: status, tasks, receipts, memory stats and reads (held --awaiting,
       memory_export: () => timedCli(['memory', 'export', 'run-budgets', '--data', dataDir], {}, 0, dataDir),
       logs: () => timedCli(['logs', 'w1', '--tail', '5', '--data', dataDir], {}, 0, dataDir),
       logs_memory: () => timedCli(['logs', 'w1', '--tail', '5', '--memory', '--data', dataDir], {}, 0, dataDir),
-      // The panel's Memory menu facts and its badge-only count (ADR 0050 amendment 3): reads of the config, the cache and a store copy.
-      memory_menu: () => timedCli(['memory', 'menu', '--data', dataDir], {}, 0, dataDir),
-      memory_menu_badge: () => timedCli(['memory', 'menu', '--badge', '--data', dataDir], {}, 0, dataDir),
     },
     n: N,
   });

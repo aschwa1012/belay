@@ -120,8 +120,6 @@ describe('a repeated or held Enter', () => {
       await hold(ui, wd, 'confirm-note', 15, every)
       expect(wd.settled.length).toBe(1)
       expect(wd.spawned).toEqual([])
-      expect(wd.menuWrites).toEqual([])
-      expect(wd.menuReads).toEqual([])
     })
   }
   test('on the confirm of an undo, when the note goes and nothing takes its place', async ($, on) => {
@@ -133,7 +131,6 @@ describe('a repeated or held Enter', () => {
     wd.w.awaitingList = AWAITING
     await hold(ui, wd, 'confirm-note', 15, 800)
     expect(wd.settled.length).toBe(1)
-    expect(wd.menuReads).toEqual([])
   })
   test('a review question asked later ends the open one, also after its own time', async ($, on) => {
     const wd = await boot($, on, world())
