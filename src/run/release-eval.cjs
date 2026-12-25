@@ -41,7 +41,7 @@ function formOf(row) {
 function whyOf(f, k = Infinity) {
   if (!f) return '';
   const ids = (a, one, many, data = false) => { const x = Array.isArray(a) ? a : []; if (!x.length) return ''; if (k === 0) return `${x.length} ${x.length === 1 ? one : many}`; return x.slice(0, k).map((i) => (data ? reviewWake.q(i, Infinity) : reviewWake.clean(i, Infinity))).join(', ') + (x.length > k ? ` +${x.length - k}` : ''); };
-  return [f.missing && f.missing.length ? `no verdict for ${ids(f.missing, 'task', 'tasks')}` : '', f.unknown && f.unknown.length ? `not under review: ${ids(f.unknown, 'id', 'ids', true)}` : '', f.bad && f.bad.length ? `bad verdict for ${ids(f.bad, 'task', 'tasks')}` : ''].filter(Boolean).join('; ');
+  return [f.missing && f.missing.length ? `no verdict for ${ids(f.missing, 'task', 'tasks')}` : '', f.unknown && f.unknown.length ? `not under review: ${ids(f.unknown, 'id', 'ids', true)}` : '', f.bad && f.bad.length ? `bad verdict for ${ids(f.bad, 'task', 'tasks')}` : '', f.contradicted && f.contradicted.length ? `held with a blocking finding: ${ids(f.contradicted, 'task', 'tasks')}` : ''].filter(Boolean).join('; ');
 }
 const formWhy = (row) => whyOf(formOf(row));
 
@@ -279,7 +279,7 @@ function clause(evs, room) {
   evs.forEach((e, i) => { const t = foreignTail(e, spare); parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); });
   evs.forEach((e, i) => { const t = conflictTail(e, spare); parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); });
   evs.forEach((e, i) => { const t = e.state === 'done' ? conventionTail(e, spare) : ''; parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); });
-  evs.forEach((e, i) => { if (e.why && e.state !== 'done') { const n = Math.max(1, ...['missing', 'unknown', 'bad'].map((g) => (e.form && Array.isArray(e.form[g]) ? e.form[g].length : 0))); let t = ''; for (let k = n; k >= 0; k -= 1) { const c = ` (${k === n ? e.why : whyOf(e.form, k)})`; if (Buffer.byteLength(c, 'utf8') <= spare) { t = c; break; } } parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); } }); // the ids a per-task form left out, as far as the line has room
+  evs.forEach((e, i) => { if (e.why && e.state !== 'done') { const n = Math.max(1, ...['missing', 'unknown', 'bad', 'contradicted'].map((g) => (e.form && Array.isArray(e.form[g]) ? e.form[g].length : 0))); let t = ''; for (let k = n; k >= 0; k -= 1) { const c = ` (${k === n ? e.why : whyOf(e.form, k)})`; if (Buffer.byteLength(c, 'utf8') <= spare) { t = c; break; } } parts[i] += t; spare -= Buffer.byteLength(t, 'utf8'); } }); // the ids a per-task form left out, as far as the line has room
   function one(e, full = false) { return (e.stood_down ? `task ${e.task_id}: the worker stood down with no result (${reviewWake.q(e.stood_down, Infinity)}); nothing was evaluated`
     : e.error === 'E_BUSY' ? `task ${e.task_id} not evaluated at release: another evaluation of it is running`
     : e.error === 'E_COMMIT' && e.commit_why === 'tree' ? `task ${e.task_id} was not committed; the operator has to fix it` // the worker runs in another folder than the task's: the folder rule refuses a task_assign back to it, so no re-assign is promised

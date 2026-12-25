@@ -215,7 +215,7 @@ function derive(snap) {
       if (a && a.cap) add('E2', root, tref(x), 'fix', { cause: a.cause, task: x.id, used: a.used, max: a.max, last: a.last }, evOf(x));
       else if (a) { /* the plan carries it: a step is due or in flight, or waits for the run's other evaluations */ }
       else if (ran.length) add('E6', root, tref(x), null, { concurrent: ran.map((c) => ({ name: checkName(c), n: beside(c) })), task: x.id }, evOf(x));
-      else add('E5', root, tref(x), null, { executable: r.executable !== false, failing: failing(r).map(checkName), task: x.id, ...(MR.isMade(x) && x.depends_on.length > 1 ? { left_out: MR.leftOut(x) } : {}) }, evOf(x)); // a review the orchestrator made over several tasks says which it left out
+      else add('E5', root, tref(x), null, { executable: r.executable !== false, failing: failing(r).map(checkName), task: x.id, ...((MR.isMade(x) && x.depends_on.length > 1) || MR.contradicts(x) ? { left_out: MR.leftOut(x) } : {}) }, evOf(x)); // a review the orchestrator made over several tasks says which it left out; any review that held with a blocking finding says so
     } else if (own && x.state === 'done' && r.flaky && !rf) add('E6', root, tref(x), null, { flaky: true, task: x.id }, evOf(x));
     // E13: the run's merge checks did not finish inside the evaluation's budget. The task is done on its own checks; the merge runs them with its own budget. Not halting.
     if (own && x.state === 'done' && Array.isArray(r.run_level_unfinished) && r.run_level_unfinished.length) add('E13', root, tref(x), null, { task: x.id, merges: require('./stall-quiet.cjs').plansToMerge(x, byId), commands: r.run_level_unfinished.map((c) => require('../core/check-dedup.cjs').label(c.argv, 40)) }, evOf(x));

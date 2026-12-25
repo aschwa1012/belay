@@ -109,7 +109,8 @@ function action(x, P, rf) {
     if (cleanRefutation(r)) return null; // the review's refutation: the fix step answers it
     if (isReviewTask(x)) {
       if ((P.fix !== 'builder' && !require('./made-review.cjs').isMade(x)) || r.executable !== false || mine('reask').length >= REASK_MAX) return null; // a review the orchestrator made with a review step of its own is asked again too (made-review.cjs)
-      return { step: 'reask', worker: handBy(x), prompt: `belay: your hand-back of review ${x.id} carried no verdict. Judge the work and release the review with your verdict.` };
+      const said = ((r.checks || []).find((c) => c && c.kind === 'verdict' && c.detail) || { detail: {} }).detail.reason; // why it was not counted: a missing verdict, an invalid form, a hold with a blocking finding
+      return { step: 'reask', worker: handBy(x), prompt: `belay: your hand-back of review ${x.id} carried no verdict belay can count${said ? `: ${clean(said, 600)}` : ''}. Judge the work and release the review with your verdict.` };
     }
     if (P.fix !== 'builder') return null;
     if (failing(r).some((c) => beside(c) > 0) && !since('rerun_alone').length) return othersEvaluating(x, rf, r.evaluated_at) ? { wait: true } : { step: 'rerun_alone', worker: handBy(x) };
