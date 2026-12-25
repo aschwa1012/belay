@@ -63,16 +63,15 @@ async function views(w, core) {
   return { byId, failed };
 }
 
-// { lost: [{ task_id, why, key }], held: [id], unknown: [id], back: [id] (the ones it handed back itself) } read from the store now.
+// { lost: [{ task_id, why, key }], held: [id], unknown: [id], back: [id] (the ones it handed back itself), leases: Map id -> { lease_id, task } of the held ones } read from the store now.
 async function compare(w, core) {
-  const lost = [], held = [], unknown = [], back = [];
-  if (!core.task || typeof core.task.get !== 'function') return { lost, held, unknown, back };
+  const lost = [], held = [], unknown = [], back = [], leases = new Map();
+  if (!core.task || typeof core.task.get !== 'function') return { lost, held, unknown, back, leases };
   const { byId, failed } = await views(w, core); // not narrowed to a run: the store refuses a worker id another run used, so the list is this worker's own history, adopted-across-runs losses included
   for (const [id, t] of byId) {
     const forced = w.lostForced && w.lostForced.get(id);
     const j = judge(w, t);
-    if (j.kind === 'held') held.push(id);
-    else if (j.kind === 'lost') lost.push({ task_id: id, why: j.why, key: j.key });
+    if (j.kind === 'held') { held.push(id); leases.set(id, { lease_id: ((t.lease && mine(w, t.lease) ? t.lease : (t.leases_of_worker || []).find((l) => l.held === true)) || {}).id || null, task: t }); } else if (j.kind === 'lost') lost.push({ task_id: id, why: j.why, key: j.key });
     else if (forced) lost.push({ task_id: id, why: forced.why, key: `${id}|forced` });
     else if (t.last_lease && ['released', 'done'].includes(t.state)) back.push(id); // the worker's own lease, released, and no death (that leaves the task open)
   }
@@ -80,7 +79,7 @@ async function compare(w, core) {
     const forced = w.lostForced && w.lostForced.get(id);
     if (forced) lost.push({ task_id: id, why: forced.why, key: `${id}|forced` }); else unknown.push(id);
   }
-  return { lost, held, unknown, back };
+  return { lost, held, unknown, back, leases };
 }
 
 // The first text's note. Facts only: which tasks are no longer the worker's and why, which could not be read, and which it still holds.

@@ -6,6 +6,7 @@
 
 const fs = require('node:fs');
 const LT = require('./lost-tasks.cjs');
+const LSET = require('./lease-set.cjs');
 const path = require('node:path');
 const L = require('./launch.cjs');
 
@@ -126,7 +127,8 @@ async function holdForLaunch(w, core) {
   if (held && held.id !== w.taskId) w.taskId = held.id; // the record follows the lease before anything reads it (the first text, the hold)
   const hold = w.taskId ? await core.task.ensureHold({ task_id: w.taskId, worker_id: w.id, ...(w.resumingFrom ? { after_park: true } : {}) }) : null; // a parked worker's resume: its lease may have run out under the park (core/lease-park.cjs)
   if (hold && hold.reason === 'tree_leased') LT.add(w, hold.task_id, { why: `its tree is leased to ${hold.holder}` }); // the released lease reads as the worker's own, so the loss is recorded here: the record drops the task
-  await LT.apply(w, core, lostHold(hold) ? hold.task_id : null, held ? held.id : (hold && hold.held === true ? hold.task_id : null)); // a task whose lease another holder has now is not this worker's: the record drops it and the first text says so (lost-tasks.cjs); a death-released lease has its own note (leaseNote)
+  const c = await LT.apply(w, core, lostHold(hold) ? hold.task_id : null, held ? held.id : (hold && hold.held === true ? hold.task_id : null)); // a task whose lease another holder has now is not this worker's: the record drops it and the first text says so (lost-tasks.cjs); a death-released lease has its own note (leaseNote)
+  for (const [id, l] of c.leases) LSET.add(w, l.lease_id, id, l.task); // what it goes on with is noted on the record: the set was read before the lease its death had released was given back, and leaves out one that ran out (lease-set.cjs)
   return hold;
 }
 

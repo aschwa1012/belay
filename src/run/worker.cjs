@@ -356,7 +356,7 @@ async function onTurnEnd(w, e, ctx) {
     r({ usage: e.usage, checkpoint_id: checkpointId, is_error: e.is_error, paused: afterInterrupt, subtype: e.subtype });
   }
   if (w.watch) await require('./researcher-watch.cjs').turnEnd(w, ctx); // files that changed while a researcher ran commands: recorded before the row that wakes
-  if (w.quietWhy) await QT.note(w, ctx); // a turn that tells nothing: recorded before the row, too. No await for any other turn: its row is written in the tick in which the waiters above are answered
+  if (w.sendOn) await QT.sentOn(w); if (w.quietWhy) await QT.note(w, ctx); // sentOn: a notice's turn waits until its reader was sent on, or not. A turn that tells nothing: recorded before the row, too. No await for any other turn: its row is written in the tick in which the waiters above are answered
   // 6e-5 item 3: no row is written here while a park is under way — the exit handler's own write is the
   // only one a park ever produces, so the store never claims a non-live state for a still-live process.
   // Nor while a stop is under way: a turn ending after doStop's `stopping` row must not restate `running` over it
