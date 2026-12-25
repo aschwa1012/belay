@@ -125,6 +125,7 @@ test('a researcher the user gave an edit tool back is not told to change nothing
   const line = (deniedTools) => toolsLine({ agentType: 'researcher', substrate: 'claude-code', surfaceMode: 'pass', deniedTools });
   assert.match(line(['Edit', 'Write', 'NotebookEdit']), /change nothing/);
   assert.doesNotMatch(line(['Write', 'NotebookEdit']), /change nothing/);
+  assert.match(line(['Write', 'NotebookEdit']), /first 4 KB of your report/, 'and is still told how much of its report is read');
 });
 
 test('in the tree of its own task every change counts, a commit too, and its wake does not say that a command ran', async () => {
