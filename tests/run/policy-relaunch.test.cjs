@@ -301,6 +301,64 @@ test('no fresh coder is started beside somebody who began to work in the tree wh
   } finally { await e.close(); }
 });
 
+// A spawned coder dies, its restart fails and the plan spawns a fresh one. `also`: a task given to the first coder by hand; `up`: the fresh one's start works.
+// The restart takes the lease back first, as the run manager's does; `killed`: the user kills the worker as it comes back.
+// -> how many deaths of the first coder the orchestrator is told of: before the relaunch, during the restart, while the fresh one starts, and at the end (after `later`).
+async function replaced(label, { also = false, up = true, killed = false, later = null } = {}) {
+  const { makeRepo } = require('../core/worktree-helpers.cjs');
+  const e = await env(label);
+  try {
+    const t = await e.orch.task.create({ spec: 'write c.txt', acceptance: PASS, policy: { build: { spawn: { agent_type: 'coder' } } } });
+    await e.op.task.worktreeCreate({ task_id: t.id, repo: makeRepo(e.dir) });
+    const spawned = [], told = [], seen = { policyArmed: true };
+    const look = async (events = []) => {
+      const tasks = (await e.h.task.list({})).tasks, byId = new Map(tasks.map((r) => [r.id, r]));
+      told.push((await RL.holdDeaths({ core: e.h, runId: RUN, events, seen, tasks, byId, workers: (await e.h.worker.list({})).workers, polOf: (r) => PW.policyOf(r, byId), rootOf: (r) => PW.rootOf(r, byId) })).length);
+    };
+    const spawnFor = () => async (a) => {
+      spawned.push(a.worker_id);
+      if (spawned.length > 1 && !up) throw Object.assign(new Error('no start'), { code: 'E_NO_READY' });
+      await e.worker(a.worker_id, a.worktree); await e.orch.task.assign({ task_id: a.task_id, worker_id: a.worker_id });
+      if (spawned.length > 1) await look();
+      return { id: a.worker_id };
+    };
+    const dataDir = `${e.dir}/data`;
+    const restartWorker = async (id) => {
+      await e.orch.worker.write({ id, state: 'running', pid: process.pid });
+      await e.orch.task.assign({ task_id: t.id, worker_id: id });
+      await look();
+      await die(e, id);
+      if (killed) KM.mark(dataDir, id, (await e.h.worker.list({})).workers.find((w) => w.id === id).pid);
+      throw Object.assign(new Error('no ready event'), { code: 'E_NO_READY' });
+    };
+    const x = e.exec({ dataDir, spawnFor, restartWorker });
+    await x.tick();
+    if (also) { const o = await e.orch.task.create({ spec: 'by hand', acceptance: PASS, policy: null }); await e.orch.task.assign({ task_id: o.id, worker_id: spawned[0] }); }
+    await die(e, spawned[0]);
+    const row = (await e.h.worker.list({})).workers.find((w) => w.id === spawned[0]);
+    await look([{ event: 'death', worker_id: row.id, turn: 1, seq: row.seq, life: 'p:1', leases_released: row.leases_released }]);
+    await x.tick();
+    if (later) await later(e, spawned);
+    await look();
+    assert.strictEqual(spawned.length, killed ? 1 : 2);
+    return told;
+  } finally { await e.close(); }
+}
+
+test('the death of a worker whose place a fresh one took wakes nobody, also while the restart has its task back and while the fresh one starts', async () => {
+  assert.deepStrictEqual(await replaced('replaced'), [0, 0, 0, 0]);
+});
+
+test('the death is told when nobody has its work: the fresh worker did not start, died too, or left another task of the dead one open', async () => {
+  assert.deepStrictEqual(await replaced('replaced-no-start', { up: false }), [0, 0, 1]);
+  assert.deepStrictEqual(await replaced('replaced-died', { later: (e, ids) => die(e, ids[1]) }), [0, 0, 0, 1]);
+  assert.deepStrictEqual(await replaced('replaced-other-task', { also: true }), [0, 0, 0, 1]);
+});
+
+test('a worker the user kills while the relaunch restarts it is not replaced, and its death is told', async () => {
+  assert.deepStrictEqual(await replaced('replaced-killed', { killed: true }), [0, 0, 1]);
+});
+
 // R4: the fix tasks the round steps make are the plan's builders' work too.
 const fixTask = (id, extra = {}) => task(id, { repairs: 'T', depends_on: ['T'], policy: null, policy_made: true, ...extra });
 const fixStep = (step, id, worker = 'b1', seq = 3) => ({ seq, run_id: 'r', step, task_id: 'T', outcome: 'done', worker_id: worker, row_ref: `task:${id}`, trigger_table: 'integration', trigger_id: 'i1', trigger_seq: 1 });
