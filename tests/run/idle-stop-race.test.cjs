@@ -7,6 +7,7 @@ const assert = require('node:assert');
 const path = require('node:path');
 const { stopIfIdleDone, markAssign } = require(path.join(__dirname, '../../src/run/idle-stop.cjs'));
 const LC = require(path.join(__dirname, '../../src/run/lifecycle.cjs'));
+const RE = require(path.join(__dirname, '../../src/run/release-eval.cjs'));
 
 const deferred = () => { let resolve; const p = new Promise((r) => { resolve = r; }); return { p, resolve }; };
 const ticks = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
@@ -130,6 +131,48 @@ test('a restart begun while the leases are read is waited out and the relaunched
   assert.strictEqual(r.stopped, false);
   assert.match(r.reason, /relaunched/);
   assert.strictEqual(f.stops.length, 0);
+});
+
+// The real release evaluation of two hand-backs, A done at once and B held by `gate`; `f.stops` says when the worker was stopped.
+function twoHandbacks(bState) {
+  const f = fixture([]), gate = deferred(), started = deferred(), cut = [];
+  const rows = ['A', 'B'].map((id) => ({ id, run_id: 'r', state: 'released', handoff: { by: 'w1', at: 1 }, results: null }));
+  const evaluate = async ({ task_id }) => {
+    const t = rows.find((x) => x.id === task_id);
+    if (task_id === 'B') { started.resolve(); await gate.p; }
+    Object.assign(t, { state: task_id === 'B' ? bState : 'done', results: { passed: task_id === 'A' || bState === 'done', executable: true, checks: [], evaluated_at: 2 } });
+    return t;
+  };
+  Object.assign(f.ctx, { runId: 'r', shutdownFlags: {}, core: { task: { evaluate, evaluateCancel: async (a) => { cut.push(a); }, get: async ({ task_id }) => rows.find((x) => x.id === task_id), list: async ({ states }) => ({ tasks: rows.filter((x) => states.includes(x.state)) }) } } });
+  f.ctx.manager = { idleStop: (row) => stopIfIdleDone(f.manager, f.ctx, row) };
+  Object.assign(f.w, { turns: 1, substrate: 'claude-code', worktree: 'C:/none', releaseIds: { turn: 1, ids: ['A', 'B'] } });
+  return { f, gate, started, cut, ev: RE.startRelease(f.w, f.ctx) };
+}
+
+test('a worker with a second hand-back still being checked is stopped only when those checks have ended', async () => {
+  const { f, gate, started, cut, ev } = twoHandbacks('done');
+  await started.p;
+  await ticks();
+  assert.strictEqual(f.stops.length, 0, 'A is done, B is still being checked');
+  gate.resolve();
+  assert.deepStrictEqual((await ev.promise).map((e) => [e.task_id, e.state]), [['A', 'done'], ['B', 'done']]);
+  await f.w.idleStopping;
+  assert.deepStrictEqual([f.stops, cut], [['w1'], []]);
+});
+
+test('an idle stop asked for while a hand-back is being checked cuts nothing and is made when the checks end, passed or not', async () => {
+  const { f, gate, started, cut, ev } = twoHandbacks('released');
+  await started.p;
+  f.w.idleStopOwed = null; // only the call below asks, as task_evaluate of another task does
+  const r = await stopIfIdleDone(f.manager, f.ctx, done);
+  assert.strictEqual(r.stopped, false);
+  assert.match(r.reason, /task B is still to be checked/);
+  assert.strictEqual(await f.manager.stop({ worker_id: 'w1', guard: async () => 'skip' }), null);
+  assert.deepStrictEqual([f.stops, cut, f.w.evaluation === ev], [[], [], true], 'a skipped idle stop leaves the checks running');
+  gate.resolve();
+  await ev.promise;
+  await f.w.idleStopping;
+  assert.deepStrictEqual(f.stops, ['w1']);
 });
 
 test('an idle worker with nothing else is still stopped', async () => {

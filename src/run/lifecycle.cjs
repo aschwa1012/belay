@@ -29,7 +29,8 @@ async function runOp(w, name, fn, { waitFor = [] } = {}) {
     }
   }
   // ADR 0058: a release evaluation in flight is cancelled first, never waited on, and the operation's receipt names it (invariant 5).
-  const ce = w.evaluation ? require('./release-eval.cjs').cancelEvaluation(w, `${name} of worker ${w.id}`) : null;
+  // The guarded idle stop cancels none: its guard skips the stop while one runs (idle-stop.cjs), and a stop that is skipped must have cut nothing.
+  const ce = w.evaluation && name !== 'idle-stop' ? require('./release-eval.cjs').cancelEvaluation(w, `${name} of worker ${w.id}`) : null;
   const waitOn = w.op; // captured before the reservation below; null when nothing was in flight
   const p = (async () => {
     if (waitOn) await waitOn.promise.catch(() => {}); // its own errors are its caller's, not this op's
