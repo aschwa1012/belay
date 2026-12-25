@@ -15,7 +15,8 @@
 //     A task of the run halted by an exception still unanswered (stall-quiet.cjs haltedOf) is named beside, or alone when nothing else is owed: its exception's wake has gone and, once the
 //     task is done, only a plan amend lifts the halt. The hand-back wake above still leaves halted work out.
 //     clock is injected (`now`); the threshold is idle-remind's 120 s, BELAY_STALL_WAKE_MS in test mode. The close names done-unmerged work as it names open tasks.
-//   - reminders (stall-remind.cjs): while the state stays unchanged, again at 4, 8 and 16 minutes of quiet and every 30 minutes after, each with its own id.
+//   - reminders (stall-remind.cjs): while the state stays unchanged, again at 4, 8, 16, 32 and 64 minutes of quiet and every hour after, each with its own id;
+//     none while all it waits on is a worker the operator paused.
 // The time wake's id is made of the stalled rows themselves (a digest of the fingerprint in its worker id), so the same unchanged stall has the same id whoever
 // computes it and after any restart, and a stall after any row moved has another: no counter of the process is in it.
 // The wake's seq is the run's highest task row seq, a store fact, so a restarted interactive publisher does not reuse a delivered id.
@@ -61,7 +62,7 @@ function createStallWatcher({ core, runId, planned = () => false, now = Date.now
   const armed = []; // hand-backs the plan took, not yet settled: { worker_id, task_ids }
   let closeState = null; // the run's task rows (id:seq) when the last close wake was written
   const rec = { raised: [], closed_open: null };
-  const tm = { fp: null, since: null, fired: null, idx: -1, paused: 0, moved: 0 }; // the time check: the rows last seen, since when this process saw the run quiet on them, the rows a wake went for, the last schedule slot sent for them, when a pause was last seen, when this process saw the rows move (a move by a waiting step row alone writes no time the span counts)
+  const tm = { fp: null, since: null, fired: null, idx: -1, paused: 0, held: false, moved: 0 }; // the time check: the rows last seen, since when this process saw the run quiet on them, the rows a wake went for, the last schedule slot sent for them, when a pause was last seen, whether an operator's pause was all the run waited on, when this process saw the rows move (a move by a waiting step row alone writes no time the span counts)
   const wake = (ids, text, via, tasks) => {
     rec.raised.push({ via, task_ids: ids });
     return { event: 'stalled', worker_id: `${via === 'close' ? 'stall-close' : 'stall'}:${runId}`, turn: 0, seq: maxSeq(tasks, runId), task_ids: ids, text, established_by: via === 'close' ? 'task.list at the idle close' : 'task.list and policy.list after a hand-back the plan took' };
@@ -123,9 +124,12 @@ function createStallWatcher({ core, runId, planned = () => false, now = Date.now
     if (!read) { tm.since = null; return []; }
     const { st, halts } = read;
     if (tm.since === null) tm.since = t;
+    const held = RM.operatorPauseOnly(st, halts, snap, workers); // the operator's own pause is all it waits on: the first wake goes as ever, no reminder does
+    if (tm.held && !held) tm.since = t; // the pause ended: a resumed worker gets the threshold to start its turn before the reminders go on, at the slot the quiet has reached
+    tm.held = held;
     // The reminder slot from store facts and the clock (stall-remind.cjs); the first wake stays on this process's own sight of the quiet (tm.since), so a restart only delays it.
     const q = RM.quietSince(snap, workers, awake), span = q === null ? null : age(Math.max(q, tm.paused, tm.moved), t), slot = span === null ? -1 : RM.indexOf(span);
-    const remind = reminders && SQ.thresholdMs() === SQ.STALL_WAKE_MS && slot >= 1 && slot > tm.idx; // a stall whose span the store shows past the first slot is told once, as that slot's reminder: its first wake is not the time wake followed by a reminder on the next poll
+    const remind = !held && reminders &&SQ.thresholdMs() === SQ.STALL_WAKE_MS && slot >= 1 && slot > tm.idx; // a stall whose span the store shows past the first slot is told once, as that slot's reminder: its first wake is not the time wake followed by a reminder on the next poll
     if (age(tm.since, t) < SQ.thresholdMs() || (!remind && tm.fired !== null)) return []; // a reminder waits the threshold of this process's own sight too: none on the first quiet poll after a hand-back wake
     tm.fired = fp; tm.idx = remind ? slot : Math.max(tm.idx, 0);
     const ids = ST.idsOf(st, halts);

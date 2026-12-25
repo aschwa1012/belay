@@ -16,7 +16,7 @@ require('../helpers/tmp.cjs');
 // A state is DONE when no cluster is owed, MOVING when any cluster moves or a worker of the run is mid-turn and fresh, PAUSED when the run row is paused. The bystander
 // `Z` (done, no plan, merged) is in every state: a row outside every cause. Facts that move (fresh streams, young claims) are re-stamped at every poll, as the live
 // owners re-write them; every other row is written once, `delta` before the first poll, which is the newest row write of the state.
-// Reminder schedule (oracle's own table): wakes at 2, 4, 8 and 16 min of quiet counted from the newest row write, then every 30 min; the first wake is the threshold
+// Reminder schedule (oracle's own table): wakes at 2, 4, 8, 16, 32 and 64 min of quiet counted from the newest row write, then every hour; the first wake is the threshold
 // (2 min) after the watcher first saw the quiet.
 //
 // A silence found (an invariant a generated state breaks) is not fixed or weakened here: it is cut to its smallest state and kept below as a skipped test whose name
@@ -34,7 +34,7 @@ const PLAN = { build: { worker: 'b1' }, review: { worker: 'rv' }, fix: 'builder'
 const NOFIX = { build: { worker: 'b1' }, review: { worker: 'rv' }, integrate: 'on_hold' }; // no fix step: a failure is the orchestrator's (E5, E6)
 const BUILD = { build: { worker: 'b1' } };
 const BOUND = { worker: 5 * MIN, eval: MIN, build: 10 * MIN, check: 30 * MIN, merge: 30 * MIN }; // the oracle's own age bounds
-const SPAN = (k) => (k <= 3 ? [240000, 480000, 960000][k - 1] : 960000 + (k - 3) * 30 * MIN); // the quiet span of reminder k >= 1
+const SPAN = (k) => (k <= 5 ? [4, 8, 16, 32, 64][k - 1] : 64 + (k - 5) * 60) * MIN; // the quiet span of reminder k >= 1
 
 // ---- the seeded generator (mulberry32) ----
 function prng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
