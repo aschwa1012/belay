@@ -25,6 +25,7 @@ const RM = require('./report-marks.cjs');
 const RH = require('./memory-report-hold.cjs');
 const { recordEventSync } = require('./methods-ledger.cjs');
 const { heldLeaseOn } = require('./verdict.cjs');
+const { workersOf } = require('./task-workers.cjs');
 const { DEFAULTS } = require('./memory-levers.cjs');
 
 const VERDICTS = ['upheld', 'rejected'];
@@ -42,9 +43,9 @@ const parse = (t) => { try { return t ? JSON.parse(t) : {}; } catch { return {};
 const judged = (b, w) => (b.report_judgments || []).some((j) => j && RM.sameReport(j, w));
 const isReportHold = (h) => !!h && REPORT_GROUNDS.includes(h.b.ground);
 
-// The head commit a worker of the task recorded.
+// The head commit a worker of the task recorded in the task's tree.
 function headOf(E, taskId) {
-  const w = rows.currentAll(E.store, 'worker').find((x) => x.task_id === taskId && x.head_sha);
+  const w = workersOf(E.store, taskId).find((x) => x.head_sha);
   return w ? w.head_sha : null;
 }
 
@@ -124,7 +125,7 @@ function shapeOne(v) {
 // A task-style cite (`stream`, `stream:<worker id>`) in the held row's own style (`stream:<absolute file>`), so the archive reviewer can
 // read it back. A file cite is unchanged.
 function heldCites(E, taskId, cites) {
-  const workers = rows.currentAll(E.store, 'worker').filter((w) => w.task_id === taskId);
+  const workers = workersOf(E.store, taskId);
   const file = (w) => path.join(E.dataDir, 'workers', w, 'stream.jsonl').replace(/\\/g, '/');
   return cites.map((c) => {
     if (c.where !== 'stream' && !c.where.startsWith('stream:')) return c;
