@@ -195,9 +195,22 @@ test('wakeText: the paused wake names the worker, the turn and who paused it, un
   const text = wakeText({ worker_id: 'w-ghi', event: 'paused', turn: 4, seq: 42, paused_by: 'operator:555' });
   assert.equal(
     text,
-    "belay: worker w-ghi was paused by operator:555 during turn 4; its process is parked and its session kept, and it takes no turn until the operator resumes it."
+    "belay: worker w-ghi was paused by operator:555 during turn 4; its session is kept, and it takes no turn until the operator resumes it."
   );
   assert.ok(Buffer.byteLength(text, 'utf8') < 400, `wake text is ${Buffer.byteLength(text, 'utf8')} bytes`);
+});
+
+test('wakeText: a worker the orchestrator paused is its own to resume, and that is not cut even with the longest id', () => {
+  const text = wakeText({ worker_id: 'w'.repeat(64), event: 'paused', turn: 99999, seq: 42, paused_by: 'orchestrator:4294967295' });
+  assert.match(text, /until you resume it \(worker_resume\)\.$/);
+  assert.ok(!text.includes('operator'), text);
+  assert.ok(Buffer.byteLength(text, 'utf8') <= 221, `${Buffer.byteLength(text, 'utf8')} bytes`);
+});
+
+test('wakeText: a run pause\'s long cause never pushes who resumes the worker out of the interactive wake budget', () => {
+  const text = wakeText({ worker_id: 'w'.repeat(64), event: 'paused', turn: 99999, seq: 42, paused_by: 'operator:4294967295 [budget (task 0b6f4a9e-3c1d-4f7a-9e2b-8d5c6a7f1e31, $4.61 of $5.00 reported)]' });
+  assert.ok(text.slice(0, 218).includes('until the operator resumes it.'), text); // 221 less the "..." of a cut
+  assert.match(text, /Cause: budget \(task .*reported\)\.$/);
 });
 
 test('diffWorkers: a row whose adapter is dead is held only the orphan grace; one with a live adapter, the long grace', () => {
