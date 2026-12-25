@@ -1,0 +1,114 @@
+'use strict';
+// check-leftovers.test.cjs — what checks leave behind blocks nothing: in the integration tree belay made it is put back, never through a
+// link and never in a tree that is not belay's or that a check left mid-way; and in a task's tree it is not taken for the task's change.
+// Real git in throwaway repositories.
+
+const { test, before, after } = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { core, sandbox, cleanup, callerFor } = require('./helpers.cjs');
+const { git, makeRepo, write, commit, rejectsCode, stageRuns, guarded } = require('./worktree-helpers.cjs');
+
+const slow = guarded(test);
+const { openCore } = core('index.cjs');
+
+let dir, orch, op, n = 0;
+before(async () => {
+  dir = sandbox();
+  orch = await openCore({ dataDir: `${dir}/data`, caller: callerFor('orchestrator'), embed: false });
+  await orch.run.attach({ adapter_pid: process.pid });
+  await stageRuns(`${dir}/data`, ['left-1', 'left-2', 'left-3', 'left-4']);
+  op = await openCore({ dataDir: `${dir}/data`, caller: { role: 'operator', run_id: 'cli', pid: process.pid }, embed: false });
+});
+after(async () => {
+  await op.close();
+  await orch.shutdownOwner();
+  await orch.close();
+  cleanup(dir);
+});
+
+const into = () => `belay/integrate/left-${++n}`;
+const node = (code) => ({ argv: [process.execPath, '-e', `const fs = require('fs');${code}`] });
+const read = (...p) => fs.readFileSync(path.join(...p), 'utf8');
+
+async function work(repo, rel, acceptance = { commands: [node('')] }) {
+  const t = await orch.task.create({ spec: `write ${rel}`, files_owned: [rel], acceptance });
+  const w = (await op.task.worktreeCreate({ task_id: t.id, repo })).worktree;
+  write(w.path, rel, 'work\n');
+  commit(w.path, `add ${rel}`);
+  return orch.task.evaluate({ task_id: t.id });
+}
+
+// A repository with two tracked files and a folder, all checked out as written.
+function repoOf() {
+  const repo = makeRepo(dir);
+  write(repo, 'lock.json', 'one\n');
+  write(repo, 'gone.txt', 'here\n');
+  write(repo, 'deep/x.txt', 'ours\n');
+  commit(repo, 'more');
+  return repo;
+}
+
+slow('what the checks of a merge leave is put back, the next merge goes in, and no check of that merge is reused', async () => {
+  const repo = repoOf(), br = into(), outside = path.join(dir, `outside-${n}`), counter = path.join(dir, `count-${n}`);
+  write(outside, 'mine.txt', 'mine\n');
+  const a = await work(repo, 'a.txt'), b = await work(repo, 'b.txt');
+  const messy = node(`fs.appendFileSync(${JSON.stringify(counter)}, 'x');
+    fs.mkdirSync('node_modules', { recursive: true }); fs.writeFileSync('node_modules/kept.js', '1'); fs.writeFileSync('node_modules/.gitignore', '');
+    fs.writeFileSync('.gitignore', '# nothing\\n');
+    fs.mkdirSync('dist/sub', { recursive: true }); fs.writeFileSync('dist/sub/[a].js', '1'); fs.writeFileSync('lock.json', 'two\\n'); fs.unlinkSync('gone.txt');
+    fs.writeFileSync('staged.txt', '1'); require('child_process').execFileSync('git', ['add', '-A'], { windowsHide: true });
+    fs.symlinkSync(${JSON.stringify(outside)}, 'link', 'junction');`);
+  const r1 = await orch.integration.merge({ task_ids: [a.id], into: br, checks: [messy] });
+  assert.strictEqual(r1.passed, true, JSON.stringify(r1.checks));
+  assert.strictEqual(git(r1.worktree, 'status', '--porcelain'), '');
+  assert.deepStrictEqual([read(r1.worktree, 'lock.json'), read(r1.worktree, 'gone.txt'), fs.existsSync(path.join(r1.worktree, 'dist'))], ['one\n', 'here\n', false]);
+  assert.deepStrictEqual([read(r1.worktree, 'node_modules/kept.js'), read(r1.worktree, 'node_modules/.gitignore')], ['1', ''], 'what git ignores stays, though the check had rewritten .gitignore');
+  assert.ok(!r1.check_leftovers.paths.some((p) => p.startsWith('node_modules')), 'and is not told as left by the checks');
+  assert.strictEqual(read(outside, 'mine.txt'), 'mine\n', 'nothing is deleted through a link');
+  assert.ok(r1.check_leftovers.paths.includes('dist/sub/[a].js') && !r1.check_leftovers.kept, JSON.stringify(r1.check_leftovers));
+
+  const again = await orch.integration.merge({ task_ids: [a.id], into: br, checks: [messy] });
+  assert.deepStrictEqual([again.reused_checks, read(counter)], [undefined, 'xx']);
+  const r2 = await orch.integration.merge({ task_ids: [b.id], into: br });
+  assert.deepStrictEqual([r2.state, r2.passed, r2.check_leftovers], ['evaluated', true, undefined]);
+});
+
+slow('a folder that a check replaced by a link is the repository\'s again, and what the link led to is not written to', async () => {
+  const repo = repoOf(), br = into(), outside = path.join(dir, `outside-${n}`);
+  write(outside, 'x.txt', 'theirs\n');
+  const a = await work(repo, 'a.txt');
+  const r = await orch.integration.merge({ task_ids: [a.id], into: br, checks: [node(`fs.rmSync('deep', { recursive: true }); fs.symlinkSync(${JSON.stringify(outside)}, 'deep', 'junction');`)] });
+  assert.deepStrictEqual([read(outside, 'x.txt'), read(r.worktree, 'deep/x.txt')], ['theirs\n', 'ours\n']);
+  assert.strictEqual(r.check_leftovers.kept, undefined, JSON.stringify(r.check_leftovers));
+});
+
+slow('nothing is put back in a tree the user made', async () => {
+  const repo = repoOf(), br = into(), own = path.join(dir, `own-${n}`);
+  const a = await work(repo, 'a.txt'), b = await work(repo, 'b.txt'), c = await work(repo, 'c.txt');
+  const first = await orch.integration.merge({ task_ids: [a.id], into: br });
+  await op.integration.remove({ id: first.id });
+  git(repo, 'worktree', 'add', '-q', own, br);
+  const r = await orch.integration.merge({ task_ids: [b.id], into: br, checks: [node("fs.writeFileSync('lock.json', 'two\\n'); fs.writeFileSync('new.txt', '1');")] });
+  assert.deepStrictEqual([read(own, 'lock.json'), read(own, 'new.txt')], ['two\n', '1']);
+  assert.deepStrictEqual(r.check_leftovers.kept.sort(), ['lock.json', 'new.txt']);
+  const e = await rejectsCode(orch.integration.merge({ task_ids: [c.id], into: br }), 'E_PRECONDITION');
+  assert.ok(e.message.includes(`the checks of integration ${r.id} left them`), e.message);
+});
+
+slow('a tree a check left in the middle of a merge is not touched', async () => {
+  const repo = repoOf(), br = into();
+  const a = await work(repo, 'a.txt');
+  const midway = node(`const g = (...a) => require('child_process').spawnSync('git', a, { windowsHide: true });
+    g('merge', '--no-commit', '--no-ff', ${JSON.stringify((await work(repo, 'other.txt')).worktree.branch)});`);
+  const r = await orch.integration.merge({ task_ids: [a.id], into: br, checks: [midway] });
+  assert.strictEqual(read(r.worktree, 'other.txt'), 'work\n');
+  assert.match(r.check_leftovers.why, /merge or a rebase under way/);
+});
+
+test('a file an acceptance command leaves does not fail files_within_owned', async () => {
+  const t = await work(repoOf(), 'a.txt', { commands: [node("fs.mkdirSync('dist'); fs.writeFileSync('dist/out.js', '1');")], files_within_owned: true });
+  assert.strictEqual(t.state, 'done', JSON.stringify(t.results.checks));
+  assert.deepStrictEqual(t.results.checks.map((c) => c.kind), ['command', 'files_within_owned']);
+});

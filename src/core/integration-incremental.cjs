@@ -59,13 +59,14 @@ async function carriedOf(E, tree, repo, into, skip) {
 }
 
 // -> (argv, cwd) => the earlier check that passed at exactly `head` for that command, or null. A check that failed, timed out or
-// never ran is never reused, and a reuse is traced to the row that ran it. `clean` false (edits in the tree) reuses nothing.
+// never ran is never reused, and a reuse is traced to the row that ran it. `clean` false (edits in the tree) reuses nothing. Nor is any check
+// of a row whose checks left files (check-leftovers.cjs): those are gone, and a later check may need what an earlier one built.
 function reuseFor(E, repo, into, head, clean) {
   const passed = new Map();
   if (clean && head) {
     const prior = oldestFirst(E).filter((r) => r.into_branch === into && G.samePath(r.repo, repo) && r.head_sha === head && Array.isArray(r.checks));
     for (const r of prior) for (const c of r.checks) {
-      if (c && c.passed === true && Array.isArray(c.argv)) passed.set(keyOf(c.argv, c.cwd, c.timeout_ms), c.reused_from || r.id);
+      if (c && c.passed === true && !r.checks.some((x) => x && x.left_files) && Array.isArray(c.argv)) passed.set(keyOf(c.argv, c.cwd, c.timeout_ms), c.reused_from || r.id);
       else if (c && Array.isArray(c.argv)) passed.delete(keyOf(c.argv, c.cwd, c.timeout_ms));
     }
   }
@@ -97,7 +98,7 @@ function unfinishedTaskChecks(E, repo, into, ids) {
       const own = r.checks.filter((c) => c && Array.isArray(c.argv) && c.source !== 'integrate' && Array.isArray(c.task_ids) && c.task_ids.includes(id));
       if (!own.length) continue;
       done.add(id);
-      for (const c of own) { const k = JSON.stringify([c.argv, c.cwd]); if (c.not_finished === true && !seen.has(k)) { seen.add(k); out.push({ ...c, carried_from: r.id }); } }
+      for (const { left_files, ...c } of own) { const k = JSON.stringify([c.argv, c.cwd]); if (c.not_finished === true && !seen.has(k)) { seen.add(k); out.push({ ...c, carried_from: r.id }); } }
     }
   }
   return out;

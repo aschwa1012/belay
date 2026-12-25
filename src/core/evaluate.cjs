@@ -324,6 +324,8 @@ function retriesError(acceptance) {
 // any records them as `concurrent`, so a flaky failure can be weighed against load.
 async function runAcceptance(acceptance, worktree, filesOwned, { base, baseSource, integration = null, cancel = null, budgetMs = ACCEPTANCE_BUDGET_MS, beside = null, links = [] } = {}) {
   const checks = [];
+  // Read before the commands run, and listed after them: a file a command leaves (a build's output, a rewritten snapshot) is not the task's change.
+  const owned = acceptance && acceptance.files_within_owned && !(cancel && cancel.cancelled) ? await filesWithinOwned(worktree, filesOwned, base, baseSource, integration) : null;
   const until = Date.now() + budgetMs; // one clock for the task's commands and the run's merge checks (run_level): the whole evaluation stays inside the client's wait
   const SH = require('./task-shape.cjs');
   for (const c of SH.commandsOf(acceptance)) {
@@ -364,7 +366,7 @@ async function runAcceptance(acceptance, worktree, filesOwned, { base, baseSourc
         ...(attempts.length > 1 ? { attempts: attempts.map((a) => ({ exit_code: a.exit_code, timed_out: a.timed_out, ms: a.ms, ...(ok(a) ? {} : { stderr_tail: a.stderr.slice(-200) }) })) } : {}) },
     });
   }
-  if (acceptance && acceptance.files_within_owned && !(cancel && cancel.cancelled)) checks.push(await filesWithinOwned(worktree, filesOwned, base, baseSource, integration));
+  if (owned && !(cancel && cancel.cancelled)) checks.push(owned);
   return checks;
 }
 

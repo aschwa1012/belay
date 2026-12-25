@@ -199,7 +199,7 @@ function integrate(row) {
   }
   if (Array.isArray(row.checks)) {
     const names = checkNames(row.checks);
-    out.checks = row.checks.map(({ cwd, ...c }, i) => {
+    out.checks = row.checks.map(({ cwd, left_files, ...c }, i) => { // left_files is the row's own check_leftovers
       if (c.passed === true) return { check: names[i], passed: true, ...(c.task_ids && c.task_ids.length ? { task_ids: c.task_ids } : {}), ...(c.source ? { source: c.source } : {}), ...(c.run_level ? { run_level: true } : {}), ...(Array.isArray(c.covered) && c.covered.length ? { also_covers: checkNames(c.covered) } : {}), ...(c.reused_from ? { reused_from: c.reused_from } : {}) };
       const k = { check: names[i] };
       for (const [f, v] of Object.entries(c)) if (!(v === null && f === 'spawn_error')) k[f] = v;
