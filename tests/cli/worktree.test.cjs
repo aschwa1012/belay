@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { core, sandbox, cleanup, callerFor } = require('../core/helpers.cjs');
-const { makeRepo, git, write, commit, stageRuns, guarded } = require('../core/worktree-helpers.cjs');
+const { makeRepo, linkModules, git, write, commit, stageRuns, guarded } = require('../core/worktree-helpers.cjs');
 const test = guarded(nodeTest); // a longer hang guard than the runner's 60 s; see guarded
 
 const { openCore } = core('index.cjs');
@@ -102,7 +102,7 @@ test('create, list, merge and remove a task\'s worktree from the CLI', async () 
 
   const removed = await belay(['worktree', 'remove', t.id, '--data', data], repo);
   assert.strictEqual(removed.code, 0, removed.err);
-  assert.match(removed.out, /worktree removed;/);
+  assert.ok(removed.out.includes(`worktree ${w.path} removed;`), removed.out);
   assert.ok(!fs.existsSync(w.path));
   const again = await belay(['worktree', 'remove', t.id, '--data', data, '--json'], repo);
   assert.strictEqual(again.code, 1);
@@ -177,7 +177,10 @@ test('--no-evaluate into a branch of the user that is not checked out lands, say
   assert.strictEqual(git(repo, 'show', 'feature/quick:quick.txt'), 'q');
 });
 
-test('a removal that leaves files on disk names them and exits 1', async () => {
+test('a removal that leaves files on disk names them and exits 1', async (c) => {
+  const copy = core('tree-modules-copy.cjs'), file = copy.file;
+  c.after(() => { copy.file = file; });
+  linkModules(); // a tree whose node_modules could not be copied: it has a link to the user's
   const t = await doneTask({ 'left.txt': 'l\n' }, [keep]);
   const w = (await orch.task.get({ task_id: t.id })).worktree;
   fs.rmSync(git(w.path, 'rev-parse', '--absolute-git-dir'), { recursive: true, force: true }); // git no longer lists the tree
