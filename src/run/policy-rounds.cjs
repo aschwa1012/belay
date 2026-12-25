@@ -46,7 +46,8 @@ const CF = require('../core/conflict-fix.cjs');
 const COF = require('../core/commit-fix.cjs');
 const capsOf = (run) => {
   const hard = require('../core/hard-cap.cjs').declared(run); // the default cap nobody set is not a limit of the plan
-  return { max: run && run.max_fix_rounds != null ? Number(run.max_fix_rounds) : (hard == null ? DEFAULT_MAX : null), hard, conflict: CF.maxOf(run) };
+  return { max: run && run.max_fix_rounds != null ? Number(run.max_fix_rounds) : (hard == null ? DEFAULT_MAX : null), hard, conflict: CF.maxOf(run),
+    ...(run && run.orch_since != null ? { since: Number(run.orch_since) } : {}) }; // when the present life of a run that was carried on began: carried here because every reader of the rounds passes the caps
 };
 const WAIT_MAX_MS = 120000; // how long a failure waits for the run's other evaluations before it is run (or sent back) anyway
 
@@ -211,7 +212,8 @@ function mergeAction(i, rf, planFor) {
     const ref = claim.row_ref || '';
     const fix = (/^task:/.test(ref) ? rf.byId.get(ref.slice(5)) : /^lease:/.test(ref) ? rf.tasks.find((t) => t.lease && t.lease.id === ref.slice(6)) : null)
       || rf.tasks.find((t) => t.repairs && t.acted_by === 'policy' && t.trigger && t.trigger.id === i.id && rootOf(t, rf.byId).id === root.id) || null;
-    const out = claim.outcome === 'started' ? rf.now - Number(claim.at || 0) <= ANSWER_MAX_MS : !!fix && fix.state !== 'cancelled' && (fix.state === 'done' || rf.now - Number(claim.at || 0) <= ANSWER_MAX_MS);
+    const recent = rf.now - Math.max(Number(claim.at || 0), Number(rf.caps.since || 0)) <= ANSWER_MAX_MS; // nobody works while a run is ended: that time does not count
+    const out = claim.outcome === 'started' ? recent : !!fix && fix.state !== 'cancelled' && (fix.state === 'done' || recent);
     if (out) return { ...base, answered: true };
   }
   const wf = require('./step-wait.cjs').waitingFix(rf, conflict ? 'fix_conflict' : 'fix_checks', i.id, root.id); // a fix this step wrote and waits to hand over is its round already: neither a second one nor the cap
@@ -220,6 +222,9 @@ function mergeAction(i, rf, planFor) {
   if (conflict ? !conflictLeft(rf, root.id) : !left(rf, root.id)) return { ...base, ...cap(rf, root.id, base.cause, conflict ? ((i.conflict && i.conflict.files) || []).slice(0, 3).join(', ') : (Array.isArray(i.checks) ? i.checks.filter((c) => c && c.passed === false).map((c) => require('./digest-result.cjs').cmdOf(c)).join('; ') : '')) }; // the digest's naming: a node --test check names its test files
   return { ...base, step: conflict ? 'fix_conflict' : 'fix_checks', worker: handBy(w) };
 }
+
+// The claim that took this fix step for the integration, whatever version of its row the claim names; one put back (E_PAUSED, E_NOT_NOW) took nothing.
+const mergeFixClaim = (rf, step, id) => rf.steps.find((s) => s.step === step && s.trigger_table === 'integration' && s.trigger_id === id && !reopened(s)) || null;
 
 // An integration the plan made whose checks did not finish in the call's budget, none really failed, and that is the newest to move the run's branch: its unfinished
 // checks are run again alone in a call of their own (rerun_merge), once for each integration (a row that a rerun_merge wrote is not run again: E13 wakes).
@@ -350,4 +355,4 @@ function cutOff(unread, workers, inHand, recorded) {
     .map((t) => ({ id: `cut:${t.id}:${t.handoff.at}`, cut: true, kind: 'release_failed', code: t.handoff.commit && t.handoff.commit.error ? 'E_COMMIT' : 'E_NOT_STARTED', task_id: t.id, worker_id: t.handoff.by, run_id: t.run_id, written_at: Number(t.handoff.at), seq: Number(t.seq) || 0, message: JSON.stringify({ by: 'the worker ended before its hand-back was evaluated', seq: Number(t.seq) || 0 }) }));
 }
 
-module.exports = { rootIdOf, rerunMergeAction, headRow, blamedOf, failedTask, fixingPlan, redLeft, conflictTasks, waitingIds, redOf, RERUN_STEPS, commitAction, commitHeld, heldFixOf, noCommit, LEFTOVERS, readFailures, ctxOf, capsOf, action, flakyDue, mergeAction, mergeFixOf, isMergeFix, mergeSpec, stepRounds, used, left, failing, checkName, ROUND_STEPS, MERGE_FIX_STEPS, SENDING, STEP_NAMES, REASK_MAX };
+module.exports = { rootIdOf, rerunMergeAction, headRow, blamedOf, failedTask, fixingPlan, redLeft, conflictTasks, waitingIds, redOf, RERUN_STEPS, commitAction, commitHeld, heldFixOf, noCommit, LEFTOVERS, readFailures, ctxOf, capsOf, action, flakyDue, mergeAction, mergeFixClaim, mergeFixOf, isMergeFix, mergeSpec, stepRounds, used, left, failing, checkName, ROUND_STEPS, MERGE_FIX_STEPS, SENDING, STEP_NAMES, REASK_MAX };

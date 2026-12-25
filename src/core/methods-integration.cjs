@@ -424,9 +424,10 @@ async function mergeNow(E, caller, args, { cancel, slotKey }) {
 
 async function list(E, caller, args) {
   // `outcome_at` and `began_seq`: when each integration ended and the order they began in, read as task.list reads them (newestFirst: the last row before a
-  // removal of the tree), so a removal that appended a row with a later `written_at` moves neither.
+  // removal of the tree), so a removal that appended a row with a later `written_at` moves neither. Nor does it change whose merge it is: the plan's stamp is
+  // the outcome row's, since a removal carries none, and the plan goes on with its own merges only (a check to run again, a fix, a conflict).
   const newest = require('./integration-state.cjs').newestFirst(E.store);
-  const at = new Map(newest.map((o, i) => [o.id, { outcome_at: o.written_at, began_seq: newest.length - i, made_by: o.made_by }]));
+  const at = new Map(newest.map((o, i) => [o.id, { outcome_at: o.written_at, began_seq: newest.length - i, made_by: o.made_by, acted_by: o.acted_by, trigger: o.trigger, policy_rev: o.policy_rev }]));
   const all = rows.currentAll(E.store, 'integration').map((r) => ({ ...view(r), ...(at.get(r.id) || { outcome_at: r.written_at, began_seq: Infinity }) }));
   return { integrations: args && args.run_id ? all.filter((r) => r.run_id === args.run_id) : all };
 }
