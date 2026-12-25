@@ -139,6 +139,8 @@ async function freshOne(c, env, t, why) {
     if (!wt || !wt.path || wt.removed_at) { why.push(`and ${c.task_id} has no belay worktree to start a coder in`); return null; }
     const woke = await busyIn(c, env, wt.path);
     if (woke.length) { why.push(`${woke.map((x) => x.id).join(', ')} is in ${wt.path} now, so no fresh worker was started there`); return null; }
+    const dead = (((await env.core.worker.list({})) || {}).workers || []).find((x) => x.id === c.worker);
+    if (dead && KM.isKilled(env.dataDir, c.worker, dead.pid, dead.pid_created)) { why.push(`${c.worker} was killed by an operator's command as it came back; belay does not replace it`); return null; }
     try {
       const prompt = c.role === 'review' ? await require('./fresh-reviewer.cjs').promptFor(env.core, t) : null; // a fresh re-reviewer is told the findings it is to judge
       const row = await env.spawn({ substrate: spawn.substrate || 'claude-code', worktree: wt.path, task_id: c.task_id, agent_type: spawn.agent_type, ...(spawn.model ? { model: spawn.model } : {}), ...(spawn.effort ? { effort: spawn.effort } : {}), ...(prompt ? { prompt } : {}), worker_id: spawn.worker_id || `${c.role === 'review' ? 'rev' : 'bld'}-${require('node:crypto').randomUUID().slice(0, 8)}` }); // a plan's named spawn id is used in place, as the build and review steps do
@@ -155,10 +157,29 @@ async function freshOne(c, env, t, why) {
   return null;
 }
 
+// A task whose last holder is no longer the dead worker `wid`: whether the plan put a fresh worker in its place, by its own relaunch (or return) step for that worker ->
+// 'wait' (the step is still at it), 'ok' (it is done, and the task was not dropped again), 'no' (the task lies open again), or null (no such step for this death: the wake goes).
+// A step that ended before the worker's present death was an earlier death's: that worker came back and died again.
+function takenOver(x, wid, ctx) {
+  const w = (ctx.workers || []).find((r) => r.id === wid);
+  const s = stepsOf(ctx.steps, ctx.runId).filter((r) => (r.step === 'relaunch' || r.step === 'return') && r.task_id === x.id && r.worker_id === wid).sort((a, b) => Number(a.seq) - Number(b.seq)).pop();
+  if (!s || !w || w.state !== 'dead') return null;
+  if (s.outcome === 'started') return 'wait';
+  if (s.outcome !== 'done' || !(Number(s.finished_at) >= Number(w.exited_at || w.written_at))) return null;
+  return x.state === 'open' && !x.lease ? 'no' : 'ok';
+}
+// Whether a task the death released lies open with nobody on it: a fresh worker takes one task, and a worker may have held others.
+function leftOpen(wid, ctx, ev) {
+  const w = (ctx.workers || []).find((r) => r.id === wid), ids = new Set();
+  for (const from of [ev, w]) for (const l of (from && Array.isArray(from.leases_released) ? from.leases_released : [])) if (l && l.task_id) ids.add(l.task_id);
+  return ctx.tasks.some((t) => ids.has(t.id) && t.state === 'open' && !t.lease);
+}
+
 // What the rows say of a dead worker's death, from the rows alone: 'wait' (a relaunch is due or in flight), 'ok' (a relaunch is done and the
-// task is held again), 'no' (it cannot be, or was not, relaunched: the wake goes), or null (the worker built nothing the plan relaunches).
-// `ctx`: { runId, tasks, steps, polOf(task) -> plan, rootOf(task) -> task, isKilled(workerId) }.
-function verdict(wid, ctx) {
+// task is held again, by the worker or by a fresh one in its place), 'no' (it cannot be, or was not, relaunched: the wake goes), or null (the
+// worker built nothing the plan relaunches). `ctx`: { runId, tasks, steps, polOf(task) -> plan, rootOf(task) -> task, isKilled(workerId) };
+// `ev`: the death's event, when there is one.
+function verdict(wid, ctx, ev = null) {
   const { runId, tasks, steps } = ctx;
   const byId = new Map(tasks.map((t) => [t.id, t]));
   let wait = false; let no = false; let ok = false;
@@ -166,7 +187,12 @@ function verdict(wid, ctx) {
     if (x.run_id !== runId) continue;
     const work = isReview(x) ? byId.get((Array.isArray(x.depends_on) ? x.depends_on : [])[0]) : x; // a review is relaunched under the plan of the work it judges
     const plan = work && ctx.polOf(work);
-    if (!plan || !(isReview(x) ? plan.review : plan.build) || builderOf(x, steps, runId, x.repairs ? ctx.rootOf(x).id : x.id, ctx.workers) !== wid) continue;
+    if (!plan || !(isReview(x) ? plan.review : plan.build)) continue;
+    if (builderOf(x, steps, runId, x.repairs ? ctx.rootOf(x).id : x.id, ctx.workers) !== wid) {
+      const o = takenOver(x, wid, ctx);
+      if (o === 'wait') wait = true; else if (o === 'no' || (o === 'ok' && leftOpen(wid, ctx, ev))) no = true; else if (o === 'ok') ok = true;
+      continue;
+    }
     // A worker that died with an earlier life of the run is the return step's: its wake waits while that step is due or in flight, and is not sent when the step brought the
     // worker back or ended in an exception, which has a wake of its own (E8).
     const back = require('./policy-return.cjs').stepFor((ctx.workers || []).find((r) => r.id === wid), ctx.life, steps, runId, ctx.isKilled && ((w) => ctx.isKilled(w.id)));
@@ -177,7 +203,8 @@ function verdict(wid, ctx) {
       if (ctx.isKilled && ctx.isKilled(wid)) no = true;
       else if (!last || last.outcome === 'started' || reopened(last)) wait = true;
       else no = true; // done and open again is a second death; any other end is a relaunch that did not work
-    } else if (last && (last.outcome === 'done' || last.outcome === 'superseded')) ok = true;
+    } else if (last && (last.outcome === 'started' || reopened(last))) wait = true; // the restart takes the task's lease back first: it is held again, and the step has not ended
+    else if (last && (last.outcome === 'done' || last.outcome === 'superseded')) ok = true;
   }
   return wait ? 'wait' : no ? 'no' : ok ? 'ok' : null;
 }
@@ -200,13 +227,13 @@ async function holdDeaths({ core, runId, events, seen, tasks, byId, polOf, rootO
     if (dataDir) { const D = require('./run-digest.cjs'); try { D.claimException({ dataDir, runId, uid: D.wakeUid(ev) }); } catch { /* told once more at worst */ } }
   };
   for (const ev of fresh) {
-    const v = verdict(ev.worker_id, ctx);
+    const v = verdict(ev.worker_id, ctx, ev);
     if (v === 'wait') held.set(`${ev.worker_id}:${ev.life || ev.seq}`, { ev, since: now() });
     else if (v === 'ok') drop(ev);
     else out.push(ev);
   }
   for (const [k, h] of [...held]) {
-    const v = verdict(h.ev.worker_id, ctx);
+    const v = verdict(h.ev.worker_id, ctx, h.ev);
     if (v === 'wait' && now() - h.since < HOLD_MAX_MS) continue;
     held.delete(k);
     if (v === 'ok') drop(h.ev); else out.unshift(h.ev);
