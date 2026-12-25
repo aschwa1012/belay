@@ -346,7 +346,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
 
       const overridden = firstTextOverride ? await firstTextOverride(d.branch) : undefined;
       let firstText = overridden !== undefined ? overridden : await restartFirstText(w, d.branch, { core, ctx, hold });
-      firstText = (await MP.relaunch(w, ctx, firstText, { fresh: d.branch === 'replace', message: appendMessage })) + leaseNote(hold) + lostNote(w) + (w.handedBack && skipDeadPidKill && d.branch === 'resume' ? '' : await require('./home-tree-note.cjs').note(w, core, hold)); // no tree for a worker that a resume has just told it holds no task (pause.cjs); ADR 0042 decision 3: minus the rows already shown, only where that conversation still holds them
+      firstText = (await MP.relaunch(w, ctx, firstText, { fresh: d.branch === 'replace', message: appendMessage })) + leaseNote(hold) + lostNote(w) + (w.handedBack && overridden !== undefined ? '' : await require('./home-tree-note.cjs').note(w, core, hold)); // no tree for a worker that was just told it holds no task (pause.cjs, next-task.cjs); ADR 0042 decision 3: minus the rows already shown, only where that conversation still holds them
       if (d.branch === 'replace') {
         w.sessionId = null;
         require('./cost-carry.cjs').fresh(w); // a fresh session's total starts at zero: what the earlier sessions reported stays in the row
@@ -401,7 +401,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
   // turn is not done by then the call is not held: it returns `first_turn_awaited: false`, status `not ready yet`, and the
   // relaunch carries on (the slot is released when it ends, and a failed one writes its own dead row), so the caller ends its turn
   // and waits for the wake as after a spawn. The CLI passes no budget and is unchanged.
-  async function restart({ worker_id, first_turn_timeout_ms = 180000, mcp_budget_ms = null, note = null }) { // note: belay's own words after the first text (policy-return.cjs)
+  async function restart({ worker_id, first_turn_timeout_ms = 180000, mcp_budget_ms = null, note = null, next_task = false }) { // note: belay's own words after the first text (policy-return.cjs); next_task: a step of the plan starts it for its next task (next-task.cjs)
     require('./shutdown-gate.cjs').refuse(shutdownFlags, 'restart', { worker_id }); // before the slot: a refusal has no effect
     await require('./paused-gate.cjs').refuseSpawnIfPaused(ctx.core, ctx.runId, { restart: true }); // a paused run starts no new work, an interactive one too for a restart; a parked worker's resume is not a restart
     const bud = createBudget(mcp_budget_ms);
@@ -418,7 +418,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
       RG.refuseIfRelaunching(w, 'restart'); // before runOp, which cancels an evaluation in flight: a refused restart has no effect (invariant 5)
       p = LG.afterOp(w, PZ.pause, LC.runOp(w, 'restart', () => { // a run pause held for this relaunch is parked once it is up (launch-gate.cjs)
         PZ.refuseIfPaused(w);
-        return doRestart(w, { first_turn_timeout_ms, awaitFirstTurn: false, ...(note ? { appendMessage: note } : {}) });
+        return (next_task ? require('./next-task.cjs').restartFor(w, doRestart) : doRestart)(w, { first_turn_timeout_ms, awaitFirstTurn: false, ...(note ? { appendMessage: note } : {}) });
       }, {}));
       w.restartInFlight = p;
       const clear = () => { if (w.restartInFlight === p) w.restartInFlight = null; };
