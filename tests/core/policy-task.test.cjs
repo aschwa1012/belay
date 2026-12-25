@@ -65,6 +65,35 @@ test('policy: null is no plan on a batch item and in a preview too', async () =>
   assert.deepStrictEqual(out.tasks.map((t) => [t.policy, t.policy_rev]), [[null, null], [DEFAULT, 1]]);
 });
 
+test('a plan that spawns a worker id another run used is refused when it is written, naming the run; the run\'s own worker is not', async () => {
+  const old = await openCore({ dataDir: `${dir}/data`, caller: callerFor('orchestrator', { run_id: 'older-run' }), embed: false });
+  try { await old.worker.write({ id: 'Reviewer-1', substrate: 'claude-code', pid: null, state: 'stopped', session_id: 's-old' }); } finally { await old.close(); }
+  await orch.worker.write({ id: 'mine-1', substrate: 'claude-code', pid: null, state: 'stopped', session_id: 's-mine' });
+  const review = (worker_id) => ({ review: { spawn: { agent_type: 'reviewer', worker_id } } });
+  const make = (id, policy) => orch.task.create({ id, spec: 'work', acceptance: PASS, policy });
+  const e = await rejectsCode(make('pt-used', review('reviewer-1')), 'E_ARGS');
+  assert.deepStrictEqual([e.detail.reason, e.detail.used], ['used_worker_id', [{ field: 'policy.review.spawn.worker_id', worker_id: 'reviewer-1', run_id: 'older-run' }]]);
+  assert.doesNotMatch(e.message, /default plan/);
+  await rejectsCode(rowOf('pt-used'), 'E_NOT_FOUND'); // nothing was written
+  await make('pt-own-id', review('mine-1'));
+  const amend = await rejectsCode(orch.task.create({ id: 'pt-own-id', amend: true, policy: { build: { spawn: { agent_type: 'coder', worker_id: 'Reviewer-1' } } } }), 'E_ARGS');
+  assert.strictEqual(amend.detail.field, 'policy.build.spawn.worker_id');
+});
+
+test('used worker ids of a plan are named together, a step of the run\'s default plan is said to be one, and belay run refuses to start on them', async () => {
+  const ID = core('plan-worker-ids.cjs');
+  const spawn = (worker_id) => ({ spawn: { agent_type: 'coder', worker_id } });
+  const plan = { build: spawn('b-1'), review: [spawn('r-1'), spawn('free')] }, workers = [{ id: 'B-1', run_id: 'old', state: 'dead' }, { id: 'r-1', run_id: 'old', state: 'forgotten' }, { id: 'free', run_id: 'now', state: 'dead' }];
+  const text = ID.message(ID.usedIds(workers, 'now', plan), { review: plan.review });
+  assert.match(text, /policy\.build\.spawn\.worker_id b-1 .*policy\.review\[0\]\.spawn\.worker_id r-1 .*policy\.build came from the run's default plan/);
+  const said = [];
+  const refusal = (m) => { said.push(m); return { store: {} }; };
+  const start = (p) => require('../../src/cli/run-live-guard.cjs').refuseUsedIds({ core: { worker: { list: async () => ({ workers }) }, shutdownOwner: async () => ({}) }, runId: 'now', plan: p, refusal, renderText: () => '' });
+  assert.strictEqual((await start(plan)).code, 1);
+  assert.match(said[0], /b-1 .*r-1 /);
+  assert.strictEqual(await start({ build: spawn('new-1') }), null);
+});
+
 test('a fix task and a review task do not take the default', async () => {
   const w = await orch.task.create({ id: 'pt-work', spec: 'work', acceptance: PASS });
   const fix = await orch.task.create({ id: 'pt-fix', spec: 'fix', acceptance: PASS, repairs: w.id });

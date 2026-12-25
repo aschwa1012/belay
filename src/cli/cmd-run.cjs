@@ -25,7 +25,7 @@ const { callWorkerAdapter, pauseBoundMs, resumeBoundMs } = require('./adapter-pi
 const { closeRunWorkers, workersClosedBlock, finalizeCut } = require('./run-close.cjs');
 const { createEmbedderGuard } = require('../run/embedder-guard.cjs');
 const { beforeResume } = require('./run-before-resume.cjs');
-const { liveRunRow, liveRunMessage, refuseReused } = require('./run-live-guard.cjs');
+const { liveRunRow, liveRunMessage, refuseReused, refuseUsedIds } = require('./run-live-guard.cjs');
 const { attachMemory, substituteLevers, stripMarkers, countReviewRounds } = require('./run-levers.cjs');
 const fwd = (p) => String(p).split('\\').join('/');
 
@@ -234,7 +234,8 @@ async function run(ctx) {
     return { code: 1, text: renderText(receipt), json: receipt };
   }
   const reuse = await refuseReused({ core, runId: parsed.runId, cont: cont.given, refusal, renderText }) // an ended run, or one with tasks, is carried on only with --continue
-    || await CO.refuse({ core, flag: cont, runId: parsed.runId, projectDir: found.found ? found.dir : C.writeDirOf(ctx.cwd), limit: parsed.levers.budget_usd || null, refusal, renderText });
+    || await CO.refuse({ core, flag: cont, runId: parsed.runId, projectDir: found.found ? found.dir : C.writeDirOf(ctx.cwd), limit: parsed.levers.budget_usd || null, refusal, renderText })
+    || await refuseUsedIds({ core, runId: parsed.runId, plan: parsed.levers.policy_default, refusal, renderText });
   if (reuse) return reuse;
   // the embedder is warmed (or, with memory off, not) before anything is spawned; run-start-checks.cjs
   const { warm, refused } = await START.warmAtStart({ core, guard, memOff, refusal, renderText });
