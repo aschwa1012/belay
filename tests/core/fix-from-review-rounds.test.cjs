@@ -386,7 +386,8 @@ test('the generated spec is plain text: the ask once with its task id, the summa
   await orch.task.evaluate({ task_id: r.id, worktree: dir });
   const f = await orch.task.fixFromReview({ review_id: r.id });
   const lines = f.spec.split('\n');
-  assert.strictEqual(lines[0], `Fix the blocking findings of review ${r.id} on task ${w.id} (original ask, task ${w.id}, quoted in full below).`);
+  assert.ok(lines[0].startsWith(`Fix the findings of review ${r.id} on task ${w.id} (original ask, task ${w.id}`), lines[0]);
+  assert.match(lines[0], /and the should-fix findings with them/, 'the smaller findings are mended in the same round');
   assert.strictEqual(lines[1], 'The reviewer said: the expiry is dead code');
   assert.strictEqual(lines[2], 'Findings:');
   assert.deepStrictEqual(lines.slice(3), [
