@@ -13,7 +13,7 @@ const EX = require('../../src/run/explain.cjs');
 
 const test = guarded(nodeTest);
 const NOFIX = M.without(M.PLAN, 'fix');
-const WORDS = 'lifted by task_create repairs+tree_of, task_assign, then integrate';
+const WORDS = 'lifted by task_create repairs+tree_of, task_assign, integrate task + done fixes';
 const CAP_WORDS = 'lifted by adding fix: builder to its plan';
 const TREE_WORDS = 'its tree is removed, so the conflict fix (tree_of) is refused'; // a fact only: no remedy is claimed for this state
 const { createStallWatcher } = require('../../src/run/stall-wake.cjs');
@@ -63,7 +63,7 @@ test('an E3 on done work names the conflict fix, and the conflict fix lifts it',
     assert.deepEqual(lifts(e, t), [WORDS]);
     wakeOf(e, WORDS);
     assert.equal(EX.UNKNOWN.includes('wake'), false, 'no words send the reader to a wake');
-    // The conflict fix as the words say it: a repair made with tree_of the task, assigned; the worker merges the run's branch in that tree and resolves; then integrate the task.
+    // The conflict fix as the words say it: a repair made with tree_of the task, assigned; the worker merges the run's branch in that tree and resolves; then integrate both.
     const fix = await e.orch.task.create(fixArgs(t));
     const a = await e.orch.task.assign({ task_id: fix.id, worker_id: 'build-b' });
     const into = e.raw('SELECT into_branch FROM integration ORDER BY seq DESC LIMIT 1')[0].into_branch;
@@ -72,7 +72,7 @@ test('an E3 on done work names the conflict fix, and the conflict fix lifts it',
     const wc = await e.worker('build-b', wt);
     await wc.lease.release({ lease_id: a.new_lease.id, reason: 'done', result: { branch: git(wt, 'rev-parse', '--abbrev-ref', 'HEAD'), head: git(wt, 'rev-parse', 'HEAD') } });
     assert.equal((await M.evaluate(e, fix.id, wt)).state, 'done');
-    assert.equal((await e.orch.integration.merge({ task_ids: [t.id] })).passed, true);
+    assert.equal((await e.orch.integration.merge({ task_ids: [t.id, fix.id] })).passed, true);
     await e.poll();
     assert.equal((await M.rowOf(e, t.id)).integration.state, 'merged');
     assert.equal(e3(e), false, 'the halt is lifted');

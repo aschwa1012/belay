@@ -320,7 +320,7 @@ function derive(snap) {
   // Integration checks that failed, with no round left: the cap (the plan takes them while a round is left, as a fix_checks step).
   if (rf) for (const i of ints) {
     const m = i.run_id === runId && i.state === 'evaluated' ? RF.mergeAction(i, rf, planFor) : null;
-    if (m && m.cap) add('E2', m.root, { table: 'integration', id: i.id, seq: Number(i.seq) || 0 }, 'fix', { cause: m.cause, task: m.task.id, used: m.used, max: m.max, last: m.last }, { key: i.id, seq: Number(i.seq) || 0 });
+    if (m && m.cap) add('E2', m.root, { table: 'integration', id: i.id, seq: Number(i.seq) || 0 }, 'fix', { cause: m.cause, task: m.task.id, used: m.used, max: m.max, last: m.last, time_only: require('./failure-words.cjs').moreTime(i.checks) }, { key: i.id, seq: Number(i.seq) || 0 }); // time_only: another act lifts it (explain.cjs mergeExit)
     if (m && m.no_start) add('E5', m.root, { table: 'integration', id: i.id, seq: Number(i.seq) || 0 }, 'merge', { no_start: m.no_start, merge: i.id, task: m.task.id, ...(m.failed_since ? { failed_since: true } : {}) }, { key: i.id, seq: Number(i.seq) || 0 }); // a merge check that cannot start: no round for it
   }
 

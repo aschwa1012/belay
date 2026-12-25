@@ -37,7 +37,7 @@ async function around(ctx, taskId, planAmended, write) {
   if (!left || !left.length) return row;
   const standing = new Set(left.map(keyOf)), lifted = before.filter((h) => !standing.has(keyOf(h)));
   const did = lifted.length ? `lifted ${list(lifted.map((h) => `${nameOf(h)} on ${h.task}`))}` : 'lifted no halt';
-  const said = list(left.map((h) => `${h.task} (${nameOf(h)}; ${require('../run/explain.cjs').phrase({ ...h, planAmended: planAmended && h.task === taskId })})`));
+  const said = list(left.map((h) => `${h.task} (${nameOf(h)}; ${require('../run/explain.cjs').phrase({ ...h, planAmended: planAmended && h.task === taskId }, true)})`));
   return { ...row, still_halted: `this amend of ${taskId} ${did}; still halted: ${said}` };
 }
 

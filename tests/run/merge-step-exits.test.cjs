@@ -43,7 +43,7 @@ async function integrateFailed(e) {
   return t;
 }
 const INTEGRATE_WORDS = 'lifted by integrate, or a review';
-const CONFLICT_WORDS = 'lifted by task_create repairs+tree_of, task_assign, then integrate';
+const CONFLICT_WORDS = 'lifted by task_create repairs+tree_of, task_assign, integrate task + done fixes';
 
 test('a failed integrate step: the words name a merge by hand or a review, never the plan amend, and the merge by hand lands the work', async () => {
   const e = await M.env({ label: 'int-merge' });
@@ -106,7 +106,7 @@ async function conflictFailed(e) {
   for (let i = 0; i < 2; i++) await e.tick();
   return { t, wt };
 }
-// The conflict fix as the words say it: a repair in the task's own tree, assigned; its builder merges the run's branch there, resolves and hands back; then a merge of the task.
+// The conflict fix as the words say it: a repair in the task's own tree, assigned; its builder merges the run's branch there, resolves and hands back; then a merge of both.
 async function resolveByHand(e, t, wt) {
   const fix = await e.orch.task.create({ spec: 'resolve the conflict', acceptance: M.PASS, repairs: t.id, depends_on: [t.id], tree_of: t.id });
   const a = await e.orch.task.assign({ task_id: fix.id, worker_id: 'build-b' });
@@ -116,7 +116,7 @@ async function resolveByHand(e, t, wt) {
   const wc = await e.worker('build-b', wt);
   await wc.lease.release({ lease_id: a.new_lease.id, reason: 'done', result: { branch: git(wt, 'rev-parse', '--abbrev-ref', 'HEAD'), head: git(wt, 'rev-parse', 'HEAD') } });
   assert.equal((await M.evaluate(e, fix.id, wt)).state, 'done');
-  return e.orch.integration.merge({ task_ids: [t.id] });
+  return e.orch.integration.merge({ task_ids: [t.id, fix.id] });
 }
 
 test('a failed fix_conflict step: the wake, the row and the stall words name the conflict fix, never the plan amend, and doing it lands the work', async () => {

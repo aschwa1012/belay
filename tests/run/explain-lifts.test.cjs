@@ -63,7 +63,7 @@ for (const seed of Object.keys(SEED_CELL)) {
     if (halt.via) assert.ok(!(acts.amend_plan_origin.accepted && acts.amend_plan_origin.lifted), `${cell}: an amend of the ${halt.via}'s own plan is not the lift; the root work's is`);
     if (named === null) {
       assert.deepStrictEqual(observed, [], `${cell}: the table has no cell but acts lift it: ${JSON.stringify(acts)}`);
-      if (halt.kind === 'E3') assert.match(EX.phrase(halt), /^lifted by task_create repairs\+tree_of, task_assign, then integrate$/, 'the conflict fix, which tests/run/true-remedies-e3.test.cjs does against the real core');
+      if (halt.kind === 'E3') assert.match(EX.phrase(halt), /^lifted by task_create repairs\+tree_of, task_assign, integrate task \+ done fixes$/, 'the conflict fix, which tests/run/true-remedies-e3.test.cjs does against the real core');
       else assert.strictEqual(EX.phrase(halt), EX.UNKNOWN);
       return;
     }
@@ -172,7 +172,7 @@ test('long ids: an escalation on a fix of a done root keeps the cap and whole id
 
 test('a done task halted by an E3 (a real conflict): the wake names the conflict fix, not a wake that says nothing', async () => {
   const { made, out, halts } = await stallWake('E3/done');
-  const CONFLICT = 'lifted by task_create repairs+tree_of, task_assign, then integrate';
+  const CONFLICT = 'lifted by task_create repairs+tree_of, task_assign, integrate task + done fixes';
   assert.deepStrictEqual(halts.map((h) => [h.task, h.kind, h.lift]), [[made.root, 'E3', CONFLICT]]);
   assert.strictEqual(out.length, 1, JSON.stringify(out));
   assert.ok(out[0].text.includes(`(E3, done); ${CONFLICT}`), out[0].text);
