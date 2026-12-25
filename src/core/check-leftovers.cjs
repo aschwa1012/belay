@@ -23,10 +23,10 @@ const UNDER_WAY = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merg
 
 const lstat = (p) => fs.promises.lstat(p).catch((e) => { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null; throw e; });
 
-// [{ path, untracked, staged }] for every path git status lists. Without rename detection each entry is one path.
+// [{ path, untracked, staged, added (a new file, staged) }] for every path git status lists. Without rename detection each entry is one path.
 async function entriesOf(tree) {
   const out = await G.must(tree, ['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all'], 'the status after the checks could not be read');
-  return out.split('\0').filter(Boolean).map((e) => ({ path: e.slice(3), untracked: e.startsWith('??'), staged: !/^[ ?]/.test(e) }));
+  return out.split('\0').filter(Boolean).map((e) => ({ path: e.slice(3), untracked: e.startsWith('??'), staged: !/^[ ?]/.test(e), added: e[0] === 'A' }));
 }
 
 // Makes the folders above `rel` safe to act in: true when each is a real folder of the tree, or missing (git makes it again). A link among
@@ -156,4 +156,4 @@ async function cutHere(E, tree) {
     : `; integration ${last.id} ended here before its result was recorded, and its checks may have left them. Look first, then undo them (delete a new file; put a changed or staged one back with git restore --staged --worktree <file>)${remove}`;
 }
 
-module.exports = { tidy, put, ofRow, leftBy, cutHere };
+module.exports = { entriesOf, tidy, put, ofRow, leftBy, cutHere };
