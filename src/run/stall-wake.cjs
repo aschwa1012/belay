@@ -111,7 +111,13 @@ function createStallWatcher({ core, runId, planned = () => false, now = Date.now
     }
     return out;
   }
-  const pollSettled = async (seen, snap, workers) => settle(poll(seen, snap, workers));
+  // The time wake's last words, what has landed since the last done wake (stall-landed.cjs), need a read of the ledger, made only when such a wake goes.
+  const composed = new WeakMap(); // a time wake -> what its text was composed of
+  const withLanded = async (w, snap) => {
+    if (!composed.has(w)) return w;
+    try { return { ...w, text: await require('./stall-landed.cjs').withLanded(w.text, composed.get(w), { core, runId, snap }) }; } catch { return w; } // the wake goes whatever happens to its last words
+  };
+  const pollSettled = async (seen, snap, workers) => Promise.all((await settle(poll(seen, snap, workers))).map((w) => withLanded(w, snap)));
 
   // The time-based check: -> [] or [the wake]. `workers`: the poll's worker rows (without them nothing is known to be idle).
   function timed(seen, snap, workers) {
@@ -137,9 +143,11 @@ function createStallWatcher({ core, runId, planned = () => false, now = Date.now
     const ids = ST.idsOf(st, halts);
     const secs = Math.round(age(tm.since, t) / 1000), lead = remind ? RM.head(span) : `belay: stalled ${secs}s`;
     const stale = workers.some((w) => w.run_id === runId && require('./wake.cjs').isMidTurn(w)); // mid-turn on a stream gone quiet
-    const text = ST.compose({ st, halts, lead, stale });
+    const parts = { st, halts, lead, stale }, text = ST.compose(parts);
     rec.raised.push({ via: 'time', task_ids: ids });
-    return [{ event: 'stalled', worker_id: `stall-time:${runId}:${require('node:crypto').createHash('sha1').update(`${fp}|${turns}`).digest('hex').slice(0, 16)}${remind ? `:r${slot}` : ''}`, turn: 0, seq: SQ.maxSeq(snap), task_ids: ids, text, established_by: 'task.list, policy.list, integration.list and worker.list: nothing moving past the threshold' }];
+    const w = { event: 'stalled', worker_id: `stall-time:${runId}:${require('node:crypto').createHash('sha1').update(`${fp}|${turns}`).digest('hex').slice(0, 16)}${remind ? `:r${slot}` : ''}`, turn: 0, seq: SQ.maxSeq(snap), task_ids: ids, text, established_by: 'task.list, policy.list, integration.list and worker.list: nothing moving past the threshold' };
+    composed.set(w, parts);
+    return [w];
   }
 
   // The stall readings of a snapshot (stall-quiet.cjs) for the time wake and the close: { st, halts } or null when the run is moving, paused or owes nothing.
