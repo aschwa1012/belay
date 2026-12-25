@@ -180,6 +180,44 @@ test('a later merge that did not finish does not drop an earlier real failure\'s
   assert.strictEqual(m && m.step, 'fix_checks');
 });
 
+// Removing a merge's worktree (the end of a run does) writes its row again under a higher seq. What a pass takes: the due steps whose claim is not taken.
+test('a fix step taken for a merge is not taken again once the merge\'s row has a new version; one put back, or never taken, is', () => {
+  const now = 100 * 3600000, BG = require('../../src/run/build-gate.cjs');
+  const red = row('i1', 90, [bad], { began_seq: 30 }), conflict = row('i1', 90, [], { began_seq: 30, state: 'conflict', passed: null, merged: [], conflict: { task_id: 'X', files: ['a'] } });
+  const F = (state) => T('F', { seq: 60, state, repairs: 'X', acted_by: 'policy', trigger: { table: 'integration', id: 'i1', seq: 30 } });
+  const took = (step, over = {}) => ({ ...claim('i1', 'task:F'), step, at: now - 20 * 3600000, ...over });
+  const at = (i, fix, steps) => { const s = snap([i], steps); return { ...s, tasks: [...s.tasks, ...(fix ? [fix] : [])], now }; };
+  const taken = (s) => { const m = BG.claimedMap(s.steps); return due(s).filter((c) => RF.MERGE_FIX_STEPS.has(c.step) && !m.has(BG.keyOf(c.step, c.trigger))).map((c) => c.step); };
+  for (const [i, step] of [[red, 'fix_checks'], [conflict, 'fix_conflict']]) {
+    for (const state of ['open', 'cancelled']) assert.deepStrictEqual(taken(at(i, F(state), [took(step)])), [], `${step}, its fix ${state}`);
+    assert.deepStrictEqual(taken(at(i, null, [took(step, { outcome: 'skipped', row_ref: null, error: 'E_NOT_NOW: busy' })])), [step], 'put back');
+    assert.deepStrictEqual(taken(at(i, null, [])), [step], 'never taken');
+  }
+  const s = at(red, F('cancelled'), [took('fix_checks')]);
+  assert.strictEqual(RF.redOf(RF.ctxOf({ ...s, caps: s.rounds.caps }), () => ({ plan: PLAN, rev: 1 })), null, 'a cancelled fix holds no other merge');
+});
+
+test('a merge fix at work on the last allowed round: the 45 minutes before the cap wake do not run while the run is ended', () => {
+  const MIN = 60000, now = 6000 * MIN, end = now - 1200 * MIN;
+  const red = row('i1', 90, [bad], { began_seq: 30 }), conflict = row('i1', 90, [], { began_seq: 30, state: 'conflict', passed: null, merged: [], conflict: { task_id: 'X', files: ['a'] } });
+  const workers = [{ id: 'bx', run_id: 'r1', state: 'stopped', stopped_by: 'run_close', session_id: 's', exited_at: end, written_at: end, substrate: 'claude-code' }];
+  for (const [i, step] of [[red, 'fix_checks'], [conflict, 'fix_conflict']]) {
+    const look = (claimedAt, since) => {
+      const built = { ...claim('i1', 'lease:L0'), seq: 40, step: 'build', trigger_table: 'task', trigger_id: 'X', worker_id: 'bx', at: claimedAt - 60 * MIN };
+      const s = snap([i], [built, { ...claim('i1', 'task:F'), step, worker_id: 'bx', at: claimedAt }]);
+      s.tasks[0].policy = { ...PLAN, build: { spawn: { agent_type: 'coder' } } };
+      const F = T('F', { seq: 60, state: 'assigned', lease: { id: 'L', holder: 'bx', holder_role: 'worker' }, repairs: 'X', acted_by: 'policy', policy_made: true, made_for: { table: 'integration', id: 'i1' }, trigger: { table: 'integration', id: 'i1', seq: 30 }, created_seq: 60, worktree: { branch: 'belay/X', path: 'C:/t/X' }, ...(step === 'fix_conflict' ? { conflict_fix: true } : {}) });
+      const caps = { ...RF.capsOf({ max_fix_rounds: 1, max_conflict_rounds: 1, ...(since ? { orch_since: since } : {}) }) };
+      const all = { ...s, tasks: [...s.tasks, F], now, rounds: { caps }, workers, ...(since ? { life: { epoch: 2, since } } : {}) };
+      const ex = PW.derive(all), halted = PW.haltedIds(ex, all.tasks);
+      return [ex.map((e) => e.exception), [...halted].length > 0, due({ ...all, halted }).filter((d) => d.step === 'return' && !halted.has(d.task_id)).length];
+    };
+    assert.deepStrictEqual(look(end - 10 * MIN, now - MIN), [[], false, 1], `${step}: carried on a minute ago, its builder is brought back`);
+    assert.deepStrictEqual(look(end - 10 * MIN, now - 60 * MIN).slice(0, 2), [['E2'], true], `${step}: still out after an hour of this life`);
+    assert.deepStrictEqual(look(now - 60 * MIN, null).slice(0, 2), [['E2'], true], `${step}: a first life, as ever`);
+  }
+});
+
 test('belay worktree merge prints a check that did not finish as UNFINISHED, never FAIL', () => {
   const r = { id: 'i', into_branch: 'b', worktree: 'w', state: 'evaluated', merged: [], not_merged: [], passed: null, checks: [{ argv: ['x'], task_ids: ['t'], passed: null, not_finished: true }, { argv: ['y'], task_ids: ['t'], passed: false }] };
   const out = mergeText(r);

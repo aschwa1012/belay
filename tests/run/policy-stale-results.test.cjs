@@ -60,6 +60,8 @@ test('the task left on stale results is named to the orchestrator by the stall c
     await e.exec().tick();
     const snap = await snapOf(e);
     const t = snap.tasks.find((x) => x.id === work.id);
+    const why = require('../../src/run/gate-facts.cjs').blockedBy({ ...snap, run: { id: RUN }, now: Date.now(), maxBuilds: 4 }).get(work.id);
+    assert.strictEqual(why && why.code, 'not_checked', 'blocked_by names what is owed: ' + JSON.stringify(why));
     assert.strictEqual(require('../../src/run/policy-carried.cjs').evalPending(t), false, 'not an evaluation still out');
     const w = [{ id: 'builder-1', run_id: RUN, state: 'running', turns: 1, mid_turn: 0, pid: process.pid, pid_alive: true }];
     const st = SQ.stallOf(snap, w, new Map());

@@ -107,6 +107,29 @@ slow('a tree a check left in the middle of a merge is not touched', async () => 
   assert.match(r.check_leftovers.why, /merge or a rebase under way/);
 });
 
+slow('files left by the checks of a merge that a crash cut are told as that, on every call, and not as an open git merge', async () => {
+  const repo = repoOf(), br = 'belay/integrate/left-4';
+  const a = await work(repo, 'a.txt'), b = await work(repo, 'b.txt');
+  const made = await orch.integration.merge({ task_ids: [a.id], into: br }); // makes the tree
+  const r = await orch.integration.merge({ task_ids: [a.id], into: br }); // finds it
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(`${dir}/data/memory.db`);
+  try { db.prepare("UPDATE integration SET state = 'abandoned' WHERE id = ?").run(r.id); } finally { db.close(); } // as the next merge closes a row whose process is gone
+  write(r.worktree, 'dist.js', '1');
+  let printed = null;
+  for (let n2 = 0; n2 < 2; n2++) {
+    const e = await rejectsCode(orch.integration.merge({ task_ids: [b.id], into: br }), 'E_PRECONDITION');
+    assert.match(e.message, /its checks may have left them/);
+    assert.doesNotMatch(e.message, /merge --abort/);
+    printed = /\(belay (worktree remove --integration \S+ --force);/.exec(e.message)[1];
+  }
+  assert.ok(printed.includes(made.id), printed);
+  // the command as it is printed, through the CLI's own module
+  const out = await require('../../src/cli/cmd-worktree.cjs').run({ command: 'worktree', argv: printed.split(' ').slice(1), cwd: repo, dataDir: `${dir}/data`, dataDirGiven: true, json: true });
+  assert.strictEqual(out.code, 0, out.text);
+  assert.strictEqual(fs.existsSync(r.worktree), false);
+});
+
 test('a file an acceptance command leaves does not fail files_within_owned', async () => {
   const t = await work(repoOf(), 'a.txt', { commands: [node("fs.mkdirSync('dist'); fs.writeFileSync('dist/out.js', '1');")], files_within_owned: true });
   assert.strictEqual(t.state, 'done', JSON.stringify(t.results.checks));

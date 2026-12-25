@@ -300,6 +300,7 @@ test('embedder: usage errors exit 2 and an unknown model names the known ids', a
   await withServer({}, async ctx => {
     assert.strictEqual((await belay([], ctx)).code, 2);
     assert.strictEqual((await belay(['frobnicate'], ctx)).code, 2);
+    for (const gone of [['fetch', '--gpu'], ['verify', '--reranker', 'x/y']]) assert.match((await belay(gone, ctx)).json.error, /unknown option --(gpu|reranker)/);
     const u = await belay(['fetch', '--model', 'nope/nope'], ctx);
     assert.strictEqual(u.code, 2);
     assert.ok(u.json.error.includes(ENTRY.id));

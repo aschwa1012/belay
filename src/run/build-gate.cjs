@@ -71,7 +71,9 @@ function depBlock(id, ctx) {
   if (u.state !== 'done') return { code: 'dep_not_done', task: id, text: `waiting for task ${id} to be done (it is ${u.state})` };
   if (!(PW.policyOf(u, ctx.byId) || {}).integrate || PW.mergedOk(u)) return null;
   const i = u.integration;
-  if (isMerged(u)) { // merged, with a check failing on the merged head
+  if (isMerged(u)) { // merged, with a check failing on the merged head, or one that did not finish there (the end of the run or the call's budget cut it)
+    const open = arr(i.checks_unfinished);
+    if (open.length && i.passed !== false && i.checks_passed !== false) return { code: 'dep_checks_unfinished', task: id, integration: i.id || null, text: `task ${id} is merged but its checks did not finish on the merged head (${open.slice(0, 3).join('; ')}); this task builds when they have run again and passed` };
     const row = ctx.ints && i.id ? ctx.ints.get(i.id) : null;
     const failing = row ? FC.failingOf(arr(row.checks).filter((c) => !arr(c.task_ids).length || c.task_ids.includes(id))) : []; // this task's own checks and the call's, not another task's in the same unit
     const what = failing.length ? failing.map((f) => FC.oneLine(f, 120)).join('; ') : names(i) || 'a check';

@@ -107,6 +107,20 @@ test('an evaluation in progress and a merge in progress show what runs and for h
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('work whose acceptance was amended says it is not checked, and while the new check runs or waits, that it is being checked', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'belay-act-'));
+  try {
+    const x = task('am', { state: 'released', handoff: { at: 5, by: 'b1' }, results: { evaluated_at: 6, passed: false, stale: 'acceptance amended' } });
+    const snap = snapOf([x]);
+    const row = () => { const act = ACT.read(dir); return RW.annotate([{ id: 'am' }], snap, act, GF.blockedBy(snap, { act }))[0]; };
+    assert.deepStrictEqual([row().blocked_by.code, row().evaluating], ['not_checked', undefined]);
+    const end = ACT.evaluating(dir, 'am');
+    assert.deepStrictEqual([row().blocked_by, row().evaluating.state], [undefined, 'checking_again']);
+    end();
+    assert.strictEqual(row().blocked_by.code, 'not_checked');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a step and a merge older than any check budget are not "not proven running" while a check of theirs is recorded as running', () => {
   const old = 1e12 - 45 * 60000;
   const snap = snapOf([task('mg', { state: 'done' })], {

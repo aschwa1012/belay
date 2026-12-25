@@ -125,10 +125,10 @@ async function integrationTree(E, repo, into, args, tasks, abandoned = []) {
     if (w) throw err('E_WORKER_LIVE', `worker ${w.id} (${w.state}) works in ${found.path}, where ${into} is checked out; belay does not merge under a live worker`, { worker_id: w.id, state: w.state, path: found.path });
     const d = await G.dirtyPaths(found.path);
     if (d.length) {
-      // A tree an abandoned integration left mid-merge says how to get out, since nothing else will clear it.
+      // A tree an abandoned integration left says how to get out, on every call, since nothing else will clear it.
       const hookLeft = rows.currentAll(E.store, 'integration').find((r) => r.into_branch === into && G.samePath(r.worktree, found.path) && r.error && r.error.hook_left_uncommitted);
       const why = hookLeft ? `; a hook left them after integration ${hookLeft.id} (${hookLeft.error.hook_left_uncommitted.slice(0, 5).join(', ')})` : LEFT.leftBy(E, found.path, d);
-      const out = abandoned.length ? `; integration ${abandoned.join(', ')} was abandoned mid-merge here: run git merge --abort in ${found.path}, or remove the tree (belay worktree remove --integration <id> --force)` : '';
+      const out = await LEFT.cutHere(E, found.path);
       throw err('E_PRECONDITION', `${into} is checked out at ${found.path} with ${d.length} uncommitted path(s); belay merges only into a clean tree${why}${out}`, { path: found.path, dirty: d.slice(0, 50), abandoned });
     }
     return { path: found.path, created: false, junctions: [] };
@@ -424,9 +424,10 @@ async function mergeNow(E, caller, args, { cancel, slotKey }) {
 
 async function list(E, caller, args) {
   // `outcome_at` and `began_seq`: when each integration ended and the order they began in, read as task.list reads them (newestFirst: the last row before a
-  // removal of the tree), so a removal that appended a row with a later `written_at` moves neither.
+  // removal of the tree), so a removal that appended a row with a later `written_at` moves neither. Nor does it change whose merge it is: the plan's stamp is
+  // the outcome row's, since a removal carries none, and the plan goes on with its own merges only (a check to run again, a fix, a conflict).
   const newest = require('./integration-state.cjs').newestFirst(E.store);
-  const at = new Map(newest.map((o, i) => [o.id, { outcome_at: o.written_at, began_seq: newest.length - i, made_by: o.made_by }]));
+  const at = new Map(newest.map((o, i) => [o.id, { outcome_at: o.written_at, began_seq: newest.length - i, made_by: o.made_by, acted_by: o.acted_by, trigger: o.trigger, policy_rev: o.policy_rev }]));
   const all = rows.currentAll(E.store, 'integration').map((r) => ({ ...view(r), ...(at.get(r.id) || { outcome_at: r.written_at, began_seq: Infinity }) }));
   return { integrations: args && args.run_id ? all.filter((r) => r.run_id === args.run_id) : all };
 }

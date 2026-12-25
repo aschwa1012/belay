@@ -279,10 +279,9 @@ async function attach(E, caller, args) {
 
 
 async function getRun(E, caller) {
-  return {
-    run: parseRunRow(rows.current(E.store, 'run', caller.run_id)),
-    epochs: rows.history(E.store, 'run', caller.run_id),
-  };
+  const run = parseRunRow(rows.current(E.store, 'run', caller.run_id)), epochs = rows.history(E.store, 'run', caller.run_id);
+  const lives = require('./run-lives.cjs').livesOf(epochs); // `orch_since` as run.list gives it: when the present life of a run that was carried on began
+  return { run: run && lives.length > 1 ? { ...run, orch_since: Number(lives[lives.length - 1][0].written_at) } : run, epochs };
 }
 
 // build step 4a: a read with no counterpart before it — there was no way for a caller with no run id

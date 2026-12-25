@@ -108,7 +108,7 @@ async function adopt({ core, workerId, dataDir, runId }) {
     permissionMode: row.permission_mode_requested || null, sandbox: null,
     permissionPrompt: launchOpts.permissionPrompt, permitWaitMs: launchOpts.permitWaitMs || 600000,
     effort: row.effort_requested || null, // ADR 0028 decision 2: a cross-adapter relaunch keeps the level
-    agentType: row.agent_type || null, // the type it was spawned with, from the harness row: a relaunch keeps its retrieval tier
+    agentType: row.agent_type || null, // the type it was spawned with, from the harness row: a relaunch keeps it
     captureBase: false, // W2-3: an adopted worker keeps the base_sha of its row
   });
   // W2-3: every receipt column comes from the row; head_sha is asked of git again if the adopted worker later settles (SF1).
@@ -200,7 +200,7 @@ function rowOf(w, state, { runId, adapterPid }) {
     permission_mode_effective: w.permissionModeEffective, claude_code_version: w.claudeCodeVersion,
     api_key_source: w.apiKeySource || null,
     effort_requested: w.effort || null, max_budget_usd: w.maxBudgetUsd == null ? null : w.maxBudgetUsd, model_requested: w.model || null, // ADR 0028 decision 3: the request, not the level the substrate used
-    agent_type: w.agentType || null, // spawn's agent_type: the retrieval tier of this worker's searches is read from here
+    agent_type: w.agentType || null, // spawn's agent_type
     ...(w.substrate !== 'claude-code' ? { tools: null } : w.toolsUnknown ? {} : { tools: require('./deny-tools.cjs').rowTools(w, require('./surface.cjs').CLAUDE_TOOLS) }), // a refused adopt writes no tools: its row keeps whatever it had, never the six // ADR 0024 amendment 4: the built-in list this worker runs with, on the row; a relaunch reads it here and never from argv.json
     memory_queries: Array.isArray(w.indexQueries) && w.indexQueries.length ? w.indexQueries : null, // the orchestrator's index queries, kept for a relaunch
     // 6e-5 item 3: `paused` dropped — a parked worker has no process, so it is never mid-turn.
@@ -418,7 +418,7 @@ function attach(w, child, ctx) {
       } else if (e.kind === 'turn_end') { // fix round, worker.cjs:317: pendingTurnEnd, cleared by onTurnEnd (settle() reads it)
         w.pendingTurnEnd = e; w.queue = w.queue.then(() => onTurnEnd(w, e, ctx)).catch(() => {});
       } else if (e.kind === 'turn_failed') {
-        w.lastError = { where: 'turn', detail: e.error };
+        w.lastError = { where: 'turn', detail: e.error }; if (w.child === child || w.settledChild === child) w.turnError = require('./turn-error.cjs').ofFailed(w, e); // the row of the death that follows says why; a late line of a process that was replaced says nothing of the new one
         for (const r of w.turnWaiters.splice(0)) r({ usage: null, failed: true });
       } else if (e.kind === 'control_response') {
         // build step 6e, ADR 0023 decision 1: resolves the pause that sent this request, if any.

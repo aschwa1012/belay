@@ -12,7 +12,7 @@ const { Store } = core('store.cjs');
 const { Engine } = core('engine.cjs');
 const L = core('memory-levers.cjs');
 const rows = core('rows.cjs');
-const NANO = require('../../src/core/retrieval-profiles.cjs').NANO; // the model the relevance bar was measured on
+const NANO = require('../../src/core/models.cjs').DEFAULT_MODEL; // the model the relevance bar was measured on
 
 let dir, store, E, n = 0;
 const RUN = 'rn-bar', RUN_OFF = 'rn-bar-off', RUN_Z = 'rn-bar-zero';

@@ -377,6 +377,17 @@ test('display state (orchestrator): a call is stalled only after max(300 s, its 
   } finally { cleanup(dir); }
 });
 
+test('the task count reaches its total: a cancelled task and a refuted review whose work has since held are left out, and not before', () => {
+  const { taskCount } = require('../../src/cli/cmd-agents.cjs');
+  const review = (id, on, passed) => ({ id, state: passed ? 'done' : 'released', depends_on: [on], acceptance: { verdict: true }, results: { checks: [{ kind: 'verdict', executable: true, passed }] } });
+  const work = (state) => ({ id: 'w', state: 'done', review: { state } });
+  const gone = { id: 'x', state: 'cancelled' };
+  const fix = (state) => ({ id: 'f', state, repairs: 'w' });
+  assert.deepStrictEqual(taskCount([work('refuted'), gone, review('r1', 'w', false)]), { done: 1, total: 2 }, 'nothing has answered the refutation yet');
+  assert.deepStrictEqual(taskCount([work('refuted'), gone, review('r1', 'w', false), fix('assigned')]), { done: 1, total: 3 });
+  assert.deepStrictEqual(taskCount([work('holds'), gone, review('r1', 'w', false), fix('done'), review('r2', 'f', true)]), { done: 3, total: 3 });
+});
+
 test('task: a worker holding two unreleased leases shows the newest grant', async () => {
   const dir = sandbox();
   const dataDir = `${dir}/.belay`;

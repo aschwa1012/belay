@@ -196,7 +196,8 @@ function due(snap) {
   // An integration that stopped on a conflict, or whose checks failed, goes to the builder as a fix task (fix_conflict, fix_checks).
   if (rf) for (const i of rf.integrations) {
     const m = RF.mergeAction(i, rf, (t) => planOf(t, byId));
-    if (m && m.step) out.push({ step: m.step, task_id: m.root.id, trigger: { table: 'integration', id: i.id, seq: Number(i.seq) || 0 }, policy_rev: m.rev, worker: m.worker, ...((planOf(m.task, byId) || { plan: {} }).plan.build ? { build: planOf(m.task, byId).plan.build } : {}), conflict_task: m.task.id, spec: RF.mergeSpec(m, runId) });
+    const took = m && m.step ? RF.mergeFixClaim(rf, m.step, i.id) : null; // the row's seq moves when its tree is removed (the end of a run): a step taken for the merge stays taken under the seq it was taken at
+    if (m && m.step) out.push({ step: m.step, task_id: m.root.id, trigger: { table: 'integration', id: i.id, seq: Number(took ? took.trigger_seq : i.seq) || 0 }, policy_rev: m.rev, worker: m.worker, ...((planOf(m.task, byId) || { plan: {} }).plan.build ? { build: planOf(m.task, byId).plan.build } : {}), conflict_task: m.task.id, spec: RF.mergeSpec(m, runId) });
   }
   // An integration whose checks did not finish inside the call's budget (and no check really failed) is checked again, only those checks, in a call of its own with the full budget (once per integration).
   if (rf) for (const i of rf.integrations) {

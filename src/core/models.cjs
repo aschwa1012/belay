@@ -51,8 +51,14 @@ const MODELS = {
   },
 };
 
+// The model a new store uses, and the one place that names it. These numbers were measured on it and must be measured again with another:
+//   - the relevance mark, 0.35 (memory-search-view.cjs RELEVANCE_FLOOR);
+//   - the bars of a worker's note list, 0.45, 0.6 and 0.55 (memory-levers.cjs index_min_relevance, index_min_relevance_spec,
+//     index_spec_only_floor);
+//   - the duplicate limit, 0.8 (memory-levers.cjs notes_match_threshold, memory-lifecycle.cjs DUP_SIMILARITY);
+//   - the weight between meaning and keywords, 0.5 (fusion.cjs HYBRID_ALPHA).
+// A store that exists keeps the model it was made with (embed-identity.cjs chooseModel): no command moves its notes to another.
 const DEFAULT_MODEL = 'onnx-community/voyage-4-nano-ONNX';
-
 
 // The embedding package belay pins (package.json optionalDependencies, exact). A package of any other
 // version is refused E_MODEL_ABSENT (ADR 0027 decision 1).

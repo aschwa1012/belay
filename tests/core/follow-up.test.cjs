@@ -64,7 +64,7 @@ async function ctx(levers) {
 test('a hold gives a follow-up in a tree of its own that is no fix round: no repairs, no answers, rounds unchanged', async () => {
   const c = await ctx({ max_fix_rounds: 2, max_follow_ups: 1 });
   const w = await c.done('add the retry', { tree: true });
-  const r = await c.review(w, 'holds', [SHOULD, BLOCKING, NOTE, 'a bare string']);
+  const r = await c.review(w, 'holds', [SHOULD, NOTE, 'a bare string']);
   const f = await c.orch.task.fixFromReview({ review_id: r.id, follow_up: true });
   assert.deepStrictEqual(f.follows_up, { review_id: r.id, review_ids: [r.id], task_id: w.id, root: w.id });
   assert.deepStrictEqual([f.depends_on, f.repairs ?? null, f.answers ?? null, f.from_review, f.follow_ups_left], [[w.id], null, null, r.id, 0]);
@@ -72,7 +72,7 @@ test('a hold gives a follow-up in a tree of its own that is no fix round: no rep
   assert.deepStrictEqual([f.files_owned, f.acceptance], [w.files_owned, w.acceptance]);
   assert.match(f.spec, /the retry has no test/);
   assert.match(f.spec, /can be integrated without this task/);
-  assert.doesNotMatch(f.spec, /would break the build|naming nit|bare string/, 'only the should-fix findings are quoted');
+  assert.doesNotMatch(f.spec, /naming nit|bare string/, 'only the should-fix findings are quoted');
   // The work: still done, still holds, its fix rounds untouched; the follow-up is listed beside them.
   assert.strictEqual((await c.orch.task.get({ task_id: w.id })).state, 'done');
   assert.deepStrictEqual(await c.reviewOf(w.id), { state: 'holds', review_id: r.id, rounds: 0, rounds_left: 2, fix_hard_cap_left: 2, fix_rounds_used: 0, conflict_rounds_used: 0, max_conflict_rounds: 3, conflict_rounds_left: 3, max_fix_rounds: 2, fix_hard_cap: 2, fix_hard_cap_source: 'run spec', follow_ups: [{ id: f.id, state: 'open' }], follow_ups_left: 0 });
@@ -217,7 +217,7 @@ test('refusals write nothing: a refuted review, a pending one, a panel with an o
 test('no should-fix finding and no spec is refused; a spec given always wins', async () => {
   const c = await ctx({ max_fix_rounds: 2, max_follow_ups: 3 });
   const w = await c.done('spec work');
-  const r = await c.review(w, 'holds', [BLOCKING, NOTE]);
+  const r = await c.review(w, 'holds', [NOTE]);
   const e = await rejectsCode(c.orch.task.fixFromReview({ review_id: r.id, follow_up: true }), 'E_ARGS');
   assert.match(e.message, /pass spec/);
   const f = await c.orch.task.fixFromReview({ review_id: r.id, follow_up: true, spec: 'add the missing test for the retry' });

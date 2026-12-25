@@ -1,6 +1,6 @@
 'use strict';
 // memory-vectors.test.cjs — the vector cache table (ADR 0050 decisions 1 and 2): the owner-only migration and its backfill,
-// the mirror of every inline vector write, the row-first selection and the derived backlog, and the sweep on delete.
+// the mirror of every inline vector write, and the sweep on delete.
 
 const { test } = require('node:test');
 const assert = require('node:assert');
@@ -14,9 +14,7 @@ const NT = core('memory-notes.cjs');
 const { retitle } = core('methods-memory-notes.cjs');
 
 const NANO = { model: 'nano', revision: 'r1', dims: 4 };
-const HEAVY = { model: 'heavy', revision: 'r9', dims: 4 };
 const vec = (...a) => { const v = [...a]; while (v.length < 4) v.push(0); return v; };
-const blobOf = (...a) => Buffer.from(new Float32Array(vec(...a)).buffer);
 const withStore = (fn) => {
   const dir = sandbox();
   const s = new Store(path.join(dir, 'memory.db'), { stamp: true });
@@ -33,7 +31,6 @@ const rowOf = (s, id) => s.p('SELECT * FROM memory_entries WHERE id = ?').get(id
 const hashOfV2 = (title, when) => MV.embedHashOf({ title, body: { when }, text_template: 'v2', text: '' }, 'v2');
 const hashOfV1 = (text) => MV.embedHashOf({ text }, 'v1');
 const nanoRows = (db) => db.prepare("SELECT * FROM memory_vectors WHERE model = 'nano'").all();
-const putHeavy = (s, id) => MV.putVector(s.db, { ...HEAVY, template: 'v2' }, MV.embedHashOf(rowOf(s, id), 'v2'), blobOf(1));
 
 test('a fresh owner store has the table, and a store that is not the owner does not create it', () => {
   withStore((s) => { assert.ok(MV.hasTable(s.db)); });
@@ -107,86 +104,19 @@ test('dual write: insert, set, re-embed and retitle each keep the table in step 
   });
 });
 
-test('row-first selection takes the visible rows first, for any tier key, including a note with no heavy vector', () => {
-  withStore((s) => {
-    const live = note(s, 'project/a', 'live note', 'when live');
-    const sup = note(s, 'project/a', 'old note', 'when old');
-    const fresh = note(s, 'project/a', 'new note', 'when new', { supersedes: sup.id });
-    const held = note(s, 'project/a', 'held note', 'when held');
-    s.patchBody(held.id, b => { b.held = { id: 'h1' }; return b; });
-    note(s, 'archive/a', 'archived note', 'when archived');
-    // the heavy tier has vectors for the live and the superseded note only
-    putHeavy(s, live.id);
-    putHeavy(s, sup.id);
-    putHeavy(s, held.id);
-    const heavy = MV.selectSearchable(s.db, HEAVY, { namespaces: ['project/a'] });
-    assert.deepStrictEqual(heavy.rows.map(r => r.id).sort(), [live.id, held.id].sort(), 'a held note stays visible; the superseded one does not');
-    assert.deepStrictEqual(heavy.missing, [fresh.id], 'the new note has no heavy vector yet and is reported, not dropped');
-    const nano = MV.selectSearchable(s.db, NANO, { namespaces: ['project/a'] });
-    assert.deepStrictEqual(nano.rows.map(r => r.id).sort(), [live.id, fresh.id, held.id].sort());
-    assert.strictEqual(nano.missing.length, 0);
-    assert.ok(nano.rows.every(r => r.vector instanceof Float32Array && r.vector.length === 4));
-    // the archived note is out because its namespace is not asked for; a caller's gate hides what it hides
-    assert.ok(!nano.rows.some(r => r.namespace === 'archive/a'));
-    assert.deepStrictEqual(MV.selectSearchable(s.db, NANO, { namespaces: ['project/a'], hidden: [held.id] }).rows.map(r => r.id).sort(), [live.id, fresh.id].sort());
-    assert.deepStrictEqual([...MV.vectorsFor(s.db, HEAVY, [live.id, sup.id, held.id]).keys()].sort(), [live.id, sup.id, held.id].sort());
-  });
-});
-
-test('the backlog is the visible set minus the rows that have the tier\'s vector: any type, held and superseded included, archived only when asked', () => {
+test('a delete sweeps its orphan vector, one that an older belay made with another model too; an archive move keeps it', () => {
   withStore((s) => {
     const a = note(s, 'project/a', 'one', 'when one');
     const b = note(s, 'project/a', 'two', 'when two');
-    const held = note(s, 'project/a', 'three', 'when three');
-    s.patchBody(held.id, x => { x.held = { id: 'h' }; return x; });
-    const old = note(s, 'project/a', 'old', 'when old');
-    note(s, 'project/a', 'newer', 'when newer', { supersedes: old.id });
-    const f = fact(s, 'project/a', 'not a note');
-    const arch = note(s, 'archive/a', 'four', 'when four');
-    const ids = (opts) => MV.backlog(s.db, HEAVY, { namespaces: ['project/a'], ...opts }).map(r => r.id).sort();
-    const all = ids({});
-    assert.ok([a.id, b.id, held.id, old.id, f.id].every(id => all.includes(id)), 'held, superseded and non-note rows are in the backlog');
-    assert.ok(!ids({ includeSuperseded: false }).includes(old.id));
-    assert.deepStrictEqual(MV.backlog(s.db, HEAVY, { namespaces: ['archive/a'] }).map(r => r.id), [arch.id], 'an archived row is there when its namespace is asked for');
-    assert.ok(!all.includes(arch.id));
-    assert.throws(() => MV.backlog(s.db, HEAVY, {}), x => x.code === 'E_ARGS');
-    assert.deepStrictEqual(MV.backlog(s.db, NANO, { namespaces: ['project/a', 'archive/a'] }), []);
-    // the backlog is empty exactly when the selection misses nothing, for the same scope
-    for (const includeSuperseded of [true, false]) {
-      for (const tier of [NANO, HEAVY]) {
-        const opts = { namespaces: ['project/a'], includeSuperseded };
-        assert.strictEqual(MV.backlog(s.db, tier, opts).length === 0, MV.selectSearchable(s.db, tier, opts).missing.length === 0);
-      }
-    }
-    for (const r of s.db.prepare('SELECT * FROM memory_entries WHERE namespace = ?').all('project/a')) {
-      if (r.type === 'note') putHeavy(s, r.id);
-      else MV.putVector(s.db, { ...HEAVY, template: 'v1' }, MV.embedHashOf(r, 'v1'), blobOf(1));
-    }
-    assert.deepStrictEqual(MV.backlog(s.db, HEAVY, { namespaces: ['project/a'] }), []);
-    assert.strictEqual(MV.selectSearchable(s.db, HEAVY, { namespaces: ['project/a'] }).missing.length, 0);
-  });
-});
-
-test('a delete sweeps its orphan vector, an archive move keeps it, and sweep() removes strays', () => {
-  withStore((s) => {
-    const a = note(s, 'project/a', 'one', 'when one');
-    const b = note(s, 'project/a', 'two', 'when two');
-    assert.strictEqual(count(s.db), 2);
+    const other = { model: 'heavy', revision: 'r9', dims: 4, template: 'v2' };
+    MV.putVector(s.db, other, hashOfV2('two', 'when two'), Buffer.from(new Float32Array([1, 0, 0, 0]).buffer));
+    assert.strictEqual(count(s.db), 3);
     s.tx(() => s.moveRow(a.id, 'project/a', 'archive/a'));
-    assert.strictEqual(count(s.db), 2, 'an archived row keeps its vectors');
+    assert.strictEqual(count(s.db), 3, 'an archived row keeps its vectors');
     s.delete(b.id);
-    assert.strictEqual(count(s.db), 1);
+    assert.strictEqual(count(s.db), 1, 'both of the deleted note\'s vectors went');
     s.delete(a.id);
     assert.strictEqual(count(s.db), 0);
-    // a heavy stray (no row carries its text) is removed by sweep; the one a row still renders is kept
-    const c = note(s, 'project/a', 'three', 'when three');
-    putHeavy(s, c.id);
-    MV.putVector(s.db, { ...HEAVY, template: 'v2' }, 'f'.repeat(64), blobOf(1));
-    assert.strictEqual(count(s.db), 3);
-    s.db.exec('BEGIN IMMEDIATE');
-    assert.strictEqual(MV.sweep(s.db), 1);
-    s.db.exec('COMMIT');
-    assert.strictEqual(count(s.db), 2);
   });
 });
 

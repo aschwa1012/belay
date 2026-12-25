@@ -4,9 +4,10 @@
 // if it carries nothing else: the check of a hand-back, an error, changed files or an earlier turn still send it.
 // Every doubt sends the wake: an event that was not written or cannot be read, another process of the worker, a message that came meanwhile.
 //
-// Two cases:
+// Three cases:
 //   - the first turn of a worker that a run's resume brought back with nothing to do (pause.cjs). A relaunch needs a first message, so it costs a turn, and
 //     that turn has no result;
+//   - the first turn of a worker that the plan restarts to give it its next task (next-task.cjs): the task is given once that turn is over;
 //   - a turn that worker_message with interrupt cut: the worker is at work on the message, and the end of the turn it started wakes. When the message
 //     cannot follow, the caller, the orchestrator, is told so. A turn cut by a stand-down is not quiet: the user may have moved the task (`belay task
 //     assign`), and a worker that does not take the notice is stopped, which wakes nobody.

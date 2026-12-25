@@ -7,6 +7,7 @@
 
 const rows = require('./rows.cjs');
 const RV = require('./review-verdicts.cjs');
+const { isBlocking } = require('./finding-quote.cjs');
 
 const MAX_FINDINGS = 50;
 
@@ -39,6 +40,15 @@ function verdictCheck(store, task) {
     kind: 'verdict', executable: false, passed: false, ms: Date.now() - started, detail: { ...detail, reason },
   });
 
+  // A hold that lists a blocking finding says two things at once: the work would be merged and the finding acted on by nobody. It is no verdict; the reviewer says which it is.
+  // `form.contradicted`: the tasks it is so for, which the wakes name.
+  const contradicted = (ids, findings) => {
+    const title = require('./methods-task-fix.cjs').findingLine(findings.find(isBlocking)).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 160);
+    const x = notExecutable(`the verdict holds, but the findings list a blocking one (${title}): a review with a blocking finding is refuted. Hand back refuted. Only when the finding meets none of (a) to (d) of the Review standard, give it the severity should-fix or note instead, and say why in your summary`);
+    x.detail.form = { missing: [], unknown: [], bad: [], contradicted: ids, finding: title };
+    return x;
+  };
+
   if (!dependsOn.length) return notExecutable('a review task needs at least one depends_on entry: a review reviews something');
   if (!h) return notExecutable('the task has no handoff: no worker has handed back a result on release');
   // ADR 0025 amendment 1: only the task's current lease, once released, can carry the judged hand-back.
@@ -65,8 +75,14 @@ function verdictCheck(store, task) {
     // An overall verdict beside the map must agree with it: a refutation is never overridden, and a hold is never read over a refuted task.
     if (r.verdict !== undefined && (r.verdict === 'holds') !== all) return notExecutable(`result.verdict is '${r.verdict}' but result.verdicts ${all ? 'refutes no task' : `refutes ${dependsOn.filter((id) => per.map[id].verdict !== 'holds').join(', ')}`}; make them agree (a refutation of any task makes the overall verdict refuted)`);
     const top = Array.isArray(r.findings) ? r.findings : [];
+    // Each held task with a blocking finding of its own, or with one beside the map that concerns held tasks only (finding-scope.cjs): a refuted task's fix would answer it.
+    const FS = require('./finding-scope.cjs'), held = (id) => per.map[id].verdict === 'holds', covered = dependsOn.map((id) => rows.current(store, 'task', id)).filter(Boolean);
+    for (const [ids, findings] of [...dependsOn.filter(held).map((id) => [[id], per.map[id].findings]), ...top.map((f) => [dependsOn.filter((id) => FS.scope([f], covered, { id }).findings.length), [f]])]) {
+      if (findings.some(isBlocking) && ids.every(held)) return contradicted(ids, findings);
+    }
     return { kind: 'verdict', executable: true, passed: all, ms: Date.now() - started, detail: { ...detail, verdict: all ? 'holds' : 'refuted', findings: top.concat(dependsOn.flatMap((id) => per.map[id].findings)).slice(0, MAX_FINDINGS), verdicts: per.map, ...(top.length ? { top_findings: top.slice(0, MAX_FINDINGS) } : {}) } };
   }
+  if (r.verdict === 'holds' && Array.isArray(r.findings) && r.findings.some(isBlocking)) return contradicted(dependsOn, r.findings);
   return { kind: 'verdict', executable: true, passed: r.verdict === 'holds', ms: Date.now() - started, detail };
 }
 

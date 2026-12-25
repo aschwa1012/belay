@@ -94,7 +94,9 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
   - `pass_env` is in `belay.config.json`, which you commit, so a worker's edit to that file that gets merged can add names to it. It counts from the next run you start, not in the run that merged it. Every run without `--json` prints at its start which variables `pass_env` lets through: read that line, and review a change to that file before you merge it.
 - **Checks run without a shell.**
   - `npm` and `npx` start only when npm is installed beside the Node that runs belay, as the standard Node.js installer does.
-  - Pipes, `&&` and other `.cmd` tools do not work.
+  - Pipes, `&&` and other `.cmd` tools, such as `pnpm`, `yarn`, `tsc` or a path into `node_modules/.bin`, do not work. Nor does a script on its own, such as `scripts/test.sh`: name the program that runs it (`bash scripts/test.sh`). Write `npx tsc`, or name the shell: `["cmd", "/c", "pnpm test"]`. Under a plan, belay wakes the orchestrator at once for a check that cannot start, and names the command.
+  - A tool that is not installed, called through a shell, is not recognized: the shell starts and reports a failure, so the builder gets the fix rounds for it.
+  - When the orchestrator has replaced a merge check that could not start, and the new one is stopped by the time limit (two minutes unless it sets `timeout_ms`), belay's words still name a repair task. A longer `timeout_ms` in `merge_checks` and another `integrate` is enough.
   - `bash` in a check, or in an npm script a check runs, is Git's bash when the first `bash` on your PATH is Windows' Linux launcher. A program that starts `bash` itself without searching PATH first, as Python's `subprocess` does, still gets the launcher. To run a check in Linux, write `wsl bash -c "..."`. If your Git comes without `bin/bash.exe`, the launcher still runs, and a check it fails says so.
   - A test command such as `node --test` always starts.
 - **What the checks of a merge leave in belay's integration worktree is removed after them.** Files git does not ignore are deleted, and changed tracked files go back to the merged commit, so that the next merge finds a clean worktree. `belay notices` names them at the merge. An edit you make there by hand while the checks run goes the same way. Commit a snapshot or a lockfile that your checks rewrite, or its change is lost. In a worktree you made yourself for that branch, belay removes nothing. A folder with a repository of its own, a submodule a check changed and a file another program still holds stay, and the next merge is refused, naming them.
@@ -115,6 +117,7 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
 - **Files that a check leaves behind can still stop a merge.** If a check leaves files in the task's folder that git does not ignore, the merge is still refused, and the refusal names the task.
 - **An exception halts the plan for that task.** When belay wakes the orchestrator about a task, it takes no more steps on that task until the orchestrator acts on it or amends its plan.
 - **An early evaluation leaves the plan.** A task the orchestrator evaluates before its worker hands back is outside the plan: the orchestrator is woken and does its review and merge itself. A task it assigns by hand only skips the plan's build step; the plan still reviews, fixes and merges it.
+- **Changing a task's checks can still start a fix round for the old ones.** This needs a rare chain: belay's own check of a hand-back ended with no result, the orchestrator then ran the check by hand and it failed, and then it changed the task's checks. The plan can then still act on the first, lost check: it runs the check again or sends the work back to its builder.
 - **A worker spawned by hand is not stopped when its work is done**, unless the run sets `stop_idle_on_done`. A worker the plan spawned is stopped once its work is merged or cancelled.
 - **A red merged head holds the tasks that depend on it.** While the merged code's checks fail and the plan's own fix rounds cannot repair it, tasks that depend on the red tasks wait until the head is green.
 - **A silent worker is restarted only if it is a Claude Code worker.**
@@ -132,6 +135,7 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
   - review leases that end with no comparison.
 
   For work that matters, read the merged diff before you land it.
+- **belay reads how serious a finding is from its `severity` field only.** A review that holds and lists a finding of severity `blocking` is not counted. One that calls a finding blocking only in its text is.
 - **A message can wake a coder while its work is under review.** The coder waits in its session during the review, and belay delivers a message to it. A file it then changes in that tree is not stopped; the review's hand-back says the tree changed.
 - **A reviewer's notes may name no tree.** A Claude Code reviewer has no tree of its own, so belay uses the live tree of the work its task depends on when that is exactly one tree. A review whose task depends on work in two different trees records no tree for its notes and head, and a home builder whose own tree was removed while its dependency's tree is live resolves to the dependency's tree.
 - **belay can refuse a re-review because it could not read the reviewer's tree.** The refusal names the cause:
@@ -162,6 +166,7 @@ The limits most likely to matter, grouped by topic. Each entry says what happens
 
 - **Keep the machine awake for long runs.** The silent-worker, stall and orchestrator-silence checks count only awake time, and a busy worker keeps its lease through a sleep. The run's time limit, the merge check budget and a few internal wait bounds still run on the clock, so a sleep may count against them.
 - **A `belay` command typed in Git Bash can be refused as `E_UNBOUND` while a run is live**, when belay cannot rule out that the command came from one of the run's agents. Run it in PowerShell or cmd instead.
+- **The orchestrator is not told when you take a task.** After `belay take-control` it sees that the task is yours when it lists its tasks or tries to assign that one.
 - **A run with `"policy": null` gets no stall wake.** That turns the plan off, in the run spec for one run or under `run` in `belay.config.json` for all of them.
 - **A large run's task list is cut to fit.** The orchestrator's task list keeps a finished task to one short row. When the answer is still over about 9 KB, the oldest finished rows are named by id only, or rows that still need a look become stubs; the orchestrator asks for a task by id to see it in full. At 400 tasks the answer can still be 23 to 40 KB with every open row a stub.
 - **The close takes a while.** belay prints a line when the tree clean-up starts. It can take a while, so wait for the receipt.
@@ -219,6 +224,8 @@ Codex CLI workers are supported, with limits:
 - The one-writer-per-tree rule is only partly enforced for Codex. A Codex worker cannot take a task in a tree where another worker holds a work lease, but between a Codex worker's release and belay's commit of its tree no lease is held, so another worker could take a sibling task in that gap.
 - A Codex worker whose working folder is the project root can write the project's `.belay` folder. Give Codex workers a task tree.
 - A fix for a merge conflict or a failed merge check in Codex work goes to a Claude Code coder.
+- belay recognises a Codex usage limit, a failed sign-in and a refused model by the words of Codex's error message. With other words the wake says only that the turn ended in an error, and a plan restarts the worker once as after any death. `worker_last_reply` shows the orchestrator Codex's own message in every case. The words have not been checked against a real failed turn.
+- After a Codex usage limit or a failed sign-in, a plan does not restart the worker for the task it died on. A later step that names that worker (a build, a fix or a review) and `belay run --continue` still try to bring it back once, also while the limit stands.
 
 Codex support has had far less use than Claude Code support.
 

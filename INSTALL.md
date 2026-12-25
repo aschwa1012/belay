@@ -134,7 +134,7 @@ This downloads `onnx-community/voyage-4-nano-ONNX` from huggingface.co into `%LO
 fetched onnx-community/voyage-4-nano-ONNX@<sha> into <folder>: 5 files, 252388224 bytes, <ms> ms
 ```
 
-If you run it again, it prints `... already present at <folder>; no request made`. `belay embedder verify` re-hashes what is there. The download is needed once per machine. It is belay's only network use by default; the optional reranker and GPU downloads of `belay embedder fetch` are the others.
+If you run it again, it prints `... already present at <folder>; no request made`. `belay embedder verify` re-hashes what is there. The download is needed once per machine. It is belay's only network use.
 
 ## 8. belay doctor
 
@@ -298,6 +298,7 @@ This leaves your data. Remove it by hand if you want it gone:
 - each project's `.belay\` folder and `belay.config.json`;
 - the `<project>.worktrees\` folder beside each project, and the `belay/*` branches (`git branch --list "belay/*"`);
 - `%LOCALAPPDATA%\belay\models` (the model);
+- `%LOCALAPPDATA%\belay\gpu-runtime`, if belay 0.7.0 or older made it;
 - `%TEMP%\belay-run\` (orchestrator files and run receipts);
 - `%TEMP%\belay\` (the workers' temp folders).
 
