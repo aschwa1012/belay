@@ -4,21 +4,20 @@
 // text the row's template rendered for embedding. A vector carries no state; several rows may share one (the same text in
 // two namespaces, a copy into the project), and a row's state lives only on memory_entries.
 //
-// This release the inline `memory_entries.embedding` stays the source the current search reads, and every write of it is
-// mirrored here (Store calls putRowVector). Search is not wired to this module yet.
+// Search reads the inline `memory_entries.embedding`, and this table only for a row that has none (search-candidates.cjs). Every write of
+// the inline vector is mirrored here (Store calls putRowVector). A store that 0.7.0 or older used with a larger model also holds that
+// model's vectors: nothing reads them, and each goes when its note does.
 //
 // The table is made by the owner only (Store with `stamp: true`, via migrateVectors), like the keyword index: a read copy
 // never gets it (invariant 6). A writer that opened the store without it (a test, a copy) skips the mirror, and a read of
 // the cache without the table is refused E_NO_INDEX, as a keyword search without its index is.
 //
-// The tier key is { model, revision, dims }. A row has up to two templates: the one its inline vector was made under
-// (`text_template`, null reads as v1) and the one it renders for embedding now (renderTemplateOf: a `when` means v2, as
-// methods-memory-embed.cjs embedSource decides). A heavy embedder embeds under the render template; the inline vector keeps
-// its own. A cached vector is referenced by a row when it matches either.
+// A row has up to two templates: the one its inline vector was made under (`text_template`, null reads as v1) and the one it renders for
+// embedding now (renderTemplateOf: a `when` means v2, as methods-memory-embed.cjs embedSource decides). A cached vector is referenced by a
+// row when it matches either.
 
 const crypto = require('node:crypto');
 const NT = require('./memory-notes.cjs');
-const gate = require('./memory-note-gate.cjs');
 const { err } = require('./errors.cjs');
 
 const TABLE_SQL = `CREATE TABLE IF NOT EXISTS memory_vectors (
@@ -30,12 +29,6 @@ const VEC_BY_KEY = 'SELECT vector FROM memory_vectors WHERE model = ? AND model_
 const MARKER = 'vector_cache_by';
 const INSERT_IGNORE = `INSERT OR IGNORE INTO memory_vectors(model, model_revision, dims, template, embed_hash, vector, created_at)
   VALUES (?, ?, ?, ?, ?, ?, ?)`;
-
-// A per-store write generation (a WeakMap keyed by the database handle): every write or delete on memory_vectors bumps it, so a reader that
-// keeps vectors in memory (search-tier.cjs, a heavy tier's map) keeps them only alongside the generation they were built at.
-const generations = new WeakMap();
-const generation = db => generations.get(db) || 0;
-const bump = db => { generations.set(db, generation(db) + 1); };
 
 const sha256 = t => crypto.createHash('sha256').update(String(t)).digest('hex');
 const inlineTemplateOf = r => r.text_template || 'v1';
@@ -81,12 +74,10 @@ function needTable(db) {
   if (!hasTable(db)) throw err('E_NO_INDEX', 'this store has no vector cache (memory_vectors); it was never opened by a current owner');
 }
 
-const keyOf = (tier) => ({ model: tier.model, revision: tier.revision || '', dims: tier.dims });
 const f32 = blob => new Float32Array(Uint8Array.from(blob).buffer);
 
 // Upserts one vector under its key. `vector` is a Buffer/Uint8Array of the unit float32 components.
 function putVector(db, key, embedHash, vector, at = Date.now()) {
-  bump(db);
   db.prepare(`INSERT OR REPLACE INTO memory_vectors(model, model_revision, dims, template, embed_hash, vector, created_at)
               VALUES (?, ?, ?, ?, ?, ?, ?)`).run(key.model, key.revision || '', key.dims, key.template, embedHash, Buffer.from(vector), at);
 }
@@ -119,7 +110,6 @@ function putRowVector(db, row) {
 // A crash between putStamp and the marker, or an older core, makes them differ, and the pass runs. (An older build with the very same
 // written_by string as the vector-aware one would be missed; the string names version and commit, so that needs the same commit.)
 function migrateVectors(db, opts = {}) {
-  bump(db);
   let backfilled = 0;
   if (!hasTable(db)) {
     db.exec('BEGIN IMMEDIATE');
@@ -155,7 +145,6 @@ function lastWriterMaintainedCache(db) {
 // IGNORE; nothing present is rewritten). The same pass builds the set of referenced (template, hash) pairs, and every cached vector
 // outside it is deleted. A pass that finds nothing to do writes nothing. `opts.afterScan` is a test seam called between scan and apply.
 function catchUp(db, opts = {}) {
-  bump(db);
   db.exec('BEGIN IMMEDIATE');
   try {
     const exists = db.prepare(VEC_BY_KEY);
@@ -191,7 +180,7 @@ function catchUp(db, opts = {}) {
 
 // ---- reads (these never write) ------------------------------------------------------------------------------------
 
-// The cached vector of a row under the tier, trying each template the row may sit under, or null.
+// The cached vector of a row under one model's key, trying each template the row may sit under, or null.
 function lookup(get, k, row) {
   // A row's own model reads its own inline vector first (as inline search does); content-keyed reuse is the fallback.
   const own = hasInline(row) && row.embedding_model === k.model && revisionOf(row) === k.revision && row.dim === k.dims;
@@ -205,10 +194,10 @@ function lookup(get, k, row) {
   return null;
 }
 
-// { id -> { embed_hash, template, vector: Float32Array } } for the stated rows that have a vector under the tier.
-function vectorsFor(db, tier, rowIds) {
+// { id -> { embed_hash, template, vector: Float32Array } } for the stated rows that have a vector under the key.
+function vectorsFor(db, key, rowIds) {
   needTable(db);
-  const k = keyOf(tier), out = new Map();
+  const k = { model: key.model, revision: key.revision || '', dims: key.dims }, out = new Map();
   if (!rowIds.length) return out;
   const get = db.prepare(VEC_BY_KEY);
   for (const r of db.prepare(`SELECT ${COLS} FROM memory_entries WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(rowIds))) {
@@ -218,102 +207,27 @@ function vectorsFor(db, tier, rowIds) {
   return out;
 }
 
-// The rows memory.search considers, as one predicate over alias e: the terms of baseWhere in memory-search.cjs and the semantic
-// scan's own skips (_loadNs, semanticStage). memory-search should adopt this function when it is wired to this module, so the
-// visibility rules cannot drift between tiers:
+// The rows memory.search considers, as one predicate over alias e (baseWhere in memory-search.cjs; the scan in search-candidates.cjs
+// skips by the same rules):
 //   - the row is in one of the stated namespaces (the caller's choice; a held note stays in project/<p> and stays visible);
 //   - it has not expired (ttl_at null or 0, which search reads as no expiry, or not before `at`);
 //   - it is not superseded by a row of the same namespace, unless includeSuperseded.
-// What a caller's gate hides (refuted, another open run's notes: memory-note-gate.cjs) depends on the caller, so it is passed to
-// selectSearchable as `hidden` ids; the gate's body test (promoted or pending notes) is its `bodyLive` option.
+// What a caller's gate hides (refuted, another open run's notes: memory-note-gate.cjs) depends on the caller, so it is not here.
 function visibleRowFilter({ namespaces, includeSuperseded = false, at = Date.now() }) {
   const where = ['e.namespace IN (SELECT value FROM json_each(?))', '(e.ttl_at IS NULL OR e.ttl_at = 0 OR e.ttl_at >= ?)'];
   if (!includeSuperseded) where.push('NOT EXISTS (SELECT 1 FROM memory_entries s WHERE s.supersedes = e.id AND +s.namespace = e.namespace)');
   return { where: where.join(' AND '), params: [JSON.stringify(namespaces), at] };
 }
 
-function visibleRows(db, opts) {
-  const v = visibleRowFilter(opts);
-  const cols = COLS.split(', ').map(c => `e.${c}`).join(', ');
-  return db.prepare(`SELECT ${cols} FROM memory_entries e WHERE ${v.where} ORDER BY e.created_at, e.id`).all(...v.params);
-}
-
-// A row whose embed text cannot be rendered (its text is not a string) can never have a vector under any tier. It is left out of the backlog and
-// of a heavy tier's candidates, with ONE warning per row, so it does not keep every search on nano for ever.
-const unrenderable = (r) => typeof r.text !== 'string';
-const warned = new Set();
-function warnUnrenderable(r) {
-  if (warned.has(r.id)) return;
-  warned.add(r.id);
-  try { process.emitWarning(`memory row ${r.id} has no renderable text, so no embedder can embed it; it is left out of every heavy backlog`, { code: 'BELAY_UNRENDERABLE_ROW' }); } catch { /* a warning is a courtesy */ }
-}
-
-function scan(db, tier, { namespaces, includeSuperseded = false, at = Date.now(), hidden = null, bodyLive = false, exempt = null } = {}) {
-  needTable(db);
-  const out = { rows: [], missing: [] };
-  if (!namespaces || !namespaces.length) return out;
-  const skip = hidden ? new Set(hidden) : null;
-  const k = keyOf(tier), get = db.prepare(VEC_BY_KEY);
-  for (const r of visibleRows(db, { namespaces, includeSuperseded, at })) {
-    if (skip && skip.has(r.id)) continue;
-    if (exempt && exempt(r)) continue; // a turn row this run's heavy tier leaves out, embedded or not
-    if (bodyLive && !gate.bodyLive(r)) continue; // as search does after ranking, for a gated caller
-    const found = lookup(get, k, r);
-    if (found) out.rows.push({ id: r.id, namespace: r.namespace, ...found });
-    else if (unrenderable(r)) warnUnrenderable(r); // no text to embed: it can never have a vector, so it is not behind
-    else out.missing.push(r);
-  }
-  return out;
-}
-
-// The visible rows of the stated namespaces, chosen BEFORE any vector is looked up, then joined to the tier's vectors on
-// (key, embed_hash). Returns { rows: [{ id, namespace, embed_hash, template, vector }], missing: [id] }, `missing` being the visible
-// rows that have no vector under the tier. `hidden` is a caller's gate (ids to leave out); `bodyLive` applies the gate's body test.
-function selectSearchable(db, tier, opts = {}) {
-  const s = scan(db, tier, opts);
-  return { rows: s.rows, missing: s.missing.map(r => r.id) };
-}
-
-// The visible rows (every type, superseded ones included unless includeSuperseded is false) of the stated namespaces with no
-// vector under the tier: selectSearchable's `missing`, in detail. Derived by this query; nothing is stored. The namespaces are
-// stated by the caller; an archived row is in the backlog only when its namespace is asked for.
-function backlog(db, tier, { namespaces, includeSuperseded = true, ...rest } = {}) {
-  if (!Array.isArray(namespaces) || !namespaces.length) throw err('E_ARGS', 'backlog needs the namespaces to look in', { field: 'namespaces' });
-  return scan(db, tier, { namespaces, includeSuperseded, ...rest }).missing
-    .map(r => ({ id: r.id, namespace: r.namespace, type: r.type, title: r.title, created_at: Number(r.created_at) }));
-}
-
 // ---- deletes (inside the caller's transaction) --------------------------------------------------------------------
 
-// Deletes every vector that no row references, by (template, embed_hash) and whatever the model. A row references the vectors
-// of both its templates. Returns the number removed. (The owner's start runs the same sweep inside catchUp.)
-function sweep(db) {
-  needTable(db);
-  bump(db);
-  const live = new Map();
-  for (const r of db.prepare(`SELECT ${COLS} FROM memory_entries`).iterate()) {
-    for (const t of templatesOf(r)) {
-      const h = embedHashOf(r, t);
-      if (h === null) continue;
-      if (!live.has(t)) live.set(t, new Set());
-      live.get(t).add(h);
-    }
-  }
-  const del = db.prepare('DELETE FROM memory_vectors WHERE template = ? AND embed_hash = ?');
-  let n = 0;
-  for (const v of db.prepare('SELECT DISTINCT template, embed_hash FROM memory_vectors').all()) {
-    if (live.has(v.template) && live.get(v.template).has(v.embed_hash)) continue;
-    n += Number(del.run(v.template, v.embed_hash).changes);
-  }
-  return n;
-}
-
-// The same, for the content of rows that have just been deleted or changed. `gone` are the row snapshots as they were before the
-// change. The candidate (template, hash) pairs of all of them are gathered first; one query then finds the rows that still carry
-// any of their texts or titles (a v1 hash needs the same text, a v2 hash the same title), and a pair no such row renders is deleted.
+// Deletes the vectors that rows just deleted or changed held and no remaining row references, by (template, embed_hash) and whatever the
+// model, so a vector that an older belay made with another model goes with its note. A row references the vectors of both its templates.
+// `gone` are the row snapshots as they were before the change. The candidate (template, hash) pairs of all of them are gathered first; one
+// query then finds the rows that still carry any of their texts or titles (a v1 hash needs the same text, a v2 hash the same title), and a
+// pair no such row renders is deleted. Returns the number removed.
 function sweepRows(db, gone) {
   if (!hasTable(db)) return 0;
-  bump(db);
   const cand = new Map(), texts = new Set(), titles = new Set();
   for (const r of gone) {
     if (!r || typeof r.text !== 'string') continue;
@@ -340,6 +254,5 @@ function sweepRows(db, gone) {
 }
 
 module.exports = {
-  TABLE_SQL, embedTextOf, embedHashOf, renderTemplateOf, templatesOf, hasTable, migrateVectors, lastWriterMaintainedCache, catchUp, putVector, putRowVector,
-  unrenderable, warnUnrenderable, generation, bump, vectorsFor, visibleRowFilter, selectSearchable, backlog, sweep, sweepRows,
+  embedHashOf, hasTable, migrateVectors, lastWriterMaintainedCache, catchUp, putVector, putRowVector, vectorsFor, visibleRowFilter, sweepRows,
 };
