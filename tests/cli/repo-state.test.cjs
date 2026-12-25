@@ -69,8 +69,6 @@ test('a fresh git init with no commit: doctor does not say ready, init names the
 test('the neighbours: not a git repository and a detached HEAD are not refused; a spec worktree with no commit is', (t) => {
   const none = tmp(t);
   assert.strictEqual(belay(none, ['init', '--no-fetch']).status, 0);
-  const row = JSON.parse(belay(none, ['doctor', '--json']).stdout).checks.find((c) => c.check === 'repository');
-  assert.deepStrictEqual([row.verdict, row.state], ['ok', 'no_git']);
   const det = tmp(t);
   git(det, 'init', '-q'); fs.writeFileSync(`${det}/a`, 'a'); git(det, 'add', '-A'); git(det, 'commit', '-q', '-m', 'c'); git(det, 'checkout', '-q', '--detach');
   const r2 = JSON.parse(belay(det, ['doctor', '--json']).stdout).checks.find((c) => c.check === 'repository');

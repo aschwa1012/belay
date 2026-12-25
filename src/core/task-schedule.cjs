@@ -6,6 +6,7 @@
 
 const rows = require('./rows.cjs');
 const holds = require('./task-holds.cjs');
+const { landed } = require('./follow-up-tree.cjs'); // merged and its checks did not fail: the plan's own test
 
 const OPEN = new Set(['open', 'assigned', 'released']);
 const isReview = (t) => !!(t.acceptance && t.acceptance.verdict === true);
@@ -20,16 +21,19 @@ const holdsNow = (store, o) => {
 };
 const DEFAULT_BUILDS = 10; // the executor's cap on builds in flight when the run states none (policy-exec.cjs MAX_PARALLEL_BUILDS)
 
-function startOf(store, t) {
+// What the whole call reads once: each task's current row by id, and its derived `integration` (task-derived.cjs), which no stored row carries.
+const factsOf = (store, all) => ({ byId: new Map(all.map((t) => [t.id, t])), integrationOf: require('./task-derived.cjs').integrations(store, all) });
+
+function startOf(t, facts) {
   const waits = [];
   for (const id of Array.isArray(t.depends_on) ? t.depends_on : []) {
-    const d = rows.current(store, 'task', id);
+    const d = facts.byId.get(id);
     if (d && d.state === 'cancelled') return `never: ${id} is cancelled and a cancelled dependency does not open; cancel this task and create it again without that dependency`;
   }
   for (const id of Array.isArray(t.depends_on) ? t.depends_on : []) {
-    const d = rows.current(store, 'task', id);
+    const d = facts.byId.get(id);
     if (!d) continue;
-    if (merges(d)) { if (!(d.state === 'done' && d.integration && d.integration.state === 'merged' && d.integration.passed !== false && d.integration.checks_passed !== false && !(d.integration.checks_unfinished && d.integration.checks_unfinished.length))) waits.push(`${id} (merged, checks green)`); }
+    if (merges(d)) { if (!(d.state === 'done' && landed(facts.integrationOf(d)))) waits.push(`${id} (merged, checks green)`); }
     else if (d.state !== 'done') waits.push(`${id} (done)`);
   }
   return waits.length ? `after ${waits.join(', ')}` : 'now';
@@ -54,14 +58,14 @@ function builderWait(store, t, all) {
 }
 
 // The builds the plan may run at once: the run's max_parallel_builds, else 10. A task that could start now but is past the cap waits for a slot.
-function slotNote(store, t, all) {
+function slotNote(store, t, all, facts) {
   if (!(t.policy && t.policy.build) || t.state !== 'open' || t.repairs || builderWait(store, t, all)) return null; // a wait on its builder spends no slot
   const run = rows.current(store, 'run', t.run_id);
   const cap = run && Number.isInteger(run.max_parallel_builds) && run.max_parallel_builds > 0 ? run.max_parallel_builds : DEFAULT_BUILDS;
   const mine = all.filter((o) => o.run_id === t.run_id && !isReview(o) && !o.repairs && o.state !== 'cancelled');
   // In flight as the executor counts them: every work task (a fix too) with an unreleased lease that is not done.
   const inUse = all.filter((o) => o.run_id === t.run_id && !isReview(o) && o.state !== 'done' && o.state !== 'cancelled' && !!holdsNow(store, o)).length; // an expired lease holds no slot unless its holder is still running, as the executor reads it
-  const ahead = mine.filter((o) => o.state === 'open' && o.policy && o.policy.build && startOf(store, o) === 'now' && Number(o.seq) < Number(t.seq) && !builderWait(store, o, all)).length;
+  const ahead = mine.filter((o) => o.state === 'open' && o.policy && o.policy.build && startOf(o, facts) === 'now' && Number(o.seq) < Number(t.seq) && !builderWait(store, o, all)).length;
   return inUse + ahead >= cap ? `after a build slot frees (${cap} build${cap === 1 ? '' : 's'} at a time; ${cap} of ${cap} in use or ahead of it)` : null;
 }
 
@@ -91,15 +95,16 @@ function sideBySide(store, t, all) {
 function annotate(E, made) {
   const list = made && Array.isArray(made.tasks) ? made.tasks : [made];
   const all = rows.currentAll(E.store, 'task');
+  const facts = factsOf(E.store, all);
   const counted = [];
   const out = list.map((r) => {
     if (!r || typeof r !== 'object' || r.existing === true || r.amended || (isReview(r) && !require('./review-made.cjs').isMade(r)) || r.repairs || r.follows_up) return r; // a review the orchestrator made with a review step of its own is counted: it spawns the reviewer
     const t = rows.current(E.store, 'task', r.id) || r;
     counted.push(t);
     const side = sideBySide(E.store, t, all);
-    const start = startOf(E.store, t);
+    const start = startOf(t, facts);
     const run = rows.current(E.store, 'run', t.run_id);
-    const now = run && run.paused_at != null ? 'after the run resumes (it is paused)' : (slotNote(E.store, t, all) || start);
+    const now = run && run.paused_at != null ? 'after the run resumes (it is paused)' : (slotNote(E.store, t, all, facts) || start);
     const queued = start === 'now' && now === 'now' ? queueNote(t, all, E.store) : null; // one shared builder takes its tasks one after another
     return { ...r, start: start === 'now' ? queued || now : start, ...(side ? { side_by_side: side } : {}) };
   });
@@ -109,4 +114,4 @@ function annotate(E, made) {
   return agents ? { ...out[0], agents } : out[0];
 }
 
-module.exports = { annotate, startOf, sideBySide };
+module.exports = { annotate };

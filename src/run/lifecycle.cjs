@@ -110,6 +110,7 @@ async function killSurvivor(w, e) {
   const pid = w.pid;
   const ours = w.child && w.child.exitCode === null && w.child.signalCode === null && !w.settled;
   if (!ours || !pid || !P.pidAlive(pid)) return null;
+  w.killSent = true; // as killWorker does (pid-identity.cjs)
   w.treeKill = (await P.killProcess(w.child).catch(() => ({ tree: null }))).tree; // ADR 0039: by the live handle
   const gone = await P.waitPidGone(pid, { timeoutMs: 5000 });
   return { worker_id: w.id, code: (e && e.code) || null, pid, pid_gone_ms: gone, tree_kill: w.treeKill || null };

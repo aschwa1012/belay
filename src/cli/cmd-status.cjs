@@ -28,7 +28,7 @@ function parseArgs(argv) {
 }
 
 function renderText(receipt, dataDir = null) { // dataDir: only when --data was given, for the command that resumes a paused run
-  const lines = receipt.rungs.map(r => `${r.rung}  ${r.established ? 'established' : 'not established'}  ${r.by}`);
+  const lines = receipt.rungs.map(r => `${r.rung}  ${r.established ? 'established' : 'not established'}  ${r.rung === 'run-alive' && receipt.run_id_source === 'none' ? 'no run yet' : r.by}`);
   lines.push(`verdict: ${receipt.verdict}`);
   lines.push(`established_by: ${receipt.established_by}`);
   if (receipt.run) {
@@ -39,7 +39,7 @@ function renderText(receipt, dataDir = null) { // dataDir: only when --data was 
     // ever wrote.
     let life;
     if (r.alive) life = 'alive';
-    else if (r.ended_at != null) life = `ended at ${r.ended_at}: ${r.exit_reason}`;
+    else if (r.ended_at != null) life = `ended at ${new Date(r.ended_at).toISOString()}: ${r.exit_reason}`;
     else life = `not running: adapter pid ${r.adapter_pid} is not alive, and the run was never ended`;
     lines.push(`run: ${r.id} epoch ${r.epoch} ${life}`);
     if (r.background_hold) lines.push(`run: ${require('../core/run-background-hold.cjs').line(r.background_hold)}`);
@@ -57,6 +57,11 @@ function renderText(receipt, dataDir = null) { // dataDir: only when --data was 
   if (receipt.instructions) lines.push(require('../core/frozen-instructions-view.cjs').statusLine(receipt.instructions));
   lines.push(...require('../core/status-plans.cjs').lines(receipt)); // ADR 0071 decision 5
   lines.push(...require('./belay-facts.cjs').statusWorkerLines(receipt.workers));
+  if (receipt.other_workers) {
+    const { count, alive, live = [] } = receipt.other_workers;
+    const named = live.map((w) => `${w.id} of run ${w.run_id} (pid ${w.pid})`).join(', ');
+    lines.push(`other runs: ${count} worker${count === 1 ? '' : 's'} not shown, ${alive || 'none'} whose recorded pid is in use${named ? `: ${named}${alive > live.length ? `, and ${alive - live.length} more` : ''}; belay agents <run-id> shows a run's` : ''}`);
+  }
   if (require('./belay-facts.cjs').textOf(receipt.belay)) lines.push(require('./belay-facts.cjs').textOf(receipt.belay));
   lines.push(...require('../core/policy-log.cjs').statusLines(receipt)); // 0.4.0: the newest policy steps, facts only
   for (const w of receipt.workers || []) { // a turn that has not ended: an estimate from the worker's stream, apart from the reported cost

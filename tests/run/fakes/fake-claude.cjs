@@ -172,6 +172,7 @@ const FOLD = process.env.FAKE_FOLD === '1';
 const QUEUE = process.env.FAKE_QUEUE === '1';
 const queuedTexts = [];
 let inTurn = false;
+let lastTurnCut = false;
 let folded = [];
 const lifecycle = (uuid, state) => { if (uuid) say({ type: 'command_lifecycle', command_uuid: uuid, state, session_id: SESSION }); };
 
@@ -243,7 +244,7 @@ function turnLog(kind, extra = {}) { if (process.env.FAKE_TURN_LOG_FILE) require
 function answer(text, uuid) {
   const gate = process.env.FAKE_INIT_GATE_FILE;
   if (gate && turn === 0 && !require('node:fs').existsSync(gate)) { const t = setInterval(() => { if (require('node:fs').existsSync(gate)) { clearInterval(t); answer(text, uuid); } }, 20); return; }
-  inTurn = true;
+  inTurn = true; lastTurnCut = false;
   lifecycle(uuid, 'started');
   turn += 1;
   turnLog('turn', { text: String(text || '').slice(0, 160) });
@@ -378,6 +379,7 @@ function interrupt(requestId) {
   lifecycle(uuid, 'cancelled');
   folded = [];
   inTurn = false;
+  lastTurnCut = true;
   turnLog('turn_end', { cut: true });
   const burst = batch.join('');
   batch = null;
@@ -432,6 +434,7 @@ if (process.env.FAKE_IGNORE_STDIN_END === '1') {
   if (process.env.FAKE_FINISH_TURN_ON_END === '1' && inTurn) { const t = setInterval(() => { if (!inTurn) { clearInterval(t); setTimeout(() => process.exit(0), 50); } }, 10); return; }
   // FAKE_BG_BLOCKS_EXIT=1: a worker holding an open background task does not exit on stdin close (the hung shell of a real session).
   if (process.env.FAKE_BG_BLOCKS_EXIT === '1' && runningBgList().length) return;
-  process.exit(0);
+  // FAKE_CUT_EXIT_1=1: the real binary's exit code when the last turn was cut by an interrupt.
+  process.exit(process.env.FAKE_CUT_EXIT_1 === '1' && lastTurnCut ? 1 : 0);
 });
 process.stdin.resume();

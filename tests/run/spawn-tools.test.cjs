@@ -1,5 +1,6 @@
 'use strict';
 require('../helpers/temp-root.cjs').enforceSafeTemp(process.env); // scratch never lands in an indexed folder, even for a bare `node file`
+require('../helpers/locked-default.cjs'); // about the locked launch: narrowing the six (pass: pass-deny-tools.test.cjs)
 // spawn-tools.test.cjs — worker_spawn's allowed_tools also narrows the worker's built-in tool surface (--tools), not only the
 // pre-approval (--allowedTools, which does nothing in auto mode). mcp__* names stay pre-approval only; any other non-built-in
 // name is refused with nothing written. Driven over the fake claude, which reports exactly its --tools plus the belay tools.
@@ -64,7 +65,7 @@ test('omitted allowed_tools gives the full six, and naming all six is the same s
 }));
 
 test('a name past the default list (a web tool with no agent_type) or unknown is refused E_ARGS with nothing written', () => withMgr(async ({ sb, core, m }) => {
-  for (const [bad, re] of [[['Read', 'WebFetch'], /WebFetch, outside the default list/], [['WebSearch', 'Task', 'mcp__belay'], /Task, which no worker can have/], [['Read', 7], /array of strings/]]) {
+  for (const [bad, re] of [[['Read', 'WebFetch'], /WebFetch, outside the default list/], [['WebSearch', 'Task', 'mcp__belay'], /Task, which no worker can have/], [['Read', '--setting-sources=user'], /--setting-sources=user, which no worker can have/], [['Read', 7], /array of strings/]]) {
     await assert.rejects(spawn(m, sb, 'w-web', { allowed_tools: bad }), (e) => {
       assert.strictEqual(e.code, 'E_ARGS');
       assert.match(e.message, re);

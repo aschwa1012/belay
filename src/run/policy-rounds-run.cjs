@@ -28,13 +28,25 @@ const errText = (e) => `${(e && e.code) || 'E_INTERNAL'}: ${String((e && e.messa
 // Code one, and a restart still in flight is waited for (the claim is reopened), never answered with a second worker in the same tree.
 // -> { worker } (ready) | { fresh: { tree, agent_type, id } } (to be started WITH the task: giveTask) | { res } (the step's end).
 // `treeTask`: the task whose tree a fresh worker starts in.
+
+// Between turns: a Codex row `idle`, or a Claude Code row `running` with mid_turn 0 (null, a row from before the column, is not known to be). The run manager's own record,
+// when there is one, is asked too: a turn the row does not show yet, and a background command that still runs after the hand-back (the row's bg_running is written only
+// while the worker holds a lease), whose end starts a turn by itself.
+function betweenTurns(env, x) {
+  if (x.state === 'idle') return true;
+  if (x.substrate !== 'claude-code' || x.state !== 'running' || x.mid_turn !== 0 || x.bg_running) return false;
+  const rec = env.recordOf ? env.recordOf(x.id) : null;
+  return !rec || !(require('./midturn.cjs').isMid(rec) || require('./background.cjs').bgRunning(rec));
+}
+
 // The workers that are in `dir` (or inside it, or hold a directory it is inside) and run or can resume: starting, running, idle, paused, stopping. Decided by the worker
 // rows, not by leases: a worker with an expired lease in a long tool call, one a hand spawn started with a prompt only, and a parked one that a resume relaunches there are all in the tree.
 // Two workers never write in one git worktree, so a worker is not started in a tree where one of these is. A reviewer's change to the tree it judges is flagged at its hand-back, but nothing
 // flags one in a tree it only lives in, so it counts too, except a worker whose only unreleased lease is a review of a task whose tree is not `dir`: it is working elsewhere.
 // `except`: a worker being replaced that is idle between turns (a Codex builder), not counted. `keep`: an idle worker of the work that is wanted where it is (the reviewer that
 // raised a follow-up's findings, who re-checks it): not counted and not collected into `idleKin`, so the stop that clears the tree for a fresh worker leaves it alone.
-async function writersIn(env, dir, except = null, workId = null, idleKin = null, keep = null) {
+// `leaveWaiting` (a reviewer is brought back): a live builder of the work that waits between turns stays as it is, as in any review of it: not counted and not stopped.
+async function writersIn(env, dir, except = null, workId = null, idleKin = null, keep = null, leaveWaiting = false) {
   const { under } = require('../core/methods-worktree.cjs');
   const related = (p) => typeof p === 'string' && p && (under(p, dir) || under(dir, p));
   const ws = ((await env.core.worker.list({})) || {}).workers || [];
@@ -47,17 +59,17 @@ async function writersIn(env, dir, except = null, workId = null, idleKin = null,
   const elsewhere = (t) => !!(t.acceptance && t.acceptance.verdict === true) && Array.isArray(t.depends_on) && t.depends_on.length > 0
     && t.depends_on.every((d) => { const j = byId.get(d); return !!(j && j.worktree && j.worktree.path && !j.worktree.removed_at && !related(j.worktree.path)); });
   // The work's own workers, as the rows record them (the hand-back of the work, its fixes and its reviews): idle with no lease they are between turns, as the builder or
-  // refuter being replaced always has been, and are not counted. Any other worker in the tree, and a family member that is running, paused or stopping, is.
+  // refuter being replaced always has been, and are not counted (betweenTurns). Any other worker in the tree, and a family member that is running, paused or stopping, is.
   // A worker in a home folder is in the tree of the task it last handed back (the folder it would have been launched in), so an idle one is kin like a folder worker.
   const HF = require('../core/home-folder.cjs');
   const fold = (x) => (HF.isHome(x.worktree, x.id) ? HF.lastTree(tasks, x) : x.worktree);
   const kin = new Set(tasks.filter((t) => workId && (t.id === workId || (t.depends_on || []).includes(workId) || t.repairs === workId)).map((t) => t.handoff && t.handoff.by).filter(Boolean));
   return ws.filter((x) => {
     // Idle, no lease, and its directory only contains the tree (a parent folder, the checkout the tree was cut from): between turns and not in the tree.
-    if (x.state === 'idle' && !under(fold(x), dir) && !tasks.some((t) => t.lease && t.lease.holder === x.id)) return false;
+    if (betweenTurns(env, x) && !under(fold(x), dir) && !tasks.some((t) => t.lease && t.lease.holder === x.id)) return false;
     if (x.id === except || !['starting', 'running', 'idle', 'paused', 'stopping'].includes(x.state) || !(related(fold(x)) || leased.has(x.id))) return false;
     if (x.pid_alive === false && x.substrate !== 'codex' && x.state !== 'paused') return false; // a process that is gone and does not resume
-    if (kin.has(x.id) && x.state === 'idle' && !tasks.some((t) => t.lease && t.lease.holder === x.id)) { if (idleKin && x.id !== except && x.id !== keep) idleKin.push(x); return false; }
+    if (kin.has(x.id) && betweenTurns(env, x) && !tasks.some((t) => t.lease && t.lease.holder === x.id)) { if (idleKin && x.id !== except && x.id !== keep && !(leaveWaiting && x.state === 'running')) idleKin.push(x); return false; }
     const held = tasks.filter((t) => t.lease && t.lease.holder === x.id);
     return !(held.length > 0 && held.every(elsewhere));
   });
@@ -74,6 +86,20 @@ async function settleKin(env, kin, tree) {
   return null;
 }
 
+// A builder left waiting can have been woken while its reviewer came up (a restart takes seconds, a slow one several passes): the review is not given out beside a coder at
+// work. `w`: the row of the reviewer that was brought back. -> null, or the step's end.
+async function wokenBeside(c, env, w, treeTask, label) {
+  const dir = w ? await require('./worker-dir.cjs').treeFor(env.core, w, treeTask) : null;
+  const woke = dir ? await writersIn(env, dir, w.id, treeTask, null, c.raised || null, true) : [];
+  return woke.length ? steps().exception(`${label} ${w.id} was restarted, and ${woke.map((x) => x.id).join(', ')} is in ${dir} and began to work meanwhile, so the review was not given out`) : null;
+}
+
+// The same look for a reviewer found ready, only when this step brought it back on an earlier pass (its restart was still coming up then). A first take reads nothing more.
+async function lookOnRetake(c, env, w, treeTask, role, label) {
+  if (role !== 'refuter' || !env.retaken || !env.restartTried || !w || w.id !== c.worker || !(await env.restartTried(c))) return null;
+  return wokenBeside(c, env, w, treeTask, label);
+}
+
 async function readyWorker(c, env, treeTask, role = 'builder', label = role) { // `label`: what the worker is called in the step's error
   const S = steps();
   const ws = ((await env.core.worker.list({})) || {}).workers || [];
@@ -82,7 +108,7 @@ async function readyWorker(c, env, treeTask, role = 'builder', label = role) { /
   if (w && w.state === 'starting' && w.pid_alive !== false) return { res: { outcome: 'skipped', error: `E_NOT_NOW: ${c.worker} is starting and is not up yet; the step is taken again once it is` } };
   const av = await S.availability(env, c.worker, label);
   const why = av.text;
-  if (!why) return { worker: c.worker };
+  if (!why) { const res = await lookOnRetake(c, env, w, treeTask, role, label); return res ? { res } : { worker: c.worker }; }
   if (av.busy) return { res: S.busyOutcome(c, c.worker, label, av.busy) }; // a live worker on another task is waited for; no other worker takes its place here
   // A restart in progress is not a stop: its old life reads `stopping`/`stopped` with stopped_by `restart` until the new one is up, so the step is taken again shortly (bounded: a row that stays stopped
   // for the restart grace after a restart is one that failed, and is an exception like any other stop).
@@ -106,7 +132,7 @@ async function readyWorker(c, env, treeTask, role = 'builder', label = role) { /
   const dir = env.restart && w && typeof w.worktree === 'string' && w.worktree ? await require('./worker-dir.cjs').treeFor(env.core, w, treeTask) : null; // where it works: its folder, or for a worker in a home folder the task's tree (ADR 0089 piece 1)
   if (dir) {
     const idleKin = [];
-    const inTree = await writersIn(env, dir, c.worker, treeTask, idleKin, c.raised || null);
+    const inTree = await writersIn(env, dir, c.worker, treeTask, idleKin, c.raised || null, role === 'refuter');
     if (inTree.length) return { res: S.exception(`${label} ${c.worker} is ${w.state}, and ${inTree.map((x) => x.id).join(', ')} is in ${dir}, so it is not restarted into the same tree`) };
     const unsettledKin = await settleKin(env, idleKin, dir); // the work's other idle workers there are stopped first, as before a fresh worker
     if (unsettledKin) return { res: unsettledKin };
@@ -120,7 +146,7 @@ async function readyWorker(c, env, treeTask, role = 'builder', label = role) { /
       const rec = await env.restart(c.worker);
       if (rec && rec.relaunch_in_flight === true) return { res: { outcome: 'skipped', error: `E_NOT_NOW: ${c.worker} is being restarted and is not up yet; the step is taken again once it is` } };
       const back = await S.availability(env, c.worker, label);
-      if (!back.text) return { worker: c.worker };
+      if (!back.text) { const res = role === 'refuter' ? await wokenBeside(c, env, back.worker, treeTask, label) : null; return res ? { res } : { worker: c.worker }; }
       // A restart gives back the task the worker held when it died (its relaunch): the worker is busy with it, and the step queues behind it as behind any busy worker.
       if (back.busy) return { res: S.busyOutcome(c, c.worker, label, back.busy) };
       tried.push(`restarted, but ${back.text}`);
@@ -136,7 +162,7 @@ async function readyWorker(c, env, treeTask, role = 'builder', label = role) { /
   const spawn = !shared && spec && spec.spawn ? spec.spawn : null;
   const wt = spawn && env.spawn && (role === 'refuter' || w.substrate !== 'codex') ? ((await env.core.task.get({ task_id: treeTask })) || {}).worktree : null;
   const idleKin = [];
-  const busyIn = wt && wt.path && !wt.removed_at ? await writersIn(env, wt.path, null, treeTask, idleKin, c.raised || null) : [];
+  const busyIn = wt && wt.path && !wt.removed_at ? await writersIn(env, wt.path, null, treeTask, idleKin, c.raised || null, role === 'refuter') : [];
   if (busyIn.length) return { res: S.exception(`${label} ${c.worker} is ${w.state === 'dead' || w.state === 'stopped' ? w.state : 'gone'}, and ${busyIn.map((x) => x.id).join(', ')} is in ${wt.path}, so no second worker is started there`) };
   if (!wt || !wt.path || wt.removed_at) return { res: S.exception(`${label} ${c.worker} is ${w.state === 'dead' || w.state === 'stopped' ? w.state : 'gone'}: ${w.substrate === 'codex' ? 'a Codex worker is not replaced by a Claude Code one' : shared ? `a shared builder is not replaced by a fresh one, which would not be that label's builder; amend the task's plan to a build spawn without share, or name a worker with build: { worker }` : !spawn ? `the plan has no ${role === 'refuter' ? 'review' : 'build'} spawn to start another` : !env.spawn ? 'this run has no spawn path' : `${treeTask} has no belay worktree to start a ${role === 'refuter' ? 'reviewer' : 'coder'} in`}; ${tried.slice(1).join('; ')}`) };
   const unsettled = await settleKin(env, idleKin, wt.path);
@@ -281,4 +307,4 @@ async function noteFlaky(c, env) {
 
 const RUNNERS = { fix_eval: reassign, fix_run: reassign, reask: reassign, rerun_alone: rerun, rerun_eval: rerun, fix_conflict: mergeFix, fix_checks: mergeFix, fix_commit: mergeFix, note_flaky: noteFlaky };
 
-module.exports = { readyWorker, giveTask, RUNNERS, STEP_NAMES: RF.STEP_NAMES };
+module.exports = { readyWorker, lookOnRetake, giveTask, RUNNERS, STEP_NAMES: RF.STEP_NAMES };

@@ -320,7 +320,9 @@ function renderSearchText(r, view) {
 function renderListText(r, view) {
   const rows = r.rows || [];
   if (!rows.length) return '(no rows)\n';
-  return `${table(rowCols(view, false), rows).join('\n')}\n`;
+  const from = r.next_offset - rows.length;
+  const cut = r.truncated ? `showing ${from ? `${from + 1}-${r.next_offset}` : rows.length} of ${r.total}, --limit / --offset for more\n` : '';
+  return `${table(rowCols(view, false), rows).join('\n')}\n${cut}`;
 }
 
 // A full row per block: header fields, then the text as stored.

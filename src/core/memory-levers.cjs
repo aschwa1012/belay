@@ -56,7 +56,7 @@ const DEFAULTS = Object.freeze({
   held_visibility: 'withhold', // withhold | warn: warn shows a held note to a worker with its warning line, as before
   held_breaker_count: 5, // the most notes one run's reports may withhold (bounded further by held_breaker_share)
   held_breaker_share: 0.2, // ... or this share of the project's live notes, whichever is fewer
-  notes_sink: 'off', // off | record | penalty: record writes a note_chance fact per delivered note at task end; penalty records the same, its rank shift is not built yet (the index has a no-op seam, memory-index-rank.cjs sinkFactor)
+  notes_sink: 'off', // off | record | penalty: record writes a note_chance fact per delivered note at task end; penalty records the same, its rank shift is not built yet
 });
 
 const BOOLEAN_KEYS = ['redact', 'cost_ledger', 'first_message_index', 'notes', 'archive_review_auto'];

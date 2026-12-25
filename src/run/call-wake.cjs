@@ -29,7 +29,12 @@ async function resultText(core, tool, taskIds, ended, startedAt) {
       const r = await core.integration.get({ id: ended.newest_row_id });
       const failing = (Array.isArray(r.checks) ? r.checks : []).filter((c) => c.passed === false).map(checkName);
       const c = r.conflict;
-      return `belay: ${of} ended: ${r.state}${c ? `; conflict on task ${c.task_id}${Array.isArray(c.files) ? ` (${c.files.length} file${c.files.length === 1 ? '' : 's'})` : ''}` : ''}${failing.length ? `; failing: ${failing.join(', ')}` : r.passed === true ? '; checks passed' : ''}.`;
+      // Checks that did not finish neither passed nor failed: said before the failing ones, whose names are what a cut takes, and named only while the whole text fits.
+      const owed = require('../core/integration-checks.cjs').unfinishedOf(r.checks).map(checkName);
+      const un = owed.length ? `; ${owed.length} check${owed.length === 1 ? '' : 's'} did not finish (not failed)` : '';
+      const text = (unfinished) => `belay: ${of} ended: ${r.state}${c ? `; conflict on task ${c.task_id}${Array.isArray(c.files) ? ` (${c.files.length} file${c.files.length === 1 ? '' : 's'})` : ''}` : ''}${unfinished}${failing.length ? `; failing: ${failing.join(', ')}` : r.passed === true ? '; checks passed' : ''}.`;
+      const named = text(un && `${un}: ${owed.join(', ')}`);
+      return Buffer.byteLength(named, 'utf8') <= RE.WAKE_TEXT_MAX ? named : text(un);
     }
     const row = await core.task.get({ task_id: taskIds[0] });
     const s = RE.summaryOf(row);

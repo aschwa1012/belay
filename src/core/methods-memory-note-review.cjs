@@ -23,6 +23,7 @@ const { recordEventSync } = require('./methods-ledger.cjs');
 const CC = require('./memory-citations.cjs');
 const F = require('./note-review-facts.cjs');
 const { heldLeaseOn } = require('./verdict.cjs');
+const { workersOf } = require('./task-workers.cjs');
 const RV = require('./note-report-verdicts.cjs');
 const { hiddenParts } = require('./note-shown.cjs');
 const BC = require('./note-brief-capture.cjs');
@@ -252,7 +253,8 @@ async function reviewBrief(E, caller, args) {
   if (!t) throw err('E_NOT_FOUND', `no task ${args && args.task_id}`, { task_id: args && args.task_id });
   if (!t.acceptance || t.acceptance.verdict !== true) return { task_id: t.id, review: false, notes: [], refuted_shown: [], reports: [] };
   const deps = Array.isArray(t.depends_on) ? t.depends_on : [];
-  return { task_id: t.id, review: true, reviewed_tasks: deps, notes: F.notesUnderReview(E, deps, proj), refuted_shown: F.refutedShownTo(E, deps), reports: RV.reportsAbout(E, deps, proj) };
+  const workers = deps.flatMap((id) => workersOf(E.store, id).map((w) => ({ worker_id: w.id, task_id: id, run_id: w.run_id }))); // whose streams a verdict may quote
+  return { task_id: t.id, review: true, reviewed_tasks: deps, workers, notes: F.notesUnderReview(E, deps, proj), refuted_shown: F.refutedShownTo(E, deps), reports: RV.reportsAbout(E, deps, proj) };
 }
 
 module.exports = { noteVerdicts, noteRefutation, reviewBrief, applyOneIn, noteBriefCapture: BC.capture };

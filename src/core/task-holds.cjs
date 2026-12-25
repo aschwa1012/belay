@@ -7,13 +7,10 @@
 
 const rows = require('./rows.cjs');
 const { pidAlive } = require('./lock.cjs');
-const { normalise } = require('./evaluate.cjs');
+const { within } = require('./evaluate.cjs');
 const { under } = require('./methods-worktree.cjs');
 
-function overlaps(a, b) {
-  const x = normalise(a), y = normalise(b);
-  return x === y || x.startsWith(y + '/') || y.startsWith(x + '/');
-}
+const overlaps = (a, b) => within(a, [b]) || within(b, [a]);
 
 // A per-call memo of each run's liveness, so one scan makes one pid check per distinct run.
 function runLiveness(store) {

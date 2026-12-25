@@ -65,10 +65,12 @@ test('the busy refusal says to retry once the result lands', async () => {
 
 test('the tool answer to an amend shows the new acceptance and labels the replaced one', () => {
   const row = { id: 't', seq: 3, state: 'released', spec: 'work', acceptance: PASS, amended: [{ at: 1, by: 'orchestrator', acceptance: FAIL }] };
-  const out = V.VIEWED.task_create(row);
-  assert.deepStrictEqual(out.acceptance, PASS);
-  assert.deepStrictEqual(out.replaced, [{ at: 1, by: 'orchestrator', acceptance: FAIL }]);
-  assert.ok(!('amended' in out), 'nothing named amended that reads as the current acceptance');
+  for (const worktree of [undefined, { repo: 'r', path: 'r.worktrees/t', branch: 'belay/t', base_sha: 'b' }]) { // a task with a tree of its own answers the same
+    const out = V.VIEWED.task_create({ ...row, worktree });
+    assert.deepStrictEqual(out.acceptance, PASS);
+    assert.deepStrictEqual(out.replaced, [{ at: 1, by: 'orchestrator', acceptance: FAIL }]);
+    assert.ok(!('amended' in out), 'nothing named amended that reads as the current acceptance');
+  }
   const fresh = V.VIEWED.task_create({ id: 't', seq: 1, state: 'created', spec: 'work', acceptance: PASS, amended: null });
   assert.ok(!('acceptance' in fresh) && !('replaced' in fresh), 'a plain create answers as before');
 });

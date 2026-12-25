@@ -5,6 +5,7 @@ require('../helpers/temp-root.cjs').enforceSafeTemp(process.env); // scratch nev
 
 const test = require('node:test');
 const assert = require('node:assert');
+const path = require('node:path');
 const HB = require('../../src/run/handback.cjs');
 
 const review = { id: 'r1', depends_on: ['w1'], acceptance: { verdict: true } };
@@ -19,6 +20,16 @@ test('a verdict task gets one fact line per reviewed task, with the head and the
   assert.match(msg, /findings": \[\{ "severity": "blocking\|should-fix\|note", "title": "\.\.\.", \.\.\. \}\] \}\. If you need the orchestrator[^\n]*\n\nbelay's acceptance checks for w1 passed/);
   assert.ok(msg.indexOf("belay's acceptance") < msg.indexOf(HB.reviewStandard().slice(0, 40)), 'before the Review standard');
   assert.ok(!/re-?run|do not run|need not/i.test(f), 'a fact only');
+});
+
+test('a check command is named as its builder saw it: whole up to 160 characters, a cut one marked, its end kept', async () => {
+  const cmd = (file) => ({ kind: 'command', argv: ['node', '--test', '--require', './tests/helpers/tmp.cjs', file], passed: true });
+  const f = await HB.facts(getter({ w1: { results: results({ checks: [cmd('tests/orders/refund.test.cjs'), cmd(`tests/${'d'.repeat(200)}/totals.test.cjs`)] }) } }), assigned);
+  assert.ok(f.includes('tests/orders/refund.test.cjs; '), f);
+  assert.match(f, /\u2026d+\/totals\.test\.cjs\)/, f);
+  const inDir = (dir) => ({ kind: 'command', argv: ['npm', 'test'], passed: true, detail: { cwd: path.join(__dirname, dir) } });
+  const two = await HB.facts(getter({ w1: { worktree: { path: __dirname }, results: results({ checks: [inDir('packages/a'), inDir('packages/b')] }) } }), assigned);
+  assert.match(two, /\(cwd packages\/a\); npm test #2 \(cwd packages\/b\)/, 'the same command in two folders reads as two checks');
 });
 
 test('several reviewed tasks each get a line; a failing one says it did not pass', async () => {

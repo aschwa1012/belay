@@ -160,7 +160,7 @@ When tasks are `done`, `mcp__belay__integrate` with their `task_ids` merges them
 
 ## The user's Claude Code setup (worker surface)
 
-Each agent of a run launches on the run's worker surface, `locked` or `pass`, set by `worker_surface` in belay.config.json (top level, or per agent type as `agents.<type>.worker_surface`; the orchestrator's is `agents.orchestrator.worker_surface`).
+Each agent of a run launches on the run's worker surface, `pass` (the default) or `locked`, set by `worker_surface` in belay.config.json (top level, or per agent type as `agents.<type>.worker_surface`; the orchestrator's is `agents.orchestrator.worker_surface`).
 
 - **locked**: the agent sees only the tools, instructions and settings belay gives it, and none of the user's settings, plugins, skills, other MCP servers, account connectors, global CLAUDE.md or auto memory. The project's own CLAUDE.md and CLAUDE.local.md are passed in as they were when the run started.
 - **pass**: the agent launches on the user's own Claude Code setup (settings, plugins, skills, hooks, MCP servers and built-in tools). It loads the user's instruction files itself, as their own session does: a worker in the tree of its first task, where it stays while it works later tasks in other trees. A reviewer, and any worker started on a review task, reads only the user's user-level settings, and gets the project's CLAUDE.md as it was when the run started, so nothing from the tree it judges loads. Codex workers and belay's own stage jobs always launch locked. Workers never have Claude Code's auto memory.

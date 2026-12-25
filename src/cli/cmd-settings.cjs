@@ -45,7 +45,7 @@ const USAGE = [
   `keys: ${K.MOD_NAMES.join(', ')}`,
   '      memory.<lever>   a notes lever (memory.*), the default every run inherits (the run spec overrides it key by key)',
   '      agents.<type>.model | .effort | .worker_surface | .codex_model | .codex_effort   a default for coder, tester, reviewer, researcher or orchestrator;',
-  '      agents.<type>.tools   a worker type\'s tools, comma-separated; a spawn may narrow them, never widen them;',
+  '      agents.<type>.tools   a locked worker type\'s tools, comma-separated; a spawn may narrow them, never widen them (pass mode, the default, reads agents.<type>.deny_tools instead);',
   '          null returns a key to the built-in roster default; it cannot select the substrate\'s own default',
   '      workers.exclude | agents.<type>.exclude   what a pass-mode agent leaves out, as a JSON object of the lists tools, mcp_servers, plugins, instructions;',
   '          a type\'s lists add to workers.exclude; the orchestrator\'s apply to both orchestrators in pass mode;',
