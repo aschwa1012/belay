@@ -3,8 +3,11 @@
 // squash pull request is in no branch belay merged into, so ancestry alone reads it as not merged for ever. Three offline tests,
 // any one of which says landed: the head is an ancestor of the ref; merging the head into the ref would change nothing (git
 // merge-tree gives the ref's own tree); the branch's combined patch equals one commit of the ref since the fork point, byte for
-// byte apart from line endings. They are built to err toward "not landed", with one known exception: the merge test runs the merge
-// drivers the repository's config names, so a driver such as merge=ours can make it read landed for a change the ref overrode.
+// byte apart from line endings. They are built to err toward "not landed". The merge test runs no merge driver the repository's config
+// names (git-safe): a file with one that both sides changed reads as a conflict, so not landed. Two known exceptions are
+// left, where it can read landed for a change the ref overrode: git's built-in union merge (merge=union in .gitattributes, or
+// merge.default=union), which keeps a line the task deleted when the ref edited it, and a driver in the user's own config, which does
+// run (one such as merge=ours).
 // `git cherry` is not used: it misses every squash. belay never fetches: the user keeps the ref current.
 // Reading never writes: merge-tree writes unreachable tree objects when its result is new, so it runs against a scratch object
 // directory that has the repository's own as an alternate, and the directory is removed after the call (leftovers of a killed
@@ -15,6 +18,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const G = require('./git.cjs');
+const S = require('./git-safe.cjs');
 
 const MAX_COMMITS = 500; // only the newest 500 commits of the ref since the fork point are read; a matching commit older than those is missed (not landed)
 const SCRATCH = 'belay-landed-';
@@ -47,8 +51,9 @@ async function addsNothing(repo, target, sha) {
     removeLeftovers();
     scratch = fs.mkdtempSync(path.join(os.tmpdir(), SCRATCH));
     const env = { GIT_OBJECT_DIRECTORY: G.fwd(scratch), GIT_ALTERNATE_OBJECT_DIRECTORIES: G.fwd(path.resolve(repo, objs.stdout.trim())) };
-    const m = await G.run(repo, ['merge-tree', '--write-tree', target, sha], { env });
-    return m.ok && m.stdout.split('\n')[0].trim() === own.stdout.trim();
+    const p = await S.prepare(repo, G.GIT_TIMEOUT_MS); // no merge driver the repository's config names runs
+    const m = p.error ? null : await S.safeGit(['merge-tree', '--write-tree', target, sha], repo, G.GIT_TIMEOUT_MS, { prepared: { ...p, env: { ...p.env, ...env } } });
+    return !!m && m.executable && m.exit_code === 0 && !m.timed_out && m.stdout.split('\n')[0].trim() === own.stdout.trim();
   } catch { return false; } finally {
     if (scratch) { try { fs.rmSync(scratch, { recursive: true, force: true }); } catch { /* swept later */ } }
   }
@@ -73,10 +78,11 @@ async function samePatch(repo, target, sha) {
   const mb = await G.run(repo, ['merge-base', target, sha]);
   if (!mb.ok) return false;
   const fork = mb.stdout.trim();
-  const mine = await G.run(repo, ['diff', ...DIFF, fork, sha]);
+  const all = '--ignore-submodules=none'; // a moved submodule is part of the change, also where .gitmodules or the config ignores it
+  const mine = await G.run(repo, ['diff', all, ...DIFF, fork, sha]);
   if (!mine.ok || !mine.stdout.trim()) return false;
   const want = patchKey(mine.stdout);
-  const log = await G.run(repo, ['log', '-p', '--no-merges', '--no-ext-diff', '--no-textconv', ...DIFF, '--format=commit:%H', '-n', String(MAX_COMMITS), `${fork}..${target}`]);
+  const log = await G.run(repo, ['log', '-p', '--no-merges', '--no-show-signature', '--no-ext-diff', '--no-textconv', all, ...DIFF, '--format=commit:%H', '-n', String(MAX_COMMITS), `${fork}..${target}`]);
   if (!log.ok) return false; // an unreadable or cut listing proves nothing
   return log.stdout.split(/^commit:[0-9a-f]{40}$/m).slice(1).some((body) => body.trim() && patchKey(body) === want);
 }
