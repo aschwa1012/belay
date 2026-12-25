@@ -79,15 +79,16 @@ async function run(ctx) {
   const bytes = fs.statSync(configPath).size;
   const dataDir = C.dataDirOf(found, ctx);
 
-  const dataDirExisted = fs.existsSync(dataDir);
-  if (!dataDirExisted) fs.mkdirSync(dataDir, { recursive: true });
+  const dataDirCreated = require('./first-commit.cjs').makeDataDir(dataDir, found, ctx);
 
   const model = await IE.offer(ctx, flags.fetch);
   const spec = F.starterSpec(writeDir, mine.spec);
   const ignore = F.gitignore(writeDir, dataDir, mine.gitignore);
 
   const repo = require('./repo-state.cjs').repoState(writeDir);
+  const first = F.gitSteps({ repo, writeDir, dataDir, cwd: ctx.cwd, found, ignore });
   const embedderMode = require('./embedder-required.cjs').effectiveMode(found);
+  const next = F.nextSteps(model, embedderMode, first);
   const payload = {
     path: configPath,
     bytes,
@@ -95,14 +96,15 @@ async function run(ctx) {
     config: found.config,
     parse_error: found.parse_error || null,
     data_dir: dataDir,
-    data_dir_created: !dataDirExisted,
+    data_dir_created: dataDirCreated,
     ...(created && project ? { project: project.name, project_source: project.source } : {}),
     ...(outsideNote ? { note: outsideNote } : {}),
     embedder: model,
     spec,
     gitignore: ignore,
-    next_command: F.nextSteps(model, embedderMode, repo)[0],
-    next_commands: F.nextSteps(model, embedderMode, repo),
+    next_command: next[0],
+    next_commands: next,
+    ...(first && first.by_hand ? { before_next: first.by_hand } : {}),
     repository: repo,
   };
   // What was asked for and did not happen is a failure (exit 1), with the receipt of what did happen intact.
@@ -121,7 +123,7 @@ async function run(ctx) {
   if (outsideNote) lines.push(`note: ${outsideNote}`);
   if (model.line) lines.push(model.line);
   const rel = path.relative(writeDir, dataDir).split(path.sep).join('/');
-  lines.push(...F.lines({ spec, ignore, model, mode: embedderMode, repo, dataRel: rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : null }));
+  lines.push(...F.lines({ spec, ignore, model, mode: embedderMode, first, dataRel: rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : null }));
   lines.push('');
   return { code, text: lines.join('\n'), json: payload };
 }
