@@ -47,6 +47,8 @@ function renderText(receipt) {
   }
   const costLine = require('./run-cost.cjs').costLine(receipt.cost);
   if (costLine) lines.push(costLine);
+  const eo = receipt.ended_over_budget;
+  if (eo) lines.push(`budget: the run ended over ${Math.round(eo.soft_threshold * 100)}% of its budget ($${eo.spent_usd.toFixed(2)} of $${eo.limit_usd.toFixed(2)} reported); nothing was left to do, so it was not paused`);
   const attentionLine = require('./run-attention.cjs').attentionLine(receipt.attention);
   if (attentionLine) lines.push(attentionLine);
   if (receipt.continue) lines.push(require('./run-continue.cjs').lineOf(receipt.continue, receipt.run_id));

@@ -150,4 +150,4 @@ const fingerprint = (snap) => {
 };
 const maxSeq = (snap) => Math.max(0, ...mine(snap.tasks, snap.runId).map((t) => Number(t.seq) || 0), ...(snap.steps || []).map((s) => Number(s.seq) || 0), ...(snap.integrations || []).map((i) => Number(i.seq) || 0));
 
-module.exports = { stallOf, haltedOf, liftWords, unmergedOf, plansToMerge, fingerprint, maxSeq, thresholdMs, usable, STALL_WAKE_MS };
+module.exports = { answeredReview, stallOf, haltedOf, liftWords, unmergedOf, plansToMerge, fingerprint, maxSeq, thresholdMs, usable, STALL_WAKE_MS };

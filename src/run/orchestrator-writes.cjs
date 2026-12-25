@@ -4,7 +4,7 @@
 // created after this and itself writes through `writeStdinLine`.
 const crypto = require('node:crypto');
 
-function createWrites({ child, state, parser, silence, t0, getHold, planned, dataDir, runId, wakeText }) {
+function createWrites({ child, state, parser, silence, t0, getHold, planned, dataDir, runId, wakeText, defer = () => false }) { // defer: budget-close.cjs keeps a wake back while a turn end over the budget is not decided
   // Writes one line to the child's stdin in the shape both the prompt and a wake take, and records
   // what was written on the FIFO, keyed by the parser's own write index (5b-2: the parser correlates
   // a turn to this exact write by the order of `system/init`, not by FIFO position), so a later turn
@@ -30,6 +30,7 @@ function createWrites({ child, state, parser, silence, t0, getHold, planned, dat
       state.wakesSuppressed.push({ ...ev, reason: 'stdin already closed when this event was found' });
       return;
     }
+    if (defer(ev)) return;
     // ADR 0074: a policy exception is delivered once: the wake claims it (run-digest.cjs), and a claim already held means it was told. A claim that
     // cannot be made delivers the wake: an exception is never lost for want of a file.
     // A worker death or stale record has the same key, and is claimed only once a plan is in force (the plan's relaunch and silence steps read the claim).

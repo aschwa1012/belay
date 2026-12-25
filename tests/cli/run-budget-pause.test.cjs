@@ -33,6 +33,28 @@ const pausedRow = (dataDir, runId) => waitUntil(() => { const r = currentRunRow(
 // yet the event: wait for the run row's budget record to carry n pause events, and return the row.
 const pauseEventsOf = (dataDir, runId) => { const r = currentRunRow(dataDir, runId); return r && r.budget ? JSON.parse(r.budget).events.filter((e) => e.type === 'pause') : []; };
 const pauseEvents = (dataDir, runId, n) => waitUntil(() => (pauseEventsOf(dataDir, runId).length >= n ? currentRunRow(dataDir, runId) : null), 30000, 200);
+
+test('a finished run whose last turn takes it past 90 percent ends before its time bound, and its receipt says so, with --json too', { timeout: 120000 }, async () => {
+  const dir = sandbox();
+  let cliProc;
+  try {
+    const dataDir = `${dir}/.belay`;
+    const { specPath, runId } = makeSpec(dir, { poll_ms: 300, budget_usd: 1, timeout_ms: 60000 });
+    cliProc = runCli(specPath, dataDir, { BELAY_CLAUDE_EXE: FAKE_CLAUDE, FAKE_COST_BASE: '0.95' }); // --json
+    const exit = await waitForExit(cliProc.proc, 50000);
+    assert.ok(exit && exit.code === 0, `${JSON.stringify(exit)} ${cliProc.stdout} ${cliProc.stderr}`);
+    const receipt = JSON.parse(cliProc.stdout);
+    assert.match(receipt.ended_by, /stdin closed$/);
+    assert.strictEqual(receipt.pauses.length, 0);
+    assert.strictEqual(receipt.ended_over_budget.limit_usd, 1);
+    assert.match(require('../../src/cli/run-render.cjs').renderText(receipt), /ended over 90% of its budget \(\$0\.95 of \$1\.00/);
+    assert.deepStrictEqual(JSON.parse(currentRunRow(dataDir, runId).budget).events.map((e) => e.type), ['ended']);
+  } finally {
+    if (cliProc && cliProc.proc.exitCode === null) { try { await P.killTree(cliProc.proc); } catch { /* best effort */ } }
+    cleanup(dir);
+  }
+});
+
 const record = (core, cost) => core.usage.record({ worker_id: 'w1', substrate: 'claude-code', turn: 1, cost_usd: cost, cost_basis: 'delta-of-cumulative' });
 
 test('a budgeted run pauses at 90 percent, wakes the orchestrator once, and resumes only with a raise or an override', { timeout: 300000 }, async () => {
