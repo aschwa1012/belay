@@ -83,14 +83,15 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     const out = [];
     let left = false;
     const merged = (s) => s.outcome === 'started' && s.step === 'integrate' && !!s.effect, byId = new Map(tasks.map((t) => [t.id, t]));
-    const ints = steps.some(merged) ? await read(g.integration.list, 'integrations', []) : [];
+    const ints = steps.some((s) => merged(s) || s.in_flight) ? await staleMarked(await read(g.integration.list, 'integrations', [])) : [];
+    const runs = (s) => !!s.in_flight && !ints.some((i) => i.stale === true && `integration:${i.id}` === s.partial); // `in_flight` goes by the pid alone, which this process may have been given after the one that merged had ended
     const redOf = (s) => (merged(s) ? RF.redLeft(ints.find((i) => `integration:${i.id}` === s.effect), byId.get(s.task_id), byId, (t) => planOf(t, byId)) : null);
     const seen = new Map();
     const live = async (pid, created) => { const k = `${pid}|${created}`; if (!seen.has(k)) { const me = await ownId(); seen.set(k, pid === me.pid && String(created) === String(me.created) ? true : await alive(pid, created)); } return seen.get(k); };
     for (const s of steps) {
       if (s.run_id !== runId || s.outcome !== 'started') continue;
       if (s.claimant_pid && await live(s.claimant_pid, s.claimant_created)) continue;
-      if (s.in_flight) { left = true; continue; }
+      if (runs(s)) { left = true; continue; }
       try {
         // A return the end of the run cut off is no failure of the task: the next life has a return of its own, which a halt would hold back.
         if (s.step === RET.STEP) { await g.policy.finish({ seq: s.seq, outcome: 'skipped', error: 'the run ended before the worker was back' }); out.push(s.seq); continue; }

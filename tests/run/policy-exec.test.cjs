@@ -294,6 +294,10 @@ test('a merge cut short with its process is an exception that says to integrate 
   const j = store({ tasks: [work('W', { state: 'holds', review_id: 'R' })], steps: [{ ...claim, partial: null, in_flight: undefined, ended }] });
   await j.exec().tick();
   assert.deepStrictEqual([j.row(1).outcome, j.row(1).error], ['skipped', ended.error], 'a work its merge did not reach is free to be merged');
+  // The store owner has the pid of the process that merged: the merge is its own only when its creation time is the one the row records.
+  const merging = { id: 'I1', run_id: RUN, seq: 30, state: 'merging', stale: false, task_ids: ['W'], owner_pid: process.pid, owner_boot: 5, written_at: 40 };
+  const sweptBy = async (created) => { const p = store({ tasks: [work('W', { state: 'holds', review_id: 'R' })], integrations: [merging], steps: [claim] }); return (await p.exec({ ownerInfo: () => ({ pid: process.pid, created }) }).tick()).swept; };
+  assert.deepStrictEqual([await sweptBy(5), await sweptBy(6)], [[], [1]], 'a reused pid is never read as the merge');
 });
 
 test('a merge found red after a crash: the step is an exception when no plan step fixes it, as in the live run, else done', async () => {
