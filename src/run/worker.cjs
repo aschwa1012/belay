@@ -351,11 +351,12 @@ async function onTurnEnd(w, e, ctx) {
   const checkpointId = await TR.recordTurn(w, e, ctx, MEMORY_TEXT_MAX, DIGEST_KEEP);
   // build step 6e-4: a turn ending after the interrupt while a park is under way is reported paused.
   w.pendingTurnEnd = null; await require('./release-eval.cjs').notePending(w, ctx); // ADR 0058: the answer names a hand-back to evaluate // fix round, worker.cjs:317: this turn's own resolution is happening now; settle() may resolve turnWaiters via exit again for whatever comes next
+  QT.judge(w, e, afterInterrupt); // in one tick with the answer to the waiters: an interrupter that gave up during the store calls above has sent no message
   for (const r of w.turnWaiters.splice(0)) {
     r({ usage: e.usage, checkpoint_id: checkpointId, is_error: e.is_error, paused: afterInterrupt, subtype: e.subtype });
   }
   if (w.watch) await require('./researcher-watch.cjs').turnEnd(w, ctx); // files that changed while a researcher ran commands: recorded before the row that wakes
-  if (w.quietNext != null) await QT.note(w, ctx); // a turn that tells nothing: recorded before the row, too. No await for any other turn: its row is written in the tick in which the waiters above are answered
+  if (w.quietWhy) await QT.note(w, ctx); // a turn that tells nothing: recorded before the row, too. No await for any other turn: its row is written in the tick in which the waiters above are answered
   // 6e-5 item 3: no row is written here while a park is under way — the exit handler's own write is the
   // only one a park ever produces, so the store never claims a non-live state for a still-live process.
   // Nor while a stop is under way: a turn ending after doStop's `stopping` row must not restate `running` over it

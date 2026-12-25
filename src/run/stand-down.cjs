@@ -134,7 +134,7 @@ async function standDownNow(manager, ctx, a) {
   if (stopped.some((s) => !s.sent || !BG.ended(s.status_after))) return stopIt('a background task the worker started would not stop');
   const bg = stopped.length ? { background_tasks_stopped: stopped.length } : {};
   let m;
-  try { m = await manager.message({ worker_id, text, interrupt: true }); } catch (e) {
+  try { m = await manager.message({ worker_id, text, interrupt: true, stand_down: true }); } catch (e) {
     if (e && e.code === 'E_PAUSED') return out({ ...base, ...bg, how: 'paused', because: e.message });
     return stopIt(`it did not take the notice: ${e && e.message}`);
   }

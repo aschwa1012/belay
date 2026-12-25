@@ -25,9 +25,11 @@ function causeOf(e) {
   return status !== null || /^\s*API Error\b/i.test(text) ? 'api_error' : null;
 }
 
+// The turn was cut so that a message could follow it (or a stand-down's notice).
+const cutForMessage = (w, e) => !!(e.is_error && w.interrupting && e.at >= w.interrupting.at);
+
 function of(w, e, afterInterrupt) {
-  if (!e.is_error || afterInterrupt) return null;
-  if (w.interrupting && e.at >= w.interrupting.at) return null;
+  if (!e.is_error || afterInterrupt || cutForMessage(w, e)) return null;
   const cause = causeOf(e);
   return { turn: w.turns, subtype: typeof e.subtype === 'string' && e.subtype !== 'success' && /^[a-z][a-z_]{0,47}$/.test(e.subtype) ? e.subtype : null, ...(cause ? { cause } : {}) };
 }
@@ -35,4 +37,4 @@ function of(w, e, afterInterrupt) {
 // What the wake puts in its parenthesis, or null. A row stored before the cause was kept can still say `success`.
 const wordsOf = (te) => (Object.hasOwn(WORDS, te.cause || '') ? WORDS[te.cause] : te.subtype && te.subtype !== 'success' ? te.subtype : null);
 
-module.exports = { of, wordsOf };
+module.exports = { of, wordsOf, cutForMessage };
