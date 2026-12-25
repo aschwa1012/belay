@@ -40,7 +40,7 @@ function buildsInFlight({ runId, tasks, steps }) {
   const busy = require('./builder-wait.cjs').busyMap(tasks);
   const out = new Set((tasks || []).filter((t) => t.run_id === runId && t.state !== 'cancelled' && !isReviewTask(t) && leasedNow(t) && t.state !== 'done').map((t) => t.id));
   for (const s of steps || []) {
-    if (s.run_id !== runId || (s.step !== 'build' && s.step !== 'relaunch') || s.outcome !== 'started') continue;
+    if (s.run_id !== runId || !['build', 'relaunch', 'return'].includes(s.step) || s.outcome !== 'started') continue;
     const t = byId.get(s.task_id);
     if (t && !isReviewTask(t) && t.state !== 'done' && t.state !== 'cancelled' && !leasedNow(t) && !(s.worker_id && busy.has(s.worker_id) && busy.get(s.worker_id) !== t.id)) out.add(t.id); // a task handed to a builder that holds another is a wait on it (builder-wait.cjs): no slot
   }
@@ -66,7 +66,14 @@ function due(snap) {
   const taken = BG.claimedMap(snap.steps || []); // a build whose claim ended `exception` (or `skipped` and not reopened) is listed again but the pass never takes it: it spends no slot
   const gateCtx = { byId, built, ints, runId }; // build-gate.cjs: the gates, shared with the readers that say what holds a task
   const rf = snap.rounds ? RF.ctxOf({ runId, now: snap.now, tasks: all, steps: snap.roundSteps || snap.steps, failures: snap.failures, caps: snap.rounds.caps, integrations: snap.integrations }) : null; // failures the plan carries as rounds (policy-rounds.cjs)
-  let slots = Number.isInteger(snap.maxBuilds) ? snap.maxBuilds - buildsInFlight({ runId, tasks: all, steps: snap.steps }).size : Infinity;
+  const inFlight = buildsInFlight({ runId, tasks: all, steps: snap.steps });
+  let slots = Number.isInteger(snap.maxBuilds) ? snap.maxBuilds - inFlight.size : Infinity;
+  // return: the workers the end of an earlier life took from their tasks (policy-return.cjs), before any new build takes a slot; one that still holds its task has its slot.
+  const returns = require('./policy-return.cjs').list(snap).map((c) => {
+    if (c.role === 'review' || inFlight.has(c.task_id) || taken.has(keyOf(c.step, c.trigger)) || (snap.halted && snap.halted.has(c.task_id))) return c;
+    slots -= 1;
+    return slots < 0 ? { ...c, capped: true } : c;
+  });
   const reviewsOf = new Map(); // task id -> the reviews (not cancelled) that depend on it
   for (const t of tasks) if (isReviewTask(t)) for (const d of Array.isArray(t.depends_on) ? t.depends_on : []) reviewsOf.set(d, (reviewsOf.get(d) || []).concat(t));
   // A task with no dependencies whose tree was cut from the run's own integration branch is a repair of a red head: it is merged onto it, where other work waits (policy-rounds.cjs redOf).
@@ -78,7 +85,7 @@ function due(snap) {
   // A merge in flight holds every other integrate back. A `merging` row whose owner is gone is no merge in flight (integration-state.cjs stale): the plan's integrate then
   // goes on, and the core closes that row `abandoned` before it merges (methods-integration.cjs abandonStale), or refuses naming it when it cannot prove the owner gone.
   const merging = (snap.integrations || []).find((i) => i.run_id === runId && i.state === 'merging' && i.stale !== true) || null; // `stale` is read from the row: integration.list sets it, and the pass adds a reused pid (policy-stale.cjs)
-  const out = [];
+  const out = [...returns];
   const spawning = new Map(); // share label -> the review candidate of this pass that spawns the label's reviewer (the lowest trigger seq)
   const BW = require('./builder-wait.cjs'), BS = require('../core/build-share.cjs');
   const busyW = BW.busyNow(all, snap.steps, runId); // worker id -> the task it holds or is being handed; a build for such a worker waits on it

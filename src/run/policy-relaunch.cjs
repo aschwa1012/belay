@@ -69,6 +69,7 @@ function due(x, plan, rev, snap, rootId) {
   const w = wid && snap.workers.find((r) => r.id === wid);
   if (!w || w.state !== 'dead') return null;
   if (typeof snap.isKilled === 'function' && snap.isKilled(w)) return null;
+  if (require('./policy-return.cjs').takenByEnd(w, snap.life, snap.isKilled)) return null; // it died with an earlier life of the run: the return step's
   return { step: 'relaunch', task_id: x.id, root_id: rootId, trigger: { table: 'task', id: x.id, seq: Number(x.seq) || 0 }, policy_rev: rev, worker: wid, role: isReview(x) ? 'review' : 'build', cfg: isReview(x) ? require('./review-panel.cjs').entryOf(plan, snap.steps, snap.tasks, wid) : plan.build, ...(isReview(x) ? { tree_task: (Array.isArray(x.depends_on) ? x.depends_on : [])[0] || x.id } : {}) };
 }
 // Whether the pass need read worker rows at all: some task is open, unleased, and was given to a worker by the plan.
@@ -77,6 +78,10 @@ const mayNeed = (tasks, steps, runId, rootOf) => tasks.some((x) => x.run_id === 
 const skipped = (error) => ({ outcome: 'skipped', error });
 const paused = (why) => ({ outcome: 'skipped', error: `E_PAUSED: ${why}; the claim is reopened and the step retaken after the resume` });
 const errText = (e) => `${(e && e.code) || 'E_INTERNAL'}: ${String((e && e.message) || e).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 300)}`;
+
+// Whether `worker` handed task `t` back since `began`. A restart waits up to 30 s for the first turn, and a worker that was nearly finished hands its work in within it: that is
+// a restart that worked, and the task (released, or done once it is evaluated) must not be given to it a second time.
+const handedBack = (t, worker, began) => !!(t && ['released', 'done'].includes(t.state) && t.handoff && t.handoff.by === worker && Number(t.handoff.at) >= began);
 
 // The step. `env`: { core (the step's stamped view), assign, spawn, restart, stop, dataDir } as policy-steps-run.cjs hands them.
 async function run(c, env) {
@@ -90,13 +95,15 @@ async function run(c, env) {
   const runRow = env.core.run ? ((await env.core.run.get({})) || {}).run : null;
   if (runRow && runRow.paused_at != null) return paused('the run is paused');
   const holder = async () => ((await env.core.task.get({ task_id: c.task_id })) || {}).lease || null;
-  const why = [];
+  const why = [], began = Date.now();
   if (env.restart) {
     try {
       // The restart's own claim (policy-exec.cjs restartOnce) is the row that says this retake has begun it, which the stall reading counts as movement (stall-quiet.cjs restartOf). Its answer is not used here: a relaunch is once per task by its own claim.
       if (env.restartOnce) await env.restartOnce(c);
       await env.restart(c.worker);
-      let l = await holder();
+      const now = await env.core.task.get({ task_id: c.task_id });
+      if (handedBack(now, c.worker, began)) return { outcome: 'done', row_ref: `task:${c.task_id}` };
+      let l = (now && now.lease) || null;
       if (!l) { try { await env.assign({ task_id: c.task_id, worker_id: c.worker }); } catch (e) { why.push(`restarted, but ${c.task_id} could not be given back: ${errText(e)}`); } l = await holder(); }
       if (l && l.holder === c.worker) return { outcome: 'done', row_ref: `lease:${l.id}` };
       why.push(l ? `restarted, but ${c.task_id} is held by ${l.holder}` : `restarted, but it holds no lease on ${c.task_id}`);
@@ -108,10 +115,17 @@ async function run(c, env) {
       why.push(`restart: ${errText(e)}`);
     }
   } else why.push('this run has no restart path');
+  return (await freshOne(c, env, t, why)) || skipped(`relaunch refused: ${why.join('; ')}`);
+}
+
+// A fresh worker of the plan's spawn on task `t`, in the place of one that could not be brought back (this step's, and policy-return.cjs's) -> the step's end, or null with the
+// reason added to `why`.
+async function freshOne(c, env, t, why) {
+  const holder = async () => ((await env.core.task.get({ task_id: c.task_id })) || {}).lease || null;
   const spawn = c.cfg && c.cfg.spawn && !(c.role !== 'review' && c.cfg.share) ? c.cfg.spawn : null; // a shared builder is not replaced by a fresh one: it would be a second builder for the label (the wake goes to the orchestrator)
   if (spawn && env.spawn) {
     const wt = (await env.core.task.get({ task_id: c.tree_task || c.task_id })).worktree; // a reviewer is spawned naming the tree of the work it judges (a Claude Code one then starts in a home folder)
-    if (!wt || !wt.path || wt.removed_at) return skipped(`relaunch refused: ${why.join('; ')}; and ${c.task_id} has no belay worktree to start a coder in`);
+    if (!wt || !wt.path || wt.removed_at) { why.push(`and ${c.task_id} has no belay worktree to start a coder in`); return null; }
     try {
       const prompt = c.role === 'review' ? await require('./fresh-reviewer.cjs').promptFor(env.core, t) : null; // a fresh re-reviewer is told the findings it is to judge
       const row = await env.spawn({ substrate: spawn.substrate || 'claude-code', worktree: wt.path, task_id: c.task_id, agent_type: spawn.agent_type, ...(spawn.model ? { model: spawn.model } : {}), ...(spawn.effort ? { effort: spawn.effort } : {}), ...(prompt ? { prompt } : {}), worker_id: spawn.worker_id || `${c.role === 'review' ? 'rev' : 'bld'}-${require('node:crypto').randomUUID().slice(0, 8)}` }); // a plan's named spawn id is used in place, as the build and review steps do
@@ -125,7 +139,7 @@ async function run(c, env) {
       why.push(`spawn: ${errText(e)}`);
     }
   }
-  return skipped(`relaunch refused: ${why.join('; ')}`);
+  return null;
 }
 
 // What the rows say of a dead worker's death, from the rows alone: 'wait' (a relaunch is due or in flight), 'ok' (a relaunch is done and the
@@ -140,6 +154,11 @@ function verdict(wid, ctx) {
     const work = isReview(x) ? byId.get((Array.isArray(x.depends_on) ? x.depends_on : [])[0]) : x; // a review is relaunched under the plan of the work it judges
     const plan = work && ctx.polOf(work);
     if (!plan || !(isReview(x) ? plan.review : plan.build) || builderOf(x, steps, runId, x.repairs ? ctx.rootOf(x).id : x.id, ctx.workers) !== wid) continue;
+    // A worker that died with an earlier life of the run is the return step's: its wake waits while that step is due or in flight, and is not sent when the step brought the
+    // worker back or ended in an exception, which has a wake of its own (E8).
+    const back = require('./policy-return.cjs').stepFor((ctx.workers || []).find((r) => r.id === wid), ctx.life, steps, runId, ctx.isKilled && ((w) => ctx.isKilled(w.id)));
+    if (back === null || (back && (back.outcome === 'started' || reopened(back)))) { wait = true; continue; }
+    if (back && (back.outcome === 'exception' || !(x.state === 'open' && !x.lease))) { ok = true; continue; }
     const last = relaunchesOf(x.id, steps, runId).pop() || null;
     if (x.state === 'open' && !x.lease) {
       if (ctx.isKilled && ctx.isKilled(wid)) no = true;
@@ -161,7 +180,8 @@ async function holdDeaths({ core, runId, events, seen, tasks, byId, polOf, rootO
   try { steps = await require('./run-digest.cjs').listSteps(core, runId); } catch { steps = null; }
   const out = events.filter((e) => !fresh.includes(e));
   if (!steps) { const all = out.concat(fresh, [...held.values()].map((h) => h.ev)); held.clear(); return all; } // unreadable: nothing is kept back
-  const ctx = { runId, tasks, steps, polOf, rootOf, workers, isKilled: (id) => { const w = (workers || []).find((r) => r.id === id); return !!w && KM.isKilled(dataDir, id, w.pid, w.pid_created); } };
+  let life = null; try { life = core.run && core.run.get ? require('./policy-return.cjs').lifeOf(await core.run.get({})) : null; } catch { /* not known: the ordinary rules */ }
+  const ctx = { runId, tasks, steps, polOf, rootOf, workers, life, isKilled: (id) => { const w = (workers || []).find((r) => r.id === id); return !!w && KM.isKilled(dataDir, id, w.pid, w.pid_created); } };
   const drop = (ev) => {
     (seen.relaunched || (seen.relaunched = [])).push({ worker_id: ev.worker_id });
     if (dataDir) { const D = require('./run-digest.cjs'); try { D.claimException({ dataDir, runId, uid: D.wakeUid(ev) }); } catch { /* told once more at worst */ } }
@@ -181,4 +201,4 @@ async function holdDeaths({ core, runId, events, seen, tasks, byId, polOf, rootO
   return out;
 }
 
-module.exports = { due, run, mayNeed, holdDeaths, verdict, builderOf, builderToRelaunch, MAX_RELAUNCHES, HOLD_MAX_MS };
+module.exports = { due, run, handedBack, freshOne, mayNeed, holdDeaths, verdict, builderOf, builderToRelaunch, MAX_RELAUNCHES, HOLD_MAX_MS };

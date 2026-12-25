@@ -36,7 +36,7 @@ function carriage(snap, { executable = false } = {}) {
   const carried = new Set();
   const halted = new Set(named);
   // An integration merging holds every other integrate back in due(); the plan still carries those, so they are listed with the gate off. A stale one (its owner is gone) is no merge in flight and does not gate the integrate either (policy-exec.cjs due()).
-  let firstDue = due({ runId, tasks, integrations: (snap.integrations || []).filter((i) => i.state !== 'merging' || i.stale), steps: snap.steps || [], rounds: snap.rounds, failures: snap.failures, roundSteps: snap.roundSteps, workers: snap.workers, isKilled: snap.isKilled });
+  let firstDue = due({ runId, tasks, integrations: (snap.integrations || []).filter((i) => i.state !== 'merging' || i.stale), steps: snap.steps || [], rounds: snap.rounds, failures: snap.failures, roundSteps: snap.roundSteps, workers: snap.workers, life: snap.life, isKilled: snap.isKilled });
   if (executable) { const BG = require('./build-gate.cjs'), claimed = BG.claimedMap(snap.steps); firstDue = firstDue.filter((c) => !claimed.has(BG.keyOf(c.step, c.trigger)) && !halted.has(c.task_id)); }
   for (const c of firstDue) { carried.add(c.task_id); for (const id of c.task_ids || []) carried.add(id); }
   // A red branch (policy-rounds.cjs redOf) withholds every other integrate in due(), and a work awaiting its commit fix withholds its own. While a round is

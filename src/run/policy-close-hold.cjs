@@ -71,7 +71,8 @@ function createPolicyCloseHold({ alive = P.pidAlive, createdOf = P.createdOf, no
     const claimed = new Set(steps.filter((s) => !(s.outcome === 'skipped' && /^E_(PAUSED|NOT_NOW)/.test(s.error || ''))).map((s) => keyOf(s.step, { table: s.trigger_table, id: s.trigger_id, seq: Number(s.trigger_seq) || 0 })));
     const halted = PW.haltedIds(exceptions || PW.derive({ ...snap, failures: snap.failures || [] }), snap.tasks);
     const seen = new Set();
-    for (const c of due({ runId, tasks: snap.tasks, integrations: snap.integrations || [], rounds: snap.rounds, failures: snap.failures, roundSteps: steps })) {
+    const returns = require('./policy-return.cjs').list({ ...snap, steps }); // the workers of a carried-on run that are about to be brought back
+    for (const c of due({ runId, tasks: snap.tasks, integrations: snap.integrations || [], rounds: snap.rounds, failures: snap.failures, roundSteps: steps }).concat(returns)) {
       const key = keyOf(c.step, c.trigger);
       if (halted.has(c.task_id) || claimed.has(key)) continue;
       seen.add(key);

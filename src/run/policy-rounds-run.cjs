@@ -311,4 +311,4 @@ async function noteFlaky(c, env) {
 
 const RUNNERS = { fix_eval: reassign, fix_run: reassign, reask: reassign, rerun_alone: rerun, rerun_eval: rerun, fix_conflict: mergeFix, fix_checks: mergeFix, fix_commit: mergeFix, note_flaky: noteFlaky };
 
-module.exports = { readyWorker, lookOnRetake, giveTask, RUNNERS, STEP_NAMES: RF.STEP_NAMES };
+module.exports = { readyWorker, writersIn, lookOnRetake, giveTask, RUNNERS, STEP_NAMES: RF.STEP_NAMES };

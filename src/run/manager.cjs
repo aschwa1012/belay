@@ -401,7 +401,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
   // turn is not done by then the call is not held: it returns `first_turn_awaited: false`, status `not ready yet`, and the
   // relaunch carries on (the slot is released when it ends, and a failed one writes its own dead row), so the caller ends its turn
   // and waits for the wake as after a spawn. The CLI passes no budget and is unchanged.
-  async function restart({ worker_id, first_turn_timeout_ms = 180000, mcp_budget_ms = null }) {
+  async function restart({ worker_id, first_turn_timeout_ms = 180000, mcp_budget_ms = null, note = null }) { // note: belay's own words after the first text (policy-return.cjs)
     require('./shutdown-gate.cjs').refuse(shutdownFlags, 'restart', { worker_id }); // before the slot: a refusal has no effect
     await require('./paused-gate.cjs').refuseSpawnIfPaused(ctx.core, ctx.runId, { restart: true }); // a paused run starts no new work, an interactive one too for a restart; a parked worker's resume is not a restart
     const bud = createBudget(mcp_budget_ms);
@@ -418,7 +418,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
       RG.refuseIfRelaunching(w, 'restart'); // before runOp, which cancels an evaluation in flight: a refused restart has no effect (invariant 5)
       p = LG.afterOp(w, PZ.pause, LC.runOp(w, 'restart', () => { // a run pause held for this relaunch is parked once it is up (launch-gate.cjs)
         PZ.refuseIfPaused(w);
-        return doRestart(w, { first_turn_timeout_ms, awaitFirstTurn: false });
+        return doRestart(w, { first_turn_timeout_ms, awaitFirstTurn: false, ...(note ? { appendMessage: note } : {}) });
       }, {}));
       w.restartInFlight = p;
       const clear = () => { if (w.restartInFlight === p) w.restartInFlight = null; };

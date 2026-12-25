@@ -85,6 +85,20 @@ async function branchesOf(repos) {
   return out;
 }
 
+// The workers the plan will bring back in the life about to start -> [{ worker, task }], by the rule of the step that does it (run/policy-return.cjs). The rows are still the
+// earlier life's: a worker whose process is gone though its row says it runs is one the attach is about to write dead.
+async function returning(core, runId, tasks, workers) {
+  try {
+    const PW = require('../run/policy-wakes.cjs'), KM = require('../core/kill-mark.cjs'), now = Date.now(), dir = core.dataDir;
+    const steps = await require('../run/run-digest.cjs').listSteps(core, runId);
+    const { integrations } = await core.integration.list({ run_id: runId });
+    const halted = PW.haltedIds(PW.derive({ runId, tasks, integrations, steps, failures: [] }), tasks);
+    const ended = workers.map((w) => (CLAIMS_LIFE.has(w.state) && w.pid_alive === false ? { ...w, state: 'dead', exited_at: now } : w));
+    return require('../run/policy-return.cjs').list({ runId, tasks, steps, workers: ended, life: { epoch: 0, since: now }, ...(dir ? { isKilled: (w) => KM.isKilled(dir, w.id, w.pid, w.pid_created) } : {}) })
+      .filter((c) => !halted.has(c.task_id)).map((c) => ({ worker: c.worker, task: c.task_id }));
+  } catch { return []; } // not told: the orchestrator sees it in status
+}
+
 const STATE = { open: 'open, nobody holds it', assigned: 'under way', released: 'handed back, not settled', refuted: 'done, but its review refuted it', 'not reviewed': 'done, not reviewed' };
 
 // The section the new orchestrator's prompt ends with, from the rows as the earlier life left them; null when the run has no row (nothing to carry on). The
@@ -130,11 +144,12 @@ async function sectionOf({ core, runId }) {
   }
   if (lost) out.push(`The branch ${into} is gone. A new merge would make it again WITHOUT the work merged before: find out where that work is before you merge.`);
   if (expired.length) out.push('A merge that waited for the user\'s approval expired when the run ended. If it is still wanted, call `mcp__belay__integrate` again.');
+  const back = await returning(core, runId, tasks, [...workers.values()]);
+  if (back.length) out.push('', `belay is bringing these workers back by itself, on their own sessions: ${back.slice(0, NAMED).map((b) => `${line(b.worker, 64)} (task ${line(b.task, 80)})`).join(', ')}${back.length > NAMED ? ` and ${back.length - NAMED} more` : ''}. Leave them and their tasks alone; you are woken if one cannot come back.`);
   out.push('',
     'Before anything else, call `mcp__belay__task_list` and `mcp__belay__status`; belay does not tell you again what it told the earlier orchestrator, and `blocked_by` says what holds a task. Then:',
     '- Do not create a task again that exists. Create only what the brief asks for and no task covers.',
-    '- A task held by a stopped worker: `mcp__belay__worker_restart` brings the worker back on its session and the task goes on. Or give the task to another worker with `mcp__belay__task_assign`. Never both.',
-    '- An open task whose worker died: when its plan gave it that worker, belay restarts the worker once by itself, so leave it. Without a plan, restart the worker or assign the task.',
+    `- ${back.length ? 'Any other' : 'A'} task held by a stopped worker: \`mcp__belay__worker_restart\` brings the worker back on its session and the task goes on. Or give the task to another worker with \`mcp__belay__task_assign\`. Never both. The same for an open task whose worker died.`,
     '- A worker parked by the run\'s own pause is brought back by belay after your first belay call: leave its task with it. One the user paused stays parked until the user resumes it.',
     '- A task handed back and not settled: `mcp__belay__task_evaluate`, unless its plan is already at work on it.',
     '- A review holds only for the commit it judged; belay checks that when it merges.');
