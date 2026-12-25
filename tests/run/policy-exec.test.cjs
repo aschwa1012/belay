@@ -280,6 +280,31 @@ test('restart between claim and effect: the claim left started is finished as an
   s.noneStarted();
 });
 
+test('a merge cut short with its process is an exception that says to integrate again; one the store owner still runs is left for a later pass', async () => {
+  const claim = { seq: 1, run_id: RUN, task_id: 'W', step: 'integrate', trigger_table: 'task', trigger_id: 'R', trigger_seq: 7, outcome: 'started', effect: null, partial: 'integration:I1', in_flight: true };
+  const s = store({ tasks: [work('W', { state: 'holds', review_id: 'R' })], steps: [claim] });
+  const e = s.exec();
+  assert.deepStrictEqual((await e.tick()).swept, []);
+  assert.strictEqual(s.row(1).outcome, 'started');
+  delete s.row(1).in_flight;
+  assert.deepStrictEqual((await e.tick()).swept, [1]);
+  assert.deepStrictEqual([s.row(1).outcome, s.row(1).row_ref], ['exception', 'integration:I1']);
+  assert.match(s.row(1).error, /call integrate again$/);
+  const ended = { outcome: 'skipped', error: 'E_NOT_NOW: not merged: the merge stopped at a conflict on X' };
+  const j = store({ tasks: [work('W', { state: 'holds', review_id: 'R' })], steps: [{ ...claim, partial: null, in_flight: undefined, ended }] });
+  await j.exec().tick();
+  assert.deepStrictEqual([j.row(1).outcome, j.row(1).error], ['skipped', ended.error], 'a work its merge did not reach is free to be merged');
+});
+
+test('a merge found red after a crash: the step is an exception when no plan step fixes it, as in the live run, else done', async () => {
+  const claim = { seq: 1, run_id: RUN, task_id: 'W', step: 'integrate', trigger_table: 'task', trigger_id: 'R', trigger_seq: 7, outcome: 'started', effect: 'integration:I1', partial: null };
+  const red = { id: 'I1', run_id: RUN, seq: 30, state: 'evaluated', into_branch: `belay/integrate/${RUN}`, acted_by: 'policy', head_sha: 'h2', base_sha: 'h1', passed: false, task_ids: ['W'], merged: [{ task_id: 'W', by_this_call: true }], checks: [{ argv: ['x'], task_ids: ['W'], passed: false, exit_code: 1 }], written_at: 40 };
+  const { fix, ...noFix } = PLAN;
+  const after = async (plan) => { const s = store({ tasks: [work('W', { state: 'holds', review_id: 'R' }, { policy: plan, integration: { state: 'merged', id: 'I1' } })], integrations: [red], steps: [{ ...claim }] }); await s.exec().tick(); return [s.row(1).outcome, s.row(1).row_ref]; };
+  assert.deepStrictEqual(await after(noFix), ['exception', 'integration:I1']);
+  assert.deepStrictEqual(await after(PLAN), ['done', 'integration:I1']);
+});
+
 test('the orchestrator acting first: a fix that already answers the review, or an assignment it made, ends the claim superseded naming that row', async () => {
   const a = refutedWork();
   a.script.fix = async () => ({ id: 'F9', existing: true, superseded: true });

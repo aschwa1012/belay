@@ -174,6 +174,16 @@ const failedTask = (i, ids) => {
 // The plan that fixes a merge's failure on task `w`: the plan `w` acts under when it has a fix step (`fix: builder`), else null (no plan, no fix step, or `w` not done).
 // The one definition mergeAction and the plan's integrate step share: a red head the plan does not carry must be an exception, never a step that ends done.
 const fixingPlan = (w, planFor) => { const P = w && w.state === 'done' ? planFor(w) : null; return P && P.plan.fix === 'builder' ? P : null; };
+// What the integrate step of `work` ends with when an earlier life of the run merged it and could not say so (policy-exec.cjs sweep) and its head is red: null when the plan's fix
+// step takes that red, or the work landed before the one that failed; else the error of the live step (policy-steps-run.cjs integrate, policy-merge-batch.cjs), whose wake tells the orchestrator.
+function redLeft(row, work, byId, planFor) {
+  if (!row || row.state !== 'evaluated' || row.passed !== false || !work) return null;
+  const ids = Array.isArray(row.task_ids) ? row.task_ids : [work.id], blamed = failedTask(row, ids), root = byId.get(blamed) && rootOf(byId.get(blamed), byId);
+  if ((!root || root.id !== work.id) && ids.indexOf(work.id) < ids.indexOf(blamed)) return null;
+  const P = planFor(work);
+  if (!P || P.plan.fix !== 'builder') return `integration ${row.id} checks failed`;
+  return fixingPlan(byId.get(blamed), planFor) ? null : `E_RED_HEAD: ${row.id} ${String(row.head_sha || '').slice(0, 7)} ${blamed}`;
+}
 // An integration the plan made that stopped on a conflict, or whose checks failed, and no newer integration names its tasks.
 // -> { kind, integration, task (the one to fix), root, rev, step, worker, ... } | the same with { cap: true, used, max } | null.
 // `planFor(task)`: { plan, rev } or null (policy-exec.cjs planOf).
@@ -340,4 +350,4 @@ function cutOff(unread, workers, inHand, recorded) {
     .map((t) => ({ id: `cut:${t.id}:${t.handoff.at}`, cut: true, kind: 'release_failed', code: t.handoff.commit && t.handoff.commit.error ? 'E_COMMIT' : 'E_NOT_STARTED', task_id: t.id, worker_id: t.handoff.by, run_id: t.run_id, written_at: Number(t.handoff.at), seq: Number(t.seq) || 0, message: JSON.stringify({ by: 'the worker ended before its hand-back was evaluated', seq: Number(t.seq) || 0 }) }));
 }
 
-module.exports = { rootIdOf, rerunMergeAction, headRow, blamedOf, failedTask, fixingPlan, conflictTasks, waitingIds, redOf, RERUN_STEPS, commitAction, commitHeld, heldFixOf, noCommit, LEFTOVERS, readFailures, ctxOf, capsOf, action, flakyDue, mergeAction, mergeFixOf, isMergeFix, mergeSpec, stepRounds, used, left, failing, checkName, ROUND_STEPS, MERGE_FIX_STEPS, SENDING, STEP_NAMES, REASK_MAX };
+module.exports = { rootIdOf, rerunMergeAction, headRow, blamedOf, failedTask, fixingPlan, redLeft, conflictTasks, waitingIds, redOf, RERUN_STEPS, commitAction, commitHeld, heldFixOf, noCommit, LEFTOVERS, readFailures, ctxOf, capsOf, action, flakyDue, mergeAction, mergeFixOf, isMergeFix, mergeSpec, stepRounds, used, left, failing, checkName, ROUND_STEPS, MERGE_FIX_STEPS, SENDING, STEP_NAMES, REASK_MAX };
