@@ -191,7 +191,7 @@ export type BelayPanelUi = {
   /** A docked Pane is actually seated; the inline panel is drawn while it is not. */
   placed: boolean
   seen: string[]
-  /** The archive review button was pressed once: the project it would review and when. A second press inside CONFIRM_MS dispatches. */
+  /** The archive review was asked for: the project it would review and when. The start button is drawn for CONFIRM_MS. */
   confirm: { project: string; at: number } | null
   /** The Memory menu's open tab (null: the main page). */
   memTab: 'profiles' | 'routing' | 'models' | null
@@ -248,7 +248,7 @@ export type BelayMenu = {
 /** `behind` is the main page badge: set by the full menu read and by the light `--badge` read between menu visits. */
 export type BelayPanelMenu = { menu: BelayMenu | null; error: string | null; at: number; behind: number }
 
-/** A settle in progress, drawn inside the pane (the session has no AskUserQuestion). `reason`: the Input is asked; `confirm`: the exact reason is shown. `run` is the watch it started under. */
+/** A settle in progress, drawn inside the pane (the session has no AskUserQuestion). `reason`: the reason buttons are drawn; `confirm`: the exact reason is shown. `run` is the watch it started under. */
 export type BelayPanelSettle = {
   id: string
   action: 'archive' | 'release' | 'reoffer'

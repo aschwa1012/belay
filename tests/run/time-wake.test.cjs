@@ -6,6 +6,7 @@ require('../helpers/temp-root.cjs').enforceSafeTemp(process.env); // scratch nev
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { createTimeWake } = require('../../src/run/time-wake.cjs');
+const { createRunHold } = require('../../src/run/run-hold.cjs');
 const PW = require('../../src/run/policy-wakes.cjs');
 
 test('once at 80% of the bound, never while the clock is stopped, never with no bound', () => {
@@ -22,6 +23,29 @@ test('once at 80% of the bound, never while the clock is stopped, never with no 
   left = 1000; assert.deepStrictEqual(w.poll(), [], 'once per run');
   assert.deepStrictEqual(createTimeWake({ totalMs: 0, remaining: () => 0 }).poll(), [], 'no bound, no wake');
   assert.deepStrictEqual(createTimeWake({ totalMs: 1000, remaining: () => 0, armed: () => false }).poll(), [], 'a run without a plan is not told (rc.5)');
+});
+
+test('a pause longer than the time left gives no wake, and the real one still comes after the resume', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  let ended = null;
+  const write = (line) => { hold.onControlResponse({ request_id: JSON.parse(line).request_id, subtype: 'success' }); return true; };
+  const hold = createRunHold({
+    child: { stdin: { destroyed: false, writableEnded: false, write } }, getIdle: () => true, onDeadline: (why) => { ended = why; },
+    writeStdinLine: () => true, wakeText: () => '', pushWake: () => {}, suppressWake: () => {}, nowMs: () => Date.now(),
+  });
+  const w = createTimeWake({ totalMs: 100000, remaining: () => hold.getTimeoutRemaining() });
+  hold.armTimeout(100000);
+  t.mock.timers.tick(50000);
+  assert.strictEqual((await hold.pause('operator:1')).timeout.remaining_ms, 50000, 'the pause reads what remained before it stops the clock');
+  t.mock.timers.tick(3600000);
+  assert.deepStrictEqual(w.poll(), [], 'an hour into the pause');
+  hold.resume('operator:1', 'resumed');
+  assert.deepStrictEqual(w.poll(), [], 'half the time is left');
+  t.mock.timers.tick(30000);
+  assert.strictEqual(w.poll()[0].left_ms, 20000, 'the real warning was not used up');
+  assert.strictEqual(ended, null);
+  t.mock.timers.tick(20000);
+  assert.strictEqual(ended, 'timeout');
 });
 
 test('the time wake is a cap with its own code, E11, its text passed through, the digest follows it, the receipt names the clock', () => {

@@ -95,6 +95,8 @@ test('run close e2e: the real adapter terminated 350 ms after the orchestrator e
     assert.strictEqual(last.death_established_by, `run.end: a stop was in flight (the row was stopping) and pid ${last.pid} was not alive when the run ended; no adapter wrote the exit that would say how it ended`);
     assert.strictEqual(last.head_sha, ctx.head);
     assert.ok(Number.isInteger(last.exited_at));
+    assert.strictEqual(receipt.worker_temp.removed, 1, 'the adapter never got to the worker\'s temp folder: belay run removed it');
+    assert.ok(!fs.existsSync(require('../../src/run/worker-temp.cjs').runDirOf(receipt.run_id)));
     const wc = receipt.workers_closed;
     assert.strictEqual(wc.adapter_pid, adapterPid);
     assert.strictEqual(wc.adapter_gone, true);

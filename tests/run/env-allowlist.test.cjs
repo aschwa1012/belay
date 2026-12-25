@@ -135,7 +135,7 @@ test('verifyClaudeReady refuses any apiKeySource but "none", naming it, before t
     const r = verifyClaudeReady({ id: 'w' }, { api_key_source: source, claude_code_version: '2.1.354', mcp_servers: [{ name: 'belay', status: 'connected' }] });
     assert.equal(r.ok, false);
     assert.ok(r.reason.includes(`"${source}"`), r.reason);
-    assert.match(r.reason, /subscription/);
+    assert.match(r.reason, /subscription.*your Claude Code settings/, 'and where such a key comes from: belay passes none from the shell');
   }
   const ok = verifyClaudeReady({ id: 'w' }, { api_key_source: 'none', claude_code_version: '2.1.354', mcp_servers: [] });
   assert.ok(!/apiKeySource/.test(ok.reason || ''), 'the subscription value passes this gate and fails only on what follows it');

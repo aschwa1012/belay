@@ -273,7 +273,9 @@ async function run(ctx) {
   require('../run/run-instructions.cjs').fixRunInstructions({ dataDir, runId: parsed.runId, projectDir: projectDirNow, orchestratorPass: WSF.forType(parsed.agentDefaults, 'orchestrator') === 'pass', workersPass: WSF.anyPass(parsed.agentDefaults) }); // the project's CLAUDE.md and CLAUDE.local.md as on disk now, frozen for the run's locked Claude Code agents and its reviewers; for the other pass-mode agents Claude Code loads the files itself
   const uncommitted = !ctx.json && ['coder', 'tester', null].some((t) => WSF.forType(parsed.agentDefaults, t) === 'pass') ? await require('../core/claude-files.cjs').uncommittedLine(projectDirNow) : null; // a locked agent loads none of these files from its tree, so it is not told
   const hooksOff = ctx.json ? null : await require('../run/hooks-off.cjs').startLine({ defaults: parsed.agentDefaults, dir: parsed.worktree || projectDirNow, interactive: mode === 'interactive' });
-  for (const l of [uncommitted, hooksOff]) if (l) RI.printer(ctx)(`${l}\n`);
+  const limits = require('../run/agent-defaults.cjs').lostLimitsLine(parsed.agentDefaults); // said with --json too, on stderr: a limit the user set never stops applying without a word
+  if (limits && ctx.json) process.stderr.write(`${limits}\n`);
+  for (const l of [uncommitted, hooksOff, ctx.json ? null : limits]) if (l) RI.printer(ctx)(`${l}\n`);
   await require('../run/trusted-instructions.cjs').fixAnchor({ dataDir, runId: parsed.runId, projectDir: projectDirNow });
   const harness = await require('./run-harness-facts.cjs').collect({ promptText: parsed.promptText, marker: parsed.promptMarker }); // ADR 0082: once, here, so the attach waits on no git call
   async function onAttached({ pid }) {
@@ -305,7 +307,7 @@ async function run(ctx) {
   let shutdown = null, reviewWait = null;
   let stopReceipt = null;
   let closed = null;
-  let memoryEnd = null, treesClosed = null, taskChecks = null;
+  let memoryEnd = null, treesClosed = null, taskChecks = null, workerTemp = null;
   let closeStages = null;
   let leftovers = null; // ADR 0054 amendment 2: what the orchestrator's shell left running, and what was done about it
   let reviewRounds = { value: null, reason: 'the run was never attached, so no tasks were read' };
@@ -391,6 +393,7 @@ async function run(ctx) {
       }
       // The adapter has closed and run.end has settled the rows; this process still owns the store.
       memoryEnd = await memoryRunEnd({ core, runId: parsed.runId, levers: parsed.levers, ce, late: (m) => { postFailure = chain(postFailure, 'fast close', m); } }); treesClosed = await require('./run-trees.cjs').closeTrees({ core, runId: parsed.runId, keep: parsed.levers.keep_task_worktrees === true, landedOn: parsed.landedOn, endedRow, closed, ce, late, say: ctx.json ? undefined : (m) => RI.printer(ctx)(`${m}\n`), deps: process.env.BELAY_TEST_MODE === '1' ? ctx.treesDeps : undefined }); taskChecks = await require('./run-checks.cjs').collect({ core, runId: parsed.runId, startedAt: gotRun && gotRun.run ? gotRun.run.started_at : null }); // ADR 0065: the clean task trees, before the review wait; ADR 0069: each task's checks
+      workerTemp = await require('./run-temp.cjs').closeTemp({ core, runId: parsed.runId, dataDir, endedRow, closed, ce, say: ctx.json ? null : (m) => RI.printer(ctx)(`${m}\n`) }); // the workers' temp folders, those of an earlier process of this run included
     }
   } finally {
     // shutdownOwner() on every path this far, because becomeOwner's owner: true still stands.
@@ -476,7 +479,7 @@ async function run(ctx) {
     review_rounds: reviewRounds.value, review_rounds_reason: reviewRounds.reason,
     workers_closed: closed ? workersClosedBlock(closed, endedRow ? (endedRow.workers_marked_dead || []) : null) : null,
     ...(closeStages ? { close_stages: closeStages } : {}), ...DT.receiptBlock(driveTmpStart, DT.snapshot(DT.folder())), ...(await require('./run-prepared.cjs').left(core, parsed.runId)), // close_stages only with notes on; prepared_left: merges kept for the user
-    ...(memoryEnd ? { memory_run_end: memoryEnd } : {}), ...(treesClosed ? { worktrees_closed: treesClosed } : {}), ...(taskChecks || {}), ...(await require('../run/run-digest.cjs').receiptField(core, dataDir, parsed.runId)), ...require('../run/review-scratch.cjs').closeRun(dataDir, parsed.runId, parsed.levers, { waitMs: ce && ce.hupSeen() ? 0 : 3000 }), // the run-end memory jobs; the reviewers' scratch removed (ADR 0054 amendment 1)
+    ...(memoryEnd ? { memory_run_end: memoryEnd } : {}), ...(treesClosed ? { worktrees_closed: treesClosed } : {}), ...(workerTemp ? { worker_temp: workerTemp } : {}), ...(taskChecks || {}), ...(await require('../run/run-digest.cjs').receiptField(core, dataDir, parsed.runId)), ...require('../run/review-scratch.cjs').closeRun(dataDir, parsed.runId, parsed.levers, { waitMs: ce && ce.hupSeen() ? 0 : 3000 }), // the run-end memory jobs; the reviewers' scratch removed (ADR 0054 amendment 1)
   };
   try {
     fs.writeFileSync(receiptPath, `${JSON.stringify({ ...receipt, receipt_path: receiptPath }, null, 2)}\n`);

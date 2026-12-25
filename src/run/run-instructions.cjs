@@ -30,10 +30,16 @@ function readPart(projectDir, name) {
 }
 
 // Run start. Writes once; an existing record is kept, so a relaunch of the same run id keeps its first freeze. `orchestratorPass`
-// and `workersPass` are recorded for the status line only. Never throws.
+// and `workersPass` are recorded for the status line only, and follow the latest start: a run carried on can have another surface than
+// it began with. Never throws.
 function fixRunInstructions({ dataDir, runId, projectDir, orchestratorPass = false, workersPass = false }) {
   try {
-    if (!projectDir || fs.existsSync(`${base(dataDir, runId)}.json`)) return { ok: !!projectDir };
+    if (!projectDir) return { ok: false };
+    if (fs.existsSync(`${base(dataDir, runId)}.json`)) {
+      const had = readFrozen(dataDir, runId);
+      if (had && (!!had.rec.orchestrator_pass !== orchestratorPass || !!had.rec.workers_pass !== workersPass)) fs.writeFileSync(`${base(dataDir, runId)}.json`, JSON.stringify({ ...had.rec, orchestrator_pass: orchestratorPass, workers_pass: workersPass }));
+      return { ok: true };
+    }
     const got = NAMES.map((n) => readPart(projectDir, n));
     const parts = got.filter((g) => g.bytes);
     const skipped = got.filter((g) => g.skip).map((g) => g.skip);

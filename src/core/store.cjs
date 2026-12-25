@@ -1,17 +1,15 @@
 'use strict';
-// store.cjs — the single connection to one database file (ADR 0002 §1). Lifted from
-// prototypes/memstore/store-core.cjs with its measured behaviour intact: dedup by (namespace,
+// store.cjs — the single connection to one database file (ADR 0002 §1). Dedup by (namespace,
 // text_hash) inside BEGIN IMMEDIATE, namespace bound to its first (embedding_model, dim), TTL sweep,
-// heartbeat row, wal_checkpoint, VACUUM INTO backup, brute-force cosine over cached unit float32
-// vectors. Changed on lift: StoreError became CoreError, prepared statements are memoised lazily so a
-// copy of an older database still opens, and search enforces the ADR 0003 §2 scan ceiling.
+// heartbeat row, wal_checkpoint, unit float32 vectors cached per namespace. Prepared statements are memoised lazily so a
+// copy of an older database still opens.
 
 const { DatabaseSync } = require('node:sqlite');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { err } = require('./errors.cjs');
-const { ensureSchema, scanCeiling } = require('./schema.cjs');
+const { ensureSchema } = require('./schema.cjs');
 const { checkSchema, putStamp, writtenBy } = require('./schema-stamp.cjs');
 const { migrateOwner, ftsReady } = require('./memory-schema.cjs');
 const { deriveTitle, validId } = require('./memory-rows.cjs');
@@ -380,21 +378,6 @@ class Store {
   }
 
   // ---- memory read path --------------------------------------------------
-  retrieve(id, touch = true) {
-    const r = this.p('SELECT * FROM memory_entries WHERE id = ?').get(id);
-    if (!r) return null;
-    if (touch) { try { this.p('UPDATE memory_entries SET accessed_at = ? WHERE id = ?').run(now(), id); } catch { /* read-only copy */ } }
-    return this._rowOut(r);
-  }
-
-  list(a) {
-    return this.p(`SELECT id, namespace, worker_id, last_writer_id, written_by, type, substr(text, 1, 200) AS text, tags,
-                   provenance, supersedes, created_at, updated_at, ttl_at FROM memory_entries
-                   WHERE namespace = ? ORDER BY created_at DESC LIMIT ? OFFSET ?`)
-      .all(a.namespace, Math.min(a.limit || 50, 500), a.offset || 0)
-      .map(r => ({ ...r, tags: r.tags ? JSON.parse(r.tags) : null }));
-  }
-
   // Rows whose tags array contains this exact string. LIKE narrows the scan; the JSON parse decides.
   taggedWith(namespace, tag, limit = 10) {
     const rows = this.p(`SELECT id, namespace, worker_id, type, substr(text, 1, 400) AS text, tags, provenance,
@@ -421,46 +404,6 @@ class Store {
     }
     this.cache.set(ns, c);
     return c;
-  }
-
-  search(a) {
-    const ns = a.namespace, k = Math.min(a.k || 10, 100);
-    if (!ns || !a.query_embedding) throw err('E_ARGS', 'memory.search needs a namespace and a query embedding');
-    const m = this.p('SELECT embedding_model, dim FROM namespace_models WHERE namespace = ?').get(ns);
-    if (!m) return { results: [], scanned: 0, model: null, dim: null, note: 'namespace has no embedded rows' };
-    if (a.embedding_model && a.embedding_model !== m.embedding_model) {
-      throw err('E_MODEL', `the query was embedded with ${a.embedding_model} but namespace ${ns} is bound to ${m.embedding_model}`, { namespace: ns, bound: m.embedding_model });
-    }
-    const q = toUnitF32(a.query_embedding, m.dim), c = this._loadNs(ns), t = now(), D = m.dim;
-    const ceiling = scanCeiling(D);
-    if (c.rows.length > ceiling && !a.allow_slow) {
-      throw err('E_NAMESPACE_TOO_LARGE', `namespace ${ns} holds ${c.rows.length} rows, above the ${ceiling}-row exact-scan ceiling; pass allow_slow to scan it anyway`, { namespace: ns, rows: c.rows.length, ceiling });
-    }
-    const top = []; let scanned = 0;
-    for (const r of c.rows) {
-      if (!r.vec || (r.ttl_at && r.ttl_at < t) || (!a.include_superseded && c.superseded.has(r.id))) continue;
-      scanned++;
-      let s = 0; const v = r.vec;
-      for (let d = 0; d < D; d++) s += v[d] * q[d];
-      if (top.length < k) { top.push({ id: r.id, score: s }); if (top.length === k) top.sort((x, y) => y.score - x.score); }
-      else if (s > top[k - 1].score) {
-        let j = k - 1;
-        while (j > 0 && top[j - 1].score < s) { top[j] = top[j - 1]; j--; }
-        top[j] = { id: r.id, score: s };
-      }
-    }
-    if (top.length < k) top.sort((x, y) => y.score - x.score);
-    const results = top.filter(r => r.score >= (a.min_score ?? -1)).map(r => {
-      const row = this.p('SELECT * FROM memory_entries WHERE id = ?').get(r.id);
-      return { ...this._rowOut(row), score: r.score, near_duplicate: r.score >= (a.dup_threshold ?? 0.95) };
-    });
-    return { results, scanned, model: m.embedding_model, dim: m.dim };
-  }
-
-  _rowOut(r) {
-    if (!r) return null;
-    const { embedding, ...rest } = r;
-    return { ...rest, tags: rest.tags ? JSON.parse(rest.tags) : null, has_embedding: !!embedding };
   }
 
   // ---- maintenance --------------------------------------------------------
@@ -501,13 +444,6 @@ class Store {
   }
 
   checkpointWal(mode = 'PASSIVE') { return this.db.prepare(`PRAGMA wal_checkpoint(${mode})`).get(); }
-  backup(dest) {
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    if (fs.existsSync(dest)) fs.unlinkSync(dest);
-    this.p('VACUUM INTO ?').run(dest);
-    return { dest, bytes: fs.statSync(dest).size };
-  }
-  integrity() { return this.p('PRAGMA integrity_check').all().map(r => r.integrity_check); }
   count() { return Number(this.p('SELECT COUNT(*) AS n FROM memory_entries').get().n); }
   close() {
     try { this.checkpointWal('TRUNCATE'); } catch { /* nothing to reclaim */ }

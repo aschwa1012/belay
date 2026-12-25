@@ -93,7 +93,7 @@ async function commitOf(cwd, t, tip, run = G.run) {
   if (!j) return null;
   if (!j.tree) return (await run(cwd, ['merge-base', '--is-ancestor', j.head, tip])).ok ? j.head : null;
   const base = t.worktree && t.worktree.base_sha;
-  const log = await run(cwd, ['log', '--format=%H %T', tip, ...(base ? [`^${base}`] : []), '--']);
+  const log = await run(cwd, ['log', '--no-show-signature', '--format=%H %T', tip, ...(base ? [`^${base}`] : []), '--']);
   if (!log.ok) return null;
   for (const line of log.stdout.split('\n')) {
     const [sha, treeSha] = line.trim().split(' ');

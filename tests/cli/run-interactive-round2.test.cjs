@@ -14,17 +14,17 @@ const cmdRun = require('../../src/cli/cmd-run.cjs');
 const cmdStop = require('../../src/cli/cmd-stop.cjs');
 const RI = require('../../src/cli/run-interactive.cjs');
 const { makeConsole } = require('../../src/run/orchestrator-interactive.cjs');
-const { FAKE, makeSpec, fakeGate, start, withRun } = require('./run-interactive-helpers.cjs');
+const { FAKE, makeSpec, fakeGate, start, withRun, lockedProject } = require('./run-interactive-helpers.cjs');
 
 const { ROOT, sleep, waitUntil, currentRunRow } = H;
 
 // ------------------------------------------------------------------ F1: through the real gate and the fake claude
 
-async function realRun(dir, env) {
+async function realRun(dir, env, cwd = ROOT) {
   const { specPath } = makeSpec(dir);
   const saved = { ...process.env };
   Object.assign(process.env, { BELAY_CLAUDE_EXE: FAKE, CLAUDE_CONFIG_DIR: `${dir}/claude-config`, FAKE_RECORD_FILE: `${dir}/rec.json`, FAKE_HOLD_MS: '1500', ...env });
-  try { return await cmdRun.run({ argv: [specPath], cwd: ROOT, dataDir: `${dir}/.belay`, json: true }); } finally { process.env = saved; }
+  try { return await cmdRun.run({ argv: [specPath], cwd, dataDir: `${dir}/.belay`, json: true }); } finally { process.env = saved; }
 }
 
 test('F1: a turn whose user entry has no origin and whose debug log has no cc_prompt_index is not "operator quit": no reply is exit 1', async (t) => withRun(t, async (dir) => {
@@ -64,8 +64,8 @@ test('trust dialog declined (decision 9): claude exits 1 before the session star
   assert.strictEqual(res.json.orchestrator.exit_code, 1);
 }));
 
-test('a leak line before the session is reached still fails at once and the status says failed, never "not reached"', async (t) => withRun(t, async (dir) => {
-  const res = await realRun(dir, { FAKE_NO_FIRST: '1', FAKE_LEAK: '1', FAKE_NEVER_EXIT: '1' });
+test('locked: a leak line before the session is reached still fails at once and the status says failed, never "not reached"', async (t) => withRun(t, async (dir) => {
+  const res = await realRun(dir, { FAKE_NO_FIRST: '1', FAKE_LEAK: '1', FAKE_NEVER_EXIT: '1' }, lockedProject(dir));
   assert.strictEqual(res.code, 1, res.text);
   assert.match(res.json.ended_by, /^surface gate failed \(debug\)/);
   assert.strictEqual(res.json.orchestrator.interactive.gate.status, 'failed');
