@@ -73,7 +73,7 @@ test('belay receipts: each task carries check_history in JSON and a line of its 
     await plant(dataDir, 'run-r');
     const cli = (...a) => spawnSync(process.execPath, [CLI, 'receipts', 'run-r', '--data', dataDir, ...a], { cwd: ROOT, windowsHide: true, encoding: 'utf8' });
     const json = JSON.parse(cli('--json').stdout);
-    const t28 = json.unassigned_tasks.find((t) => t.id === 'T28');
+    const t28 = json.other_tasks.find((t) => t.id === 'T28');
     assert.deepStrictEqual(t28.check_history.checks, ['node --test --test-skip-pattern="parallel writers"']);
     assert.strictEqual(t28.check_history.changes.length, 1);
     assert.ok(t28.check_history.changes[0].after_ms >= 0);
