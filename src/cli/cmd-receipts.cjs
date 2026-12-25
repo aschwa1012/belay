@@ -60,6 +60,18 @@ function handoffView(h) {
   };
 }
 
+// Who has, or last had, a task that no worker's block shows (a block shows one task, and a worker may have done several): from its newest lease, else
+// from its hand-back; null when neither says. A lease nobody released runs out in silence, and a run that is over (`ended`) holds nothing: both are `last held`. While the
+// run's owner lives, task.list leaves a released lease out, and a hand-back names who gave the task back, not who had it last: `handed back`.
+function holderOf(t, ended = false) {
+  const l = t.lease || t.last_lease;
+  if (l) return { id: l.holder != null ? l.holder : l.holder_role, how: t.lease && !ended && (!l.expired || l.held_through_expiry) ? 'held' : 'last held' };
+  return t.handoff && t.handoff.by != null ? { id: t.handoff.by, how: 'handed back' } : null;
+}
+// Nobody ever had it, as far as that can be known: every lease writes a version of the task, so a task still at its first version never had one. For any
+// other task with no known holder nothing is said (a released lease may be one this reader is not shown).
+const isUnassigned = (t) => !holderOf(t) && t.state === 'open' && t.seq != null && t.seq === t.created_seq;
+
 function orchestratorView(r) {
   return {
     model: nn(r.orch_model), turns: nn(r.orch_turns), model_fallback: r.orch_model_fallback || null,
@@ -251,10 +263,11 @@ function renderText(rc) {
     } else lines.push('  task none');
   }
   if (!rc.workers.length) lines.push('(no workers)');
-  for (const t of rc.unassigned_tasks) {
-    lines.push(`unassigned task ${v(t.id)} (${v(t.state)})  checks ${checksText(t.checks)}`);
+  for (const t of [...rc.other_tasks, ...rc.unassigned_tasks]) {
+    lines.push(`${rc.unassigned_tasks.includes(t) ? 'unassigned ' : ''}task ${v(t.id)} (${v(t.state)})${t.holder ? `  ${t.holder.how} by ${v(t.holder.id)}` : ''}  checks ${checksText(t.checks)}`);
     if (t.env) lines.push(envLine(t.env));
     if (t.check_history) lines.push(`  ${clean(require('../core/check-history.cjs').line(t.check_history), Infinity)}`);
+    if (t.handoff) lines.push(...handoffLines(t.handoff));
   }
   if (rc.policy_log && rc.policy_log.total) {
     const PL = require('../core/policy-log.cjs');
@@ -302,7 +315,7 @@ async function run(ctx) {
 
     const owner = core.ownerInfo();
     if (!chosen) {
-      const empty = { run_id: null, run_id_source: source, run: null, orchestrator: null, workers: [], unassigned_tasks: [], totals: totalsOf(null, []), owner };
+      const empty = { run_id: null, run_id_source: source, run: null, orchestrator: null, workers: [], other_tasks: [], unassigned_tasks: [], totals: totalsOf(null, []), owner };
       return { code: 0, text: renderText(empty), json: empty };
     }
     // worker.list hides `forgotten` rows unless asked; the money was spent whatever was forgotten after.
@@ -314,7 +327,8 @@ async function run(ctx) {
     const runWorkers = everyWorker.filter(w => w.run_id === chosen.id);
     const inFlight = require('./agents-cost.cjs').inFlightFor(chosen, runWorkers, dataDir); // published, else read from the live streams (an interactive run publishes none)
     const workers = runWorkers.map(w => workerView(w, tasksById, dataDir, chosen.started_at, inFlight));
-    const assigned = new Set(workers.filter(w => w.task).map(w => w.task.id));
+    const shown = new Set(workers.filter(w => w.task).map(w => w.task.id));
+    const rest = tasks.filter(t => !shown.has(t.id)); // in no worker's block
     const orchestrator = orchestratorView(chosen);
     const orchRec = (() => { let b = chosen.budget; if (typeof b === 'string') { try { b = JSON.parse(b); } catch { b = null; } } return b && b.orchestrator && b.orchestrator.estimate ? b.orchestrator : null; })();
     if (orchestrator.cost_usd == null && orchRec && orchRec.priced !== false) Object.assign(orchestrator, { cost_estimated_usd: orchRec.usd, cost_estimated_at_ms: Number.isFinite(orchRec.at) ? orchRec.at : null, cost_estimated_source: 'the session transcript (interactive), as the run process last recorded it' }); // the one place a receipt shows an interactive orchestrator's cost
@@ -329,7 +343,8 @@ async function run(ctx) {
       run_id: chosen.id, run_id_source: source,
       run: { started_at: nn(chosen.started_at), ended_at: nn(chosen.ended_at), exit_reason: nn(chosen.exit_reason), alive: !!chosen.alive, paused_at: nn(chosen.paused_at), paused_by: nn(chosen.paused_by), harness: nn(chosen.harness) },
       orchestrator, workers,
-      unassigned_tasks: tasks.filter(t => !assigned.has(t.id)).map((t) => taskView(t, chosen.started_at, tasksById)),
+      other_tasks: rest.filter((t) => !isUnassigned(t)).map((t) => ({ ...taskView(t, chosen.started_at, tasksById), holder: holderOf(t, chosen.ended_at != null || !chosen.alive), handoff: handoffView(t.handoff) })),
+      unassigned_tasks: rest.filter(isUnassigned).map((t) => taskView(t, chosen.started_at, tasksById)),
       integrate_checks: RCK.integrateChecksOf(await core.integration.list({ run_id: chosen.id }).then((r) => r.integrations, () => []), chosen.id), // a read that fails leaves the block empty
       ...(await core.check.flake({ limit: 10 }).then((f) => ({ flaky_checks: f.keys, flaky_checks_total: f.total }))),
       ...(await core.policy.log({ run_id: chosen.id, limit: 200 }).then((l) => (l.total ? { policy_log: l } : {}))), // 0.4.0: the step log with each turn's cost; no key for a run with none
@@ -346,4 +361,4 @@ async function run(ctx) {
   }
 }
 
-module.exports = { run, handoffLines };
+module.exports = { run, handoffLines, holderOf };

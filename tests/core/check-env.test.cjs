@@ -143,7 +143,7 @@ test('belay receipts shows the environment of a task\'s last evaluation, in JSON
   const ev = await orch.task.evaluate({ task_id: t.id });
   const cli = (...a) => spawnSync(process.execPath, [CLI, 'receipts', 'test-run', '--data', `${dir}/data`, ...a], { cwd: ROOT, windowsHide: true, encoding: 'utf8' });
   const view = JSON.parse(cli('--json').stdout);
-  const mine = [...view.unassigned_tasks, ...view.workers.map((x) => x.task).filter(Boolean)].find((x) => x.id === t.id);
+  const mine = [...view.other_tasks, ...view.workers.map((x) => x.task).filter(Boolean)].find((x) => x.id === t.id);
   assert.strictEqual(mine.env.env_fp, ev.results.env.env_fp);
   const out = cli();
   assert.strictEqual(out.status, 0, out.stderr);
