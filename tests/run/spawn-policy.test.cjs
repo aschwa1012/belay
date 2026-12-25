@@ -137,8 +137,9 @@ test('a researcher\'s first message names its tools and why; a worker with all s
   };
   const r = await firstOf('t1', { agent_type: 'researcher' });
   assert.ok(r.includes('Your built-in tools are Read, Glob, Grep, WebFetch, WebSearch, set by your agent type (researcher). You cannot add one'), r);
+  assert.match(r, /first 4 KB of your report: put your conclusions first/);
   const c = await firstOf('t2', { agent_type: 'coder' });
-  assert.ok(!c.includes('Your built-in tools are'), c);
+  assert.ok(!c.includes('Your built-in tools are') && !c.includes('of your report'), c);
   const n = await firstOf('t3', { allowed_tools: ['Read', 'Grep'] });
   assert.ok(n.includes('Your built-in tools are Read, Grep, set by the spawn that started you. You cannot add one'), n);
   const typed = await firstOf('t4', { agent_type: 'coder', allowed_tools: ['Read', 'Grep'] }); // the coder type has all six: the spawn narrowed them
