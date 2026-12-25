@@ -31,6 +31,14 @@ test('a task that needs a look is not shortened to a row: a refuted review, a fa
   assert.ok(!('settled' in out));
 });
 
+test('a finished task that had a fix round is one short row too, but not while its fix is open or its review does not hold', async () => {
+  const { nine, reviewBlock } = require('./lean-fixture.cjs');
+  const rowOf = async (review, fixState) => (await list(nine().map((t) => (t.id === 'f4' ? { ...t, review: reviewBlock(review, 'f4-r2', 1) } : t.id === 'f4-fix' ? { ...t, state: fixState } : t)))).tasks.find((t) => t.id === 'f4');
+  assert.deepStrictEqual(await rowOf('holds', 'done'), { id: 'f4', state: 'done', merged: true, review: 'holds' });
+  assert.ok((await rowOf('holds', 'released')).fix_round, 'a fix still open');
+  assert.ok((await rowOf('refuted', 'done')).fix_round, 'a refutation that stands');
+});
+
 test('a finished task whose work changes instruction files says how many on its short row', async () => {
   const out = await list([task('a', { results: { ...task('a').results, instruction_files: { paths: ['CLAUDE.md', '.mcp.json'], count: 2 } } })]);
   assert.deepStrictEqual(out.tasks[0], { id: 'a', state: 'done', merged: true, review: 'holds', instruction_files: 2 });

@@ -9,12 +9,27 @@ const reviewState = require('./review-state.cjs');
 
 const branchKey = (t) => (t.worktree && t.worktree.branch ? `${String(t.worktree.repo || '').replace(/\\/g, '/').toLowerCase()}\0${t.worktree.branch}` : null);
 
-function context(E) {
-  const all = rows.currentAll(E.store, 'task');
+function landingContext(store, all) {
   const byBranch = new Map();
   for (const t of all) { const k = branchKey(t); if (k) (byBranch.get(k) || byBranch.set(k, []).get(k)).push(t); }
-  const integrations = integrationState.newestFirst(E.store);
+  return { integrations: integrationState.newestFirst(store), byBranch };
+}
+
+function context(E) {
+  const all = rows.currentAll(E.store, 'task');
+  const { integrations, byBranch } = landingContext(E.store, all);
   return { integrations, reviews: reviewState.index(E.store, all, integrations), byBranch, all };
+}
+
+// A task's `integration` alone, for a reader that asks about many tasks of one read (`all`) and no review: the rows are read at the first
+// question, and each task is derived once.
+function integrations(store, all) {
+  let ctx = null;
+  const known = new Map();
+  return (task) => {
+    if (!known.has(task.id)) { ctx = ctx || landingContext(store, all); known.set(task.id, integrationState.ofTask(task, ctx.integrations, peersOf(ctx, task))); }
+    return known.get(task.id);
+  };
 }
 
 // The other tasks on the task's branch in its repository (a fix and the work it fixes share one, task.fixFromReview).
@@ -35,4 +50,4 @@ function handoffStale(task) {
   return !(judged.startsWith(said) || said.startsWith(judged));
 }
 
-module.exports = { context, of, peersOf, handoffStale };
+module.exports = { context, integrations, of, peersOf, handoffStale };
