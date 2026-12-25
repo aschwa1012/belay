@@ -193,20 +193,4 @@ function select(E, namespaces, pool, o) {
   return { ids, scores, cos, cosBy, info: o.text || queries.length ? info : null, candidates: cand };
 }
 
-// The sinking seam. A note's relevance is multiplied by sinkFactor(note, ctx) in the index ranking. It returns 1 for every note and
-// every notes_sink mode: the operator has gated a live penalty until pinning, a calibration and the simulation arms exist
-// (the operator's sinking ruling of 2026-10-15), and `penalty` records exactly like `record`. The
-// notes-lifecycle owner fills this function in; the miss definition it needs is not built, so nothing here counts misses.
-// note: { id, b (parsed body), status }; ctx: { lv (the run's levers), runId }.
-function sinkFactor(note, ctx) { // eslint-disable-line no-unused-vars
-  return 1;
-}
-
-// The scores with the seam applied (a new Map; the input is not changed).
-function sunk(notes, scores, ctx) {
-  const out = new Map(scores);
-  for (const n of notes) if (out.has(n.id)) out.set(n.id, out.get(n.id) * sinkFactor(n, ctx));
-  return out;
-}
-
-module.exports = { liveIds, select, sinkFactor, sunk, cosinesMany, TOP, NEWEST, PAD, PATH_MODES, INDEX_BOUND_MS };
+module.exports = { liveIds, select, cosinesMany, TOP, NEWEST, PAD, PATH_MODES, INDEX_BOUND_MS };
