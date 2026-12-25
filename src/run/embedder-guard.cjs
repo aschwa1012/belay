@@ -73,24 +73,20 @@ function createEmbedderGuard({ mode: initialMode, pauseRun, stopRun, interactive
   function onFailure({ caller, by, call, error, worker_id: workerId }) {
     if (!isEmbedderFailure(error)) return undefined;
     const worker = workerId || (caller && caller.worker_id) || by || (caller && caller.role) || null;
-    // ADR 0050: a reranker or heavy-embedder failure pauses whatever nano's embedder mode is, never turns nano memory off, and is never
-    // fatal (a GPU that is gone is fixed, or on_heavy_failure set to fallback; it does not end the run).
-    const heavyStage = error.detail.stage === 'rerank' || error.detail.stage === 'heavy_embed';
-    const eff = heavyStage ? 'required' : mode;
     const ev = {
       at: Date.now(), worker, call, code: error.code || null, cause: error.detail.cause || null,
-      message: error.message || String(error), action: eff === 'required' ? 'pause' : eff === 'off' ? 'off' : 'continue', pause: null,
+      message: error.message || String(error), action: mode === 'required' ? 'pause' : mode === 'off' ? 'off' : 'continue', pause: null,
     };
     // Under keyword a dead or failed embedder fails every later call the same way: one event per code and cause, counted, so the receipt
     // stays bounded over a long run (repeats, last_at).
-    const same = eff === 'keyword' ? events.find((x) => x.action === 'continue' && x.call !== 'warm-up' && x.code === ev.code && x.cause === ev.cause) : null;
+    const same = mode === 'keyword' ? events.find((x) => x.action === 'continue' && x.call !== 'warm-up' && x.code === ev.code && x.cause === ev.cause) : null;
     if (same) { same.repeats = (same.repeats || 0) + 1; same.last_at = ev.at; return undefined; }
     events.push(ev);
-    if (eff === 'off') off = true;
-    if (eff !== 'required') return undefined;
+    if (mode === 'off') off = true;
+    if (mode !== 'required') return undefined;
     // An interactive run is never ended by an embedder failure (operator, 2026-10-15): even one no re-load can fix pauses it, and
     // the operator resumes with `--embedder keyword|off`.
-    if (isFatal(error) && !interactive && !heavyStage) {
+    if (isFatal(error) && !interactive) {
       // Resuming can never succeed, so under `stop` the run ends, with the error and why, through the existing stop.
       ev.action = 'stop';
       const stopWhy = `ended by an embedder failure that cannot be fixed inside a run: ${ev.code}: ${ev.message}; ${fixFor(ev.code, ev.cause)}; stdin closed`;
@@ -124,7 +120,7 @@ function createEmbedderGuard({ mode: initialMode, pauseRun, stopRun, interactive
   }
   // A resume that re-loaded the model after a failure (belay resume with no --embedder): a fresh child, or a load that still failed.
   // Kept apart from the failures, so a reader can tell when the run had its embedder back. A resume whose embedder was healthy (a pause
-  // for a reranker or heavy-tier failure) started no child and records nothing.
+  // for another reason) started no child and records nothing.
   function noteReload(warm) {
     if (warm && warm.ok && !warm.reloaded) return null;
     const r = warm && warm.ok ? { at: Date.now(), ok: true, pid: warm.pid || null, warm_ms: warm.warm_ms === undefined ? null : warm.warm_ms }

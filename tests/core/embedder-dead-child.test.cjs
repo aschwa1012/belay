@@ -138,7 +138,7 @@ test('keyword: a dedup hit on a row that kept its vector answers as usual, never
   });
 });
 
-test('a resume whose embedder was healthy (a heavy-stage pause) records no reload; one that cleared a failed embedder does', async () => {
+test('a resume whose embedder was healthy (a pause for another reason) records no reload; one that cleared a failed embedder does', async () => {
   const fake = (reloaded) => ({ owner: { getEmbedder: async () => ({}), embedInfo: { pid: 7 } }, memory: { warm: async (a) => ({ state: 'ready', pid: 7, ...(a.reload ? { reloaded } : {}) }) } });
   const guard = createEmbedderGuard({ mode: 'required', pauseRun: async () => ({}), stopRun: async () => {} });
   const healthy = await warmEmbedder(fake(false), { retry: true });

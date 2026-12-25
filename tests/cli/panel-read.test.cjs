@@ -174,7 +174,7 @@ test('settings run from the project root that holds the data dir', () => {
 test('it is a read command, registered under its own name, and loading it imports no embedder', () => {
   assert.strictEqual(COMMANDS['panel-read'].mode, 'R');
   assert.strictEqual(COMMANDS['panel-read'].module, './cmd-panel-read.cjs');
-  const loaded = Object.keys(require.cache).filter((p) => /[\\/](embedder|embedder-core|embedder-mode|embed-provider|embed-worker|heavy-embed)\.cjs$/.test(p));
+  const loaded = Object.keys(require.cache).filter((p) => /[\\/](embedder|embedder-core|embedder-mode|embed-worker)\.cjs$/.test(p));
   assert.deepStrictEqual(loaded, [], 'no embedder module is in the cache after loading the verb');
   const src = require('node:fs').readFileSync(require.resolve('../../src/cli/cmd-panel-read.cjs'), 'utf8');
   assert.ok(!/^const .*require\(.*(core|embed)/m.test(src), 'no top-level require of the core or an embedder');
