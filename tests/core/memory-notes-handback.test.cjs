@@ -209,9 +209,10 @@ test('resolve supersedes needs evidence, stores the note, and hides the one it r
   assert.strictEqual(nw.state, 'pending');
   await assert.rejects(call('memory.noteResolve', w, { resolutions: [{ id: nw.id, resolve: 'supersedes', of: old.id }] }), e => e.code === 'E_ARGS' && /evidence/.test(e.message));
   assert.strictEqual(rowOf(nw.id).namespace, 'pending/acme', 'a refused resolution changes nothing');
-  const ev = [{ where: 'src/import.js:40', saw: 'a .tsv fixture was imported' }];
+  const ev = [{ where: 'src/import.js:40', saw: `a .tsv fixture was imported with ${'gh' + 'p_' + 'x7'.repeat(18)}` }];
   const r = await call('memory.noteResolve', w, { resolutions: [{ id: nw.id, resolve: 'supersedes', of: old.id, evidence: ev }] });
   assert.strictEqual(r.resolved[0].resolved, 'supersedes');
+  assert.strictEqual(bodyOf(nw.id).resolved.evidence[0].saw, 'a .tsv fixture was imported with [REDACTED:github_token]');
   assert.strictEqual(rowOf(nw.id).supersedes, old.id);
   assert.strictEqual(bodyOf(old.id).superseded_by, nw.id);
   const ids = (await search('K9 importer reads')).results.map(x => x.id);

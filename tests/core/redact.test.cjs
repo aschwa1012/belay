@@ -4,7 +4,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { redact, redactDeep, KINDS } = require('../../src/core/redact.cjs');
+const { redact, KINDS } = require('../../src/core/redact.cjs');
+const { redactDeep } = require('../../src/core/redact-deep.cjs');
 
 // Every sample is built at runtime so no secret-shaped literal sits in the source.
 const SAMPLES = {
@@ -16,6 +17,9 @@ const SAMPLES = {
   google_api_key: ['k ' + 'AI' + 'za' + 'A'.repeat(35) + ' z', 'k [REDACTED:google_api_key] z'],
   npm_token: ['k ' + 'np' + 'm_' + 'N'.repeat(36) + ' z', 'k [REDACTED:npm_token] z'],
   slack_token: ['k ' + 'xo' + 'xb-' + '1234567890-abcdefghij' + ' z', 'k [REDACTED:slack_token] z'],
+  stripe_key: ['k ' + 'sk' + '_live_' + 'aB3dE5'.repeat(4) + ' z', 'k [REDACTED:stripe_key] z'],
+  gitlab_token: ['k ' + 'gl' + 'pat-' + 'a1B2c'.repeat(4) + ' z', 'k [REDACTED:gitlab_token] z'],
+  huggingface_token: ['k ' + 'h' + 'f_' + 'AbCdE'.repeat(7) + ' z', 'k [REDACTED:huggingface_token] z'],
   jwt: ['k ' + 'ey' + 'Jhbgc' + 'iOi.' + 'eyJzdWIiOjF9.' + 'sig_nature1' + ' z', 'k [REDACTED:jwt] z'],
   pem_private_key: ['a\n' + '-----BEGIN ' + 'RSA PRIVATE KEY-----\nMIIabc\ndef\n-----END ' + 'RSA PRIVATE KEY-----\nb',
     'a\n[REDACTED:pem_private_key]\nb'],
@@ -50,6 +54,9 @@ const NEGATIVES = {
   google_api_key: 'AIza' + 'A'.repeat(10),
   npm_token: 'npm_short and npm install',
   slack_token: 'xoxb-123',
+  stripe_key: 'the sk_test_mode flag, task_live_reload and pk' + '_live_' + 'aB3dE5'.repeat(4),
+  gitlab_token: 'gl' + 'pat-short and glft-some-long-lowercase-words-in-a-name',
+  huggingface_token: 'hf_hub_download and hf_transfer',
   jwt: 'eyJhbGci.short',
   pem_private_key: '-----BEGIN ' + 'PUBLIC KEY-----\nabc\n-----END ' + 'PUBLIC KEY-----',
   bearer: 'the Bearer of bad news; Authorization: Bearer',
@@ -242,6 +249,19 @@ test('env_secret: prose and counters are not assignments', () => {
   assert.equal(redact('- token: ' + PW).text, '- token: [REDACTED:env_secret]');
 });
 
+test('env_secret: a generated value after a secret name and a colon in mid-sentence is redacted, and prose there is not', () => {
+  assert.equal(clean('log in as admin with password: ' + PW + ' on staging'), 'log in as admin with password: [REDACTED:env_secret] on staging');
+  assert.equal(clean('use the api_key: "' + PW + '".'), 'use the api_key: "[REDACTED:env_secret]".');
+  assert.equal(clean('the token: ' + PW + '. Then go on'), 'the token: [REDACTED:env_secret]. Then go on');
+  const symbols = 'aB3$' + 'dE5!gH7&';
+  assert.equal(clean('the password: ' + symbols + ', then go on'), 'the password: [REDACTED:env_secret], then go on');
+  for (const s of ['the API key: ', 'use **password**: ', 'use **password:** ', 'use `password`: ']) assert.equal(clean(s + PW + ' here'), s + '[REDACTED:env_secret] here');
+  for (const s of ['with token: claude-opus-5-6 as the model', 'the password: sha256hashed at rest', 'a secret: OAuth2ClientSecret is the class', 'see token: v2/guide-2026.html',
+    'the token: b61feaea names the commit', 'its api_key: process.env.K8S1A2B3C4', 'the key: a1b2c3d4e5f6 of the cache']) {
+    assert.deepEqual(redact(s), { text: s, redactions: {} }, s);
+  }
+});
+
 test('url_credentials: empty user, and an @ inside the password', () => {
   assert.equal(clean('redis:' + '//:' + PW + '@host:6379'), 'redis:' + '//[REDACTED:url_credentials]@host:6379');
   assert.equal(clean('postgres:' + '//u:' + 'p@ss' + PW + '@host/db'), 'postgres:' + '//[REDACTED:url_credentials]@host/db');
@@ -310,6 +330,7 @@ test('adversarial 256 KB inputs stay linear', () => {
     colons: '{"a":1,',
     skippedHeads: 'API_KEY=[REDACTED:x]',
     nextLine: 'TOKEN: \n',
+    gluedInline: 'token:a',
     bearer: 'Authorization: Bearer ',
   };
   // Linear: four times the text costs about four times as much; a quadratic scan

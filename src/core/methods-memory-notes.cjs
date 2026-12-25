@@ -23,6 +23,7 @@ const { hashText } = require('./store.cjs');
 const { DEFAULTS } = require('./memory-levers.cjs');
 const { loadNote } = require('./memory-facts.cjs');
 const { redact } = require('./redact.cjs');
+const { redactDeep } = require('./redact-deep.cjs');
 
 
 // The run's levers when `notes` is on, else null. A read of the caller's own run row.
@@ -224,7 +225,7 @@ async function freshVectors(E, caller, list) {
 }
 
 async function resolve(E, caller, args) {
-  const list = NT.checkResolutions(args.resolutions);
+  const list = NT.checkResolutions(args.resolutions).map(x => (x.evidence ? { ...x, evidence: redactDeep(x.evidence).value } : x)); // stored on the note and its hold
   if (caller.role !== 'operator' && !notesLevers(E, caller)) throw err('E_LEVER_OFF', 'memory.noteResolve needs the run\'s memory.notes lever, and this run has it off', { lever: 'notes' });
   const t = Date.now();
   const by = E.memoryWriter(caller);
