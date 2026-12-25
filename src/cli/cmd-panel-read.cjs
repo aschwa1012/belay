@@ -81,11 +81,12 @@ async function part(label, read, d) {
   }
 }
 
-// How many held notes wait on the operator, from the notices read (the panel's rule: the newest notes_held event, capped by its count).
+// How many rows the held list has for the panel, from the notices read: the notes that wait on the operator (the panel's rule: the newest
+// notes_held event, capped by its count) and the ones the orchestrator decided lately.
 function awaitingOf(noticesJson) {
   let n = 0;
   for (const e of (noticesJson && Array.isArray(noticesJson.events) ? noticesJson.events : [])) {
-    if (e && e.kind === 'notes_held') n = Math.min(Number(e.count) || 0, Number(e.awaiting_operator) || 0);
+    if (e && e.kind === 'notes_held') n = Math.min(Number(e.count) || 0, Number(e.awaiting_operator) || 0) + (Number(e.decided) || 0);
   }
   return n;
 }

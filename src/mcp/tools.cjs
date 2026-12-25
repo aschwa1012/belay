@@ -62,6 +62,8 @@ const ROUTES = {
   memory_note_refutation: { role: 'orchestrator', via: 'core', method: 'memory.noteRefutation' },
   // The operator asks the orchestrator to mark a note incorrect: the same hold a worker's report makes. Listed with the notes lever.
   memory_report: { role: 'orchestrator', via: 'core', method: 'memory.noteReport' },
+  // A held note the user handed over: with a decision the call is memory.heldDecide (belay-mcp.cjs). Listed with the notes lever.
+  memory_held_note: { role: 'orchestrator', via: 'core', method: 'memory.heldHandedOver' },
   // build step 6d, ADR 0020 decisions 1 and 5: the worker adapter's own prompt tool (listed only for
   // an adapter launched with --permit, never through toolsFor, and hidden from the model — measured in
   // ADR 0020's evidence table) and the orchestrator's window and hand on the same channel.
@@ -197,7 +199,7 @@ function toolsFor(role, { workerId = null, notes = false, queries = false, permi
     const all = both.concat(own);
     const base = queries ? all : withoutQueries(all);
     // A notes run: a project memory_store is a note, and memory_verify is gone (notes are disputed by memory_report, never by a status).
-    return notes ? base.filter((t) => t.name !== 'memory_verify').map((t) => (t.name === 'memory_store' ? NOTES.memoryStoreNotes(t, 'orchestrator') : t)).concat([NOTES.SUMMARIES, NOTES.NOTE_REFUTATION, NOTES.MEMORY_REPORT]) : base;
+    return notes ? base.filter((t) => t.name !== 'memory_verify').map((t) => (t.name === 'memory_store' ? NOTES.memoryStoreNotes(t, 'orchestrator') : t)).concat([NOTES.SUMMARIES, NOTES.NOTE_REFUTATION, NOTES.MEMORY_REPORT, NOTES.HELD_NOTE]) : base;
   }
   if (isReviewJob(role, workerId)) return [];
   if (role === 'worker') return notes ? NOTES.notesWorkerListing(WORKER_LISTED.map((t) => (t.name === 'memory_store' ? NOTES.memoryStoreNotes(t, 'worker') : t))) : WORKER_LISTED;
@@ -226,7 +228,7 @@ const BUDGET = { orchestrator: 20480, worker: 7168, permit: 320 }; // ADR 0010 a
 const listingBytes = (role, opts) => Buffer.byteLength(JSON.stringify(toolsFor(role, opts)), 'utf8');
 
 const BY_NAME = new Map();
-for (const t of BOTH.concat(ORCHESTRATOR, WORKER, [NOTES.NOTE_RESOLVE, NOTES.SUMMARIES, NOTES.NOTE_REFUTATION, NOTES.MEMORY_REPORT])) BY_NAME.set(t.name, t);
+for (const t of BOTH.concat(ORCHESTRATOR, WORKER, [NOTES.NOTE_RESOLVE, NOTES.SUMMARIES, NOTES.NOTE_REFUTATION, NOTES.MEMORY_REPORT, NOTES.HELD_NOTE])) BY_NAME.set(t.name, t);
 // `notes` (a notes run's worker adapter): lease_release is the schema that requires `notes`.
 // and memory_store is the schema that states a note's fields (the orchestrator's namespace text differs from a worker's).
 const schemaOf = (name, notes = false, role = 'worker') => {

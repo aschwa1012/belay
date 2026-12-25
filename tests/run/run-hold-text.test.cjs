@@ -14,6 +14,7 @@ const cases = [
   { event: 'note_refuted', worker_id: 'note:n1', turn: 0, seq: 6, text: 'belay: note n1 was refuted by review r1; read memory_note_refutation.' },
   { event: 'turn_end', worker_id: 'w1', turn: 3, seq: 7, evaluated: [{ task_id: 't1', state: 'done', passed: true, failing: [] }] },
   { event: 'death', worker_id: 'w2', turn: 2, seq: 8, exit_code: 1, exit_signal: null, death_established_by: 'exit event', leases_released: [{ lease_id: 'lease-9', task_id: 't9' }] },
+  { event: 'held_handed_over', worker_id: 'note:n2', turn: 0, text: 'belay: the user asks you to decide held note n2.' },
 ];
 // The record writeWake builds: the wake's facts, never its text.
 const record = (ev, text) => ({ at_ms: 0, worker_id: ev.worker_id, event: ev.event, turn: ev.turn, bytes: Buffer.byteLength(text, 'utf8'), orchestrator_idle_at_write: true, established_by: 'test' });
@@ -35,4 +36,5 @@ test('a resume writes each held wake with the text it was held with', () => {
   assert.deepEqual(writes.slice(1), texts); // [0] is the resume line
   assert.match(writes[3], /evaluated at release/);
   assert.match(writes[4], /lease-9/);
+  assert.match(writes[5], /decide held note n2/);
 });

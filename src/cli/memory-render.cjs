@@ -59,6 +59,7 @@ const FLAGS = {
   '--archive': { key: 'archive', type: 'bool' },
   '--release': { key: 'release', type: 'bool' },
   '--reoffer': { key: 'reoffer', type: 'bool' },
+  '--orchestrator': { key: 'orchestrator', type: 'bool' },
   '--replaced-by': { key: 'replacedBy', type: 'one' },
 };
 
@@ -83,7 +84,7 @@ const VERBS = {
   promote: { flags: ['--approve', '--reject', '--reason'], positional: [1, 1], usage: 'belay memory promote <note-id> (--approve | --reject) [--reason <text>]' },
   'search-log': { flags: ['--export', '--run', '--since', '--force'], positional: [0, 0], usage: 'belay memory search-log --export <file> [--run <id>] [--since <ms|iso>] [--force]' },
   menu: { flags: ['--badge'], positional: [0, 0], usage: 'belay memory menu [--badge]   (the facts the panel Memory menu shows: GPU, profiles, models, backlog; a read; --badge: only the backlog of the selected embedder)' },
-  held: { flags: ['--project', '--awaiting', '--archive', '--release', '--reoffer', '--reason', '--if-awaiting'], positional: [0, 2], usage: 'belay memory held [--project p] [--awaiting]   |   belay memory held settle <note-id> (--archive | --release | --reoffer) --reason <text> [--if-awaiting]' },
+  held: { flags: ['--project', '--awaiting', '--archive', '--release', '--reoffer', '--orchestrator', '--reason', '--if-awaiting'], positional: [0, 2], usage: 'belay memory held [--project p] [--awaiting]   |   belay memory held settle <note-id> (--archive | --release | --reoffer) --reason <text> [--if-awaiting]   |   belay memory held settle <note-id> --orchestrator [--reason <text>] [--if-awaiting]   (the running orchestrator decides)   |   belay memory held undo <note-id> [--reason <text>]   (takes its decision back)' },
   report: { flags: ['--reason', '--replaced-by'], positional: [1, 1], usage: 'belay memory report <note-id> --reason <text> [--replaced-by <note-id>]' },
   archive: { flags: ['--ids', '--older-than', '--confirm', '--project'], positional: [1, 1], usage: 'belay memory archive purge (--ids a,b | --older-than <days>) --confirm [--project p]' },
 };
@@ -134,19 +135,21 @@ function checkResolve(opts, positional) {
   return {};
 }
 
-// held (the listing) or held settle <note-id> (--archive | --release | --reoffer) --reason <text>: checked before any store is opened.
+// held (the listing), held settle <note-id> (--archive | --release | --reoffer) --reason <text>, held settle <note-id> --orchestrator, or
+// held undo <note-id>: checked before any store is opened.
 function checkHeld(opts, positional) {
-  const actions = ['archive', 'release', 'reoffer'].filter((a) => opts[a]);
+  const actions = ['archive', 'release', 'reoffer', 'orchestrator'].filter((a) => opts[a]);
   if (positional[0] === undefined) {
     if (opts.ifAwaiting) return { error: 'belay memory held lists the held notes; --if-awaiting belongs to belay memory held settle <note-id>' };
-    if (actions.length || opts.reason !== undefined) return { error: 'belay memory held lists the held notes; --archive, --release, --reoffer and --reason belong to belay memory held settle <note-id>' };
+    if (actions.length || opts.reason !== undefined) return { error: 'belay memory held lists the held notes; --archive, --release, --reoffer, --orchestrator and --reason belong to belay memory held settle <note-id>' };
     return {};
   }
-  if (positional[0] !== 'settle') return { error: `belay memory held takes no argument but settle <note-id>; got ${positional[0]}` };
-  if (positional[1] === undefined) return { error: 'belay memory held settle needs the note id' };
-  if (opts.awaiting) return { error: 'belay memory held settle takes no --awaiting' };
-  if (actions.length !== 1) return { error: 'belay memory held settle needs exactly one of --archive, --release or --reoffer' };
-  if (!(typeof opts.reason === 'string' && opts.reason.trim())) return { error: 'belay memory held settle needs --reason <text>: it is recorded' };
+  if (!['settle', 'undo'].includes(positional[0])) return { error: `belay memory held takes no argument but settle <note-id> or undo <note-id>; got ${positional[0]}` };
+  if (positional[1] === undefined) return { error: `belay memory held ${positional[0]} needs the note id` };
+  if (opts.awaiting) return { error: `belay memory held ${positional[0]} takes no --awaiting` };
+  if (positional[0] === 'undo') return actions.length || opts.ifAwaiting ? { error: 'belay memory held undo takes only the note id and --reason <text>' } : {};
+  if (actions.length !== 1) return { error: 'belay memory held settle needs exactly one of --archive, --release, --reoffer or --orchestrator' };
+  if (actions[0] !== 'orchestrator' && !(typeof opts.reason === 'string' && opts.reason.trim())) return { error: 'belay memory held settle needs --reason <text>: it is recorded' };
   opts.action = actions[0];
   return {};
 }

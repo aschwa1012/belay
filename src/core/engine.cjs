@@ -109,6 +109,10 @@ const METHODS = {
   'memory.held': { roles: ALL, kind: 'read', fn: lazy('./notes-held.cjs', 'held') },
   // The operator's own settlement of a held note (`belay memory held settle`): archive, release (reports settled, note not verified) or re-offer. The explicit operator only.
   'memory.heldSettle': { roles: ['operator'], kind: 'write', fn: lazy('./methods-memory-held-settle.cjs', 'heldSettle') },
+  // A held note the operator handed to the orchestrator (heldSettle, action orchestrator): what was handed over, the orchestrator's decision, and the operator's undo of it.
+  'memory.heldHandedOver': { roles: ORCH_OR_OPERATOR, kind: 'read', fn: lazy('./held-hand-over.cjs', 'heldHandedOver') },
+  'memory.heldDecide': { roles: ORCH, kind: 'write', fn: lazy('./held-hand-over.cjs', 'heldDecide') },
+  'memory.heldUndo': { roles: ['operator'], kind: 'write', fn: lazy('./held-undo.cjs', 'heldUndo') },
   // A report that a note is wrong, by the operator (`belay memory report`) or the orchestrator (`memory_report`): marked on the note and held for the archive review in one transaction, as a worker's report is. Never a worker.
   'memory.noteReport': { roles: ORCH_OR_OPERATOR, kind: 'write', fn: lazy('./methods-memory-note-report.cjs', 'noteReport') },
   // `belay memory embed --reembed`: which notes have a vector made from another template, and which of those can be rebuilt (a read).

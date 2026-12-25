@@ -73,6 +73,7 @@ test('the awaiting list is read only while the notices say a held note waits', a
   await go([], capped);
   assert.ok(!capped.calls.some((c) => c.name === 'awaiting'), 'awaiting is capped by the count, as the panel caps it');
   assert.strictEqual(mod.awaitingOf({ events: [HELD] }), 1);
+  assert.strictEqual(mod.awaitingOf({ events: [{ kind: 'notes_held', count: 0, decided: 2 }] }), 2, 'the notes the orchestrator decided come with the same list');
   assert.strictEqual(mod.awaitingOf(null), 0);
 });
 

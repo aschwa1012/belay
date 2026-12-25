@@ -2,7 +2,7 @@
 // index.tsx: the engine follows `$` only inside the file that declares the hooks.
 
 import type { BelayAgent, BelayHeld, BelayReadIssue, BelayPanelSnap, BelayPanelWatch } from '../../types/index'
-import { countAwaiting, normAwaiting, normHeld } from './held'
+import { countAwaiting, normAwaiting, normDecided, normHeld } from './held'
 import { DEFAULT_SETTINGS, normAgents, normNotices, normTranscript, parseMemoryNotice, parseSettings, heavyConfigured, type AgentsRead } from './model'
 import { leftOutKinds, noticesUnread } from './unread'
 
@@ -127,8 +127,10 @@ function runStateOf(agents: BelayAgent[], stateRaw: string | null): BelayPanelSn
 }
 
 // The held line plus the ids of the notes that wait on the operator: this round's read, else the last round's while some still wait.
-function heldWith(h: BelayHeld | null, aw: unknown, prev: BelayHeld | null, now: number): BelayHeld | null {
-  if (!h) return h
+function heldWith(read: BelayHeld | null, aw: unknown, prev: BelayHeld | null, now: number): BelayHeld | null {
+  if (!read) return read
+  const { decidedNotes: _old, ...held } = read
+  const h: BelayHeld = held.decided ? { ...held, decidedNotes: aw !== undefined ? normDecided(aw, now) : (prev?.decidedNotes ?? []) } : held // the orchestrator's decisions come with the same list
   if (!(h.awaiting ?? 0)) { const { awaitingNotes: _gone, ...rest } = h; return rest }
   // The list and its own total come from one read. A list carried over from an earlier round (this round's read failed) says so and keeps
   // the total and the time of the read it came from; the heading's count is a different read and is never mixed into the list's.
@@ -175,9 +177,9 @@ export function buildSnapshot(p: Parts): BelayPanelSnap {
   }
   const aw = take(p.awaiting ?? null, 'awaiting list')
   const held = left ? (prev?.held ?? null) : heldWith(notesRead ? normHeld(nj) : (prev?.held ?? null), aw, prev?.held ?? null, p.now)
-  // A full read that failed, or whose list of waiting notes did not come, is asked for again by the next round, not a minute later. So is one whose
-  // notes could not be read with no `cause`; a cause is the check's own refusal of this terminal, which the next round would only get again.
-  const listMissing = notesRead && !left && (held?.awaiting ?? 0) > 0 && aw === undefined
+  // A full read that failed, or whose list (the waiting notes and the orchestrator's decisions) did not come, is asked for again by the next round, not a
+  // minute later. So is one whose notes could not be read with no `cause`; a cause is the check's own refusal of this terminal, which the next round would only get again.
+  const listMissing = notesRead && !left && (held?.awaiting ?? 0) + (held?.decided ?? 0) > 0 && aw === undefined
   const gap = (nj as { not_read?: { cause?: unknown } } | null | undefined)?.not_read
   const notesAt = nj === undefined || listMissing || (gap && !gap.cause) ? null : left ? (prev?.notesAt ?? null) : p.now
   const sj = take(p.settings, 'settings')

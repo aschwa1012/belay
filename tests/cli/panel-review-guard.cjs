@@ -5,6 +5,8 @@
 // node, and it asserts WHICH items name the launcher's pieces, so an alias, a destructuring, a bracket access or a helper elsewhere in
 // src/mod is a violation however it is spelled. The chain it proves:
 //   view.tsx  <Button key="review" onPress={act.review}>  ->  index.tsx acts().review  ->  reviewPress  ->  dispatchReview  ->  $.process.run(... REVIEW_ARGS ...)
+// The writes on a held note end in one runner, writeNote, reached by two chains (3b and 3d below):
+//   view.tsx  act.commit  ->  settlePress  ->  writeNote(settleArgs(...))      view.tsx  act.confirmNote  ->  askPress  ->  writeNote(askArgs(...))
 // The Memory menu's writes (ADR 0050 amendment 3) are a second chain of the same kind, checked the same way:
 //   view.tsx / memview.tsx  act.mem(a)  ->  index.tsx acts().mem  ->  memAct  ->  memPress  ->  dispatchMenu  ->  $.process.run(argvFor(cli, writeArgv(...)))
 
@@ -96,7 +98,7 @@ function analyze(files) {
   }
   const spawns = where(procCalls.spawn), runs = where(procCalls.run);
   if (!spawns.every((s) => s.startsWith('hooks/wake/index.ts:'))) bad.push(`$.process.spawn is called from ${JSON.stringify(spawns)}; only the wake stream (hooks/wake/index.ts) may spawn`);
-  const want = ['hooks/panel/index.tsx:dispatchMenu', 'hooks/panel/index.tsx:dispatchReview','hooks/panel/index.tsx:runJson', 'hooks/panel/index.tsx:settlePress'];
+  const want = ['hooks/panel/index.tsx:dispatchMenu', 'hooks/panel/index.tsx:dispatchReview','hooks/panel/index.tsx:runJson', 'hooks/panel/index.tsx:writeNote'];
   if (JSON.stringify(runs) !== JSON.stringify(want)) bad.push(`$.process.run is called from ${JSON.stringify(runs)}; expected exactly ${JSON.stringify(want)}`);
 
   // 2. The launcher's pieces appear only where the chain says.
@@ -157,23 +159,41 @@ function analyze(files) {
   const okMember = members.length === 1 && members[0].f === 'hooks/panel/view.tsx' && /<Button key="review".*onPress=\{act\.review\}/.test(members[0].orig);
   if (!okMember) bad.push(`a \`.review\` member is used in ${JSON.stringify(where(members))}; only view.tsx's Button keyed review may (onPress={act.review})`);
 
-  // 3b. The settle write (the second and last): `belay memory held settle <id> --archive|--release|--reoffer --reason <x> --json [--data d]`.
-  // settleArgs (held.ts) builds exactly that array, settlePress (index.tsx) is its one caller and runs it, acts() has the one handler that calls
-  // settlePress, and view.tsx's SettleRow has the one Button that calls act.settle. Nothing else names any of them.
+  // 3b. The writes on a held note: `belay memory held settle <id> --archive|--release|--reoffer --reason <x> --json [--data d]`, and the two of 3d.
+  // settleArgs (held.ts) builds exactly that array, settlePress (index.tsx) is its one caller and hands it to writeNote, which runs it; acts() has the one
+  // handler that calls settlePress, and view.tsx's SettleRow has the one Button that calls act.settle. Nothing else names any of them.
   const held = info['hooks/panel/held.ts'];
   if (!held || !/export const settleArgs = \(action: SettleAction, id: string, reason: string\): string\[\] => \['memory', 'held', 'settle', id, `--\$\{action\}`, '--reason', reason, '--if-awaiting'\]\s*\n/.test(held.text)) bad.push('settleArgs in hooks/panel/held.ts is not exactly the literal settle argv');
   const sa = refs(/\bsettleArgs\b/g).filter((r) => !/^\s*import\b/.test(r.line) && !/^\s*(?:export\s+)?(?:async\s+)?(?:function|const)\s+settleArgs\b/.test(r.line));
-  if (JSON.stringify(where(sa)) !== JSON.stringify(['hooks/panel/index.tsx:settlePress']) || !sa.every((r) => /\$\.process\.run\(argvFor\(r\.cli, settleArgs\(action, id, reason\), watch\.dataDir\), \{ timeoutMs: START_TIMEOUT_MS, \.\.\.\(cwd \? \{ cwd \} : \{\}\) \}\)/.test(r.orig))) bad.push(`settleArgs is used in ${JSON.stringify(where(sa))}; only settlePress may run it, as argvFor(r.cli, settleArgs(action, id, reason), watch.dataDir)`);
-  // 3c. No second declaration of the argv builders: exactly one `settleArgs` (held.ts) and one `argvFor` (fetch.ts) exist in the whole mod, at the top level or
-  // as a local, and index.tsx imports each from its file. `r` in both write chains comes from `await resolveCli($, watch)` and is never changed.
+  if (JSON.stringify(where(sa)) !== JSON.stringify(['hooks/panel/index.tsx:settlePress']) || !sa.every((r) => /^\s*await writeNote\(\$, watch, r\.cli, id, null, settleArgs\(action, id, reason\)\)\s*$/.test(r.orig))) bad.push(`settleArgs is used in ${JSON.stringify(where(sa))}; only settlePress may, as writeNote($, watch, r.cli, id, null, settleArgs(action, id, reason))`);
+  // 3d. A note given to the orchestrator, and its decision taken back: `belay memory held settle <id> --orchestrator --if-awaiting` and `belay memory held undo <id>`.
+  // askArgs (held.ts) builds exactly these two, askPress (index.tsx) is its one caller, the `confirmNote` handler of acts() the one caller of askPress, and
+  // view.tsx's one Button keyed confirm-note the one press of it. The question it answers is opened by askNote alone.
+  if (!held || !/export const askArgs = \(k: AskKind, id: string\): string\[\] => \(k === 'undo' \? \['memory', 'held', 'undo', id\] : \['memory', 'held', 'settle', id, '--orchestrator', '--if-awaiting'\]\)\s*\n/.test(held.text)) bad.push('askArgs in hooks/panel/held.ts is not exactly the two literal argvs');
+  const aa = refs(/\baskArgs\b/g).filter((r) => !/^\s*import\b/.test(r.line) && !/^\s*(?:export\s+)?(?:async\s+)?(?:function|const)\s+askArgs\b/.test(r.line));
+  if (JSON.stringify(where(aa)) !== JSON.stringify(['hooks/panel/index.tsx:askPress']) || !aa.every((r) => /^\s*said = await writeNote\(\$, watch, r\.cli, ask\.id, ask\.kind, askArgs\(ask\.kind, ask\.id\)\)\s*$/.test(r.orig))) bad.push(`askArgs is used in ${JSON.stringify(where(aa))}; only askPress may, as writeNote($, watch, r.cli, ask.id, ask.kind, askArgs(ask.kind, ask.id))`);
+  const ap = refs(/\baskPress\b/g).filter((r) => !/function\s+askPress/.test(r.line));
+  if (JSON.stringify(where(ap)) !== JSON.stringify(['hooks/panel/index.tsx:acts']) || !ap.every((r) => /^\s*confirmNote:\s*\(\)\s*=>\s*\{\s*void askPress\(\$\)\s*\},?\s*$/.test(r.line))) bad.push(`askPress is named in ${JSON.stringify(where(ap))}; only the \`confirmNote\` handler of acts() may call it`);
+  const am = refs(/\.\s*confirmNote\b/g);
+  if (!(am.length === 1 && am[0].f === 'hooks/panel/view.tsx' && am[0].owner === 'Held' && /<Button key="confirm-note".*onPress=\{act\.confirmNote\}/.test(am[0].orig))) bad.push(`a \`.confirmNote\` member is used in ${JSON.stringify(where(am))}; only Held's Button keyed confirm-note may (onPress={act.confirmNote})`);
+  // writeNote runs what it is given, so its callers are exactly the two above, and it has one $.process.run, of its own unchanged arguments.
+  const wn = refs(/\bwriteNote\b/g).filter((r) => !/function\s+writeNote/.test(r.line));
+  if (JSON.stringify(where(wn)) !== JSON.stringify(['hooks/panel/index.tsx:askPress', 'hooks/panel/index.tsx:settlePress'])) bad.push(`writeNote is named in ${JSON.stringify(where(wn))}; only settlePress and askPress may call it, once each`);
+  const wi = di ? di.its.findIndex((it) => it.name === 'writeNote') : -1;
+  const wcode = wi < 0 ? '' : di.code.slice(di.its[wi].start, di.its[wi + 1] ? di.its[wi + 1].start : undefined);
+  if (!/\(\$: Host, watch: BelayPanelWatch, cli: string\[\], id: string, asked: AskKind \| null, args: string\[\]\)/.test(wcode)
+    || (wcode.match(/\$\.process\.run\(/g) || []).length !== 1 || !/\$\.process\.run\(argvFor\(cli, args, watch\.dataDir\), \{ timeoutMs: START_TIMEOUT_MS, \.\.\.\(cwd \? \{ cwd \} : \{\}\) \}\)/.test(wcode)
+    || (wcode.match(/\bargs\b/g) || []).length !== 2 || (wcode.match(/\bcli\b/g) || []).length !== 2) bad.push('writeNote: it does not run exactly argvFor(cli, args, watch.dataDir), once, with cli and args as they were given');
+  // 3c. No second declaration of the argv builders: exactly one `settleArgs` and one `askArgs` (held.ts) and one `argvFor` (fetch.ts) exist in the whole mod, at the top level or
+  // as a local, and index.tsx imports each from its file. `r` in every write chain comes from `await resolveCli($, watch)` and is never changed.
   const declOf = (name) => { const out = []; for (const [f, o] of Object.entries(info)) for (const m of o.code.matchAll(new RegExp(`\\b(?:function|const|let|var|class)\\s+${name}\\b|[({,]\\s*${name}\\s*[:=)]`, 'g'))) out.push(`${f}:${ownerOf(o.its, m.index)}`); return out; };
-  for (const [name, file] of [['settleArgs', 'hooks/panel/held.ts'], ['argvFor', 'hooks/panel/fetch.ts']]) {
+  for (const [name, file] of [['settleArgs', 'hooks/panel/held.ts'], ['askArgs', 'hooks/panel/held.ts'], ['argvFor', 'hooks/panel/fetch.ts']]) {
     const d = declOf(name);
     if (d.length !== 1 || !d[0].startsWith(`${file}:`)) bad.push(`${name} is declared in ${JSON.stringify(d)}; exactly one declaration, in ${file}, is allowed`);
-    const mod = name === 'settleArgs' ? './held' : './fetch';
+    const mod = file.endsWith('held.ts') ? './held' : './fetch';
     if (!info['hooks/panel/index.tsx'] || !new RegExp(`import\\s*(?:type\\s*)?\\{[^}]*\\b${name}\\b[^}]*\\}\\s*from\\s*'${mod.replace('.', '\\.')}'`).test(info['hooks/panel/index.tsx'].text)) bad.push(`hooks/panel/index.tsx does not import ${name} from '${mod}'`);
   }
-  for (const [fn, o] of [['dispatchReview', info['hooks/panel/index.tsx']], ['settlePress', info['hooks/panel/index.tsx']]]) {
+  for (const [fn, o] of [['dispatchReview', info['hooks/panel/index.tsx']], ['settlePress', info['hooks/panel/index.tsx']], ['askPress', info['hooks/panel/index.tsx']]]) {
     if (!o) continue;
     const at = o.its.findIndex((it) => it.name === fn);
     const body = at < 0 ? '' : o.code.slice(o.its[at].start, o.its[at + 1] ? o.its[at + 1].start : undefined);
@@ -190,10 +210,10 @@ function analyze(files) {
   // The confirm button is the only way to settlePress: one `.commit` member in the whole mod, SettleRow's Button keyed commit.
   const cm = refs(/\.\s*commit\b/g);
   if (!(cm.length === 1 && cm[0].f === 'hooks/panel/view.tsx' && cm[0].owner === 'SettleRow' && /<Button key=\{`commit:\$\{n\.id\}`\}.*onPress=\{\(\) => act\.commit\(n\.id\)\}/.test(cm[0].orig))) bad.push(`a \`.commit\` member is used in ${JSON.stringify(where(cm))}; only SettleRow's Button keyed commit may (onPress={() => act.commit(n.id)})`);
-  // M2. `commit` and `review` are the two handlers that reach a write. As identifiers they appear only in the Act type, in the acts() lines and as the one
-  // `.member` of each pinned Button; as string literals `commit` never appears and `review` only where check 6 allows; and an Act is never destructured,
+  // M2. `commit`, `review` and `confirmNote` are the handlers that reach a write. As identifiers they appear only in the Act type, in the acts() lines and as the
+  // one `.member` of each pinned Button; as string literals `commit` and `confirmNote` never appear and `review` only where check 6 allows; and an Act is never destructured,
   // indexed by name, spread or enumerated (Object.values/entries/keys/assign over it).
-  for (const name of ['commit', 'review']) {
+  for (const name of ['commit', 'review', 'confirmNote']) {
     const decl = new RegExp(String.raw`^\s*${name}:\s*\(`);
     const handler = new RegExp(String.raw`^\s*${name}:\s*(?:\(\)|id)\s*=>\s*\{`);
     for (const r of refs(new RegExp(String.raw`\b${name}\b`, 'g'))) {
@@ -209,8 +229,9 @@ function analyze(files) {
     for (const m of o.code.matchAll(/\bfor\s*\([^)]*\bin\s+(?:[\w$]+\s*\.\s*)*acts?\b/g)) bad.push(`${f}:${ownerOf(o.its, m.index)}: for...in over an Act`);
     if (/[\w$]\\u(?:[0-9a-fA-F]|\{)|\\u(?:[0-9a-fA-F]{4}|\{[0-9a-fA-F]+\})[\w$]/.test(o.code.replace(/\[[^\]\n]*\]/g, ''))) bad.push(`${f}: a \\u escape in code (an identifier spelled by escape would hide a handler name)`);
     for (const m of o.code.matchAll(/\$\s*\.\s*state\b/g)) bad.push(`${f}:${ownerOf(o.its, m.index)}: $.state is used; the panel reaches its state only through the atoms (read/update)`);
-    for (const l of o.lits) if (l.text === '--if-awaiting' && !(f === 'hooks/panel/held.ts' && ownerOf(o.its, l.at) === 'settleArgs')) bad.push(`${f}:${ownerOf(o.its, l.at)}: the string "--if-awaiting" appears outside settleArgs`);
-    for (const l of o.lits) if (l.text === 'commit') bad.push(`${f}:${ownerOf(o.its, l.at)}: the string "commit" appears (an Act handler reached by name)`);
+    for (const l of o.lits) if (l.text === '--if-awaiting' && !(f === 'hooks/panel/held.ts' && ['settleArgs', 'askArgs'].includes(ownerOf(o.its, l.at)))) bad.push(`${f}:${ownerOf(o.its, l.at)}: the string "--if-awaiting" appears outside settleArgs and askArgs`);
+    for (const l of o.lits) if (l.text === 'commit' || l.text === 'confirmNote') bad.push(`${f}:${ownerOf(o.its, l.at)}: the string "${l.text}" appears (an Act handler reached by name)`);
+    for (const l of o.lits) if (l.text === '--orchestrator' && !(f === 'hooks/panel/held.ts' && ownerOf(o.its, l.at) === 'askArgs')) bad.push(`${f}:${ownerOf(o.its, l.at)}: the string "--orchestrator" appears outside askArgs`);
     for (const m of o.code.matchAll(/\bObject\s*\.\s*(?:values|entries|keys|getOwnPropertyNames|getOwnPropertyDescriptors|assign|fromEntries)\s*\(\s*(?:[\w$]+\s*\.\s*)*acts?\b|\.\.\.\s*acts?\b|\bacts?\s*\[/g)) bad.push(`${f}:${ownerOf(o.its, m.index)}: an Act is enumerated, spread or indexed by name: ${o.text.slice(m.index, m.index + 40).trim()}`);
   }
   // S6. The pending settle is written in two places only: settleStart (stage 'reason', an empty reason) and reasonSubmit (stage 'confirm'); every other write clears it.
@@ -218,6 +239,8 @@ function analyze(files) {
   if (ix) {
     for (const m of ix.text.matchAll(/update\s*\(\s*\$\s*,\s*settleA\s*,(?!\s*\(\s*\)\s*=>\s*null)/g)) { const ow = ownerOf(ix.its, m.index); if (!['settleStart', 'reasonSubmit'].includes(ow)) bad.push(`hooks/panel/index.tsx:${ow}: settleA is written with a value outside settleStart and reasonSubmit`); }
     for (const m of ix.text.matchAll(/stage\s*:\s*['"]confirm['"]/g)) { const ow = ownerOf(ix.its, m.index); if (ow !== 'reasonSubmit') bad.push(`hooks/panel/index.tsx:${ow}: stage 'confirm' is written outside reasonSubmit`); }
+    // The question about a note is opened by askNote and changed by askPress; every other write clears it.
+    for (const m of ix.text.matchAll(/\bask\s*:\s*\{/g)) { const ow = ownerOf(ix.its, m.index); if (!['askNote', 'askPress'].includes(ow)) bad.push(`hooks/panel/index.tsx:${ow}: a question about a note is written outside askNote and askPress`); }
     const at = ix.its.findIndex((it) => it.name === 'settleStart');
     const st = at < 0 ? '' : ix.text.slice(ix.its[at].start, ix.its[at + 1] ? ix.its[at + 1].start : undefined);
     if (!/update\s*\(\s*\$\s*,\s*settleA\s*,\s*\(\s*\)\s*=>\s*\(\s*\{\s*id\s*,\s*action\s*,\s*stage\s*:\s*['"]reason['"]\s*,\s*reason\s*:\s*(?:''|"")\s*,\s*title\s*:\s*listed\.title\s*,/.test(st)) bad.push("settleStart does not write stage 'reason' with an empty reason");
@@ -231,7 +254,7 @@ function analyze(files) {
     for (const l of o.lits) {
       if (!['settle', 'held'].includes(l.text)) continue;
       const owner = ownerOf(o.its, l.at);
-      if (f === 'hooks/panel/held.ts' && owner === 'settleArgs') continue;
+      if (f === 'hooks/panel/held.ts' && ['settleArgs', 'askArgs'].includes(owner)) continue; // both pinned whole above
       if (f === 'hooks/panel/index.tsx' && (owner === 'fetchSnapshot' || owner === 'AWAITING_READ') && l.text === 'held') continue;
       if (/key=\s*$|startsWith\(\s*$/.test(o.text.slice(Math.max(0, l.at - 14), l.at))) continue;
       bad.push(`${f}:${owner}: the string ${JSON.stringify(l.text)} appears outside the settle argv and the awaiting read`);
@@ -240,7 +263,7 @@ function analyze(files) {
 
   // 4. Nothing outside the panel names the chain, and no module crosses between the wake and the panel.
   for (const [f, o] of Object.entries(info)) {
-    if (!f.startsWith('hooks/panel/') && /\b(dispatchReview|reviewPress|REVIEW_ARGS|START_FLAG|RUN_FLAG|settlePress|settleArgs)\b/.test(o.code)) bad.push(`${f} names the review launcher or the settle writer`);
+    if (!f.startsWith('hooks/panel/') && /\b(dispatchReview|reviewPress|REVIEW_ARGS|START_FLAG|RUN_FLAG|settlePress|settleArgs|askPress|askArgs|writeNote)\b/.test(o.code)) bad.push(`${f} names the review launcher or the settle writer`);
     if (!f.startsWith('hooks/panel/') && /\b(dispatchMenu|memPress|memAct|writeArgv|routingWrites)\b/.test(o.code)) bad.push(`${f} names the Memory menu's write chain`);
     const imports = [...o.text.matchAll(/(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)].map((m) => m[1]);
     if (f.startsWith('hooks/wake/') && imports.some((p) => /panel/.test(p))) bad.push(`${f} imports from the panel: ${imports.filter((p) => /panel/.test(p)).join(', ')}`);
