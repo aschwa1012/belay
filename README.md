@@ -107,7 +107,7 @@ belay run --interactive
 ```
 
 1. **`belay init`** writes `belay.config.json` with a notes project named after your git remote or folder, and creates `.belay\`. In a terminal it asks whether to download the embedding model. `--gitignore` adds `.belay/` to your `.gitignore`. Commit `belay.config.json` and `.gitignore` before your first run; never commit `.belay\`.
-2. **`belay doctor`** checks the config, the repository, Claude Code, the model and the store. Before the first run it says `ready to run`, or `not ready to run` and names what needs action. A missing Codex is listed but does not stop a run.
+2. **`belay doctor`** checks Node.js, the config, the repository, Claude Code, the model and the store. Before the first run it says `ready to run`, or `not ready to run` and names what needs action. A missing Codex is listed but does not stop a run.
 3. **`belay run --interactive`** needs no spec file and no copied prompt. Use a repository you are happy for agents to change, and commit what the workers should see first: each task's worktree is cut from your last commit.
 
 [INSTALL.md](INSTALL.md) is the full guide, with what each command prints, updating, uninstalling and troubleshooting. Read [CHANGELOG.md](CHANGELOG.md) before you upgrade.

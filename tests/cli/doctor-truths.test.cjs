@@ -55,6 +55,15 @@ test('a config that a run refuses is not ready to run, and doctor gives the reas
   assert.match(doctor(project(t)), /^ready to run/);
 });
 
+test('a Node.js older than package.json asks for is an error row and said at the top; it does not make the project "not ready"', (t) => {
+  const { nodeCheck, topLines } = require('../../src/cli/cmd-doctor.cjs');
+  const floor = require('../../package.json').engines.node.replace(/^>=/, '');
+  assert.deepStrictEqual([nodeCheck('22.12.0').verdict, nodeCheck(floor).verdict, nodeCheck('99.0.0').verdict], ['error', 'ok', 'ok']);
+  assert.ok(nodeCheck('22.12.0').evidence.includes(`needs ${floor} or later`));
+  assert.deepStrictEqual(topLines([nodeCheck('22.12.0')], 'in_use', []), ['check first: node-version (see below)']);
+  assert.strictEqual(rowOf(project(t), 'node-version').version, process.versions.node);
+});
+
 test('no git name and email is said at the top; one set anywhere git reads, or behind an include, is not', (t) => {
   const p = project(t);
   const out = doctor(p);
