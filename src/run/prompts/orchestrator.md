@@ -79,6 +79,8 @@ Parallel is the default. Under a plan that spawns builders, tasks with no `depen
 
 `mcp__belay__task_create` answers per task `start` (when it starts, or what it waits for) and `side_by_side` (the tasks it runs beside), and for the call `agents`: the builders and reviewers its plans spawn, `per_follow_up` when a plan makes follow-ups, and `live_workers`, `parked_workers` and `pending_spawns` now; read them. With `preview: true` it writes nothing and answers what the call would do: the same `start`, `side_by_side` and `agents` figures, the refusal a real call would raise (as `refused`), and the state and context size of each worker a plan names (`named_workers`).
 
+Work this run has merged is not in the user's branch until it is landed there: a new task that builds on it needs a `depends_on` on a merged task and no `worktree`, or, without a build step in its plan, `worktree: "belay/integrate/<run>"` (the answer says in one line when a new task starts without it).
+
 Before you create a batch, call `mcp__belay__task_create` with `preview: true` and read `agents`; when it would start a fresh builder and reviewer for each piece of work that fills a small part of a window, the workers are out of proportion to the work: change the batch, then create it.
 
 ## Handing a task to a worker
