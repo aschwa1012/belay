@@ -16,6 +16,7 @@ const USAGE = {
     + '       belay worktree remove <task-id> [--force] [--delete-branch]\n'
     + '       belay worktree remove --integration <id> [--force] [--take-over]\n'
     + '       belay worktree merge <task-id>... [--into <branch>] [--base <ref>] [--no-evaluate] [--take-over]\n'
+    + '         without --into: the branch of the run the tasks belong to, belay/integrate/<run id>\n'
     + '       belay worktree prune [--run <id>] [--landed-on <ref>] [--yes] [--drop-pins]\n',
   worktrees: 'usage: belay worktrees [run-id] [--all] [--data <dir>] [--json]\n',
 };
@@ -87,7 +88,8 @@ function skippedLines(r, who) {
     if (v.state === 'refuted') return `refuted by ${who.get(v.review_id) || `review ${v.review_id}`}`;
     return 'review not decided';
   };
-  const ranRunChecks = (r.checks || []).some((c) => c.run_level);
+  const forRun = !!r.checks && !!r.run_id && r.into_branch === `belay/integrate/${r.run_id}`; // made for the run: its merge checks ran with these, if it names any
+  const ranRunChecks = forRun || (r.checks || []).some((c) => c.run_level);
   return [`  review at merge: ${landed.map((m) => `${m.task_id} ${word(m)}`).join('; ')}`, ...(ranRunChecks ? [] : ["  the run's merge checks were not run"])];
 }
 
@@ -167,6 +169,23 @@ function pruneText(r) {
   return lines.join('\n') + '\n';
 }
 
+// Where a hand merge goes and which run it acts for: -> { into?, for_run? } | { error }. Without --into it is the branch of the run the tasks belong
+// to. A run's own branch, named or not, is merged for that run, so its plan, its merge checks and its end count the merge as the run's.
+async function mergeTarget(core, ids, into) {
+  if (into) {
+    const m = /^belay\/integrate\/(.+)$/.exec(into);
+    return m && (await core.run.list({})).runs.some((r) => r.id === m[1]) ? { into, for_run: m[1] } : { into };
+  }
+  const of = new Map(); // run id -> its tasks among these
+  for (const id of ids) { const run = (await core.task.get({ task_id: id })).run_id; of.set(run, [...(of.get(run) || []), id]); }
+  if (of.size > 1) {
+    const each = [...of].map(([run, tasks]) => `${tasks.join(', ')} of run ${run} (--into belay/integrate/${run})`);
+    return { error: `these tasks belong to ${of.size} runs: ${each.join('; ')}. Merge each run's tasks in a command of their own, or name one branch for all with --into; nothing was merged` };
+  }
+  const [run] = of.keys();
+  return { into: `belay/integrate/${run}`, for_run: run };
+}
+
 async function write(ctx, core) {
   const p = parse(ctx.argv.slice(1));
   if (p.error) return usageError('worktree', p.error);
@@ -198,8 +217,10 @@ async function write(ctx, core) {
     }
     if (sub === 'merge') {
       if (!rest.length) return usageError('worktree', 'merge needs at least one task id');
+      const target = await mergeTarget(core, rest, opts.into);
+      if (target.error) return usageError('worktree', target.error);
       let row = await core.integration.merge({
-        task_ids: rest, ...(opts.into ? { into: opts.into } : {}), ...(opts.base ? { base: opts.base } : {}), ...(opts['no-evaluate'] ? { evaluate: false } : {}), ...(opts['take-over'] ? { take_over: true } : {}),
+        task_ids: rest, ...target, ...(opts.base ? { base: opts.base } : {}), ...(opts['no-evaluate'] ? { evaluate: false } : {}), ...(opts['take-over'] ? { take_over: true } : {}),
       });
       const prepared = isPrepared(row); // nothing landed, whatever its checks said: exit 1
       // Exit 0: the branch holds the work and nothing the user asked for failed. With --no-evaluate no check was asked for; one that ran anyway still counts.
@@ -232,6 +253,8 @@ async function write(ctx, core) {
     }
     return usageError('worktree', sub === undefined ? 'needs a subcommand: create, remove, merge or prune' : `unknown subcommand ${sub}`);
   } catch (e) {
+    const busy = sub === 'merge' && e.code === 'E_BUSY' && e.detail && e.detail.running_integration; // the core's words are for the orchestrator's tools
+    if (busy) e.message = `another merge into that branch is running (integration ${busy}); nothing was done. Repeat this command once it has ended`;
     return failure('worktree', e);
   }
 }

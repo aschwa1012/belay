@@ -151,6 +151,19 @@ test('the operator sees unchecked and not merged work: in merge output and in be
   assert.deepStrictEqual(ia.elsewhere, [{ into: 'belay/integrate/cli-stop', state: 'merged' }]);
 });
 
+test('without --into a merge goes to the branch of the tasks\' run and is that run\'s; tasks of two runs are refused with the choices', async () => {
+  const a = await doneTask({ 'mine.txt': 'm\n' }, [keep]);
+  const r = await belay(['worktree', 'merge', a.id, '--data', data, '--json'], repo);
+  assert.strictEqual(r.code, 0, r.err);
+  assert.deepStrictEqual([r.json.into_branch, r.json.run_id, r.json.written_by], [`belay/integrate/${a.run_id}`, a.run_id, 'operator']);
+  const other = await openCore({ dataDir: data, caller: { ...callerFor('orchestrator'), run_id: 'cli-stop' }, embed: false });
+  let b;
+  try { b = await other.task.create({ spec: 'other run' }); } finally { await other.close(); }
+  const both = await belay(['worktree', 'merge', a.id, b.id, '--data', data], repo);
+  assert.strictEqual(both.code, 2, both.err);
+  assert.ok(both.err.includes(`--into belay/integrate/${a.run_id}`) && both.err.includes('--into belay/integrate/cli-stop'), both.err);
+});
+
 test('a merge into the checked-out branch exits 1, says the branch did not move, and its landing command works', async () => {
   const t = await doneTask({ 'landed.txt': 'l\n' }, [keep]);
   const head = git(repo, 'rev-parse', 'main');

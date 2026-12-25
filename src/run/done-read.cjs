@@ -27,7 +27,7 @@ function derive({ all, integrations, steps }, answer) {
   const work = tasks.filter((t) => !isReview(t) && !t.repairs && !t.follows_up && PW.policyOf(t, byId));
   const integrates = work.some((t) => (PW.policyOf(t, byId) || {}).integrate);
   const own = `belay/integrate/${runId}`;
-  const newest = integrations.filter((i) => i.run_id === runId && i.into_branch === own).reduce((a, b) => (!a || Number(b.began_seq ?? b.seq) > Number(a.began_seq ?? a.seq) ? b : a), null);
+  const newest = require('./hand-merge.cjs').newestOf(integrations, runId); // the row the done wake read
   const shouldFix = DONE.shouldFixOf(all, tasks, byId, true);
   const mine = Array.isArray(answer.workers) ? answer.workers.filter((w) => w.run_id === runId) : null;
   const WC = require('../core/worker-cost.cjs');
