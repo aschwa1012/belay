@@ -116,10 +116,13 @@ function parseSpec(specPath, cwd, opts = {}) {
 
   const found = opts.found || C.discover(cwd);
   if (found.found && found.parse_error) return { error: `refusing to start: ${found.parse_error}` }; // its memory and agents defaults cannot be read
+  const names = require('./config-keys.cjs').check(found, spec, KNOWN_KEYS, { interactive: !!opts.interactive || spec.mode === 'interactive' }); // what the config holds that no run reads
+  if (names.error) return { error: names.error };
   const agents = AD.fromConfig(found);
   if (agents.error) return { error: agents.error };
   const levers = parseLevers(spec, { timeoutMs: numeric.timeout_ms, projectDir: found.found ? found.dir : C.writeDirOf(cwd), config: found.found ? { path: found.path, memory: found.config.memory, run: found.config.run } : null }); // ADR 0031 decisions 3 and 5
   if (levers.error) return { error: levers.error };
+  if (names.warning) levers.warnings = [...(levers.warnings || []), names.warning];
   const landedOn = require('./landed-on.cjs').resolve(spec, found);
   if (landedOn.error) return { error: landedOn.error };
   const modeKeys = RI.parseModeKeys(spec); // ADR 0037 decision 1
