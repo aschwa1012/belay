@@ -39,6 +39,9 @@ test('the config run block over the shipped plan, the spec over both field by fi
   assert.strictEqual(both.policy_source, 'spec + /p/belay.config.json + belay default');
   const off = parseLevers({ policy: null }, c);
   assert.deepStrictEqual([off.policy_default, off.policy_source], [undefined, 'spec (off)']);
+  const cfgOff = parseLevers({}, cfg({ policy: null }));
+  assert.deepStrictEqual([cfgOff.policy_default, cfgOff.policy_source], [undefined, '/p/belay.config.json (off)']);
+  assert.deepStrictEqual(parseLevers({ policy: PLAN }, cfg({ policy: null })).policy_default, SHIPPED, 'a spec that states a plan turns it on again');
 });
 
 test('a plan v1 does not accept is a usage error naming where it was written', () => {
