@@ -58,6 +58,13 @@ test('a batch item carries its own plan and takes the default as a single task d
   assert.deepStrictEqual(by['pt-b2'].policy, DEFAULT);
 });
 
+test('policy: null is no plan on a batch item and in a preview too', async () => {
+  const batch = { tasks: [{ id: 'pt-n1', spec: 'a', acceptance: PASS, policy: null }, { id: 'pt-n2', spec: 'b', acceptance: PASS }] };
+  assert.strictEqual((await orch.task.create({ preview: true, ...batch.tasks[0] })).tasks[0].plan, null);
+  const out = await orch.task.create({ ...batch, policy: null }); // null beside `tasks` is still an absent field, not a refusal
+  assert.deepStrictEqual(out.tasks.map((t) => [t.policy, t.policy_rev]), [[null, null], [DEFAULT, 1]]);
+});
+
 test('a fix task and a review task do not take the default', async () => {
   const w = await orch.task.create({ id: 'pt-work', spec: 'work', acceptance: PASS });
   const fix = await orch.task.create({ id: 'pt-fix', spec: 'fix', acceptance: PASS, repairs: w.id });

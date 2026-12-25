@@ -34,7 +34,11 @@ function budget() {
 
 const DRY = Object.freeze({ dry: true }); // thrown inside the dry run's transaction so it rolls back
 
+// One task's fields: null is absent, except for `policy`, where null says that the task has no plan (policy-plan.cjs forCreate).
+const fieldsOf = (t) => ({ ...W.present(t), ...(t.policy === null ? { policy: null } : {}) });
+
 function items(args, ctx = null) {
+  const given = args;
   args = W.present(args);
   const isAmend = (a) => a.amend !== undefined && a.amend !== false;
   let list;
@@ -44,9 +48,9 @@ function items(args, ctx = null) {
     if (mixed.length) throw err('E_ARGS', `task.create takes tasks or one task's fields, not both: ${mixed.join(', ')} beside tasks`, { fields: mixed });
     list = args.tasks.map((t) => {
       if (!t || typeof t !== 'object' || Array.isArray(t)) throw err('E_ARGS', 'task.create tasks: each item is an object of task fields');
-      return W.present(t);
+      return fieldsOf(t);
     });
-  } else list = [args];
+  } else list = [fieldsOf(given)];
   const taken = new Set(); // the ids this call derived, so two items of one work do not choose one name
   let out;
   try {
