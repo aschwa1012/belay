@@ -61,7 +61,9 @@ function defaultSpec(refs, judged, original, E) {
   const said = given.map(({ r, detail, covered, sc }, i) => `${refs.length > 1 ? `Review ${r.id} said` : 'The reviewer said'}: ${detail.summary || '(no summary)'}${NL}${FS.header(r, covered, judged, sc)}${quotes[i] ? `Findings:${NL}${quotes[i]}` : ''}`.replace(/\n+$/, ''));
   const ask = `original ask, task ${original.id}, quoted in full below`;
   const work = original.id === judged.id ? `(${ask})` : `(a fix of task ${original.id}; ${ask})`;
-  return `Fix the blocking findings of review ${refs.map((r) => r.id).join(', ')} on task ${judged.id} ${work}.\n${said.join('\n')}${inFull(original)}`;
+  // The should-fix findings go with the blocking ones, while the builder has the work in hand: left for later, each costs a task and a review of its own.
+  const rule = 'Mend every blocking finding, and the should-fix findings with them. Leave a should-fix finding only if it needs files outside this task, a decision that is not yours, or a much larger change; say in your hand-back which you left and why. A note asks for nothing.';
+  return `Fix the findings of review ${refs.map((r) => r.id).join(', ')} on task ${judged.id} ${work}. ${rule}\n${said.join('\n')}${inFull(original)}`;
 }
 
 // ADR 0060 decision 5: the refutations of the judged task that no fix answers yet (a fix not cancelled whose answers name it),
