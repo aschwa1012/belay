@@ -13,6 +13,17 @@ const { ROOT, CLI, sandbox, cleanup } = require('./stop-helpers.cjs');
 
 const receipts = (dataDir, json) => spawnSync(process.execPath, [CLI, 'receipts', 'run-sr', '--data', dataDir, ...(json ? ['--json'] : [])], { cwd: ROOT, windowsHide: true, encoding: 'utf8' });
 
+test('a long run of text with no place to break is printed whole over several lines, no character twice', async () => {
+  const dir = sandbox(), dataDir = `${dir}/.belay`;
+  const long = Array.from({ length: 35 }, (_, i) => `n${String(i).padStart(3, '0')}`).join('');
+  try {
+    const core = await openCore({ dataDir, caller: { role: 'orchestrator', run_id: 'run-sr', pid: process.pid } });
+    try { await core.run.attach({ adapter_pid: process.pid }); core.owner.engine.store.p("INSERT INTO integration(id, run_id, state, into_branch, checks, written_at, written_by) VALUES ('i1', 'run-sr', 'evaluated', 'b', ?, 1, 'orchestrator')").run(JSON.stringify([{ source: 'integrate', argv: ['node', long] }])); } finally { await core.shutdownOwner(); await core.close(); }
+    const { stdout } = receipts(dataDir, false);
+    assert.ok(stdout.replace(/\n {4}/g, '').includes(long), stdout);
+  } finally { cleanup(dir); }
+});
+
 test('receipts shows the surface line and --json the whole object, only for a worker that has one', async () => {
   const dir = sandbox();
   const dataDir = `${dir}/.belay`;
