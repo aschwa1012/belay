@@ -239,6 +239,17 @@ test('the worker settings file disables every plugin named in the user settings,
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('the user settings file is the one in CLAUDE_CONFIG_DIR, which a launch passes on, and the one in the home folder without it', () => {
+  const saved = process.env.CLAUDE_CONFIG_DIR;
+  try {
+    process.env.CLAUDE_CONFIG_DIR = 'D:\\cfg';
+    assert.equal(L.userSettingsPath(), 'D:/cfg/settings.json');
+    assert.equal(L.buildEnv(process.env).CLAUDE_CONFIG_DIR, 'D:\\cfg', 'the agent looks in the same folder');
+    delete process.env.CLAUDE_CONFIG_DIR;
+    assert.equal(L.userSettingsPath(), L.fwd(path.join(os.homedir(), '.claude', 'settings.json')));
+  } finally { if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = saved; }
+});
+
 test('writeWorkerFiles puts mcp.json and settings.json beside the worker', () => {
   const dir = tmp();
   const userSettings = path.join(dir, 'user-settings.json');

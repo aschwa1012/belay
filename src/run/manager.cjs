@@ -60,7 +60,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
   const exeFor = (s) => (s === 'codex' ? paths.codexExe || L.codexExe() : paths.claudeExe || L.claudeExe());
   const mcpSource = paths.mcpBinary || paths.mcpServer || null;
   const mcpPath = mcpSource ? L.fwd(path.resolve(mcpSource)) : L.mcpServerPath();
-  const settingsSource = paths.userSettings || null; // ~/.claude/settings.json unless overridden
+  const settingsSource = paths.userSettings || null; // null: the user's own (launch.cjs userSettingsPath)
 
   const workers = new Map();
   const pendingIds = new Set(); // ids reserved by a spawn still asking its task (ADR 0030)
