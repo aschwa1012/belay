@@ -21,4 +21,15 @@ function createEstimator({ core, runId, orchestratorDir, projectsRoot }) {
   };
 }
 
-module.exports = { createEstimator };
+// What the interactive session of the life that is over cost, read as a run is carried on: before the attach, while the launch marker and the run row are still that
+// life's. Its transcript is finished then, after an orderly end and after a crash alike; the guard's own figure is from its last check and misses the turns since.
+// -> { epoch (of that life's last row), usd }, or null: a headless life, a new run, or a transcript that is gone or has nothing priced.
+async function lastSession({ core, runId, orchestratorDir }) {
+  try {
+    const { run } = await core.run.get();
+    const e = run && await createEstimator({ core, runId, orchestratorDir })();
+    return e && e.priced ? { epoch: run.epoch, usd: e.usd } : null;
+  } catch { return null; } // the budget record's own figure stands
+}
+
+module.exports = { createEstimator, lastSession };

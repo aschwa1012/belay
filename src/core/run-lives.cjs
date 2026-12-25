@@ -6,7 +6,10 @@
 //   reported   the row its end wrote (orch_cost_usd, that orchestrator alone), when it finished a turn;
 //   reported   else (it died, so no end wrote one) the budget record of a run with a limit. That record is CUMULATIVE (base + last: every life the guard knew),
 //              so it replaces the sum so far when it is larger and is never added to it;
-//   estimated  else an interactive session's estimate in the budget record. A record carried unchanged into the next life is known by its `at` and counted once;
+//   estimated  else what the next start of the run read from the interactive session's finished transcript: `earlier_estimates` in the present row's budget record,
+//              by the epoch of the life's last row (run-orch-cost.cjs lastSession, budget-guard.cjs loadAttach);
+//   estimated  else the estimate the life's own budget record held, which can be older than its last turns. A record carried unchanged into the next life is
+//              known by its `at` and counted once;
 //   unknown    else. Never $0.
 
 const parse = (v) => { if (typeof v !== 'string') return v || null; try { return JSON.parse(v); } catch { return null; } };
@@ -31,13 +34,16 @@ function livesOf(rows) {
 
 // `finals`: the last row of each earlier life, oldest first -> null when there is none, else { sessions, usd (reported), estimated_usd (or null), unknown (lives
 // with no figure), at_least }. The two dollar figures are of different lives, so a reader may add them, and must then call the sum an estimate.
-function earlierOf(finals) {
+// `present`: the run's newest row, whose record holds what was read of the earlier sessions.
+function earlierOf(finals, present) {
   if (!finals || !finals.length) return null;
+  const read = (parse(present && present.budget) || {}).earlier_estimates || {};
   let usd = 0, estimated = null, unknown = 0, atLeast = false, seenAt = null;
   for (const r of finals) {
     const o = (parse(r.budget) || {}).orchestrator || {};
     if (r.orch_cost_usd != null && Number(r.orch_turns) > 0) { usd += Number(r.orch_cost_usd); if (!CLEAN_END.test(r.exit_reason || '')) atLeast = true; }
     else if (o.counted === true && num(o.base) + num(o.last) > usd) { usd = num(o.base) + num(o.last); atLeast = true; }
+    else if (Number.isFinite(read[r.epoch])) { estimated = (estimated || 0) + read[r.epoch]; atLeast = true; }
     else if (o.estimate === true && o.priced !== false && Number.isFinite(o.usd) && o.at !== seenAt) { estimated = (estimated || 0) + o.usd; atLeast = true; }
     else { unknown += 1; atLeast = true; }
     if (o.estimate === true) seenAt = o.at;
@@ -47,7 +53,7 @@ function earlierOf(finals) {
 
 const lastOf = (life) => life[life.length - 1];
 // From run.get's `epochs`: the lives before the present one; `all`: every life, before a new one is attached.
-const earlierFrom = (epochs, { all = false } = {}) => { const lives = livesOf(epochs); return earlierOf((all ? lives : lives.slice(0, -1)).map(lastOf)); };
+const earlierFrom = (epochs, { all = false } = {}) => { const lives = livesOf(epochs); return earlierOf((all ? lives : lives.slice(0, -1)).map(lastOf), (epochs || []).slice(-1)[0]); };
 
 // A stream result line's own time, else that of the line before it (agents-scan.cjs); whether it belongs to the life that began at `since`. The orchestrator's
 // stream file goes on over the lives, so until the new orchestrator ends a turn its newest result line is the one before's.
