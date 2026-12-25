@@ -157,10 +157,17 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
   }
 
 
-  // task_evaluate: the evaluation, then (with the stop_idle_on_done lever) the stop of the worker whose hand-back made it done.
+  // task_evaluate: a Codex worker's hand-back is committed first (handback-commit.cjs), then the evaluation, then (with the stop_idle_on_done lever)
+  // the stop of the worker whose hand-back made it done.
   async function evaluate(args) {
-    const row = await callCore('task.evaluate', args);
     const r = manager();
+    const task = { get: async (a) => callCore('task.get', a), recordCommit: (a) => callCore('task.recordCommit', a) };
+    const cur = args && args.task_id ? await task.get({ task_id: args.task_id }).catch(() => null) : null; // a task that cannot be read: the evaluation itself says why
+    await require('../run/handback-commit.cjs').beforeEvaluate({ task }, cur, async (id) => { // a holder with no worker row (the orchestrator, the operator) commits for itself
+      if (launchedHere(r, id)) return { live: r._worker(id) };
+      try { return { row: await callCore('worker.get', { worker_id: id }) }; } catch { return {}; }
+    });
+    const row = await callCore('task.evaluate', args);
     if (!row || row.state !== 'done' || !r || typeof r.idleStop !== 'function') return row;
     const stop = await r.idleStop(row);
     return stop ? { ...row, idle_stop: stop } : row;
