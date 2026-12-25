@@ -17,7 +17,7 @@ const MOD_NAMES = C.KEY_NAMES.filter((k) => C.KEYS[k].allowed);
 const MEMORY_NAMES = Object.keys(ML.DEFAULTS).map((k) => `memory.${k}`);
 const AGENT_NAMES = AD.AGENT_KEYS.flatMap((t) => AD.fieldsOf(t).map((f) => `agents.${t}.${f}`));
 const EXCLUDE_TEXT = 'a JSON object of lists {"tools":[],"mcp_servers":[],"plugins":[],"instructions":[]} | null (nothing excluded); a type\'s lists add to workers.exclude; pass mode only';
-const CONNECTORS_TEXT = 'comma-separated account connector names, e.g. Gmail,Google Calendar | none | null (unset: a worker type then uses workers.connectors, and workers.connectors then allows none); a worker type\'s list replaces workers.connectors; the headless orchestrator reads only its own; pass mode only';
+const CONNECTORS_TEXT = 'comma-separated account connector names, in quotes, e.g. "Gmail,Google Calendar" | none | null (unset: a worker type then uses workers.connectors, and workers.connectors then allows none); a worker type\'s list replaces workers.connectors; the headless orchestrator reads only its own; pass mode only';
 const HE = require('../core/held-env.cjs'); // pure at load
 const PASS_ENV = 'pass_env';
 const PASS_ENV_TEXT = 'comma-separated names of environment variables, never their values, e.g. STRIPE_TEST_KEY,NPM_TOKEN | none | null (nothing is passed)';
@@ -71,6 +71,29 @@ function defaultOf(key) {
   return built && built[fieldOf(key)] !== undefined ? built[fieldOf(key)] : null;
 }
 
+// A list typed as A,B with no quotes: PowerShell takes the comma for its own list and hands npm's belay.ps1 "A B". A name in these lists never holds
+// white space, so both forms are read. A connector's name may ("Google Calendar"), so there the comma alone separates and storedNote says what was read.
+const listOf = (raw) => (raw === 'none' ? [] : raw.split(/[\s,]+/).filter(Boolean));
+
+// Windows PowerShell 5.1 passes the double quotes of an argument on without escaping them, so the program gets the JSON without them. It also counts a
+// backslashed quote as a quote when it decides whether the argument needs quotes of its own: with white space only inside a name the JSON comes in pieces,
+// with a space after the colon it comes whole. `args`: what came for the value. Returns the words that say what happened, or null when the JSON came whole with quotes.
+function brokenJson(key, args) {
+  if (shape(key).type !== 'exclude' ||!/^\s*\{/.test(args[0])) return null;
+  const unquoted = /^\s*\{\s*[A-Za-z]/.test(args[0]) && !args.some((a) => a.includes('"'));
+  if (!unquoted && args.length < 2) return null;
+  return `the JSON for ${key} reached belay ${unquoted ? 'without its double quotes' : 'in pieces'} (it got ${args.join(' ')}). In Windows PowerShell 5.1, put single quotes round the JSON, a backslash before each double quote and a space after each colon, for example: belay settings ${key} '{\\"mcp_servers\\": [\\"claude.ai Gmail\\"]}'. Or write the key into ${C.CONFIG_NAME} yourself, as plain JSON`;
+}
+
+// The line a write adds when one connector name with a space was read from text with no comma: right for "Google Calendar", wrong for an unquoted Gmail,Slack.
+// The command is given for two words only: with more, belay cannot tell which of them belong together.
+function storedNote(key, raw, value) {
+  if (shape(key).type !== 'connectors' || typeof raw !== 'string' || !Array.isArray(value) || value.length !== 1 || raw.includes(',') || !/\s/.test(value[0])) return null;
+  const words = value[0].split(/\s+/);
+  const list = words.length === 2 ? require('./shell-arg.cjs').argOf(words.join(',')) : null;
+  return `stored as one connector named ${JSON.stringify(value[0])}. If you meant several, put the whole list in quotes, with commas between the names${list ? `: belay settings ${key} ${list}` : ''}`;
+}
+
 // Parses the CLI's text into the value its key takes. Returns { value } or { error }; parseMemoryBlock still judges
 // the whole block before anything is written.
 function parseValue(key, raw) {
@@ -80,6 +103,7 @@ function parseValue(key, raw) {
     return ok ? { value: raw } : { error: `${JSON.stringify(raw)} is not a value of ${key} (${sh.text})` };
   }
   const bad = (what) => ({ error: `${JSON.stringify(raw)} is not ${what} for ${key}` });
+  const notJson = () => { const broken = brokenJson(key, [raw]); return broken ? { error: broken } : bad('JSON'); };
   const legacy = legacyMap(key, raw);
   if (legacy) return { value: legacy.value, mapped_from: legacy.from }; // written as the current name
   switch (sh.type) {
@@ -95,12 +119,12 @@ function parseValue(key, raw) {
     case 'string': return { value: raw === 'null' && sh.nullable ? null : raw };
     case 'deny': {
       if (raw === 'null') return { value: null };
-      const c = DT.checkList(raw === 'none' ? [] : raw.split(',').map((t) => t.trim()).filter(Boolean), key);
+      const c = DT.checkList(listOf(raw), key);
       return c.error ? { error: `${JSON.stringify(raw)} is not a value of ${key}: ${c.error}` } : { value: c.value };
     }
     case 'exclude': {
       if (raw === 'null') return { value: null };
-      let v; try { v = JSON.parse(raw); } catch { return bad('JSON'); }
+      let v; try { v = JSON.parse(raw); } catch { return notJson(); }
       const c = checkStored(key, v);
       return c.ok ? { value: v } : { error: `${JSON.stringify(raw)} is not a value of ${key}: ${c.reason}` };
     }
@@ -111,11 +135,11 @@ function parseValue(key, raw) {
     }
     case 'env_names': {
       if (raw === 'null') return { value: null };
-      return HE.parseNames(raw === 'none' ? [] : raw.split(/[\s,]+/).filter(Boolean)); // white space too: PowerShell hands A,B to npm's belay.ps1 as "A B". The error does not repeat the text, which may hold a value
+      return HE.parseNames(listOf(raw)); // the error does not repeat the text, which may hold a value
     }
     case 'tools': {
       if (raw === 'null') return { value: null };
-      const c = TP.checkList(raw.split(',').map((t) => t.trim()).filter(Boolean), key);
+      const c = TP.checkList(raw.split(/[\s,]+/).filter(Boolean), key); // `none` is no tool: a worker type needs at least one
       return c.error ? { error: `${JSON.stringify(raw)} is not a value of ${key}: ${c.error}` } : { value: c.value };
     }
     default: {
@@ -241,4 +265,4 @@ function memoryBlockError(found) {
   return r.error || null;
 }
 
-module.exports = { NAMES, MOD_NAMES, MEMORY_NAMES, AGENT_NAMES, kindOf, shape, parseValue, effective, refusal, expectedSource, expectedValue, memoryBlockError };
+module.exports = { NAMES, MOD_NAMES, MEMORY_NAMES, AGENT_NAMES, kindOf, shape, parseValue, brokenJson, storedNote, effective, refusal, expectedSource, expectedValue, memoryBlockError };
