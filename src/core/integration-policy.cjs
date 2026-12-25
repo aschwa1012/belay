@@ -52,6 +52,37 @@ function checkArgs(args) {
   for (const k of ['into', 'base']) if (args[k] !== undefined && (typeof args[k] !== 'string' || !args[k])) throw err('E_ARGS', `integration.merge: ${k} must be a non-empty string`, { field: k });
 }
 
+// The refusal for task trees with uncommitted changes, in words that are true of them. Where a commit on the branch has exactly the judged content, that
+// work is committed and the changes came on top of it: a check or a test run may have left them, or someone made them since, which belay cannot tell. So it
+// names them and asks for a look. Committing them loses nothing and frees the merge, which takes the judged commit and never a later one (targetsOf).
+// Anywhere else (judged uncommitted, only a head recorded, never judged) they may be the work itself.
+// A tree is told once, however many tasks share it, and the text stays under TOLD_MAX, since a plan step keeps 800 characters of it. The way out stands last and says by
+// itself what is meant: a wake keeps little more than a cause's end.
+const TOLD_MAX = 700;
+async function dirtyRefusal(E, tasks, repo, dirty) {
+  const trees = new Map(); // path -> { ids, path, changes }
+  for (const d of dirty) {
+    const t = tasks.find((x) => x.id === d.task_id);
+    const g = await targetsOf(E, [t], repo).then((m) => m.get(t.id), () => null); // no commit is the judged content: the work is not committed
+    if (!g || !g.by || !J.judgedOf(g.by).tree) continue;
+    d.judged_commit = g.sha;
+    const key = G.fwd(d.path).toLowerCase();
+    if (!trees.has(key)) trees.set(key, { ids: [], path: d.path, changes: await require('./check-leftovers.cjs').entriesOf(d.path).catch(() => d.dirty.map((p) => ({ path: p }))) });
+    trees.get(key).ids.push(d.task_id);
+  }
+  return err('E_PRECONDITION', refusalText(dirty.filter((d) => !d.judged_commit).map((d) => d.task_id), [...trees.values()]), { dirty });
+}
+// `work`: the tasks whose work may be uncommitted. `all`: the trees with changes on top of committed work, [{ ids, path, changes: [{ path, untracked? }] }].
+function refusalText(work, all) {
+  const few = (list, n, say = (x) => x) => `${list.slice(0, n).map(say).join(', ')}${list.length > n ? ` and ${list.length - n} more` : ''}`;
+  const change = (c) => `${JSON.stringify(c.path.length > 80 ? `...${c.path.slice(-77)}` : c.path)}${c.untracked === undefined ? '' : c.untracked ? ' (new)' : c.added ? ' (new, staged)' : ' (changed)'}`;
+  const told = (nTrees, nFiles) => [
+    work.length ? `a merge would leave uncommitted work behind in ${few(work, nTrees || 1)}; commit it first` : '',
+    all.length ? `the judged work of ${few(all.flatMap((x) => x.ids), 3)} is committed, but there are uncommitted changes on top of it, perhaps left by a check or a test run: ${nTrees ? few(all, nTrees, (x) => `${few(x.changes, nFiles, change)} in ${x.path}`) : `in ${all[0].path.length > 120 ? `...${all[0].path.slice(-117)}` : all[0].path}${all.length > 1 ? ` and ${all.length - 1} more` : ''}`}. A commit there stays on the task's branch, and this merge does not take it. Look first: undo or commit those uncommitted changes, then integrate again` : '',
+  ].filter(Boolean).join('. Also, ');
+  return [[5, 3], [2, 2], [1, 1]].map(([a, b]) => told(a, b)).find((x) => x.length <= TOLD_MAX) || told(0, 0);
+}
+
 // Every task done, with a recorded branch, in one repository, and its tree (if still there) clean.
 async function readTasks(E, ids, force) {
   const tasks = ids.map((id) => {
@@ -93,7 +124,7 @@ async function readTasks(E, ids, force) {
     const a = W.active(t);
     if (a && fs.existsSync(a.path)) { const d = await G.dirtyPaths(a.path); if (d.length) dirty.push({ task_id: t.id, path: a.path, dirty: d.slice(0, 20) }); }
   }
-  if (dirty.length) throw err('E_PRECONDITION', `a merge would leave uncommitted work behind in ${dirty.map((d) => d.task_id).join(', ')}; commit it first`, { dirty });
+  if (dirty.length) throw await dirtyRefusal(E, tasks, repo, dirty);
   for (const t of tasks) {
     if (J.judgedOf(t) || t.state !== 'done') continue; // a forced task not done may have been judged on nothing: its branch head is merged
     const h = await G.run(repo, ['rev-parse', '--verify', `refs/heads/${t.worktree.branch}^{commit}`]);
@@ -188,4 +219,4 @@ function mergedElsewhere(E, caller, args, view, targets) {
   return PS.duplicate(E, caller, 'integration', row.id, { ...view(row), existing: true });
 }
 
-module.exports = { actFor, checkTakeOver, checkArgs, readTasks, targetsOf, policyGuard, standingMerge, mergedElsewhere, assertOwnBranch, MAX_TASKS, MAX_REASON };
+module.exports = { actFor, checkTakeOver, checkArgs, readTasks, refusalText, targetsOf, policyGuard, standingMerge, mergedElsewhere, assertOwnBranch, MAX_TASKS, MAX_REASON };

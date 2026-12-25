@@ -130,6 +130,45 @@ slow('files left by the checks of a merge that a crash cut are told as that, on 
   assert.strictEqual(fs.existsSync(r.worktree), false);
 });
 
+test('the refusal stays whole where a plan step keeps 800 characters of it, and its end says what to do in a wake', () => {
+  const { refusalText } = core('integration-policy.cjs');
+  const tree = (i) => ({ ids: [`${'t'.repeat(62)}${i}`, `${'f'.repeat(62)}${i}`], path: `C:/${'p'.repeat(200)}${i}`, changes: Array.from({ length: 40 }, (_, k) => ({ path: `src/${'d'.repeat(90)}/${k}.snap`, untracked: k % 2 === 0 })) });
+  for (const [work_, trees] of [[[], [tree(1)]], [[], [tree(1), tree(2), tree(3), tree(4)]], [['w1'], [tree(1)]]]) {
+    const text = refusalText(work_, trees);
+    assert.ok(text.length <= 780, `${text.length}: ${text}`);
+    assert.match(text, /undo or commit those uncommitted changes, then integrate again$/);
+  }
+  for (const id of ['t1', 'u'.repeat(36), 'i'.repeat(64)]) {
+    const wake = require('../../src/run/policy-wakes.cjs').textOf({ exception: 'E8', task_id: id, field: 'integrate', trigger: { table: 'task', id: 'r', seq: 1 }, detail: { step: 'integrate', error: `E_PRECONDITION: ${refusalText([], [tree(1)])}` }, seq: 1, key: 'k' });
+    assert.match(wake, /undo or commit .*changes in its worktree|changes in its worktree .*undo or commit them/);
+    assert.ok(Buffer.byteLength(wake) <= 206, wake);
+  }
+});
+
+slow('changes left in a task\'s tree after its work was judged refuse the merge in true words, and committing them frees the merge without merging them', async () => {
+  const repo = repoOf(), t = await work(repo, 'a.txt', { commands: [node("fs.writeFileSync('out.log', '1'); fs.writeFileSync('lock.json', 'two\\n');")] });
+  const ask = () => orch.integration.merge({ task_ids: [t.id], into: 'belay/integrate/left-4' });
+  const e = await rejectsCode(ask(), 'E_PRECONDITION');
+  assert.match(e.message, /is committed.*"lock\.json" \(changed\), "out\.log" \(new\)/);
+  assert.doesNotMatch(e.message, /delete/i, 'never advice that would remove a file of the work');
+  assert.strictEqual(e.detail.dirty[0].judged_commit, git(t.worktree.path, 'rev-parse', 'HEAD'));
+  assert.strictEqual(read(t.worktree.path, 'out.log'), '1', 'belay deletes nothing there');
+  commit(t.worktree.path, 'keep the log');
+  const r = await ask();
+  assert.deepStrictEqual([r.state, r.merged[0].sha, fs.existsSync(path.join(r.worktree, 'a.txt'))], ['evaluated', e.detail.dirty[0].judged_commit, true]);
+  assert.deepStrictEqual([git(r.worktree, 'ls-files', 'out.log'), git(r.worktree, 'show', 'HEAD:lock.json')], ['', 'one']);
+});
+
+slow('work that was judged uncommitted is still called uncommitted work', async () => {
+  const t = await work(repoOf(), 'a.txt');
+  const u = await orch.task.create({ spec: 'u', acceptance: { commands: [node('')] } });
+  const w = (await op.task.worktreeCreate({ task_id: u.id, repo: t.worktree.repo })).worktree;
+  write(w.path, 'u.txt', 'u\n');
+  await orch.task.evaluate({ task_id: u.id });
+  const e = await rejectsCode(orch.integration.merge({ task_ids: [u.id] }), 'E_PRECONDITION');
+  assert.match(e.message, /uncommitted work behind.*commit it first$/);
+});
+
 test('a file an acceptance command leaves does not fail files_within_owned', async () => {
   const t = await work(repoOf(), 'a.txt', { commands: [node("fs.mkdirSync('dist'); fs.writeFileSync('dist/out.js', '1');")], files_within_owned: true });
   assert.strictEqual(t.state, 'done', JSON.stringify(t.results.checks));

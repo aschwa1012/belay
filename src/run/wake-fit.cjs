@@ -82,4 +82,11 @@ function sharerBody(error, room) {
   return tiers.find((t) => bytes(t) <= room) || tiers[tiers.length - 1];
 }
 
-module.exports = { wordCut, sharerBody, CAP, REF_TAIL_BYTES, escalationText, endCut, leftCut };
+// A merge refused only for uncommitted changes on top of committed work (integration-policy.cjs refusalText): what is in the way and the way out, whole.
+function changesBody(error, room) {
+  if (!/^E_PRECONDITION: the judged work of .*those uncommitted changes, then integrate again$/s.test(String(error || ''))) return null;
+  const tiers = ['its work is committed, but uncommitted changes in its worktree block the merge: undo or commit them, then integrate again', 'uncommitted changes in its worktree block the merge: undo or commit them, then integrate again', 'undo or commit the uncommitted changes in its worktree, then integrate again', 'undo or commit the changes in its worktree, integrate again'];
+  return tiers.find((t) => bytes(t) <= room) || tiers[tiers.length - 1];
+}
+
+module.exports = { wordCut, sharerBody, changesBody, CAP, REF_TAIL_BYTES, escalationText, endCut, leftCut };
