@@ -35,6 +35,13 @@ test('the repair of a red head is built; an ordinary dependent of the red work w
   assert.match(why.get('waits').text, /merged but its checks failed on the merged head/);
 });
 
+test('a dependent of merged work whose checks were cut, not failed, is told that they did not finish', () => {
+  const w = task('w', { state: 'done', integration: { state: 'merged', id: 'i1', passed: null, checks_unfinished: ['npm test'] } });
+  const b = GF.blockedBy(snapOf([w, task('waits', { depends_on: ['w'], worktree: { base_ref: 'main' } })])).get('waits');
+  assert.strictEqual(b.code, 'dep_checks_unfinished');
+  assert.match(b.text, /did not finish on the merged head \(npm test\)/);
+});
+
 test('a merge waits for the red head\'s repair, and a repair of the head does not', () => {
   const other = task('other', { state: 'done', review: { state: 'holds', review_id: 'ro' }, worktree: { base_ref: 'main' } });
   const ro = { id: 'ro', run_id: RUN, state: 'done', acceptance: { verdict: true }, depends_on: ['other'], results: { trigger: 'release' }, seq: 60 };

@@ -322,6 +322,37 @@ test('an ordinary dependent (depends only on a, tree cut from the integration br
   } finally { await e.close(); }
 });
 
+// The end of a run removes the merge's worktree and writes the merge's row again, under a new version: a run carried on with --continue reads that one.
+test('a fix of a red merge that the orchestrator cancelled is not made again after the end of the run removed the merge\'s worktree', async () => {
+  const e = await M.env({ label: 'repair-cancelled-then-end' });
+  try {
+    const { b } = await redHead(e);
+    await e.tick();
+    assert.deepStrictEqual(names(await e.tick()), [['fix_checks', b.t.id, 'done']]);
+    const [fix] = M.fixesOf(e, b.t.id), red = await newest(e);
+    await e.orch.task.cancel({ task_id: fix.id, reason: 'not wanted' });
+    await e.op.integration.remove({ id: red.id });
+    assert.ok((await newest(e)).seq > red.seq, 'the row has a new version');
+    assert.deepStrictEqual(names(await e.exec().tick()), []);
+    assert.deepStrictEqual(M.fixesOf(e, b.t.id), [fix], 'no second fix');
+  } finally { await e.close(); }
+});
+
+test('no builder is started for the fix of a red merge when the work\'s own worktree was removed', async () => {
+  const e = await M.env({ label: 'repair-tree-gone' });
+  try {
+    const { b } = await redHead(e);
+    await e.tick();
+    await stopRow(e, 'build-b', 'run_close');
+    await e.op.task.worktreeRemove({ task_id: b.t.id, force: true });
+    const calls = [];
+    const out = await e.exec({ dataDir: `${e.dir}/data`, restartWorker: revive(e, calls) }).tick();
+    assert.deepStrictEqual(names(out), [['fix_checks', b.t.id, 'exception']]);
+    assert.match(stepRows(e).find((s) => s.step === 'fix_checks').error, /has no worktree \(it was removed\)/);
+    assert.deepStrictEqual(calls, [], 'nobody restarted');
+  } finally { await e.close(); }
+});
+
 test('the fix_checks spec names a node --test check by its whole line, so the builder can run it', () => {
   const RF = require('../../src/run/policy-rounds.cjs');
   const spec = RF.mergeSpec({ kind: 'checks', integration: { checks: [{ passed: false, exit_code: 1, argv: ['node', '--test', '--require', './tests/helpers/tmp.cjs', 'tests/run/widget.test.cjs'] }] }, task: { id: 'T1' } }, 'r1');

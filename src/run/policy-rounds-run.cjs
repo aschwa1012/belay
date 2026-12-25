@@ -288,6 +288,8 @@ async function mergeFix(c, env) {
   const named = c.waitFix ? await env.core.task.get({ task_id: c.waitFix }) : null;
   const live = (named && named.state !== 'cancelled' ? named : null) || null;
   if (live && (live.lease || live.state !== 'open')) return { outcome: 'superseded', row_ref: `task:${live.id}` }; // somebody else took it meanwhile (the orchestrator): as a fix it assigned first
+  // The end of a run removes the tree of merged work: the core would refuse the fix (task.create `tree_of`), so no worker is started for it.
+  if (!live && w.worktree && w.worktree.removed_at) return S.exception(`E_PRECONDITION: task ${w.id} has no worktree (it was removed), so there is no tree to work the fix in; no worker was started`);
   const b = (await claudeInstead(c, env, w)) || await readyWorker(c, env, w.id);
   if (b.res) return b.res;
   if (live) return giveTask(c, env, b, { taskId: live.id, ref: `task:${live.id}`, written: true });

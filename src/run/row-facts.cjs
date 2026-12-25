@@ -17,7 +17,7 @@ const short = require('./display-id.cjs').displayId; // a uuid cut in a line a h
 // Every line that rests on the owner's activity file or on a pid says when it was last seen, not that it runs (a pid alone is not proof).
 const seen = (r) => `owner last seen ${dur(r.last_seen_ms)} ago`;
 const shortIds = (s) => String(s).replace(/task ([0-9a-f]{8})[0-9a-f-]{28}/g, 'task $1');
-const WAITS_ON_BELAY = new Set(['waiting_now', 'dep_not_merged', 'dep_merging', 'dep_checks_failed', 'dep_merge_stopped', 'no_slot', 'merge_busy', 'branch_red', 'dep_not_landed', 'awaiting_review']); // a wait on belay's own work, not on a worker's
+const WAITS_ON_BELAY = new Set(['waiting_now', 'dep_not_merged', 'dep_merging', 'dep_checks_failed', 'dep_checks_unfinished', 'dep_merge_stopped', 'no_slot', 'merge_busy', 'branch_red', 'dep_not_landed', 'awaiting_review']); // a wait on belay's own work, not on a worker's
 
 // The rows every derivation reads: tasks, integrations, the step log, the evaluations that ended with no result. null when the tasks cannot be read.
 async function readLight({ call, runId, run, now = Date.now(), dataDir = null }) {
