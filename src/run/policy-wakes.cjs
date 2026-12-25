@@ -432,12 +432,14 @@ const endCut = (s, max) => require('./wake-fit.cjs').endCut(reviewWake.clean(req
 const wakeOf = (e) => ({ event: 'evaluated', worker_id: `policy:${e.exception}:${e.field}:${e.task_id}`, turn: 0, seq: e.seq, task_id: e.task_id, exception: e.exception, trigger: `${e.trigger.table}:${e.trigger.id}:${e.trigger.seq}`, field: e.field, key: e.key, text: textOf(e) });
 
 // The tasks whose versions the lifts and the fix order need: every planned work task, the fixes that repair it and the tasks that take its plan
-// (its reviews). Exact and bounded by the run's plans, not by the store's size.
+// (its reviews), and a review over several tasks that judged planned work: it takes no plan, but its verdict is the fact of an exception on each of them.
+// Exact and bounded by the run's plans, not by the store's size.
 function familyIds(runId, tasks) {
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const mine = tasks.filter((t) => t.run_id === runId);
   const roots = new Set(mine.filter((t) => !t.repairs && parse(t.policy)).map((t) => t.id));
-  return mine.filter((t) => roots.has(t.id) || roots.has(rootOf(t, byId).id) || policyOf(t, byId)).map((t) => t.id);
+  const judgesPlanned = (t) => isVerdictTask(t) && Array.isArray(t.depends_on) && t.depends_on.some((d) => byId.has(d) && policyOf(byId.get(d), byId));
+  return mine.filter((t) => roots.has(t.id) || roots.has(rootOf(t, byId).id) || policyOf(t, byId) || judgesPlanned(t)).map((t) => t.id);
 }
 // -> { revisions, failed }: the versions of those tasks (policy.revisions, read to the end however long the history: policy-revisions-read.cjs). `revisions`
 // is undefined when the core has no such read, there is nothing to read, or the read failed (then `failed` says why, so a reader can say so).
