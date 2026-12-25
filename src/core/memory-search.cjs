@@ -212,7 +212,7 @@ function onSemanticFailure(E, caller, e) {
     : !guarded && !E.embedderFailure && e.code === 'E_EMBED_BOUND' ? 'the embedder of the owner did not answer in time'
       : 'the store owner could not be asked for a vector (it was unreachable, not listening, backed off or too slow)';
   const next = caller.role === 'worker'
-    ? 'Stop and wait: do not run belay commands; the operator will resume the run.'
+    ? 'Your task is unchanged and the run is not paused by this: go on with it. To search the notes, call again with mode "keyword". Do not run belay commands.' // nothing here pauses the run, so no resume would come
     : 'Tell the operator (belay status shows the run); fix the cause or switch the run with belay resume ' + caller.run_id + ' --embedder keyword|off.';
   throw err('E_SEMANTIC_REQUIRED', 'memory.search hybrid could not run its semantic half: ' + why + ' (' + cause.code + ': ' + cause.message + '), and the run embedder mode is required, so no keyword-only answer is given. ' + next, { cause: cause.code, mode: run.mode, run_id: caller.run_id, guarded });
 }
