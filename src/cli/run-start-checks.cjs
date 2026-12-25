@@ -52,4 +52,19 @@ async function recordLapsed({ core, ctx }) {
   }
 }
 
-module.exports = { applyMemoryOff, warmAtStart, recordLapsed };
+// The reviewers' scratch that ended runs left in the data folder goes (review-scratch.cjs startRun). Called after recordLapsed, by the
+// process that holds the store: only a run whose row says it ended is touched, so a run whose processes cannot be proven gone keeps its own.
+// Resolves the receipt's block, or null when there was nothing. Never fails the start.
+const OVER = ['stopped', 'dead', 'forgotten'];
+async function oldScratch({ core, ctx, dataDir, runId, levers }) {
+  try {
+    const RS = require('../run/review-scratch.cjs');
+    const ended = ((await core.run.list({})).runs || []).filter((r) => r.ended_at != null).map((r) => r.id);
+    const busy = ((await core.worker.list({})).workers || []).filter((w) => !OVER.includes(w.state) || w.pid_alive === true).map((w) => w.id); // a run's end can mark a worker dead whose process it could not end
+    const got = RS.startRun(dataDir, runId, levers, { ended, busy, before: (n) => { if (!ctx.json) RI.printer(ctx)(`belay: removing the reviewers' scratch of ${n} ended run${n === 1 ? '' : 's'}\n`); } });
+    if (!ctx.json) for (const l of RS.leftLines(got.left)) RI.printer(ctx)(`${l}\n`);
+    return got.removed || got.left.length ? got : null;
+  } catch (e) { return { error: (e && e.message) || String(e) }; }
+}
+
+module.exports = { applyMemoryOff, warmAtStart, recordLapsed, oldScratch };
