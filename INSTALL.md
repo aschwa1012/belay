@@ -34,7 +34,7 @@ claude --version
 
 It must print `2.1.354` or later. A session that reports an older version is stopped.
 
-belay runs on your subscription by default. It does not pass `ANTHROPIC_API_KEY` or similar variables to the sessions it starts, and it refuses a worker or a headless orchestrator that reports any API key source. An interactive orchestrator in pass mode (launched on your own Claude Code setup, `worker_surface` `pass`; see docs/known-limits.md) is your own session and is not checked: a key set in your settings is not refused. To run on an API key instead, start the run with `belay run --allow-api-key`, or with your own `BELAY_ALLOW_API_KEY=1` in the shell that starts it. A config file or a run spec cannot turn it on, a worker cannot either, and a run that already bills a key does not pass it on. belay then passes `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` from your environment to its Claude Code sessions, says so on one line at the start, accepts a session billed to a key, and records the source for each worker and the orchestrator (`belay agents` and `belay status` show it). The key is then in every worker's shell environment, and the costs belay shows are real dollars. Codex is not covered.
+belay runs on your subscription by default. It does not pass `ANTHROPIC_API_KEY` or similar variables to the sessions it starts, and it refuses a worker or a headless orchestrator that reports any API key source. An interactive orchestrator in pass mode (the default: launched on your own Claude Code setup; see docs/known-limits.md) is your own session and is not checked: a key set in your settings is not refused. To run on an API key instead, start the run with `belay run --allow-api-key`, or with your own `BELAY_ALLOW_API_KEY=1` in the shell that starts it. A config file or a run spec cannot turn it on, a worker cannot either, and a run that already bills a key does not pass it on. belay then passes `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` from your environment to its Claude Code sessions, says so on one line at the start, accepts a session billed to a key, and records the source for each worker and the orchestrator (`belay agents` and `belay status` show it). The key is then in every worker's shell environment, and the costs belay shows are real dollars. Codex is not covered.
 
 belay starts every session in Claude Code's `auto` permission mode. A worker that gets `default` instead is accepted. In `belay run --interactive` you can use manual, plan or accept-edits mode too. Claude Code then asks you before each belay tool you have not allowed, so the run waits for your answers until you go back to auto with Shift+Tab. Claude Code opens in manual mode by itself when a setting or the model rules out `auto`.
 
@@ -43,8 +43,10 @@ belay starts every session in Claude Code's `auto` permission mode. A worker tha
 Nothing is on the npm registry yet. Install from GitHub:
 
 ```powershell
-npm install -g github:aschwa1012/belay#v0.6.1
+npm install -g --allow-git=root github:aschwa1012/belay#v0.7.0
 ```
+
+npm 12 refuses to install from git without `--allow-git=root` (`EALLOWGIT`); npm 11 accepts the same line. The flag applies to this command only. It lets npm fetch the package you name from git, and still refuses any dependency that comes from git. npm also warns about install scripts of `onnxruntime-node` and `protobufjs`: belay works without them, so there is nothing to allow.
 
 This installs the package `@aschwa1012/belay` and puts `belay` on your PATH. It has one optional dependency, `@huggingface/transformers` 4.3.0, which runs the embedding model. Do not install with `--omit=optional`, or a run will refuse to start.
 
@@ -54,7 +56,7 @@ Check it:
 belay --version
 ```
 
-It should print `belay 0.6.1`. `belay --help` prints `belay 0.6.1 — orchestration harness`, then every command with its mode.
+It should print `belay 0.7.0`. `belay --help` prints `belay 0.7.0 — orchestration harness`, then every command with its mode.
 
 ### If belay cannot find Claude Code
 
@@ -77,7 +79,7 @@ git add -A
 git commit -m "first commit"
 ```
 
-Commit anything you want the workers to see. Uncommitted changes are not in their worktrees, and belay does not warn you about them (except for Claude Code files such as `CLAUDE.md`, when coders run on your own setup).
+Commit anything you want the workers to see. Uncommitted changes are not in their worktrees, and belay does not warn you about them, except for Claude Code files such as `CLAUDE.md` (no warning for those either when `worker_surface` is `locked`).
 
 ## 6. belay init
 
@@ -173,14 +175,14 @@ Type /exit in Claude Code when you are finished: that ends the run.
 Then Claude Code opens as the orchestrator. Type your brief. Type `/orch` to open the panel.
 
 - Slash commands such as `/model` are fine. belay checks the model and the effort at the orchestrator's first reply only.
-- If you set an effort for the orchestrator, an `/effort` change before its first reply makes the run end as failed. With `worker_surface` set to `pass` it does not: the level you typed is kept, and the receipt names it.
+- If you set an effort for the orchestrator, an `/effort` change before its first reply is kept, and the receipt names it. With `worker_surface` set to `locked` it makes the run end as failed.
 - `/resume` before your first message is allowed: the receipt names the conversation you moved to and its last model and permission mode, which belay records but does not check. A `/resume` after your first message is not recorded.
 - Quit with `/exit` to end the run.
 
 After you quit, belay closes the run. It stops the workers, removes the worktrees it no longer needs, and prints a receipt with:
 
 - the run id and how it ended;
-- the exit code and the run's fix limits;
+- the exit code of the orchestrator's Claude Code session and the run's fix limits;
 - the worktrees it removed and kept, with the reason for each it kept;
 - one `cost:` line saying what the run cost and how sure belay is of it;
 - a `needs a look:` line, only when the run held an escalation, an exception or a worker whose last turn failed, left finished work off its branch or could not check that, ended on a red head, or (headless) ended because its orchestrator failed: then it names the cause and the unfinished tasks, and a line below it says how to go on;
@@ -271,7 +273,7 @@ belay run belay-spec.json --continue <run-id>
 2. Install again:
 
    ```powershell
-   npm install -g github:aschwa1012/belay#v0.6.1
+   npm install -g --allow-git=root github:aschwa1012/belay#v0.7.0
    ```
 
 3. Check the store and your instructions:
@@ -293,7 +295,7 @@ This leaves your data. Remove it by hand if you want it gone:
 - the `<project>.worktrees\` folder beside each project, and the `belay/*` branches (`git branch --list "belay/*"`);
 - `%LOCALAPPDATA%\belay\models` (the model);
 - `%TEMP%\belay-run\` (orchestrator files and run receipts);
-- `%TEMP%\belay\` (the workers' temp folders, which a run normally removes when it ends).
+- `%TEMP%\belay\` (the workers' temp folders).
 
 ## Troubleshooting
 
@@ -305,17 +307,17 @@ This leaves your data. Remove it by hand if you want it gone:
 
 **`surface gate failed (session): model: ...`.** The orchestrator's model changed in a way other than `/model`. Start a new run.
 
-**`surface gate failed (session): effort: ...`.** The effort changed before the orchestrator's first reply, usually through `/effort`. This does not happen when `worker_surface` is `pass`. Start a new run and leave the effort as it is until the first reply.
+**`surface gate failed (session): effort: ...`.** The effort changed before the orchestrator's first reply, usually through `/effort`. This happens only when `worker_surface` is `locked`. Start a new run and leave the effort as it is until the first reply.
 
 **`surface gate failed (session): permission_mode: got ..., requested auto`.** The interactive session began in `bypassPermissions` or `dontAsk` mode. If a setting selects it, remove it, and start a new run.
 
 **`Claude Code ... is below the floor 2.1.354`** (the interactive orchestrator), or **`the session reported Claude Code ... and belay needs 2.1.354 or later`** (a worker or the headless orchestrator). Update Claude Code. If `BELAY_CLAUDE_EXE` is set, check that it points at the new install.
 
-**`account connector(s) outside the allowed set are in the init: claude.ai <Name>`.** A session on your own setup (`worker_surface` `pass`) showed an account connector that `workers.connectors` (or the agent type's `connectors`) does not allow. A worker's start is retried once with the name denied; the headless orchestrator's is not, and the run does not begin. To keep the connector out, add `"claude.ai <Name>"` under `mcp_servers` in `exclude` (`workers.exclude`, or `agents.orchestrator.exclude` for the orchestrator). To allow it, add it to the `connectors` list.
+**`account connector(s) outside the allowed set are in the init: claude.ai <Name>`.** A session on your own setup (the default) showed an account connector that `workers.connectors` (or the agent type's `connectors`) does not allow. A worker's start is retried once with the name denied; the headless orchestrator's is not, and the run does not begin. To keep the connector out, add `"claude.ai <Name>"` under `mcp_servers` in `exclude` (`workers.exclude`, or `agents.orchestrator.exclude` for the orchestrator). To allow it, add it to the `connectors` list.
 
 **`MCP server(s) the user excluded are present: <name>`.** A server named in `exclude.mcp_servers` still connected. A server that a plugin brings may not be stopped by its own name (not measured): exclude the plugin. Or take the name out of `exclude`.
 
-**An MCP server or hook works in your own sessions but not in a run (`worker_surface` `pass`).** It may read a variable from your shell that belay does not pass on. Put the key itself, not `${NAME}`, in the server's own `env` entry in your user-level configuration, never in a `.mcp.json` you commit. [Known limits](docs/known-limits.md) has the other ways, and what each one exposes.
+**An MCP server or hook works in your own sessions but not in a run.** With `worker_surface` set to `locked`, none of yours load. Otherwise it may read a variable from your shell that belay does not pass on. Put the key itself, not `${NAME}`, in the server's own `env` entry in your user-level configuration, never in a `.mcp.json` you commit. [Known limits](docs/known-limits.md) has the other ways, and what each one exposes.
 
 **`worker_spawn: connector(s) <name> are not allowed for this worker` (`E_CONNECTOR_NOT_ALLOWED`).** The orchestrator asked for a connector that the config's list for that worker type does not include. A spawn may narrow the list, never widen it. Add the connector to that type's `connectors` if it has one, otherwise to `workers.connectors`, and start again, or have the orchestrator leave it out.
 
