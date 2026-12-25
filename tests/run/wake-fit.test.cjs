@@ -147,6 +147,7 @@ const VARIANTS = [
   ['E3', (i) => ex('E3', i.task, 'integrate', { files: 3, task: i.dt }, { table: 'integration', id: i.trig, seq: 21 }), ['Integrate conflict']],
   ['E5 could not judge', (i) => ex('E5', i.task, 'review', { executable: false, task: i.dt, left_out: `7/7 no usable verdict (task_list): ${i.rev}, ${i.wk}, ${i.shar}, ${i.by}` }, trig(i.trig)), ['(task_list)']],
   ['E5 failed', (i) => ex('E5', i.task, 'review', { task: i.dt, error: 'E_CHECKS', failing: [PLAIN.slice(0, 40), i.rev] }, trig(i.trig)), ['evaluation failed']],
+  ['E5 cannot start', (i) => ex('E5', i.task, 'none', { task: i.dt, no_start: 'pnpm', run_level: true }, trig(i.trig)), ['"pnpm"', 'cannot start', 'Replace merge_checks', 'then task_evaluate.']],
   ['E6 flaky', (i) => ex('E6', i.task, 'none', { task: i.dt, flaky: true }, trig(i.trig)), ['passed on a retry (flaky)']],
   ['E6 concurrent', (i) => ex('E6', i.task, 'none', { task: i.dt, concurrent: [{ name: PLAIN.slice(0, 50), n: 3 }] }, trig(i.trig)), ['failed beside other evaluations']],
   ['E7', (i) => ex('E7', i.task, 'none', { review: i.rev, n: 3, titles: [WIDE.slice(0, 80), PLAIN.slice(0, 40)] }, trig(i.trig)), ['holds with 3 should-fix']],

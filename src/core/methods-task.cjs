@@ -119,8 +119,8 @@ function assignTx(E, caller, args, { checkOnly, identity, state }) {
     if (task.state === 'cancelled') throw err('E_ARGS', `task ${args.task_id} was cancelled, which is final; create a new task to do the work`, { task_id: args.task_id, state: 'cancelled' });
 
     const old = rows.currentLeaseForTask(E.store, args.task_id);
-    if (old && !old.released_at && old.holder_role === 'operator') {
-      throw err('E_OPERATOR_HOLDS', `the operator holds lease ${old.id} on task ${args.task_id} and has not released it, and take-control outranks the orchestrator`, { task_id: args.task_id, lease_id: old.id, holder: old.holder });
+    if (old && !old.released_at && old.holder_role === 'operator' && caller.role !== 'operator') { // the operator's own assign gives the task back
+      throw err('E_OPERATOR_HOLDS', `the operator holds lease ${old.id} on task ${args.task_id} and has not released it, and take-control outranks the orchestrator. The operator gives the task to a worker with: belay task assign ${args.task_id} <worker>`, { task_id: args.task_id, lease_id: old.id, holder: old.holder });
     }
     require('./operator-pause-holds.cjs').refuseIfOperatorPaused(E, caller, task, old, args.worker_id); // a task of a worker the operator paused stays with it
     // The dependency gate is a property of the task, so it is checked before the worker is looked at:
@@ -180,7 +180,6 @@ function assignTx(E, caller, args, { checkOnly, identity, state }) {
         { worker_id: args.worker_id, state: worker.state, pid: worker.pid, pid_alive: false });
     }
 
-
     // Build step 6a-2, design item 1: a lease belongs to its task's run, never the caller's — an
     // operator writing from the CLI (run_id 'cli') must not produce a lease its run cannot see.
     const t = Date.now(), by = E.writtenBy(caller);
@@ -191,7 +190,7 @@ function assignTx(E, caller, args, { checkOnly, identity, state }) {
     }, by, t);
     state.snapAt = require('./review-tree.cjs').grantTarget(E.store, task, worker);
     const row = rows.append(E.store, 'task', { ...task, run_id: ownerRun, state: 'assigned' }, by, t);
-    return { task: row, old_lease: old, new_lease: lease, paused_worker: null, ...reported };
+    return { task: row, old_lease: old, new_lease: lease, paused_worker: null, ...require('./taken-from.cjs').of(E.store, old), ...reported };
 }
 
 // ADR 0030 decision 2: a review task whose current evaluation carries an executable verdict check that failed.
@@ -456,6 +455,7 @@ async function takeControl(E, caller, args) {
   const out = E.store.tx(() => {
     const task = rows.current(E.store, 'task', args.task_id);
     if (!task) throw err('E_NOT_FOUND', `no task row exists for ${args.task_id}`, { task_id: args.task_id });
+    if (task.state === 'cancelled') throw err('E_ARGS', `task ${task.id} was cancelled, which is final; create a new task to do the work`, { task_id: task.id, state: 'cancelled' });
     // ADR 0046 decision 1: the operator's lease activates the task like an assignment does, so its files must be held by a
     // live run (the task's own: the operator has no run to re-home it to) and not yielded to one that is live now.
     // ADR 0059: belay does not know where the operator works, so the operator is judged as in the shared tree, and the

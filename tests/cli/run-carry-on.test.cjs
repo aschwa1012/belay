@@ -36,13 +36,28 @@ async function withSpec(body, over = {}) {
     const { run_id: _named, ...spec } = JSON.parse(fs.readFileSync(specPath, 'utf8')); // as the specs belay writes: no run_id
     fs.writeFileSync(specPath, JSON.stringify(spec));
     const go = (...flags) => {
-      const r = spawnSync(process.execPath, [CLI, 'run', specPath, ...flags, '--data', dataDir, '--json'], { cwd: ROOT, encoding: 'utf8', windowsHide: true, timeout: 90000, env: { ...process.env, BELAY_CLAUDE_EXE: FAKE_CLAUDE, FAKE_RECV_FILE: `${dir}/recv.jsonl` } });
+      const r = spawnSync(process.execPath, [CLI, 'run', specPath, ...flags, '--data', dataDir, '--json'], { cwd: ROOT, encoding: 'utf8', windowsHide: true, timeout: 90000, env: { ...process.env, CLAUDE_CONFIG_DIR: `${dir}/claude`, BELAY_CLAUDE_EXE: FAKE_CLAUDE, FAKE_RECV_FILE: `${dir}/recv.jsonl` } });
       const out = r.status === 0 ? r.stdout : r.stderr;
       return { ...r, receipt: out.includes('{\n') ? JSON.parse(out.slice(out.indexOf('{\n'))) : null };
     };
     const received = () => { try { return fs.readFileSync(`${dir}/recv.jsonl`, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).text); } catch { return []; } };
-    await body({ dataDir, orchestratorDir, go, received });
+    await body({ dir, dataDir, orchestratorDir, go, received });
   } finally { cleanup(dir); }
+}
+
+// What an interactive session of the run leaves: its row with the estimate of the guard's last budget check (`checked`), if the run had a limit, the launch marker,
+// and a transcript that has gone on since. `crashed`: no end was written and its process is gone.
+async function interactiveLife({ dir, dataDir, orchestratorDir, checked, crashed }) {
+  const operator = await openCore({ dataDir, caller: { role: 'operator', run_id: RUN, pid: process.pid }, embed: false });
+  const { epoch } = await operator.run.attach({ adapter_pid: crashed ? require('../helpers/dead-pid.cjs').deadPid() : process.pid, run_mode: 'interactive', ...(checked ? { budget_usd: 50 } : {}) });
+  if (checked) await operator.run.setBudget({ budget: { events: [], orchestrator: { counted: false, estimate: true, priced: true, usd: checked, at: 7 } } });
+  if (!crashed) await operator.run.end({ exit_reason: 'the session was closed' });
+  await operator.shutdownOwner(); await operator.close();
+  const file = `${dir}/claude/projects/p/s1.jsonl`;
+  for (const d of [`${dir}/claude/projects/p`, orchestratorDir]) fs.mkdirSync(d, { recursive: true });
+  const message = (id) => JSON.stringify({ type: 'assistant', message: { id, model: 'claude-sonnet-5-5', usage: { input_tokens: 1000000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }); // $2
+  fs.writeFileSync(file, `${message('m1')}\n${message('m2')}\n${message('m3')}\n`);
+  fs.writeFileSync(`${orchestratorDir}/run-start.json`, JSON.stringify({ run_id: RUN, epoch, mode: 'interactive', started_at: 1, launcher_pid: 1, session_id: 's1', session_file: file }));
 }
 
 test('an ended run goes on under its id, its orchestrator is told what was left, and the end says how to go on again', { timeout: 180000 }, () => withSpec(async ({ dataDir, go, received }) => {
@@ -60,6 +75,20 @@ test('an ended run goes on under its id, its orchestrator is told what was left,
   // The task is still not done, and nothing failed: the end names the way on all the same.
   const { lineOf } = require('../../src/cli/run-continue.cjs');
   assert.match(lineOf(r.receipt.continue, RUN) || '', /--continue ended-run/);
+}));
+
+test('a run that crashed and goes on does not announce the turns and the idle workers of its earlier life', { timeout: 180000 }, () => withSpec(async ({ dataDir, go }) => {
+  const { deadPid } = require('../helpers/dead-pid.cjs');
+  const operator = await openCore({ dataDir, caller: { role: 'operator', run_id: RUN, pid: process.pid }, embed: false });
+  await operator.run.attach({ adapter_pid: deadPid() });
+  const orch = await openCore({ dataDir, caller: { role: 'orchestrator', run_id: RUN, pid: process.pid }, embed: false });
+  await orch.worker.write({ id: 'w1', substrate: 'codex', state: 'idle', pid: deadPid(), session_id: 's1', turns: 3 });
+  await orch.close();
+  await operator.shutdownOwner(); await operator.close();
+  const r = go('--continue', RUN);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(readStoreCopy(dataDir, (db) => db.prepare("SELECT state FROM worker WHERE id = 'w1' ORDER BY seq DESC LIMIT 1").get()).state, 'dead');
+  assert.deepStrictEqual(r.receipt.wakes.filter((w) => w.worker_id === 'w1'), []);
 }));
 
 test('the earlier orchestrator\'s cost and a raised limit go on with the run: the end, the budget, belay agents and belay receipts show one figure', { timeout: 180000 }, () => withSpec(async ({ dataDir, orchestratorDir, go }) => {
@@ -85,6 +114,23 @@ test('the earlier orchestrator\'s cost and a raised limit go on with the run: th
   fs.writeFileSync(`${orchestratorDir}/early.jsonl`, '{"type":"user","timestamp":"2026-01-01T00:00:00.000Z"}\n{"type":"result","total_cost_usd":3}\n');
   assert.deepStrictEqual([early(Date.parse('2026-01-02T00:00:00Z')), early(Date.parse('2025-12-31T00:00:00Z'))], [null, 3]);
 }, { budget_usd: 2 }));
+
+for (const [name, how] of [['an orderly end, with a budget', { checked: 2, crashed: false }], ['a crash, with no budget', { checked: null, crashed: true }]]) {
+  test(`an interactive session is counted with the turns after its last budget check, after ${name}, and once however often the run goes on`, { timeout: 180000 }, () => withSpec(async (s) => {
+    await interactiveLife({ ...s, ...how }); // the last budget check saw $2 of its $6
+    const costs = [];
+    for (let n = 1; n <= 2; n += 1) {
+      const r = s.go('--continue', RUN);
+      assert.strictEqual(r.status, 0, r.stderr);
+      const o = r.receipt.cost.orchestrator;
+      assert.deepStrictEqual([o.earlier.sessions, o.earlier.estimated_usd, o.earlier.unknown], [n, 6, 0], JSON.stringify(o));
+      costs.push(o);
+    }
+    assert.ok(Math.abs(costs[1].earlier.usd - costs[0].session_usd) < 1e-9, 'the headless session between is counted once too');
+    const core = await openCore({ dataDir: s.dataDir, caller: { role: 'operator', run_id: RUN, pid: process.pid }, embed: false });
+    try { assert.deepStrictEqual((await core.run.list({})).runs[0].orch_earlier, costs[1].earlier); } finally { await core.shutdownOwner(); await core.close(); }
+  }, how.checked ? { budget_usd: 50 } : {}));
+}
 
 test('--continue never starts another run: an id the store does not know, one the spec contradicts, and no id at all are refused', { timeout: 180000 }, () => withSpec(async ({ dataDir, orchestratorDir, go }) => {
   await endedRun(dataDir);

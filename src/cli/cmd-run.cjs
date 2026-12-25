@@ -25,7 +25,7 @@ const { callWorkerAdapter, pauseBoundMs, resumeBoundMs } = require('./adapter-pi
 const { closeRunWorkers, workersClosedBlock, finalizeCut } = require('./run-close.cjs');
 const { createEmbedderGuard } = require('../run/embedder-guard.cjs');
 const { beforeResume } = require('./run-before-resume.cjs');
-const { liveRunRow, liveRunMessage, refuseReused } = require('./run-live-guard.cjs');
+const { liveRunRow, liveRunMessage, refuseReused, refuseUsedIds } = require('./run-live-guard.cjs');
 const { attachMemory, substituteLevers, stripMarkers, countReviewRounds } = require('./run-levers.cjs');
 const fwd = (p) => String(p).split('\\').join('/');
 
@@ -234,7 +234,8 @@ async function run(ctx) {
     return { code: 1, text: renderText(receipt), json: receipt };
   }
   const reuse = await refuseReused({ core, runId: parsed.runId, cont: cont.given, refusal, renderText }) // an ended run, or one with tasks, is carried on only with --continue
-    || await CO.refuse({ core, flag: cont, runId: parsed.runId, projectDir: found.found ? found.dir : C.writeDirOf(ctx.cwd), limit: parsed.levers.budget_usd || null, refusal, renderText });
+    || await CO.refuse({ core, flag: cont, runId: parsed.runId, projectDir: found.found ? found.dir : C.writeDirOf(ctx.cwd), limit: parsed.levers.budget_usd || null, refusal, renderText })
+    || await refuseUsedIds({ core, runId: parsed.runId, plan: parsed.levers.policy_default, refusal, renderText });
   if (reuse) return reuse;
   // the embedder is warmed (or, with memory off, not) before anything is spawned; run-start-checks.cjs
   const { warm, refused } = await START.warmAtStart({ core, guard, memOff, refusal, renderText });
@@ -272,7 +273,7 @@ async function run(ctx) {
       clearRunStart(orchestratorDir); // before this launch's attach: no marker of an earlier life of this run id survives
       RID.watchOrchestrator(pid); // ADR 0039: run-identity.cjs; the attach never waits on a snapshot
       attachRow = await core.run.attach({ adapter_pid: process.pid, adapter_pid_created: await RID.ownNow(), orchestrator_pid: pid, orch_effort_requested: eff.effort, max_fix_rounds: parsed.levers.max_fix_rounds, max_follow_ups: parsed.levers.max_follow_ups, max_conflict_rounds: parsed.levers.max_conflict_rounds, fix_hard_cap: parsed.levers.fix_hard_cap, fix_hard_cap_source: parsed.levers.fix_hard_cap_source, max_parallel_evaluations: parsed.levers.max_parallel_evaluations === undefined ? null : parsed.levers.max_parallel_evaluations, max_parallel_builds: parsed.levers.max_parallel_builds === undefined ? null : parsed.levers.max_parallel_builds, silent_after_ms: parsed.levers.silent_after_ms === undefined ? null : parsed.levers.silent_after_ms, allow_commit_attribution: parsed.levers.allow_commit_attribution === true ? true : null, merge_into: parsed.levers.merge_into === undefined ? null : parsed.levers.merge_into, cross_run_merge: parsed.levers.cross_run_merge === true ? true : null, ...(parsed.levers.merge_checks !== undefined ? { merge_checks: parsed.levers.merge_checks, merge_checks_locked: parsed.levers.merge_checks_locked === true } : {}), run_mode: mode, budget_usd: parsed.levers.budget_usd || null, policy_default: parsed.levers.policy_default || null, project_dir: found.found ? found.dir : C.writeDirOf(ctx.cwd), embedder_mode: parsed.levers.on_embedder_failure, harness, ...attachMemory(parsed.levers) });
-      await budget.loadAttach(attachRow.run); await require('./run-api-key.cjs').record(core, apiKey, !!ce); for (const w of attachRow.warnings || []) process.stderr.write("belay run: warning: " + w + String.fromCharCode(10));
+      await budget.loadAttach(attachRow.run, carried.lastSession); await require('./run-api-key.cjs').record(core, apiKey, !!ce); for (const w of attachRow.warnings || []) process.stderr.write("belay run: warning: " + w + String.fromCharCode(10));
       runPauseControl.adopt(attachRow.run); // the last step, with nothing awaited after it: a pause an earlier process of this run died under is held from here
       if (carried.parks) runPauseControl.bringBack(carried.parks, opCaller).catch((e) => process.stderr.write(`belay run: warning: the workers parked when the run ended could not be read: ${(e && e.message) || e}\n`));
       return { ok: true, attach: attachRow };
@@ -306,7 +307,7 @@ async function run(ctx) {
       partial = await (ce ? runInteractiveOrchestrator : runOrchestrator)({
         core, runId: parsed.runId, dataDir,
         spec: {
-          worktree: parsed.worktree, promptText: carried.promptText, orchestratorDir,
+          worktree: parsed.worktree, promptText: carried.promptText, history: carried.history, orchestratorDir,
           model: parsed.model, allowedTools: parsed.allowedTools, effort: eff.effort, agentDefaults: parsed.agentDefaults,
           startupTimeoutMs: parsed.startup_timeout_ms, timeoutMs: parsed.timeout_ms,
           mcpToolTimeoutMs: parsed.mcp_tool_timeout_ms, pollMs: parsed.poll_ms, silentAfterMs: parsed.levers.silent_after_ms, // silentAfterMs: undefined unless the spec set it (orchestrator-silence.cjs: five minutes)

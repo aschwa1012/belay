@@ -65,6 +65,7 @@ async function runCheck(argv, cwd, timeoutMs, { links = [], ...opts }) {
   }
   const r = await require('./evaluate.cjs').runCommand(argv, cwd, timeoutMs, { ...opts, env: require('./long-paths.cjs').withLongPaths(env) });
   if (r.executable && r.exit_code === 0) return r;
+  if (r.spawn_error) r.spawn_error = require('./check-start.cjs').scriptError(argv[0], cwd, r.spawn_error);
   const gone = U.goneNote(links);
   if (gone) return { ...r, stderr: `${r.stderr}${r.stderr ? '\n' : ''}${gone}` };
   const failed = launcher && (r.executable ? LAUNCHER_FAILED.test(`${r.stdout}\n${r.stderr}`.replace(/\0/g, '')) : /^bash(\.exe)?$/i.test(argv[0]));

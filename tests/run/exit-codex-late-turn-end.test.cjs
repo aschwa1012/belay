@@ -67,14 +67,15 @@ test('a clean exit with no turn_end ever is dead at the close, or one bound afte
   assert.ok(b.rows.every((s) => s === 'dead'), 'a restatement after the decision is the decided state');
 });
 
-test('a non-zero exit is dead at once, with or without a turn_end, and a turn_end parsed after it writes nothing over it', async () => {
-  for (const [pending, late] of [[false, false], [true, false], [false, true]]) {
-    const { w, ctx, rows, child } = setup(pending ? { pendingTurnEnd: TURN_END } : {});
-    EX.settle(w, 1, null, 'exit-event', ctx); await w.queue;
-    assert.deepStrictEqual(rows, ['dead'], `exit 1, turn_end parsed before: ${pending}`);
-    if (late) deliverTurnEnd(w, ctx, child);
+test('a non-zero exit is dead, at once after a turn_end or a turn.failed and else at the close, and a turn_end parsed after it writes nothing over it', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout'] }); t.after(() => mock.timers.reset());
+  for (const [before, late] of [[null, false], [{ pendingTurnEnd: TURN_END }, false], [{ turnError: { turn: 1, subtype: null } }, false], [null, true]]) {
+    const { w, ctx, rows, child } = setup(before || {});
+    EX.settle(w, 1, null, 'exit-event', ctx); restate(w, ctx); await w.queue;
+    if (before) assert.strictEqual(rows[0], 'dead', JSON.stringify(before)); else assert.deepStrictEqual(rows, [], 'the reason can still be in the pipe');
+    if (late) deliverTurnEnd(w, ctx, child); else child.emit('close');
     await w.queue;
-    assert.deepStrictEqual(rows, ['dead'], `exit 1, turn_end delivered late: ${late}`);
+    assert.ok(rows.length >= 1 && rows.every((s) => s === 'dead'), `exit 1, turn_end delivered late: ${late}, rows ${rows}`);
     assert.strictEqual(w.exitCode, 1);
   }
 });

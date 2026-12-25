@@ -126,6 +126,22 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
     }
   }
 
+  // `belay task assign`: the operator's CLI has written the lease and stood the old holder down, and asks for the task to be sent as task_assign sends it. `new_lease` and
+  // `review` are the core's answer to that assign, `previous_holder` the stand-down's. The task is read from the store, and nothing is sent unless `new_lease` is still its lease.
+  async function deliverAssigned({ task_id, worker_id, new_lease, review = null, previous_holder: old = null }) {
+    return LM.serial(task_id, async () => {
+      const g = await LM.stillGranted(() => callCore('task.get', { task_id }), new_lease && new_lease.id);
+      if (!g.ok) return { task_id, delivered: { sent: false, reason: g.reason } };
+      const task = await callCore('task.get', { task_id });
+      const r = manager();
+      if (old && launchedHere(r, old.worker_id) && typeof r.dropLease === 'function') r.dropLease({ worker_id: old.worker_id, task_id });
+      const u = old && old.shares_tree ? null : await SD.uncommitted(task, null); // what an earlier holder, the operator included, left in the task's tree
+      const prev = { worker_id: old ? old.worker_id : null, sd: old || {}, leftover: u ? SD.leftoverLine(u.dir, u.paths) : '' };
+      const sent = await deliverTask({ task, new_lease, ...(review ? { review } : {}) }, { task_id, worker_id }, null, true, prev);
+      return { task_id, delivered: sent.delivered };
+    });
+  }
+
   // fix_from_review: the core writes the fix, and with `worker_id` its lease to that worker in the same transaction, under task_assign's own checks (task.fixFromReview), so the plan's fix step can never
   // see the fix open and unleased and stands down. Here the worker is told: the message is the only step left, and when it fails the lease stands and the answer says so. Without a worker_id the plan's fix step assigns the fix while that step can still be taken; once it ended, or in a plan with none, the fix stays open until a task_assign.
   async function fixFromReview(args) {
@@ -141,10 +157,17 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
   }
 
 
-  // task_evaluate: the evaluation, then (with the stop_idle_on_done lever) the stop of the worker whose hand-back made it done.
+  // task_evaluate: a Codex worker's hand-back is committed first (handback-commit.cjs), then the evaluation, then (with the stop_idle_on_done lever)
+  // the stop of the worker whose hand-back made it done.
   async function evaluate(args) {
-    const row = await callCore('task.evaluate', args);
     const r = manager();
+    const task = { get: async (a) => callCore('task.get', a), recordCommit: (a) => callCore('task.recordCommit', a) };
+    const cur = args && args.task_id ? await task.get({ task_id: args.task_id }).catch(() => null) : null; // a task that cannot be read: the evaluation itself says why
+    await require('../run/handback-commit.cjs').beforeEvaluate({ task }, cur, async (id) => { // a holder with no worker row (the orchestrator, the operator) commits for itself
+      if (launchedHere(r, id)) return { live: r._worker(id) };
+      try { return { row: await callCore('worker.get', { worker_id: id }) }; } catch { return {}; }
+    });
+    const row = await callCore('task.evaluate', args);
     if (!row || row.state !== 'done' || !r || typeof r.idleStop !== 'function') return row;
     const stop = await r.idleStop(row);
     return stop ? { ...row, idle_stop: stop } : row;
@@ -239,7 +262,7 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
     return { ...out, notified, previous_holder: sd };
   }
 
-  return { assign, evaluate, spawn, lastReply, create, cancel, fixFromReview };
+  return { assign, deliverAssigned, evaluate, spawn, lastReply, create, cancel, fixFromReview };
 }
 
 // ADR 0058 decision 10: a row's `seq` is its version in the store, not an order a model should reason about, so every tool answer

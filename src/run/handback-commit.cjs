@@ -145,22 +145,53 @@ async function commitFor(w, task, job = newJob()) {
 }
 
 // Commits for the Codex worker `w` that released `taskId`, and records it. -> the recorded commit, or null. Never throws: a recording
-// that fails is a worker lastError. `ev` (the release evaluation) gets `ev.cancelCommit`, which a stop calls.
+// that fails is a worker lastError. `ev` (the release evaluation) gets `ev.cancelCommit`, which a stop calls. One at a time per task:
+// the release evaluation and a task_evaluate can both ask, and the second finds the first one's commit and leaves its record alone.
 async function handBack(w, ctx, taskId, ev = null) {
   if (!w || w.substrate !== 'codex' || !ctx.core || !ctx.core.task || typeof ctx.core.task.recordCommit !== 'function') return null;
-  const job = newJob();
-  if (ev) ev.cancelCommit = job.cancel;
+  const early = { by: null };
+  if (ev) ev.cancelCommit = (by) => { early.by = by || 'a stop'; return Promise.resolve(); }; // a stop that comes while this waits for its turn
+  let place = null;
   try {
+    place = await require('./lease-move.cjs').hold(`commit:${taskId}`, 'the commit of a hand-back');
+    const job = newJob(); // its bound starts with its turn
+    if (ev) ev.cancelCommit = job.cancel;
+    if (early.by) job.cancel(early.by);
     const task = await ctx.core.task.get({ task_id: taskId });
     if (!task || task.state !== 'released' || !task.handoff || task.handoff.by !== w.id) return null;
     const commit = await commitFor(w, task, job);
     if (!commit) return null;
+    const before = task.handoff.commit;
+    if (before && before.made && !commit.made && !commit.error) return before;
     await ctx.core.task.recordCommit({ task_id: taskId, worker_id: w.id, lease_id: task.handoff.lease_id, commit });
     return commit;
   } catch (e) {
     w.lastError = { where: 'handback-commit', code: e && e.code, message: e && e.message };
     return null;
-  } finally { if (ev) ev.cancelCommit = null; }
+  } finally { if (ev) ev.cancelCommit = null; if (place) place.release(); }
 }
 
-module.exports = { dropOwnLock, parseStatus, commitFor, handBack, subjectOf, newJob, secretsIn, reasonOf, TOTAL_MS };
+// Before task_evaluate judges a hand-back: a Codex worker's is committed first when no commit is on record (the evaluation at its turn's end never
+// ran) or the last try failed (what stopped it may be mended). `w`: the run manager's record, or the row of a worker this process did not launch.
+// Refuses when the worker's turn is still open (belay commits and checks the hand-back as it ends) and when the commit cannot be made: uncommitted work is never judged.
+async function beforeEvaluate(core, task, workerOf) {
+  const h = task && task.state === 'released' ? task.handoff : null;
+  if (!h || !h.by || (h.commit && !h.commit.error)) return;
+  const { live, row } = await workerOf(h.by);
+  const w = live || row;
+  if (!w || w.substrate !== 'codex') return;
+  const { fail } = require('./errors.cjs');
+  if (live && ((!live.settled && require('./midturn.cjs').isMid(live)) || live.pendingTurnEnd || live.turnClosing)) {
+    fail('E_BUSY', `task_evaluate: ${w.id} has handed back ${task.id} and its turn has not ended yet; belay commits and checks the hand-back when it does, and wakes you if something needs you. Nothing was run`, { task_id: task.id, worker_id: w.id });
+  }
+  const rec = live || { ...row }, before = rec.lastError;
+  const c = await handBack(rec, { core }, task.id);
+  if (c === null && rec.lastError !== before && rec.lastError && rec.lastError.where === 'handback-commit') { // null alone means there was nothing for belay to commit; this one failed on the way
+    fail('E_PRECONDITION', `task_evaluate: ${task.id} was not evaluated, because belay could not make or record the commit of the work of the Codex worker ${w.id}: ${String(rec.lastError.message).slice(0, 300)}. Call task_evaluate again`, { task_id: task.id, worker_id: w.id, cause: rec.lastError.code || null });
+  }
+  if (c && c.made === false && c.error) {
+    fail('E_PRECONDITION', `task_evaluate: ${task.id} was not evaluated, because its work is not committed and belay could not commit it for the Codex worker ${w.id}: ${String(c.error).slice(0, 300)}. Once that is put right in the task's worktree, call task_evaluate again`, { task_id: task.id, worker_id: w.id, reason: c.reason || null });
+  }
+}
+
+module.exports = { beforeEvaluate, dropOwnLock, parseStatus, commitFor, handBack, subjectOf, newJob, secretsIn, reasonOf, TOTAL_MS };

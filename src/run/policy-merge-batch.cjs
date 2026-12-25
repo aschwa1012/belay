@@ -65,7 +65,7 @@ async function run(members, envOf) {
     const blamed = RF.failedTask(row, Array.isArray(row.task_ids) ? row.task_ids : live[0].task_ids);
     const carried = !!RF.fixingPlan(byId.get(blamed), (t) => planOf(t, byId));
     const from = Math.max(0, live.findIndex((c) => c.task_ids.includes(blamed))); // as one merge per work would end: a work merged onto the red head is the exception too, the ones before the blamed one are not (a blamed task landed by an earlier call: every member)
-    live.forEach((c, i) => res.set(c, carried || i < from ? ok : STEPS.exception(c.fixable ? `E_RED_HEAD: ${row.id} ${String(row.head_sha || '').slice(0, 7)} ${blamed}` : `integration ${row.id} checks failed`, ref)));
+    live.forEach((c, i) => res.set(c, carried || i < from ? ok : STEPS.exception(RF.redError(row, blamed, c.fixable), ref)));
   } else {
     for (const c of live) { const left = await unlanded(c, row, core); res.set(c, left ? STEPS.exception(`integration ${row.id} did not land ${left}; merge it by hand`, ref) : ok); }
   }

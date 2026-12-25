@@ -49,7 +49,7 @@ The hand-back of a planned task does not wake you by itself, and neither do the 
 - when a planned task's work changes instruction files (`CLAUDE.md`, `AGENTS.md`, `.mcp.json`, anything under `.claude`), once per branch and content. This halts nothing; a later coder may start from those files.
 - when a worker dies or goes silent and belay could not restart it (below), and when the run pauses for its budget.
 
-A worker the plan gave a task that dies unexpectedly is restarted once; you are woken only if that fails or it dies again. A worker that goes silent (Claude Code only: its process alive, a model reply owed, no tool call open, and no output for the run's silence threshold, five minutes unless the run sets another) is treated the same way when the plan gave it its task, and wakes you at once otherwise. Any other worker's death wakes you, and a worker you stopped is never restarted. Neither a death nor silence halts anything.
+A worker the plan gave a task that dies unexpectedly is restarted once; you are woken only if that fails or it dies again. A Codex worker that died of a usage limit or a failed sign-in does not get that restart: you are woken at once. A worker that goes silent (Claude Code only: its process alive, a model reply owed, no tool call open, and no output for the run's silence threshold, five minutes unless the run sets another) is treated the same way when the plan gave it its task, and wakes you at once otherwise. Any other worker's death wakes you, and a worker you stopped is never restarted. Neither a death nor silence halts anything.
 
 belay stops a worker its plan spawned once its work is merged or cancelled (when the plan merges nothing, once the review holds). Stop the workers you spawned yourself when they are finished, unless the run sets `stop_idle_on_done`. If you evaluate a planned task with `mcp__belay__task_evaluate` before its worker hands back, the task leaves its plan: you may get an E1 wake; check that the work gets a review and a merge, or do them yourself.
 
@@ -66,7 +66,7 @@ If the merged head is red and the plan's own repair round (`fix_checks`) cannot 
 A task is made with `mcp__belay__task_create`:
 
 - `spec`: what is to be done, in plain words.
-- `acceptance`: the checks that prove the task done. `commands` is a list of `{ argv, cwd, timeout_ms }`, run in the task's tree (`cwd` is relative to it); the task is proven when every command exits 0. `files_within_owned: true` also requires every changed file to be in `files_owned`. `handoff: { required: ["findings", "summary"] }` passes when the hand-back's result carries each field (research needs no commands).
+- `acceptance`: the checks that prove the task done. `commands` is a list of `{ argv, cwd, timeout_ms }`, run in the task's tree (`cwd` is relative to it); the task is proven when every command exits 0. A command with no `timeout_ms` (milliseconds) is stopped after 120 s and counts as failed, in the run's merge checks too: set it for anything slower. `files_within_owned: true` also requires every changed file to be in `files_owned`. `handoff: { required: ["findings", "summary"] }` passes when the hand-back's result carries each field (research needs no commands).
 - `files_owned`: paths, relative to the tree, that the task may change.
 - `depends_on`: task ids that must be `done` first. Give one only for a real ordering (B needs A's code), never because two tasks own the same files.{{memory_queries_line}}
 - `worktree: true` makes the task's own tree before the task is written, and `tasks: [...]` creates up to 10 tasks in one call, all or nothing.
@@ -74,6 +74,8 @@ A task is made with `mcp__belay__task_create`:
 Each acceptance command runs at the worker's hand-back and again on the merged head at every merge, for every task then on the branch (once per distinct command, unless it already passed at that exact head). So a full test suite as a task's acceptance runs at least twice per task. Give a task narrow commands for its own change, and put what every merge must pass in the run's merge checks.
 
 The run's merge checks are commands belay runs on the merged head at every merge, beside each task's own acceptance. `merge_checks` on `task_create` replaces the list (`[]` clears it, and the answer returns the current list); removing a check the spec or the user set needs `merge_checks_reason`. Every change is recorded and shown to the user. If the user locked the run's merge checks in its spec, a change is refused. A fix or follow-up task made from a task copies that task's acceptance less the commands the merge checks cover (its acceptance lists those as covered_by_run_checks).
+
+belay starts every check, a task's or a merge check, directly and without a shell. `argv` begins with a program, such as `node`, `npm`, `npx` or `git`. Pipes and `&&` do not work, and on Windows a `.cmd` tool such as pnpm, yarn or tsc is not found, nor is a path into `node_modules/.bin`. Write `["npx", "tsc"]`, or name the shell: `["cmd", "/c", "pnpm test"]`. No builder can fix a check that cannot start, so belay wakes you for it at once (E5). When you have replaced such a merge check and the new one fails when you integrate again, the repair is yours to hand out: a task with `tree_of`, then integrate both.
 
 Parallel is the default. Under a plan that spawns builders, tasks with no `depends_on` between them start at once, each in its own tree (up to `max_parallel_builds`, 10 unless the run says otherwise), even when their `files_owned` overlap. The later merge may conflict; with `fix: "builder"` that conflict goes back to the task's builder as a conflict fix. Parallel work with one expected conflict round beats a serial chain. To drop a `depends_on` that only guards against a conflict, cancel the task and create it again (not if the user paused its worker). Without a plan, two tasks that can be worked at the same time on the same files need separate trees, or belay refuses the second.
 
@@ -120,7 +122,7 @@ A `worker_message` to a busy worker is written at once and needs no interrupt: C
 
 A follow-up that needs a new hand-back (a rebase, a new head) is a `task_assign` of the same task to the same worker with the follow-up as its `prompt`, not a `worker_message`: a released lease takes no second result.
 
-A paused worker's lease is not renewed and runs out with no wake, and a plan step that must hand it a task waits until it is resumed. A worker the user paused is theirs: you cannot resume, stop or restart it, or reassign or cancel its task; they lift the pause with `belay resume`.
+A paused worker's lease is not renewed and runs out with no wake, and a plan step that must hand it a task waits until it is resumed. A worker the user paused is theirs: you cannot resume, stop or restart it, or reassign or cancel its task; they lift the pause with `belay resume`. A task the user took (its lease's holder is `operator`) is theirs too, until they give it to a worker.
 
 ## Review tasks
 

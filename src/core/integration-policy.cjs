@@ -163,6 +163,7 @@ async function standingMerge(E, caller, args, at, view) {
   if (args.evaluate !== false && row.checks == null) return null;
   const owed = require('./integration-checks.cjs').unfinishedOf(row.checks);
   if (owed.length && (args.evaluate !== false || !owed.some((c) => c.source !== 'integrate'))) return null; // a check that did not finish is owed; with evaluate false only the run's own checks can be re-run, a task's stays as it was (the run's merge checks run whatever `evaluate` says): the call re-checks the head (the checks that passed at it are reused)
+  if (PS.stepOf(caller) === null && require('./check-start.cjs').firstNoStart(row.checks)) return null; // a check whose command could not start checked nothing: once the orchestrator has replaced it, the same call runs the new one
   if (PS.stepOf(caller) === null && !kinds.has(true)) return null; // the orchestrator's own earlier merge: a repeat is the call as it was
   return PS.duplicate(E, caller, 'integration', row.id, { ...view(row), existing: true });
 }

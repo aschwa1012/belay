@@ -16,7 +16,8 @@ const { deriveTitle, validId, safeType, FRAME } = require('./memory-rows.cjs');
 const relevance = require('./memory-relevance.cjs');
 const { checkReach } = require('./memory-reach.cjs');
 const rows = require('./rows.cjs');
-const ST = require('./search-tier.cjs');
+const SC = require('./search-candidates.cjs');
+const { DEFAULT_MODEL } = require('./models.cjs'); // a pure table
 
 const DEFAULT_BYTES = 1200;
 const CEILING_BYTES = 4096; // ADR 0042 decision 2: the hard ceiling of index_bytes
@@ -156,7 +157,7 @@ async function index(E, caller, args = {}) {
       const task = args.task_id ? rows.current(E.store, 'task', args.task_id) : null;
       const query = [typeof args.query === 'string' ? args.query : null, task && typeof task.spec === 'string' ? task.spec : null].filter(Boolean).join('\n') || null;
       const ranks = (out.row_ids || []).map((id, i) => ({ id, before: i + 1, after: i + 1 }));
-      ST.logIndex(E, caller, { query, mode: 'index', namespaces: args.namespaces || null, k: ranks.length, ranks, ms: { total: Date.now() - t0 }, for_worker: args.worker_id || null, for_task: args.task_id || null });
+      SC.logIndex(E, caller, { query, mode: 'index', namespaces: args.namespaces || null, k: ranks.length, ranks, ms: { total: Date.now() - t0 }, for_worker: args.worker_id || null, for_task: args.task_id || null });
     } catch { /* the log is a record, never the index's failure */ }
   }
   return out;
@@ -171,7 +172,7 @@ async function indexBlock(E, caller, args = {}) {
   const owned = task && Array.isArray(task.files_owned) ? task.files_owned.filter((f) => typeof f === 'string').map(norm).filter(Boolean) : [];
   // ADR 0047 decision 6: a run with the notes lever on lists notes only, ranked for the task, in a one-line frame.
   const lv = runLevers(E, caller);
-  if (lv && lv.notes === true) return require('./memory-index-notes.cjs').index(E, caller, { o, task, owned, args, lv, norm, projectOf, sha256, nanoModel: ST.NANO_TIER.embedder });
+  if (lv && lv.notes === true) return require('./memory-index-notes.cjs').index(E, caller, { o, task, owned, args, lv, norm, projectOf, sha256, nanoModel: DEFAULT_MODEL });
   let namespaces = o.namespaces;
   if (!namespaces) {
     const project = projectOf(E, caller.run_id);

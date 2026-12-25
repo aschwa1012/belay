@@ -8,7 +8,8 @@
 //   - spawns a fresh coder with the plan's `build.spawn` agent type on the same task and tree (the spawn assigns the task, as the build step
 //     does); belay retires that coder like any it spawned.
 // Only an unexpected death relaunches. A stop is a `stopped` row, not a death; a human's `belay worker kill` leaves a mark (core/kill-mark.cjs)
-// and is the human's. One relaunch a task: a claim that was not reopened uses the bound. A relaunch belay cannot do ends `skipped` with its
+// and is the human's. A Codex worker whose turn failed on a usage limit or on its sign-in is not relaunched either: the next turn would fail the same
+// way, so the one relaunch is kept and the orchestrator is woken at once. One relaunch a task: a claim that was not reopened uses the bound. A relaunch belay cannot do ends `skipped` with its
 // reason, not `exception` (a budget refusal too), so it raises no E8 and halts nothing, and the death's own E4 wake reaches the orchestrator.
 // The builders it covers are every worker the plan itself gave a task: a build step's, a fix step's, and the fix tasks the round steps make
 // (fix_conflict, fix_checks, fix_commit); and the reviewer of a review task the plan's review or re_review step gave a worker, by the same rules
@@ -20,6 +21,7 @@
 
 const KM = require('../core/kill-mark.cjs');
 const SG = require('./shutdown-gate.cjs');
+const TE = require('./turn-error.cjs');
 
 const MAX_RELAUNCHES = 1; // a relaunch step per task; the second death of the same task wakes
 const HOLD_MAX_MS = 120000; // a death's wake waits this long for the relaunch step before it is sent anyway
@@ -69,6 +71,7 @@ function due(x, plan, rev, snap, rootId) {
   const w = wid && snap.workers.find((r) => r.id === wid);
   if (!w || w.state !== 'dead') return null;
   if (typeof snap.isKilled === 'function' && snap.isKilled(w)) return null;
+  if (TE.restartIsVain(w)) return null;
   if (require('./policy-return.cjs').takenByEnd(w, snap.life, snap.isKilled)) return null; // it died with an earlier life of the run: the return step's
   return { step: 'relaunch', task_id: x.id, root_id: rootId, trigger: { table: 'task', id: x.id, seq: Number(x.seq) || 0 }, policy_rev: rev, worker: wid, role: isReview(x) ? 'review' : 'build', cfg: isReview(x) ? require('./review-panel.cjs').entryOf(plan, snap.steps, snap.tasks, wid) : plan.build, ...(isReview(x) ? { tree_task: (Array.isArray(x.depends_on) ? x.depends_on : [])[0] || x.id } : {}) };
 }
@@ -200,7 +203,7 @@ function verdict(wid, ctx, ev = null) {
     if (back && (back.outcome === 'exception' || !(x.state === 'open' && !x.lease))) { ok = true; continue; }
     const last = relaunchesOf(x.id, steps, runId).pop() || null;
     if (x.state === 'open' && !x.lease) {
-      if (ctx.isKilled && ctx.isKilled(wid)) no = true;
+      if ((ctx.isKilled && ctx.isKilled(wid)) || TE.restartIsVain((ctx.workers || []).find((r) => r.id === wid))) no = true;
       else if (!last || last.outcome === 'started' || reopened(last)) wait = true;
       else no = true; // done and open again is a second death; any other end is a relaunch that did not work
     } else if (last && (last.outcome === 'started' || reopened(last))) wait = true; // the restart takes the task's lease back first: it is held again, and the step has not ended

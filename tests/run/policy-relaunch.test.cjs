@@ -96,6 +96,17 @@ test('due: a dead builder\'s open task is a relaunch; a live one, a used bound, 
   assert.deepStrictEqual(due({ ...base, workers: undefined }).filter((c) => c.step === 'relaunch'), [], 'no worker rows read');
 });
 
+test('a Codex builder that died of a usage limit or its sign-in is not relaunched and its death is told at once; any other failed turn, and an error of a finished turn, is as before', async () => {
+  const cases = [[{ turn: 2, cause: 'usage_limit' }, false], [{ turn: 2, cause: 'sign_in' }, false], [{ turn: 2, cause: 'model_refused' }, true], [{ turn: 2 }, true], [{ turn: 1, cause: 'usage_limit' }, true]]; // the last: a Claude Code worker whose finished turn 1 ended on a limit
+  for (const [turn_error, relaunched] of cases) {
+    const w = { ...dead(), turns: 1, pid: 4242, turn_error };
+    const steps = due({ runId: 'r', tasks: [task('T')], steps: [built('T')], workers: [w] }).filter((c) => c.step === 'relaunch');
+    assert.strictEqual(steps.length, relaunched ? 1 : 0, JSON.stringify(turn_error));
+    const side = wakeSide([built('T')]), ev = death();
+    assert.deepStrictEqual(await side.call([ev], [w]), relaunched ? [] : [ev], JSON.stringify(turn_error));
+  }
+});
+
 test('due: a relaunch takes a build slot, and past max_parallel_builds it is listed capped', () => {
   const busy = task('B', { state: 'assigned', lease: { holder: 'b2', expired: false } });
   const rows = due({ runId: 'r', tasks: [task('T'), busy], steps: [built('T')], workers: [dead()], maxBuilds: 1 }).filter((c) => c.step === 'relaunch');
@@ -112,7 +123,7 @@ const tmpDir = () => require('node:fs').mkdtempSync(require('node:path').join(re
 function wakeSide(initialSteps) {
   const byId = new Map([['T', task('T')]]);
   const w = { steps: initialSteps, clock: 1000, byId, seen: { policyArmed: true }, dataDir: tmpDir() };
-  w.call = (events) => RL.holdDeaths({ core: { policy: { list: async () => ({ rows: w.steps.slice() }) } }, runId: 'r', events, seen: w.seen, tasks: [...byId.values()], byId, polOf: (t) => PW.policyOf(t, byId), rootOf: (t) => PW.rootOf(t, byId), workers: [{ id: 'b1', pid: 4242 }], dataDir: w.dataDir, now: () => w.clock });
+  w.call = (events, workers = [{ id: 'b1', pid: 4242 }]) => RL.holdDeaths({ core: { policy: { list: async () => ({ rows: w.steps.slice() }) } }, runId: 'r', events, seen: w.seen, tasks: [...byId.values()], byId, polOf: (t) => PW.policyOf(t, byId), rootOf: (t) => PW.rootOf(t, byId), workers, dataDir: w.dataDir, now: () => w.clock });
   w.isClaimed = (ev) => D.isClaimed({ dataDir: w.dataDir, runId: 'r', uid: D.wakeUid(ev) });
   return w;
 }

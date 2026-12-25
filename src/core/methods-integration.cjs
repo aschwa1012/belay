@@ -225,7 +225,7 @@ async function rerun(tasks, tree, reuse, head, beside = null, extra = [], until 
     const cwd = e.cwd ? G.fwd(path.resolve(tree, e.cwd)) : tree;
     const key = CD.keyOf(e.argv, keyCwd(cwd));
     const timeout_ms = Number(e.timeout_ms) > 0 ? Number(e.timeout_ms) : DEFAULT_COMMAND_TIMEOUT_MS;
-    if (!byKey.has(key)) byKey.set(key, { argv: e.argv, cwd, timeout_ms, integrate_timeout_ms: timeout_ms, task_ids: [], source: 'integrate', ...(e.run_level ? { run_level: true } : {}) });
+    if (!byKey.has(key)) byKey.set(key, { argv: e.argv, cwd, timeout_ms, stated: Number(e.timeout_ms) > 0, integrate_timeout_ms: timeout_ms, task_ids: [], source: 'integrate', ...(e.run_level ? { run_level: true } : {}) });
   }
   for (const t of tasks) {
     for (const c of [...(t.acceptance && Array.isArray(t.acceptance.commands) ? t.acceptance.commands : []), ...(t.acceptance && Array.isArray(t.acceptance.covered_by_run_checks) ? t.acceptance.covered_by_run_checks : [])]) { // a command dropped as covered by the run's checks counts again: collapse folds it back in only while they still cover it
@@ -233,10 +233,11 @@ async function rerun(tasks, tree, reuse, head, beside = null, extra = [], until 
       const cwd = cwdFor(c, t, tree);
       const key = CD.keyOf(c.argv, keyCwd(cwd));
       const timeout_ms = Number(c.timeout_ms) > 0 ? Number(c.timeout_ms) : DEFAULT_COMMAND_TIMEOUT_MS;
-      const have = byKey.get(key);
-      if (!have) byKey.set(key, { argv: c.argv, cwd, timeout_ms, task_timeout_ms: timeout_ms, task_ids: [t.id] });
+      const have = byKey.get(key), stated = Number(c.timeout_ms) > 0;
+      if (!have) byKey.set(key, { argv: c.argv, cwd, timeout_ms, stated, task_timeout_ms: timeout_ms, task_ids: [t.id] });
       else {
         have.task_timeout_ms = Math.max(have.task_timeout_ms || 0, timeout_ms);
+        if (timeout_ms > have.timeout_ms || (timeout_ms === have.timeout_ms && stated)) have.stated = stated;
         have.timeout_ms = Math.max(have.timeout_ms, timeout_ms);
         have.task_ids.push(t.id);
       }
@@ -263,7 +264,7 @@ async function rerun(tasks, tree, reuse, head, beside = null, extra = [], until 
     const killedByBudget = r.timed_out && allowed < c.timeout_ms; // the call's budget ended it, not its own timeout: it did not finish, which is not a failure
     checks.push({
       argv: c.argv, cwd: c.cwd, timeout_ms: c.timeout_ms, task_ids: c.task_ids, ...mark, executable: r.executable, exit_code: r.exit_code, ms: r.ms, timed_out: r.timed_out,
-      passed: killedByBudget ? null : r.executable && r.exit_code === 0 && !r.timed_out, ...(killedByBudget ? { not_finished: true } : {}), ...(cut ? MC.CUT : {}), spawn_error: r.spawn_error || null, ...CE.brief(env), ...(allowed < c.timeout_ms ? { budget_capped_ms: allowed } : {}), ...(concurrent.length ? { concurrent } : {}), ...outputTails(r), ...(r.held_back ? { held_back: r.held_back } : {}),
+      passed: killedByBudget ? null : r.executable && r.exit_code === 0 && !r.timed_out, ...(killedByBudget ? { not_finished: true } : r.timed_out && !c.stated ? { default_timeout: true } : {}), ...(cut ? MC.CUT : {}), spawn_error: r.spawn_error || null, ...CE.brief(env), ...(allowed < c.timeout_ms ? { budget_capped_ms: allowed } : {}), ...(concurrent.length ? { concurrent } : {}), ...outputTails(r), ...(r.held_back ? { held_back: r.held_back } : {}),
     });
   }
   return checks;
@@ -424,9 +425,10 @@ async function mergeNow(E, caller, args, { cancel, slotKey }) {
 
 async function list(E, caller, args) {
   // `outcome_at` and `began_seq`: when each integration ended and the order they began in, read as task.list reads them (newestFirst: the last row before a
-  // removal of the tree), so a removal that appended a row with a later `written_at` moves neither.
+  // removal of the tree), so a removal that appended a row with a later `written_at` moves neither. Nor does it change whose merge it is: the plan's stamp is
+  // the outcome row's, since a removal carries none, and the plan goes on with its own merges only (a check to run again, a fix, a conflict).
   const newest = require('./integration-state.cjs').newestFirst(E.store);
-  const at = new Map(newest.map((o, i) => [o.id, { outcome_at: o.written_at, began_seq: newest.length - i, made_by: o.made_by }]));
+  const at = new Map(newest.map((o, i) => [o.id, { outcome_at: o.written_at, began_seq: newest.length - i, made_by: o.made_by, acted_by: o.acted_by, trigger: o.trigger, policy_rev: o.policy_rev }]));
   const all = rows.currentAll(E.store, 'integration').map((r) => ({ ...view(r), ...(at.get(r.id) || { outcome_at: r.written_at, began_seq: Infinity }) }));
   return { integrations: args && args.run_id ? all.filter((r) => r.run_id === args.run_id) : all };
 }

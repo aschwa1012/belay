@@ -12,7 +12,7 @@ const { core, sandbox, cleanup, callerFor } = require('./helpers.cjs');
 const { Engine } = core('engine.cjs');
 const { Store } = core('store.cjs');
 const rows = core('rows.cjs');
-const NANO = require('../../src/core/retrieval-profiles.cjs').NANO;
+const NANO = require('../../src/core/models.cjs').DEFAULT_MODEL;
 
 const vecOf = (text) => (/timer|midnight/i.test(text) ? [1, 0, 0] : /date|calendar/i.test(text) ? [0, 1, 0] : [0.05, 0.05, 1]);
 const embedded = [];

@@ -195,6 +195,7 @@ test('a live merge of the store owner this client is attached to takes no proces
   // the same pid with another creation time is a reused pid: caught without a snapshot
   assert.strictEqual((await markStale([{ ...live[0], owner_boot: 7 }], own))[0].stale, true);
   assert.strictEqual(snapshots, 0);
+  assert.strictEqual((await markStale(live, { ...mine, ownCreated: async () => null, createdOf: async () => null }))[0].stale, undefined, 'a creation time that cannot be read proves nothing');
 });
 
 test('a row of another process is looked up once for a minute, then again', async () => {

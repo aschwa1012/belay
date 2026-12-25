@@ -20,7 +20,7 @@
 //                       gone when a worker holds it. Not a wake, and nothing is halted (a plan hands out no review you made; task_list shows the same fact at once as blocked_by)
 //   run_paused          the run row's paused_at while the run has not ended
 //   run_ended           the run row's ended_at
-//   search_semantic_failed, search_rerank_failed, search_keyword_failed, search_heavy_behind_failed, search_heavy_embed_failed, search_refused_failed
+//   search_semantic_failed, search_keyword_failed, search_refused_failed
 //                       a stage of the run's searches that failed, or a search refused, as the search log records it (src/cli/notices-searchlog.cjs): count, first and last time, what belay did, the next step; none when the search_log lever is off
 //   memory_wrapup       the run-end give-up record (a wrapup memory_event keyed run:gave-up): the run's end
 //                       stopped before it finished; the wrap-ups an older run wrote are not listed

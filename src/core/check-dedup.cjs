@@ -78,6 +78,7 @@ function collapse(entries) {
     for (const id of e.task_ids) if (!t.task_ids.includes(id)) t.task_ids.push(id);
     if (e.source === 'integrate') t.source = 'integrate';
     if (e.run_level) t.run_level = true;
+    if (e.stated !== undefined && (e.timeout_ms > t.timeout_ms || (e.timeout_ms === t.timeout_ms && e.stated))) t.stated = e.stated; // whether the larger limit is one somebody set
     t.timeout_ms = Math.max(t.timeout_ms, e.timeout_ms);
     t.covered = [...(t.covered || []), { argv: e.argv, task_ids: e.task_ids }];
   });
