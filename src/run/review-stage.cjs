@@ -35,7 +35,9 @@ function buildBrief({ runId, project, held, head = null }) {
   return [
     '# Archive review brief', '',
     `Run: ${runId}   Project: ${project}   Held marks: ${held.length}`,
-    `Head commit for an entry with no head_sha of its own (a hold written at write time): ${head || '(none recorded)'}. Your working directory is that commit's worktree.`,
+    head
+      ? `Head commit for an entry with no head_sha of its own (a reported note, or a hold written at write time): ${head}. Your working directory is that commit's worktree. A file you cite is read as committed there: an uncommitted change, or work not merged into that commit, is not in it, so a file missing there proves nothing about a note on such work: cite its streams, or answer undecided (still_unsupported for an unsupported entry).`
+      : 'No commit is known for an entry with no head_sha of its own (a reported note, or a hold written at write time), so a repository file cited for it is refused: cite its streams, or answer undecided (still_unsupported for an unsupported entry).',
     'Each entry is one held note. "files" are the repository files the mark cites, saved as they were at the mark\'s head commit.',
     'target_review_verified = a review confirmed this note earlier: weigh a mark against it with care.',
     'For an entry of kind wrong, or of ground reported: archive it on your own cites that show it is wrong; release it only on your own cites that show it is correct (a release verifies the note and settles its reports); if you can do neither, answer undecided with a reason: it stays held for the operator. Reports are claims and report_verdicts are a task reviewer\'s advice. prior_hold names a hold it replaced. A duplicate or superseded entry of the scrubber is released, as before, when the two notes do not make the same claim (no cites).',
@@ -134,10 +136,14 @@ async function runReview({ core, runId, lv, dataDir, getManager, worktree = null
     const samePath = (a, b) => abs(a).toLowerCase() === abs(b).toLowerCase();
     const evidence = pickEvidence(workers, runId);
     const cwd = worktree || evidence.worktree || (workers.filter((w) => w.run_id === runId && w.worktree && !require('../core/home-folder.cjs').isHome(w.worktree, w.id)).pop() || {}).worktree;
-    const head = worktree
+    const recorded = worktree
       ? ((workers.filter((w) => w.run_id === runId && w.head_sha && w.worktree && samePath(w.worktree, worktree)).sort((a, b) => (a.exited_at || a.last_event_at || 0) - (b.exited_at || b.last_event_at || 0)).pop() || {}).head_sha || null)
       : (evidence.worktree && cwd === evidence.worktree ? evidence.head_sha : null);
     if (!cwd) throw J.coded('E_ARGS', 'no worktree is known for the run, so the review child has nowhere to run and no commit can be read');
+    // A review of the project's own folder (started by hand, or in a run whose workers had their own trees) has no worker's head: the folder's current commit, read once
+    // before the reviewer starts, stands in, since the reviewer reads its files. Outside git there is none, and the brief says so.
+    const current = recorded ? null : await J.git(cwd, ['rev-parse', '--verify', 'HEAD^{commit}']);
+    const head = recorded || (current && !current.error && /^[0-9a-f]{40}$/.test(current.text.trim()) ? current.text.trim() : null);
     const dir = path.join(dataDir, 'workers', jobId, 'inputs');
     const { held, streams } = await withFiles(queued, cwd, dir, { workers, dataDir });
     const briefFile = J.writeFileIn(dir, 'brief.md', buildBrief({ runId, project: q.project, held, head }));
@@ -151,8 +157,8 @@ async function runReview({ core, runId, lv, dataDir, getManager, worktree = null
     if (bad) throw bad;
     const parsed = J.parseList(got.text, 'verdicts');
     if (parsed.error) throw J.coded('E_ARGS', parsed.error);
-    // A hold written at write time (a refine or replacement of a verified note) has no head commit of its own, so a file cite could never be read
-    // for it: the head of the worktree the reviewer worked in (named in the brief) stands for its cites. A hold with a head keeps its own.
+    // A reported note, or a hold written at write time (a refine or replacement of a verified note), has no head commit of its own, so a file cite could
+    // never be read for it: the head of the worktree the reviewer worked in (named in the brief) stands for its cites. A hold with a head keeps its own.
     const tally = { verdicts: parsed.list.length, applied: 0, refused: 0, undecided: 0, refused_stale: 0 };
     const applied = [], refused = [];
     // Each verdict is bound to the hold row and revision (and, where an outcome would verify the note, the hash of the whole note) of the entry that was
