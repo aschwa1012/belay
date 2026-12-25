@@ -367,6 +367,7 @@ test('an unreadable user settings file fails a locked launch with E_ARGS naming 
   // the hygiene block, computed the same way here.
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(sb.data, 'workers', 'wq', 'settings.json'), 'utf8')), {
     enabledPlugins: { 'claude-platform@builtin': false }, attribution: { commit: '', pr: '' }, includeCoAuthoredBy: false, ...require('../../src/run/surface.cjs').hygieneSettings(sb.worktree), hooks: { PreToolUse: [...require('../../src/run/guard.cjs').hooksBlock({ push: true }).PreToolUse] }, // the guard hook
+    crossSessionInbound: 'refuse',
   });
   await m2.shutdown();
   await m.shutdown();
