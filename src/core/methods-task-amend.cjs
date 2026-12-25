@@ -92,7 +92,8 @@ async function amend(E, caller, args) {
     return rows.append(E.store, 'task', { ...task, acceptance, ...(spec ? { spec } : {}), amended, results, ...(plan || {}), acted_by: null, trigger: null }, by, t);
   });
   E.noteWrite();
-  return covered ? { ...out, ...covered } : out;
+  const UN = require('./amended-unchecked.cjs');
+  return { ...out, ...covered, ...(!planOnly && UN.is(out) ? { not_checked: UN.answer(out) } : {}) };
 }
 
 // ADR 0061 section 2: `tree_of` names a task whose recorded tree the new task is worked in, exactly as task.fixFromReview gives

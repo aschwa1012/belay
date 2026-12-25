@@ -413,8 +413,9 @@ async function enrichWakes(core, runId, events, seen, { holdMs = 0, now = Date.n
   // A held wake's tasks were settled above, so what lands here belongs to a wake already sent.
   const follow = new Map(); // worker id -> the summaries of its watched tasks that landed this poll
   // Whether the owner shows no check running at all (activity.cjs read whole, at most once a poll). Unknown is not "none": no data dir given, a read that
-  // failed, or a stale file (a dead owner's, or one not stamped lately). A check of ANY task running is not "none" either: activity shows only running
-  // commands, so an evaluation queued for a slot, or waiting in its worker's chain behind an earlier hand-back, has nothing of its own there.
+  // failed, or a stale file (a dead owner's, or one not stamped lately). A check of ANY task running is not "none" either: `items` holds only running
+  // commands, so an evaluation queued for a slot has none there (it is in `evaluations`, not read here), and one waiting in its worker's chain behind an earlier
+  // hand-back is nowhere in the file.
   let act;
   const ownerIdle = () => {
     if (act === undefined) { try { act = typeof activity === 'function' ? (activity() || null) : dataDir ? require('../core/activity.cjs').read(dataDir, t0) : null; } catch { act = null; } }

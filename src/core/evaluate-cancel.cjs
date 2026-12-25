@@ -72,6 +72,7 @@ async function joinOrRun(E, args, run) {
     }
   }
   const limit = limitFor(E, task.run_id);
+  const unmark = require('./activity.cjs').evaluating(E.dataDir, task.id); // from the queue to the result, for a reader in another process
   const p = (async () => {
     const slot = await acquire(limit, { cancelKey: args.cancel_key, task, unbounded: args.trigger === 'release' }); // queued evaluations are registered below, so a second call for the same task and tree joins this one
     const end = beginSpan(task.id);
@@ -81,6 +82,7 @@ async function joinOrRun(E, args, run) {
   RUNNING.set(key, p);
   BY_TASK.set(task.id, mine);
   try { return await p; } finally {
+    unmark();
     if (RUNNING.get(key) === p) RUNNING.delete(key);
     if (BY_TASK.get(task.id) === mine) BY_TASK.delete(task.id);
   }
