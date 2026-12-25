@@ -163,6 +163,15 @@ function leaseTasksOf(tasks) {
   return out;
 }
 
+// The run's task count, of the tasks that can still finish: a cancelled task never will, and neither will a review that refuted its work once a fix of that
+// work has held (`review` is the core's view of where the work stands with its reviewers). Until then the refuted review counts, so the count never reads full too early.
+function taskCount(tasks, tasksById = new Map(tasks.map((t) => [t.id, t]))) {
+  const RS = require('../core/review-state.cjs');
+  const settled = (id) => { const w = tasksById.get(id); return !!w && (w.state === 'cancelled' || !!(w.review && w.review.state === 'holds')); };
+  const open = tasks.filter((t) => t.state !== 'cancelled' && !(RS.isReview(t) && RS.verdictOf(t) === 'refuted' && (t.depends_on || []).length && t.depends_on.every(settled)));
+  return { done: open.filter((t) => t.state === 'done').length, total: open.length };
+}
+
 // The estimate for messages no result line reported, beside the reported cost and never inside it.
 function estimatedCost(w, rowCost) {
   const e = w.cost_estimate && typeof w.cost_estimate === 'object' ? w.cost_estimate : null;
@@ -277,7 +286,7 @@ async function run(ctx) {
       const receipt = {
         run_id: chosen.id, run_id_source: source, ...D.modeOf(orchDir, chosen, orchestrator.stream_exists ? D.streamStart(orchStream) : null),
         started_at_ms: nn(chosen.started_at), paused_at_ms: nn(chosen.paused_at), paused_by: nn(chosen.paused_by), ended_at_ms: nn(chosen.ended_at),
-        tasks: { done: runTasks.filter((t) => t.state === 'done').length, total: runTasks.length },
+        tasks: taskCount(runTasks, new Map(everyTask.map((t) => [t.id, t]))), // every run's: a review can judge work of an earlier one
         max_fix_rounds: nn(chosen.max_fix_rounds), max_conflict_rounds: nn(chosen.max_conflict_rounds), // the run row records the limit, not the rounds used
         fix_hard_cap: nn(HC.declared(chosen)), fix_hard_cap_source: HC.declared(chosen) == null ? null : nn(chosen.fix_hard_cap_source), fix_default_cap: nn(HC.defaulted(chosen)), // only a declared cap is a cap; the default nobody set is a notice (hard-cap.cjs)
         memory_notice: require('../core/memory-notice.cjs').noticeForRun(chosen, null), // this run's own notice (or null): the panel shows it, never the config's
@@ -294,4 +303,4 @@ async function run(ctx) {
   }
 }
 
-module.exports = { run, fillFromTranscript, leaseTasksOf, renderText, scanTail, contextOf, orchestratorRow, workerRow, footerOf, TAIL_MAX_BYTES };
+module.exports = { run, fillFromTranscript, leaseTasksOf, taskCount, renderText, scanTail, contextOf, orchestratorRow, workerRow, footerOf, TAIL_MAX_BYTES };
