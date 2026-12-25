@@ -89,7 +89,7 @@ class Store {
         // adds another one above it only moves this line. The table is created and backfilled only when it is new; a start after
         // an older core (or the first) runs a catch-up that inserts what is missing, never rewrites what is there, and sweeps unreferenced
         // vectors; a start after a vector-aware owner skips it (the vector_cache_by marker, memory-vectors.cjs).
-        // SCHEMA_VERSION stays 2 on purpose: an older core writing to this store leaves rows without vectors (they show up as backlog) and
+        // SCHEMA_VERSION stays 2 on purpose: an older core writing to this store leaves rows without vectors (the next start's catch-up adds them) and
         // deletes without sweeping (orphan vectors, removed by the next start's catch-up). Neither corrupts anything.
         MV.migrateVectors(this.db, { skipCatchUp, by: writtenBy() });
       } else {
@@ -211,7 +211,7 @@ class Store {
         // An update with no vector keeps the one the row has (COALESCE above), so the cache keeps it too (audit 0.3.1 C2).
         let cvec = vec;
         if (!cvec && dup) { const r = this.p('SELECT embedding FROM memory_entries WHERE id = ?').get(id); if (r && r.embedding) cvec = new Float32Array(r.embedding.buffer, r.embedding.byteOffset, r.embedding.byteLength / 4); }
-        const row = { id, vec: cvec, ttl_at: ttl, ...(a.type === 'turn' ? { turn: true } : {}) };
+        const row = { id, vec: cvec, ttl_at: ttl };
         if (i >= 0) c.rows[i] = row; else c.rows.push(row);
         if (a.supersedes) c.superseded.add(a.supersedes);
       }
@@ -239,7 +239,6 @@ class Store {
     const next = fn(cur) || cur;
     if (this.guard && before !== JSON.stringify([next.state, next.promoted_to])) this.guard('body', id, { fields: 'state or promoted_to' });
     this.p('UPDATE memory_entries SET body = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(next), now(), id);
-    MV.bump(this.db); // a changed `when` changes the template a row is embedded under, so a vector map built from it is stale
     return next;
   }
 
@@ -396,9 +395,9 @@ class Store {
     let c = this.cache.get(ns);
     if (c) return c;
     c = { rows: [], superseded: new Set() };
-    for (const r of this.p('SELECT id, type, embedding, ttl_at, supersedes, typeof(text) AS tt FROM memory_entries WHERE namespace = ?').all(ns)) {
+    for (const r of this.p('SELECT id, embedding, ttl_at, supersedes FROM memory_entries WHERE namespace = ?').all(ns)) {
       const vec = r.embedding ? new Float32Array(r.embedding.buffer, r.embedding.byteOffset, r.embedding.byteLength / 4) : null;
-      c.rows.push({ id: r.id, vec, ttl_at: r.ttl_at, ...(r.tt !== 'text' ? { unrenderable: true } : {}), ...(r.type === 'turn' ? { turn: true } : {}) }); // a row with no renderable text can never have a vector under any tier
+      c.rows.push({ id: r.id, vec, ttl_at: r.ttl_at });
       if (r.supersedes) c.superseded.add(r.supersedes);
     }
     this.cache.set(ns, c);

@@ -81,8 +81,7 @@ test('clearing a v2 note\'s inline vector keeps the vector its render template s
     s.tx(() => s.clearEmbedding(a.id));
     assert.strictEqual(rows(s.db).length, 1, 'the v2 vector stays: the row still renders v2');
     const legacy = note(s, 'legacy', 'when legacy', { ...emb('v1'), text: 'legacy stored text' });
-    assert.deepStrictEqual(MV.selectSearchable(s.db, NANO, { namespaces: ['project/a'] }).rows.map(r => r.id).sort(), [a.id, legacy.id].sort(), 'both are found: the cache is keyed by content');
-    assert.deepStrictEqual(MV.backlog(s.db, NANO, { namespaces: ['project/a'] }), []);
+    assert.deepStrictEqual([...MV.vectorsFor(s.db, NANO, [a.id, legacy.id]).keys()].sort(), [a.id, legacy.id].sort(), 'both are found: the cache is keyed by content');
   } finally { s.close(); }
 }));
 
@@ -111,10 +110,7 @@ test('sweepRows ignores partial rows', () => withDir((dir, f) => {
 test('reads of the cache without its table are refused E_NO_INDEX, not "no such table"', () => withDir((dir, f) => {
   const s = new Store(f); // not the owner: the table is never made
   try {
-    const code = x => x.code === 'E_NO_INDEX';
-    assert.throws(() => MV.vectorsFor(s.db, NANO, ['x']), code);
-    assert.throws(() => MV.selectSearchable(s.db, NANO, { namespaces: ['project/a'] }), code);
-    assert.throws(() => MV.backlog(s.db, NANO, { namespaces: ['project/a'] }), code);
+    assert.throws(() => MV.vectorsFor(s.db, NANO, ['x']), x => x.code === 'E_NO_INDEX');
   } finally { s.close(); }
 }));
 
@@ -123,7 +119,8 @@ test('a ttl_at of 0 is no expiry, as the semantic scan of search reads it', () =
   try {
     const a = note(s, 'one', 'when one', emb('v2'));
     s.p('UPDATE memory_entries SET ttl_at = 0 WHERE id = ?').run(a.id);
-    assert.deepStrictEqual(MV.selectSearchable(s.db, NANO, { namespaces: ['project/a'] }).rows.map(r => r.id), [a.id]);
+    const v = MV.visibleRowFilter({ namespaces: ['project/a'] });
+    assert.deepStrictEqual(s.db.prepare(`SELECT e.id FROM memory_entries e WHERE ${v.where}`).all(...v.params).map(r => r.id), [a.id]);
   } finally { s.close(); }
 }));
 
@@ -169,10 +166,9 @@ test('a row is served from its own inline vector first, with content-keyed reuse
     const a = note(s, 'legacy', 'when legacy', { ...emb('v1'), text: 'legacy stored text' });
     const row = s.p('SELECT * FROM memory_entries WHERE id = ?').get(a.id);
     MV.putVector(s.db, { ...NANO, template: 'v2' }, MV.embedHashOf(row, 'v2'), blobOf());
-    const got = MV.selectSearchable(s.db, NANO, { namespaces: ['project/a'] }).rows[0];
-    assert.strictEqual(got.template, 'v1', 'the light tier reads its own vector');
-    // a tier that is not the row's own model takes the render template
+    assert.strictEqual(MV.vectorsFor(s.db, NANO, [a.id]).get(a.id).template, 'v1', 'the row\'s own vector');
+    // under a model that is not the row's own, the render template
     MV.putVector(s.db, { ...HEAVY, template: 'v2' }, MV.embedHashOf(row, 'v2'), blobOf());
-    assert.strictEqual(MV.selectSearchable(s.db, HEAVY, { namespaces: ['project/a'] }).rows[0].template, 'v2');
+    assert.strictEqual(MV.vectorsFor(s.db, HEAVY, [a.id]).get(a.id).template, 'v2');
   } finally { s.close(); }
 }));
