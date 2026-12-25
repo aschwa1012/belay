@@ -57,6 +57,7 @@ const NO_RETAKE = new Set(['fix', 'fix_checks', 'fix_conflict', 'integrate']);
 const spent = (h) => h.kind === 'E8' && h.state === 'done' && NO_RETAKE.has(h.step);
 const canFix = (h) => h.fixable === true; // a refuted review and no declared hard cap spent: fix_from_review with worker_id is accepted (past the soft limit and on merged work too)
 const liftsOf = (h) => {
+  if (h.merge) return null; // an E2 a merge made: no act of the table lifts it (mergeExit below)
   const a = TABLE[cellOf(h)];
   if (!a) return null;
   if (spent(h) && (h.step !== 'fix' || canFix(h))) return h.step === 'fix' ? ['fix'] : h.step === 'integrate' ? ['review'] : []; // a failed fix step with no fix left to make keeps the cell's words below
@@ -65,9 +66,9 @@ const liftsOf = (h) => {
 // The exit after each such step, in the wake's few words. After a failed fix step nothing assigns a fix made without a worker, so the fix names one; after a failed
 // fix_checks the exit is a repair task made by hand (task_create with repairs: it lifts the halt as any fix of the work the orchestrator makes does), which no
 // step assigns, so the assign is named with it. After a failed fix_conflict it is the conflict fix src/core/api.md documents: a repair in the conflicting task's
-// own tree, assigned, which merges the run's branch there and resolves, then a merge of the task. After a failed integrate, a merge the orchestrator makes itself
+// own tree, assigned, which merges the run's branch there and resolves, then a merge of the task and its done fixes (mergeExit below). After a failed integrate, a merge the orchestrator makes itself
 // once the cause is gone; a new review of the work that holds is a new trigger, so the plan merges it then.
-const STEP_EXIT = { fix: 'fix_from_review with worker_id', fix_checks: 'task_create repairs, then task_assign', fix_conflict: 'task_create repairs+tree_of, task_assign, then integrate', integrate: 'integrate, or a review' };
+const STEP_EXIT = { fix: 'fix_from_review with worker_id', fix_checks: 'task_create repairs, then task_assign', fix_conflict: 'task_create repairs+tree_of, task_assign, integrate task + done fixes', integrate: 'integrate, or a review' };
 const wordOf = (a, h) => (a === 'amend_plan' && h.via ? 'plan amend (root work)' : ACT[a]);
 
 // Every halt that is active in the derived exceptions `exs` (PW.derive's): { task (the root the halt is filed under), kind, step (an E8's failed step), state (of the task it is answered on), merged, on (the id of the fix or review an
@@ -79,13 +80,35 @@ function halts(exs, tasks, runId) {
     const t = byId.get(e.task_id);
     if (!PW.HALTING.has(e.exception) || e.lifted || !t || t.run_id !== runId || t.state === 'cancelled' || seen.has(`${t.id} ${e.exception}`)) continue;
     seen.add(`${t.id} ${e.exception}`);
+    const fixes = tasks.filter((x) => x.repairs && x.state === 'done' && x.id !== t.id && PW.rootOf(x, byId).id === t.id).map((x) => x.id); // the done fixes of the work: a merge that lifts its halt names them too
     const origin = e.exception === 'escalation' && e.detail && e.detail.task && byId.get(e.detail.task) ? byId.get(e.detail.task) : t; // an escalation is answered on the task that escalated (a fix, a review), not on its root
     const via = origin === t ? null : origin.repairs ? 'fix' : origin.acceptance && origin.acceptance.verdict === true ? 'review' : 'fix';
-    out.push({ task: t.id, kind: e.exception, step: e.exception === 'E8' ? e.field : null, state: origin.state, merged: mergedOf(origin), fixable: !!t.review && t.review.state === 'refuted' && (t.review.fix_hard_cap_left == null || t.review.fix_hard_cap_left > 0), refuted: !!t.review && t.review.state === 'refuted' && t.review.rounds_left !== 0, capped: !!t.review && t.review.state === 'refuted' && t.review.fix_hard_cap_left != null && t.review.fix_hard_cap_left <= 0, on: origin !== t ? origin.id : null, via, capSpent: !!t.review && t.review.fix_hard_cap_left != null && t.review.fix_hard_cap_left <= 0, noTree: !(origin.worktree && origin.worktree.path && !origin.worktree.removed_at), ...(e.exception === 'E8' && /^E_RED_HEAD/.test(String((e.detail && e.detail.error) || '')) ? { redHead: true, ...(/ default_timeout( run)?$/.test(e.detail.error) ? { timeOnly: / run$/.test(e.detail.error) ? 'run' : 'task' } : {}) } : {}), ...(e.detail && e.detail.no_start ? { noStart: e.detail.failed_since ? 'failed' : e.detail.merge ? 'merge' : e.detail.run_level ? 'run' : 'task' } : {}) });
+    out.push({ task: t.id, fixes, kind: e.exception, step: e.exception === 'E8' ? e.field : null, state: origin.state, merged: mergedOf(origin), fixable: !!t.review && t.review.state === 'refuted' && (t.review.fix_hard_cap_left == null || t.review.fix_hard_cap_left > 0), refuted: !!t.review && t.review.state === 'refuted' && t.review.rounds_left !== 0, capped: !!t.review && t.review.state === 'refuted' && t.review.fix_hard_cap_left != null && t.review.fix_hard_cap_left <= 0, on: origin !== t ? origin.id : null, via, capSpent: !!t.review && t.review.fix_hard_cap_left != null && t.review.fix_hard_cap_left <= 0, noTree: !(origin.worktree && origin.worktree.path && !origin.worktree.removed_at), ...(e.exception === 'E8' && /^E_RED_HEAD/.test(String((e.detail && e.detail.error) || '')) ? { redHead: true, ...(/ default_timeout( run)?$/.test(e.detail.error) ? { timeOnly: / run$/.test(e.detail.error) ? 'run' : 'task' } : {}) } : {}), ...(e.detail && e.detail.no_start ? { noStart: e.detail.failed_since ? 'failed' : e.detail.merge ? 'merge' : e.detail.run_level ? 'run' : 'task' } : {}), ...(e.exception === 'E2' && e.trigger && e.trigger.table === 'integration' ? { merge: e.detail && e.detail.conflict ? 'conflict' : 'checks', ...(e.detail && e.detail.time_only ? { timeOnly: e.detail.time_only } : {}) } : {}) });
   }
   return out.sort((a, b) => (a.task < b.task ? -1 : a.task > b.task ? 1 : a.kind < b.kind ? -1 : 1));
 }
 
+const TREE_GONE = 'its tree is removed, so the conflict fix (tree_of) is refused'; // task_create tree_of is E_PRECONDITION; no remedy is claimed (a hand merge can land a commit nobody evaluated)
+// An E2 a merge made (`h.merge`: the conflict bound, or merge checks that failed with no round left): only a later merge that carries the task lifts it, never a plan
+// amend, so the words are the repair made by hand and the merge after it. The repair is worked in the task's own tree (tree_of), where its builder merges the run's branch;
+// for failed checks, with that tree removed, in one cut from the run's branch. A repair with no tree has no branch to integrate. The merge names the task, its
+// earlier fixes and the repair: with the repair alone from the task's tree the row does not name the task, with the task alone a repair on a branch of its own is left out, and
+// after a spent round a failed check of the run is held against the last id of that merge, an earlier fix, which the row then has to name (policy-rounds.cjs failedTask, mergeAction).
+// Only done fixes: integrate refuses a call that names a cancelled or unfinished one.
+// Past a declared hard cap the core refuses a task with `repairs`; the cap is the user's limit, so the words send the reader to the user and name no way round it.
+// When belay's default time limit is all that made the merge red (`h.timeOnly`), a repair changes nothing: the same limit stops the check again. The way is a longer limit
+// (failure-words.cjs TIME_WAY), which needs no repair, so neither the hard cap nor a removed tree matters.
+const moreTime = (h) => `lifted by ${require('./failure-words.cjs').TIME_WAY[h.timeOnly]}`;
+// `exact`: the reader has room for the ids of the tasks to integrate (task_list, the answer to an amend). The stall wake has 82 bytes for the words beside one uuid.
+const landWords = (h) => `integrate ${[h.task, ...(h.fixes || [])].join(', ')} and the repair`;
+const treeRepair = (h, exact) => (exact ? `lifted by task_create repairs+tree_of, task_assign, ${landWords(h)}` : `lifted by ${STEP_EXIT.fix_conflict}`);
+function mergeExit(h, exact) {
+  if (h.timeOnly) return moreTime(h);
+  if (h.capSpent) return "the user's fix_hard_cap is spent: ask the user";
+  if (!h.noTree) return treeRepair(h, exact);
+  if (h.merge === 'conflict') return TREE_GONE;
+  return `lifted by task_create repairs+worktree=run branch, ${exact ? `task_assign, ${landWords(h)}` : 'assign, integrate it+done fixes'}`; // the short form fills the 82 bytes
+}
 const UNKNOWN = 'belay can name no act that lifts it'; // a halt the table has no cell for: no wake names a lift either, so the words do not send the reader to one
 const orList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} or ${xs[xs.length - 1]}` : xs[0]);
 // The words for one halt's lifts: "lifted by re-assign or cancel, or plan amend". The acts made on the task itself come first as one group (named `(the fix)` when the
@@ -99,16 +122,17 @@ const NO_START_EXIT = {
   merge: 'lifted by an integrate that passes, once merge_checks (locked: ask the user) can start',
   failed: HEAD_REPAIR,
 };
-function phrase(h) {
+function phrase(h, exact = false) {
   if (h.noStart) return NO_START_EXIT[h.noStart];
   if (h.kind === 'E3' && !h.via) { // a conflict no step fixes: the conflict fix (a plan amend retakes nothing, tests/run/merge-step-exits.test.cjs), where task_create can make it
-    if (h.noTree) return 'its tree is removed, so the conflict fix (tree_of) is refused'; // task_create tree_of is E_PRECONDITION; no remedy is claimed (a hand merge can land a commit nobody evaluated)
+    if (h.noTree) return TREE_GONE;
     if (h.capSpent) return 'lifted by adding fix: builder to its plan'; // task_create with repairs is E_FIX_ROUNDS (fix hard cap spent); the plan's own conflict fix is no fix round
-    return `lifted by ${STEP_EXIT.fix_conflict}`;
+    return treeRepair(h, exact);
   }
+  if (h.merge) return mergeExit(h, exact);
   const acts = liftsOf(h);
   if (!acts) return UNKNOWN;
-  if (h.timeOnly) return `lifted by ${require('./failure-words.cjs').TIME_WAY[h.timeOnly]}`;
+  if (h.timeOnly) return moreTime(h);
   if (h.redHead) return HEAD_REPAIR; // a head nothing fixes: only a later passing merge that carries the task answers it
   if (spent(h) && (h.step !== 'fix' || acts.includes('fix'))) return `lifted by ${STEP_EXIT[h.step]}`;
   const on = acts.filter((a) => ON_TASK.has(a)).map((a) => ACT[a]);
@@ -120,15 +144,15 @@ function phrase(h) {
   return `lifted by ${items.length > 2 ? `${items.slice(0, -1).join(', ')}, or ${items[items.length - 1]}` : items.length === 2 ? `${items[0]}, or ${items[1]}` : items[0]}${dead}`;
 }
 // The lift words for a list of halts: one phrase when they agree, else each phrase under the kinds it holds for.
-function liftWords(hs) {
+function liftWords(hs, exact = false) {
   const by = new Map();
-  for (const h of hs) { const p = phrase(h); if (!by.has(p)) by.set(p, []); const k = by.get(p); if (!k.includes(h.kind)) k.push(h.kind); }
+  for (const h of hs) { const p = phrase(h, exact); if (!by.has(p)) by.set(p, []); const k = by.get(p); if (!k.includes(h.kind)) k.push(h.kind); }
   if (by.size === 1) return [...by.keys()][0];
   return [...by].map(([p, ks]) => `${ks.join('/')} ${p}`).join('; ');
 }
 
 // The wait reason of a task the plan takes no step for (task_list's blocked_by, code `halted`): the halts that cover it, and what lifts them.
-const reason = (hs) => `halted by ${hs.map((h) => `${h.kind} on ${h.task}${h.on ? ` (${h.via} ${h.on})` : ''}${h.state === 'done' ? ' (done)' : ''}`).join(', ') || 'an exception'}: ${hs.length ? liftWords(hs) : UNKNOWN}; the plan takes no step for it while that stands`;
+const reason = (hs) => `halted by ${hs.map((h) => `${h.kind} on ${h.task}${h.on ? ` (${h.via} ${h.on})` : ''}${h.state === 'done' ? ' (done)' : ''}`).join(', ') || 'an exception'}: ${hs.length ? liftWords(hs, true) : UNKNOWN}; the plan takes no step for it while that stands`;
 
 // The exit words of an escalation wake, written when the hand-back lands, while the task's state may change at once (the release evaluation passes and it is done). So the words are
 // true in every state it can reach: the acts that lift it in EVERY cell of the table for its kind of task (a plan amend, of the root work's plan for a fix or review) come first, and the acts that lift it
