@@ -10,11 +10,12 @@ const WARM_TIMEOUT_MS = 600000; // a cold-cache warm-up at the start: nothing el
 const isEmbedderFailure = (e) => !!(e && e.detail && typeof e.detail === 'object' && e.detail.embedder === true);
 
 // What the operator should do, by the error's code and its detail.cause (and detail.phase for a timeout). Never a
-// guess at a cause the error does not name.
-function fixFor(code, cause, phase) {
+// guess at a cause the error does not name. `model` is the error's detail.model, the store's own: an older store keeps a model that a
+// plain `belay embedder fetch` does not download.
+function fixFor(code, cause, phase, model) {
   if (code === 'E_MODEL_CHANGED' || cause === 'canary') return 'the store was built with a different embedding model than the one in use, which cannot change inside a run: stop, then run with the store\'s model or a fresh data dir';
   const dead = cause === 'dead';
-  if (code === 'E_MODEL_ABSENT' && !dead) return 'run `belay embedder fetch` to put the model in belay\'s cache (or `npm install` for a missing package), then resume or run again';
+  if (code === 'E_MODEL_ABSENT' && !dead) return `run \`belay embedder fetch${model ? ` --model ${model}` : ''}\` to put the model in belay's cache (or \`npm install\` for a missing package), then resume or run again`;
   if (code === 'E_MODEL_ABSENT') return 'the embedder process exited or cannot be reached; check the host (memory, disk, antivirus), then resume to start a fresh one';
   // memory.warm's own wait limit (E_TIMEOUT, detail.in_process or a pipe call): the CALL ended, the load continues.
   if (code === 'E_TIMEOUT') return 'the wait for the model load ended before the load did, and the load goes on; run `belay resume` (or run again) to wait for it again, and check the host if it keeps happening';
@@ -48,7 +49,7 @@ async function warmEmbedder(core, { retry = false, timeoutMs = WARM_TIMEOUT_MS }
     return {
       ok: false, code, message: (e && e.message) || String(e),
       cause: (e && e.detail && e.detail.cause) || null, warm_ms: Date.now() - t0,
-      fix: fixFor(code, e && e.detail && e.detail.cause, e && e.detail && (e.detail.phase || e.detail.op_phase)),
+      fix: fixFor(code, e && e.detail && e.detail.cause, e && e.detail && (e.detail.phase || e.detail.op_phase), e && e.detail && e.detail.model),
     };
   }
   const info = owner.embedInfo || {};

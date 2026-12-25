@@ -213,7 +213,8 @@ test('E_MODEL_CHANGED under stop ends the run with the error (resuming can never
 });
 
 test('fix text keys on the cause: exited is not "fetch the model", an op timeout is not "the load did not finish"', () => {
-  assert.match(fixFor('E_MODEL_ABSENT', 'absent'), /belay embedder fetch/);
+  assert.match(fixFor('E_MODEL_ABSENT', 'absent'), /`belay embedder fetch`/);
+  assert.match(fixFor('E_MODEL_ABSENT', 'absent', undefined, 'Xenova/all-MiniLM-L6-v2'), /`belay embedder fetch --model Xenova\/all-MiniLM-L6-v2`/, 'the store\'s own model');
   assert.doesNotMatch(fixFor('E_MODEL_ABSENT', 'dead'), /fetch/);
   assert.match(fixFor('E_MODEL_ABSENT', 'dead'), /exited or cannot be reached/);
   assert.match(fixFor('E_INTERNAL', 'op_failed'), /embed call failed inside the embedder process/);

@@ -39,7 +39,7 @@ async function doReembed(core, opts, project, t0, fail) {
     await core.memory.warm({ wait: true, timeout_ms: WARM_MS });
   } catch (e) {
     const d = e && e.detail;
-    const fix = require('../run/embedder-guard.cjs').fixFor(e.code, d && d.cause, d && (d.phase || d.op_phase));
+    const fix = require('../run/embedder-guard.cjs').fixFor(e.code, d && d.cause, d && (d.phase || d.op_phase), d && d.model);
     return fail(1, e.code || 'E_INTERNAL', `the embedder cannot load, so nothing was rebuilt or written: ${e.message}`, { fix, eligible: plan.eligible.length, written: 0 });
   }
   const rebuilt = [], skipped = [], failed = [];

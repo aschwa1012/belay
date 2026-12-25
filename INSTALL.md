@@ -310,7 +310,7 @@ This leaves your data. Remove it by hand if you want it gone:
 
 **`... is not in a git repository`.** The run can research, but it cannot build: each task's worktree is cut from a commit. End the run, type the commands the warning lists, and start a new run.
 
-**`the embedder could not be warmed, so the run did not start`.** Run `belay embedder fetch`, then `belay doctor`. If doctor says `@huggingface/transformers` is not installed, reinstall belay without `--omit=optional`. To run without the model, use `belay settings memory.on_embedder_failure keyword` (keyword search only) or `off` (no memory).
+**`the embedder could not be warmed, so the run did not start`.** If the message names a missing model, run the `belay embedder fetch` command it gives, then start again. Otherwise run `belay doctor`. If doctor says `@huggingface/transformers` is not installed, reinstall belay without `--omit=optional`. To run without the model, use `belay settings memory.on_embedder_failure keyword` (keyword search only) or `off` (no memory).
 
 **`surface gate failed (session): model: ...`.** The orchestrator's model changed in a way other than `/model`. Start a new run.
 
