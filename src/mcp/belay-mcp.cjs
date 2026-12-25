@@ -212,7 +212,7 @@ function openRunManagerOnce() {
       }))
       .then(async (r) => {
         const adapterCore = await openCoreOnce(); // ADR 0045 decision 5: the pipe acts only on a ticket this adapter redeems with the owner
-        const control = createWorkerControl({ dataDir: opts.dataDir, manager: r, redeem: (a) => adapterCore.ticketRedeem(a) });
+        const control = createWorkerControl({ dataDir: opts.dataDir, manager: r, redeem: (a) => adapterCore.ticketRedeem(a), deliver: (a) => COMPOSE.deliverAssigned(a) });
         await control.listen();
         runManager = r; if (opts.role === 'orchestrator') require('./policy-wire.cjs').start({ core: adapterCore, manager: r, opts, run: attachedRun(), log: (m) => wlog('!!', m) }); // ADR 0072: the policy executor
         workerControl = control;

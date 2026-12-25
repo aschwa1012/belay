@@ -12,7 +12,7 @@
 
 const C = require('./config.cjs');
 const { openCore } = require('../core/index.cjs');
-const { callWorkerAdapter, stopBoundMs } = require('./adapter-pipe.cjs');
+const { callWorkerAdapter, stopBoundMs, messageBoundMs } = require('./adapter-pipe.cjs');
 
 function usageError(message) {
   return {
@@ -50,9 +50,12 @@ function assignText(receipt) {
   if (!receipt.assigned) return `belay task assign: ${receipt.reason || receipt.error.message}\n`;
   const l = receipt.new_lease;
   const s = receipt.previous_holder;
-  const sd = !s ? '' : (s.how === 'failed' || s.how === 'no_channel') ? `WARNING: previous holder ${s.worker_id} could not be stood down (${s.because}${s.error ? `; ${s.error.message}` : ''}); it may still be writing: stop it with belay worker kill ${s.worker_id} (by exact pid). Task ${receipt.task.id} is leased to ${l.holder}, which this command does not message: once ${s.worker_id} has stopped, the orchestrator's task_assign of ${receipt.task.id} to ${l.holder} sends it the task\n` : `previous holder ${s.worker_id}: ${s.how}${s.because ? ` (${s.because})` : ''}${s.also_stopped ? `; ${s.note}` : ''}${s.shares_tree ? `; it goes on with ${s.shares_tree.still_holds.join(', ')} in ${s.shares_tree.path}, the directory ${l.holder} works in` : ''}\n`;
-  return `assigned task ${receipt.task.id} to ${l.holder}: lease ${l.id}, expires ${l.expires_at}; task state ${receipt.task.state}\n${sd}`;
+  const told = toldLine(receipt.delivered, l.holder, receipt.task.id);
+  const sd = !s ? '' : notStoodDown(s) ? `WARNING: previous holder ${s.worker_id} could not be stood down (${s.because}${s.error ? `; ${s.error.message}` : ''}); it may still be writing: stop it with belay worker kill ${s.worker_id} (by exact pid). Task ${receipt.task.id} is leased to ${l.holder}, which has NOT been told: once ${s.worker_id} has stopped, run this command again, or the orchestrator's task_assign of ${receipt.task.id} to ${l.holder} sends it the task\n` : `previous holder ${s.worker_id}: ${s.how}${s.because ? ` (${s.because})` : ''}${s.how === 'paused' ? `; it stays paused until you run belay resume ${s.worker_id}` : ''}${s.also_stopped ? `; ${s.note}` : ''}${s.shares_tree ? `; it goes on with ${s.shares_tree.still_holds.join(', ')} in ${s.shares_tree.path}, the directory ${l.holder} works in` : ''}\n`;
+  return `assigned task ${receipt.task.id} to ${l.holder}: lease ${l.id}, expires ${l.expires_at}; task state ${receipt.task.state}\n${sd}${told}`;
 }
+
+const notStoodDown = (s) => !!s && (s.how === 'failed' || s.how === 'no_channel');
 
 // The last run row this data dir knows of, when there is no live owner to ask task.get through — same
 // shape and reasoning as cmd-take-control.cjs's lastRunRow (command table §1's mode-C rule: name the
@@ -66,12 +69,13 @@ async function lastRunRow(core) {
   } catch { return null; }
 }
 
-// The worker the assignment took the task from stands down: told, and a running turn cut, over the adapter's pipe (stand-down.cjs). The CLI
-// never sends the new holder the task (the orchestrator's task_assign does), so there is nothing to withhold; a worker that could not be stood down
-// is the exit code. Null: no worker held it.
+// The worker the assignment took the task from stands down: told, and a running turn cut, over the adapter's pipe (stand-down.cjs). When it could
+// not be stood down it may still be writing, so the new holder is not sent the task and the exit code is 1. Null: no worker held it.
+// A task the operator had taken: the worker they took it from (core/taken-from.cjs), whose pause may have failed; not when it gets the task back or was relaunched since.
 async function standDownOld(core, dataDir, result, taskId, newHolder) {
   const SD = require('../run/stand-down.cjs');
-  const old = SD.supersededWorker(result.old_lease, newHolder);
+  const from = result.taken_from;
+  const old = SD.supersededWorker(result.old_lease, newHolder) || (from && from.worker_id !== newHolder && !from.ended_since ? from.worker_id : null);
   if (!old) return null;
   let w = null;
   try { w = await core.worker.get({ worker_id: old }); } catch { /* the pipe below names a worker it cannot reach */ }
@@ -82,6 +86,31 @@ async function standDownOld(core, dataDir, result, taskId, newHolder) {
   if (!r.success) return { worker_id: old, task_id: taskId, how: 'failed', because: r.reason, remedy: `belay worker kill ${old} (by exact pid)`, ...(r.error ? { error: r.error } : {}) };
   const { success: _s, channel: _c, established_by: _e, ...sd } = r;
   return sd;
+}
+
+// The new holder is sent its task by its own adapter, as the orchestrator's task_assign sends it (compose.cjs deliverAssigned): a lease alone tells a worker nothing.
+// -> the delivery's receipt, { sent: true, ... } or { sent: false, reason }; { sent: null, reason } when the call was made and its answer never came;
+// `older_run: true` when the run is of a belay that does not know the call.
+async function deliver(core, dataDir, result, taskId, workerId, stoodDown) {
+  const caller = { role: 'operator', run_id: 'cli', pid: process.pid };
+  const params = { worker_id: workerId, task_id: taskId, new_lease: result.new_lease, ...(result.review ? { review: result.review } : {}), ...(stoodDown ? { previous_holder: stoodDown } : {}), caller };
+  const r = await callWorkerAdapter(core, dataDir, { workerId, method: 'worker.deliver', params, boundMs: messageBoundMs() + 30000 }); // the message's own wait, and the reads before it (git's 15 s bound included)
+  return r.success ? r.delivered : notDelivered(r);
+}
+
+function notDelivered(r) {
+  const e = r.error || {}, d = e.detail || {};
+  const unanswered = (r.ladder || []).some((x) => x.rung === 5) && (e.code === 'E_TIMEOUT' || (e.code === 'E_OWNER_LOST' && d.sent !== false));
+  const older = (e.code === 'E_ARGS' && d.method === 'ticket.issue' && d.verb === 'deliver') || (e.code === 'E_NOT_FOUND' && Array.isArray(d.methods) && !d.methods.includes('worker.deliver'));
+  return { sent: unanswered ? null : false, reason: older ? 'the run was started by an older belay, which cannot send a task for this command' : r.reason, ...(older ? { older_run: true } : {}), ...(r.error ? { error: r.error } : {}) };
+}
+
+// What the user reads about the new holder, and what to do when it was not, or may not have been, told.
+function toldLine(d, holder, taskId) {
+  if (!d) return '';
+  if (d.sent) return `${holder} was sent the task\n`;
+  if (d.sent === null) return `WARNING: ${holder} may not have been told of the task: ${d.reason}. Look at what it does first (belay agents, belay transcript ${holder}): running this command again sends the task a second time if it was told\n`;
+  return `WARNING: ${holder} was NOT told of the task: ${d.reason}. It holds the lease but does not know it; ${d.older_run ? `ask the orchestrator to send it, with task_assign of ${taskId} to ${holder}` : 'run this command again to send it'}\n`;
 }
 
 async function runAssign(ctx) {
@@ -128,13 +157,14 @@ async function runAssign(ctx) {
     }
     const ms = Date.now() - t0;
     const stood_down = await standDownOld(core, dataDir, result, taskId, workerId);
+    const delivered = notStoodDown(stood_down) ? null : await deliver(core, dataDir, result, taskId, workerId, stood_down);
     const receipt = {
       assigned: true, run_id: runId, run_id_source: 'task row',
       task: result.task, old_lease: result.old_lease, new_lease: result.new_lease, paused_worker: result.paused_worker,
-      ...(stood_down ? { previous_holder: stood_down } : {}),
+      ...(stood_down ? { previous_holder: stood_down } : {}), ...(delivered ? { delivered } : {}),
       established_by: `task.assign over the owner pipe answered in ${ms} ms`,
     };
-    return { code: stood_down && (stood_down.how === 'failed' || stood_down.how === 'no_channel') ? 1 : 0, text: renderText(receipt), json: receipt };
+    return { code: delivered && delivered.sent === true ? 0 : 1, text: renderText(receipt), json: receipt };
   } finally {
     await core.close();
   }

@@ -282,6 +282,29 @@ test('the operator\'s own assign gives a task taken with take-control to a worke
   assert.strictEqual((await orch.task.get({ task_id: t.id })).state, 'cancelled');
 });
 
+test('the operator\'s assign of a task they took names the worker they took it from, says when it was relaunched since, and names none for a task handed back before', async () => {
+  const row = (state) => orch.worker.write({ id: 'w-from', substrate: 'claude-code', pid: process.pid, state, ...(state === 'paused' ? { paused_by: 'operator:1', paused_at: Date.now() } : {}) });
+  await row('running');
+  const take = async () => {
+    const t = await orch.task.create({ spec: 'taken from a worker' });
+    await orch.task.assign({ task_id: t.id, worker_id: 'w-from' });
+    await operator.lease.takeControl({ task_id: t.id });
+    await operator.lease.takeControl({ task_id: t.id }); // taken twice: the worker is still found
+    return t.id;
+  };
+  const give = async (id) => (await operator.task.assign({ task_id: id, worker_id: wid })).taken_from;
+  assert.deepStrictEqual(await give(await take()), { worker_id: 'w-from', ended_since: false });
+  const id = await take();
+  await row('paused'); await row('running');
+  assert.deepStrictEqual(await give(id), { worker_id: 'w-from', ended_since: true });
+  const back = await orch.task.create({ spec: 'handed back, then taken' });
+  const a = await orch.task.assign({ task_id: back.id, worker_id: wid });
+  await worker.lease.release({ lease_id: a.new_lease.id });
+  await sleep(2); // the hand-back and the take are at different moments
+  await operator.lease.takeControl({ task_id: back.id });
+  assert.strictEqual(await give(back.id), undefined);
+});
+
 test('a superseded lease can neither be renewed nor released by its old holder', async () => {
   // The orchestrator moves a task from one worker to another. The first worker still knows its lease
   // id, and a lease id alone must not be authority: the current lease of a task is the highest-seq

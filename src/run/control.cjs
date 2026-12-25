@@ -2,9 +2,9 @@
 // control.cjs — build step 6c, design item 1, ADR 0019
 // decisions 2-5 and amendment 1, extended by build step 6e (ADR 0023 decision 4) with worker.pause and
 // worker.resume. The worker adapter's own pipe: opened when the RunManager is created, closed with it,
-// serving exactly five methods (worker.message, worker.stop, worker.restart, worker.pause,
-// worker.resume) as direct calls of the manager method of the same name, answering with that method's
-// own receipt or error verbatim. NDJSON framing copied from src/core/owner.cjs's `_conn` (MAX_LINE_BYTES
+// serving the methods in METHODS below, each a direct call of the manager method of the same name
+// (worker.deliver: of the adapter's own sender, `deliver`), answering with that method's own receipt or
+// error verbatim. NDJSON framing copied from src/core/owner.cjs's `_conn` (MAX_LINE_BYTES
 // 1 MiB, a peer that overflows it destroyed).
 
 const net = require('node:net');
@@ -15,12 +15,12 @@ const { adapterPipeName } = require('../core/lock.cjs');
 const MAX_LINE_BYTES = 1024 * 1024;
 const CLOSE_BOUND_MS = 5000;
 const closeBoundMs = () => { const n = Number(process.env.BELAY_CONTROL_CLOSE_MS); return process.env.BELAY_TEST_MODE === '1' && Number.isInteger(n) && n > 0 ? n : CLOSE_BOUND_MS; }; // the knob is test-only: a test holds the close open on an event of its own
-const METHODS = ['worker.message', 'worker.stop', 'worker.restart', 'worker.pause', 'worker.resume', 'worker.standDown']; // standDown: a worker whose task moved or ended (stand-down.cjs)
+const METHODS = ['worker.message', 'worker.stop', 'worker.restart', 'worker.pause', 'worker.resume', 'worker.standDown', 'worker.deliver']; // standDown: a worker whose task moved or ended (stand-down.cjs); deliver: a task the operator assigned is sent to its worker (compose.cjs deliverAssigned)
 
 // `redeem` (ADR 0045 decision 5): ({ ticket, worker_id, verb }) => a promise that rejects unless the owner redeems that ticket; the
 // adapter passes its core's ticketRedeem. `null` serves without tickets (tests that drive the manager directly); there is no default,
-// so a control that forgot it cannot be created.
-function createWorkerControl({ dataDir, manager, pid = process.pid, redeem }) {
+// so a control that forgot it cannot be created. `deliver`: the adapter's own sender of an assigned task; it lives beside task_assign, not in the manager.
+function createWorkerControl({ dataDir, manager, pid = process.pid, redeem, deliver = () => { throw Object.assign(new Error('this adapter cannot send a task'), { code: 'E_INTERNAL' }); } }) {
   if (redeem !== null && typeof redeem !== 'function') throw Object.assign(new Error('createWorkerControl needs redeem: the ticket check, or null to serve without one'), { code: 'E_ARGS' });
   const pipe = adapterPipeName(dataDir, pid);
   let server = null;
@@ -36,7 +36,7 @@ function createWorkerControl({ dataDir, manager, pid = process.pid, redeem }) {
   }
 
   // Dispatch, in this order (design item 1): not-JSON -> E_ARGS id:null; caller.role !== 'operator' ->
-  // E_ROLE naming the method, the role sent, allowed: ['operator']; a method other than the five ->
+  // E_ROLE naming the method, the role sent, allowed: ['operator']; a method not in METHODS ->
   // E_NOT_FOUND naming the method and detail.methods; otherwise manager[method] with caller stripped,
   // its resolved receipt or rejected error written back verbatim. No ping, nothing that touches the
   // store. build step 6e, ADR 0023 decision 4: worker.pause and worker.resume take `by` from the
@@ -87,7 +87,7 @@ function createWorkerControl({ dataDir, manager, pid = process.pid, redeem }) {
     // The ticket is redeemed before the manager is called, so a refused one has done nothing.
     const p = Promise.resolve()
       .then(() => (redeem ? redeem({ ticket, worker_id: params.worker_id, verb: fnName }) : null))
-      .then(() => (fnName === 'standDown' ? require('./lease-move.cjs').serial(params.task_id, () => manager.standDown(params)) : manager[fnName](params))) // a stand-down is one move of its task (lease-move.cjs)
+      .then(() => (fnName === 'standDown' ? require('./lease-move.cjs').serial(params.task_id, () => manager.standDown(params)) : fnName === 'deliver' ? deliver(params) : manager[fnName](params))) // a stand-down is one move of its task (lease-move.cjs)
       .then((result) => write(c, JSON.stringify({ id: req.id, result }) + '\n'))
       .catch((e) => write(c, JSON.stringify({ id: req.id, error: { code: e.code || 'E_INTERNAL', message: e.message, detail: e.detail } }) + '\n'));
     inFlight.add(p);

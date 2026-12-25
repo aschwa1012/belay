@@ -190,7 +190,7 @@ function assignTx(E, caller, args, { checkOnly, identity, state }) {
     }, by, t);
     state.snapAt = require('./review-tree.cjs').grantTarget(E.store, task, worker);
     const row = rows.append(E.store, 'task', { ...task, run_id: ownerRun, state: 'assigned' }, by, t);
-    return { task: row, old_lease: old, new_lease: lease, paused_worker: null, ...reported };
+    return { task: row, old_lease: old, new_lease: lease, paused_worker: null, ...require('./taken-from.cjs').of(E.store, old), ...reported };
 }
 
 // ADR 0030 decision 2: a review task whose current evaluation carries an executable verdict check that failed.
