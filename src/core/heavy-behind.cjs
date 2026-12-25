@@ -23,7 +23,7 @@ function setTestOptions(o) { if (process.env.BELAY_TEST_MODE !== '1') throw new 
 
 // A catch-up serves a live run: it stops when the run has ended.
 const runOpen = (E, runId) => { const r = rows.current(E.store, 'run', runId); return !!r && r.ended_at == null; };
-const scopeOfRun = (E, runId) => require('./retrieval-pin.cjs').scopeOf(rows.current(E.store, 'run', runId));
+const scopeOfRun = (E, runId) => HT.scopeOf(rows.current(E.store, 'run', runId));
 
 // Whether this search is mid-run on a pinned heavy tier whose scope the run owns.
 function eligible(E, caller, o) {

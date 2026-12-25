@@ -18,7 +18,7 @@ test('memory levers: a default run with a project names nothing, though notes an
 
 test('memory levers: turning notes off is named, and so is a config-style lever, with no JSON dump', () => {
   assert.match(line({ notes: false }), /; memory levers that differ from the defaults: .*notes false/);
-  const text = line({ alpha: 0.7, profile: 'cpu-fast' });
+  const text = line({ alpha: 0.7 });
   assert.match(text, /alpha 0\.7/);
   assert.ok(!text.includes('{'), text);
   assert.ok(!/notes|index_bytes/.test(text), text);
@@ -30,7 +30,6 @@ test('memory levers: the project is named on its own, and the block itself keeps
   assert.ok(!/ project /.test(memoryText({ ...levers, memory_project: undefined })));
 });
 
-test('memory levers: a block with no project is judged against the unresolved defaults, and an object lever prints as JSON', () => {
+test('memory levers: a block with no project is judged against the unresolved defaults', () => {
   assert.strictEqual(memoryText({ memory_levers: { ...ML.DEFAULTS } }), '');
-  assert.match(memoryText({ memory_levers: { ...ML.DEFAULTS, routing: { a: 1 } } }), /routing \{"a":1\}/);
 });

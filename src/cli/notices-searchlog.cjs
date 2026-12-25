@@ -18,7 +18,7 @@ const STAGES = {
   refused: { did: 'refused the search and answered nothing', next: 'see the code and message; a paused run is resumed with belay resume' },
 };
 
-function searchLogEvents(rows, runId, opts = {}) {
+function searchLogEvents(rows, runId) {
   const groups = new Map();
   for (const row of rows || []) {
     let d;
@@ -26,7 +26,6 @@ function searchLogEvents(rows, runId, opts = {}) {
     const failed = d && d.fallback && Array.isArray(d.fallback.failed) ? d.fallback.failed : [];
     for (const f of failed) {
       if (!f || !f.mode) continue;
-      if (f.mode === 'heavy_embed' && (opts.heavyFallbackCodes || []).includes(f.code)) continue; // already one notice: that heavy fallback is in force on the run row
       const key = `${f.mode}|${f.code}`;
       const ts = num(row.written_at);
       const g = groups.get(key) || { mode: f.mode, code: f.code, count: 0, first: ts, last: ts, message: f.message, seq: row.seq };

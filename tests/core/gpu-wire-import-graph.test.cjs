@@ -11,7 +11,7 @@ const { core, callerFor } = require('./helpers.cjs');
 const loaded = () => Object.keys(require.cache).filter(k => /[\/]src[\/]core[\/](gpu[^\/]*|gguf-models|embedder[^\/]*|embed-worker)\.cjs$/i.test(k));
 
 test('the wiring modules load no GPU module, and a nano search and a tier lookup load none either', async () => {
-  for (const m of ['heavy-tier', 'heavy-embed', 'embed-provider', 'heavy-drain', 'heavy-notes', 'retrieval-pin', 'search-tier', 'rerank-provider']) core(`${m}.cjs`);
+  for (const m of ['heavy-tier', 'heavy-embed', 'embed-provider', 'heavy-drain', 'heavy-notes', 'search-tier', 'rerank-provider']) core(`${m}.cjs`);
   assert.deepStrictEqual(loaded(), [], 'requiring them reaches no GPU module and no embedder');
   const T = await setup();
   try {

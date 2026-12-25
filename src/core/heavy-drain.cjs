@@ -57,21 +57,10 @@ async function embedIds(E, key, impl, ids, opts) {
 
 // -> { embedder, dims, total, written, remaining, done, ms }. Throws a coded error (detail.written says how far it got) when the
 // provider fails: the rows stay in the backlog, and nothing is reported as embedded that was not written.
-// The VRAM probe (with the vram_headroom_gb lever) before a drain loads a model on its own (`belay memory embed --model`): a refusal is
-// E_MODEL_ABSENT, probe_refused. Skipped when the shared child already holds the model (a live run's: its pin probed, and a second probe would count it twice).
-async function probeFirst(model, headroomGb) {
-  const GS = require('./gpu-shared.cjs');
-  if (GS.holds(model)) return;
-  const hr = headroomGb === undefined ? require('./memory-levers.cjs').DEFAULTS.vram_headroom_gb : headroomGb;
-  const r = await GS.probeOnce([model], { headroomMb: Math.round(hr * 1024) });
-  if (!(r && r.ok)) { const f = (r && r.refusal) || { reason: 'probe_failed', message: 'the GPU probe returned nothing', options: [] }; throw err('E_MODEL_ABSENT', `${f.reason === 'model_corrupt' ? f.message : `the GPU probe refused ${model} (${f.reason}): ${f.message}`}. Options: ${(f.options || []).join('; ') || 'none'}`, { gpu: true, cause: f.reason === 'model_corrupt' ? 'model_corrupt' : 'probe_refused', refusal: f }); }
-}
-
-async function drainHeavy(E, tierKey, { namespaces, onProgress, boundMs = DEFAULT_BOUND_MS, batch = BATCH, probe = false, headroomGb, cancelled, now = () => Date.now() } = {}) {
+async function drainHeavy(E, tierKey, { namespaces, onProgress, boundMs = DEFAULT_BOUND_MS, batch = BATCH, cancelled, now = () => Date.now() } = {}) {
   const key = keyOfModel(tierKey);
   const db = E.store.db;
   const t0 = now();
-  if (probe) await probeFirst(key.model, headroomGb);
   const exempt = require('./memory-search-scope.cjs').heavyExemptFn(E);
   const missing = MV.backlog(db, key, { namespaces, exempt });
   const total = missing.length;
@@ -90,16 +79,4 @@ async function drainHeavy(E, tierKey, { namespaces, onProgress, boundMs = DEFAUL
   return { embedder: key.model, dims: key.dims, total, written: total - remaining, remaining, done: remaining === 0, ms: now() - t0 };
 }
 
-// The method behind `belay memory embed --model <gguf id>` (owner write, operator only): one bounded drain.
-// args: { model, project?, namespaces?, bound_ms? }; the namespaces default to project/<project>.
-async function drainMethod(E, caller, args = {}) {
-  if (typeof args.model !== 'string' || !args.model) throw err('E_ARGS', 'memory.drainHeavy needs the heavy embedder model id', { field: 'model' });
-  let namespaces = args.namespaces;
-  if (namespaces === undefined && typeof args.project === 'string' && args.project) namespaces = [`project/${args.project}`];
-  if (!Array.isArray(namespaces) || !namespaces.length || namespaces.some((n) => typeof n !== 'string' || !n)) throw err('E_ARGS', 'memory.drainHeavy needs a project or a list of namespaces', { field: 'namespaces' });
-  const bound = args.bound_ms === undefined ? DEFAULT_BOUND_MS : args.bound_ms;
-  if (!Number.isInteger(bound) || bound < 1 || bound > 120000) throw err('E_ARGS', 'memory.drainHeavy bound_ms must be an integer from 1 to 120000', { field: 'bound_ms' });
-  return drainHeavy(E, args.model, { namespaces, cancelled: () => !!(E.owner && typeof E.owner === 'object' && E.owner.stopped), boundMs: bound, probe: args.probe === true, headroomGb: typeof args.headroom_gb === 'number' ? args.headroom_gb : undefined });
-}
-
-module.exports = { embedIds, drainHeavy, drainMethod, backlogOf, keyOfModel, DEFAULT_BOUND_MS };
+module.exports = { embedIds, drainHeavy, backlogOf, keyOfModel, DEFAULT_BOUND_MS };

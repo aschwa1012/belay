@@ -145,10 +145,6 @@ const METHODS = {
   'run.assertNotPaused': { roles: ORCH_OR_OPERATOR, kind: 'write', fn: lazy('./paused-run.cjs', 'assertNotPaused') },
   'run.setBudget': { roles: ['operator'], kind: 'write', fn: lazy('./run-budget.cjs', 'setBudget') },
   'run.setMergeChecks': { roles: ORCH_OR_OPERATOR, kind: 'write', fn: lazy('./run-merge-checks.cjs', 'set') }, // the run's merge checks, replaced by the orchestrator or the launcher
-  // The run's retrieval routing, resolved once (with the GPU probe) and recorded on its row; the run process calls it after run.attach.
-  'run.pinRouting': { roles: ['operator'], kind: 'write', fn: lazy('./retrieval-pin.cjs', 'pinRouting') },
-  // `belay memory embed --model <gguf id>` and the run start's wait: one bounded drain of a heavy embedder's backlog.
-  'memory.drainHeavy': { roles: ['operator'], kind: 'write', fn: lazy('./heavy-drain.cjs', 'drainMethod') },
   'run.get': { roles: ALL, kind: 'read', fn: run.getRun },
   // build step 4a: every run's current row, so a CLI with no run id argument (belay status) has a way to find the current run at all.
   'run.list': { roles: ALL, kind: 'read', fn: run.listRuns },

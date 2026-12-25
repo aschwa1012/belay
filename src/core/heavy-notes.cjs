@@ -2,7 +2,7 @@
 // heavy-notes.cjs — rows a method wrote during a run reach the run's heavy tiers before the call returns (ADR 0050 decision 4: "embedded by each
 // heavy embedder as it is written"). nano has embedded them already (or the row has no vector yet); this runs in the store OWNER after a memory write
 // method (or a hand-back) of a run whose PINNED routing has heavy embedders, so a later heavy search does not meet a row it has no vector for.
-//   - It embeds only the rows THIS call wrote: the rows of the run's scope (retrieval-pin.cjs scopeOf) created or changed since the call began,
+//   - It embeds only the rows THIS call wrote: the rows of the run's scope (heavy-tier.cjs scopeOf) created or changed since the call began,
 //     that lack the embedder's vector. A method that wrote no row (a status change, a read-like write) costs one small query and no embed.
 //   - ONE deadline for the whole pass (not per embedder), and one pass in flight per run (a concurrent write waits its turn; rows an earlier pass
 //     embedded are skipped). Reaching the deadline is NOT a failure: whatever is left is the background catch-up's (heavy-behind.cjs).
@@ -16,7 +16,7 @@ const RP = require('./retrieval-profiles.cjs');
 const TOTAL_BOUND_MS = 8000;
 const BATCH = 16;
 // Memory methods that write no row a heavy tier reads.
-const SKIP = new Set(['memory.drainHeavy', 'memory.warm', 'memory.embedQuery', 'memory.recordEvent', 'memory.recordChances', 'memory.reviewClaim', 'memory.reviewRelease', 'memory.delete']);
+const SKIP = new Set(['memory.warm', 'memory.embedQuery', 'memory.recordEvent', 'memory.recordChances', 'memory.reviewClaim', 'memory.reviewRelease', 'memory.delete']);
 const feeds = (method) => (method.startsWith('memory.') || method === 'lease.release') && !SKIP.has(method);
 
 // The heavy embedders of the run's pinned routing; none after the run's fallback.
@@ -32,7 +32,7 @@ function touchedSince(E, scope, t0) {
   return E.store.db.prepare("SELECT id, type, namespace FROM memory_entries WHERE namespace IN (SELECT value FROM json_each(?)) AND (created_at >= ? OR updated_at >= ?)").all(JSON.stringify(scope), t0, t0).filter(((x) => (r) => !x(r))(require('./memory-search-scope.cjs').heavyExemptFn(E))).map((r) => r.id);
 }
 
-const scopeOfRun = (E, runId) => require('./retrieval-pin.cjs').scopeOf(require('./rows.cjs').current(E.store, 'run', runId));
+const scopeOfRun = (E, runId) => HT.scopeOf(require('./rows.cjs').current(E.store, 'run', runId));
 
 // -> { embedded: [{ embedder, rows }], failed: [{ embedder, code, message, cause }], deadline: bool, settled: Promise }. Never throws.
 // `settled` resolves when the pass's own work has finished, even after a deadline (a test seam).

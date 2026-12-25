@@ -366,7 +366,7 @@ async function searchRun(E, caller, args, internal, st) {
   const abandoned = args[Symbol.for('belay.search.abandoned')];
   if (lv.search_log && E.owner && internal.log !== false && !(abandoned && abandoned.abandoned)) {
     ST.logSearch(E, caller, { kind: 'search', tier: o.tier, query: o.query, mode: o.mode, namespaces: o.namespaces, k: o.k, offset: o.offset, ms, capMb: lv.search_log_cap_mb,
-      ranks: ST.rankRecord(fused, ranked, Math.max(lv.rerank_depth, o.k), o.order), fallback: failed.length || pre.length ? { failed: [...pre, ...failed] } : null });
+      ranks: ST.rankRecord(fused, ranked, Math.max(ST.RANKS_LOGGED, o.k), o.order), fallback: failed.length || pre.length ? { failed: [...pre, ...failed] } : null });
   }
   if (debug) {
     const searched = { namespaces: o.namespaces, filter: o.filter, rows_considered: considered, fts: ftsReady(db) };

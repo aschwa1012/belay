@@ -10,7 +10,7 @@
 // started. `settings <key> <value>` and `settings --set <key> <value> [--set <key> <value>]...` write the config file and nothing else — never
 // the store — and return the old and new value of each key as their receipt (invariant 5). The several-key form refuses a repeated key and any
 // invalid final block before it writes, and writes once. Nothing here imports src/core beyond the pure
-// src/core/memory-levers.cjs (pure data; it loads no GPU module, no embedder), through settings-keys.cjs.
+// src/core/memory-levers.cjs (pure data; it loads no embedder), through settings-keys.cjs.
 
 const fs = require('node:fs');
 const C = require('./config.cjs');
@@ -66,8 +66,7 @@ function usageError(message) {
 const row = (found, key) => K.effective(found, key);
 
 function line(r, width) {
-  const shown = r.key === 'memory.routing' ? K.routingText(r.value) : JSON.stringify(r.value);
-  return `  ${r.key.padEnd(width)}  ${shown}  (from ${r.source})  [${r.type || r.allowed.join(' | ')}]`;
+  return `  ${r.key.padEnd(width)}  ${JSON.stringify(r.value)}  (from ${r.source})  [${r.type || r.allowed.join(' | ')}]`;
 }
 
 function listResult(found, json) {

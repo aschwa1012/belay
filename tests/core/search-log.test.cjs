@@ -218,11 +218,11 @@ test('the hand-back duplicate check (findMatches) is an internal search and is n
   assert.strictEqual(events().length, before);
 });
 
-test('a non-score order records no ranks; the rank list is capped by k and the depth', async () => {
+test('a non-score order records no ranks; a page of one still records the places of the ranked results', async () => {
   await search(OWN, T.who.tool('plain'), args({ order: 'newest' }));
   assert.deepStrictEqual(detail(events().pop()).ranks, []);
-  await search(OWN, T.who.tool('plain'), args({ k: 1 }), { levers: { rerank_depth: 1 } });
-  assert.strictEqual(detail(events().pop()).ranks.length, 1);
+  await search(OWN, T.who.tool('plain'), args({ k: 1 }));
+  assert.strictEqual(detail(events().pop()).ranks.length, notes.length);
 });
 
 test('the fallback messages in the log are scrubbed too', async () => {

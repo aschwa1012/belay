@@ -33,10 +33,12 @@ function tierFor(E, caller) {
   return HT.pinnedTier(E, caller) || NANO_TIER;
 }
 
-// The levers a search reads, from the built-in defaults, the run's own levers, then an internal override (tests).
+// The levers a search reads, from the built-in defaults, the run's own levers, then an internal override (tests). FIXED: values that no lever sets.
+const FIXED = Object.freeze({ rerank_depth: 50, rerank_bound_ms: 10000, on_heavy_failure: 'fallback' });
+const RANKS_LOGGED = 50; // the search log keeps the place of at least this many results
 function leversOfSearch(E, caller, over) {
   const run = leversOf(E, caller) || {};
-  const pick = (k) => (over && over[k] !== undefined ? over[k] : run[k] !== undefined ? run[k] : DEFAULTS[k]);
+  const pick = (k) => (over && over[k] !== undefined ? over[k] : run[k] !== undefined ? run[k] : DEFAULTS[k] !== undefined ? DEFAULTS[k] : FIXED[k]);
   // The rerank bound stays under the MCP tool timeout whatever a lever says (110 s at most).
   return { rerank_depth: pick('rerank_depth'), rerank_bound_ms: Math.min(Number(pick('rerank_bound_ms')) || 10000, BOUND_MAX_MS), on_heavy_failure: pick('on_heavy_failure'), search_log: pick('search_log') === true, search_log_cap_mb: pick('search_log_cap_mb') };
 }
@@ -211,7 +213,7 @@ function rankRecord(before, after, cap, order = 'score') {
 }
 
 module.exports = {
-  NANO_TIER, isNano, tierFor, leversOfSearch, binding, countRows, nanoKey, boundFor, candidates, assertServable, rerankHead, rankRecord,
+  RANKS_LOGGED, NANO_TIER, isNano, tierFor, leversOfSearch, binding, countRows, nanoKey, boundFor, candidates, assertServable, rerankHead, rankRecord,
   visibleRowFilter: VT.visibleRowFilter, logSearch: SL.record,
   logIndex: (E, caller, o) => leversOfSearch(E, caller).search_log && SL.record(E, caller, { kind: 'index', tier: NANO_TIER, pinned_tier: (o && o.for_worker && HT.tierForWorker(E, caller, o.for_worker)) || tierFor(E, caller), ...o, capMb: leversOfSearch(E, caller).search_log_cap_mb }),
 };
