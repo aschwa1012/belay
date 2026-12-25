@@ -135,7 +135,7 @@ function removedResult(what, row, tree, branch, tail) {
     return { code: 1, text: `${what}: NOT fully removed, files are left on disk: ${m.leftover_note}. A repeat of this command finds nothing to remove: ${hand}\n  ${pin}branch ${branch} ${tail}\n`, json: row };
   }
   const n = (m.junctions_unlinked || []).length;
-  const did = m.already_gone ? `worktree ${tree.path} was already gone from the disk, now recorded as removed` : `worktree ${tree.path} removed (${n} junction(s) unlinked first)`;
+  const did = m.already_gone ? `worktree ${tree.path} was already gone from the disk, now recorded as removed` : `worktree ${tree.path} removed${n ? ` (${n} junction(s) unlinked first)` : ''}`;
   return { code: 0, text: `${what}: ${did}; ${pin}branch ${branch} ${tail}\n`, json: row };
 }
 
@@ -181,7 +181,8 @@ async function write(ctx, core) {
         task_id: rest[0], repo: C.fwd(path.resolve(ctx.cwd, opts.repo || '.')),
         ...(opts.base ? { base: opts.base } : {}), ...(opts.branch ? { branch: opts.branch } : {}), ...(opts['no-junction'] ? { junction: [] } : {}),
       });
-      return { code: 0, text: `${wtLine(row)}\n`, json: row };
+      const shared = row.worktree.junctions.find((j) => j.reason);
+      return { code: 0, text: `${wtLine(row)}\n${shared ? `its node_modules is a link to yours, not a copy (${shared.reason}): run no clean install there\n` : ''}`, json: row };
     }
     if (sub === 'remove') {
       if (opts.integration) {

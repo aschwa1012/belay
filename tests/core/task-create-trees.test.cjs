@@ -50,7 +50,7 @@ test('worktree: true makes the tree first and the row carries it; a ref cuts the
   assert.strictEqual(a.worktree.base_sha, git(repo, 'rev-parse', 'HEAD'));
   assert.strictEqual(a.worktree.path, treePath(a.id));
   assert.strictEqual(git(a.worktree.path, 'rev-parse', '--abbrev-ref', 'HEAD'), a.worktree.branch);
-  assert.ok(fs.lstatSync(path.join(a.worktree.path, 'node_modules')).isSymbolicLink(), 'the default junction is made');
+  assert.ok(fs.lstatSync(path.join(a.worktree.path, 'node_modules')).isDirectory(), 'with its own node_modules');
   assert.strictEqual((await orch.task.get({ task_id: a.id })).worktree.path, a.worktree.path, 'the stored row carries it');
   const b = await orch.task.create({ ...spec(), worktree: head });
   assert.strictEqual(b.worktree.base_sha, head);
@@ -256,6 +256,14 @@ test('the deadline: a call that would pass its budget stops making trees and wri
   const later = await orch.task.worktreeCreate({ task_id: 'dl-2' });
   assert.strictEqual(later.worktree.branch, 'belay/dl-2');
   assert.strictEqual(later.worktree.base_sha, out.tasks[0].worktree.base_sha);
+});
+
+test('a tree the call has no time to copy node_modules for gets a link to the user\'s, with the reason', async () => {
+  BATCH.seam.budgetMs = 4000;
+  let a;
+  try { a = await orch.task.create({ ...spec(), worktree: true }); } finally { BATCH.seam.budgetMs = null; }
+  assert.ok(fs.lstatSync(path.join(a.worktree.path, 'node_modules')).isSymbolicLink());
+  assert.match(a.worktree.junctions[0].reason, /no time left/);
 });
 
 test('a task that names a ref is cut from it or not at all: with no time for its tree the call stops, removes the trees made and writes nothing', async () => {

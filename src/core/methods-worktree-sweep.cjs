@@ -34,11 +34,11 @@ async function cancel(E, caller, args) {
   return { run_id: runId, cancel_requested: !!r, in_flight: r ? r.path : null };
 }
 
-// Ignored paths in a tree other than the recorded junctions: what goes with the tree (build output, a local .env).
+// Ignored paths in a tree other than the recorded junctions and copies: what goes with the tree (build output, a local .env).
 async function ignoredPaths(rec) {
   const r = await G.run(rec.path, ['status', '--porcelain', '-z', '--ignored=matching', '--untracked-files=normal']);
   if (!r.ok) return null;
-  const links = new Set(W.stillLinks(rec.junctions).map((j) => key(j.path)));
+  const links = new Set([...W.stillLinks(rec.junctions), ...(rec.copied || [])].map((j) => key(j.path)));
   return r.stdout.split('\0').filter((l) => l.startsWith('!! ')).map((l) => l.slice(3))
     .filter((p) => !links.has(key(`${rec.path}/${p.replace(/\/$/, '')}`)));
 }

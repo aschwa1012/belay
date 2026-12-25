@@ -2,7 +2,7 @@
 // tree-line.cjs — the sentence that names the tree a task is worked in. A Claude Code worker may start in a folder that is not the
 // task's tree, so a task that has a tree (its own, or another task's through tree_of; not removed) says which one, gives its
 // absolute path, and says to work there by absolute path. A Codex worker starts in the tree, so it is not told where to work. Both are
-// told when the tree's node_modules is a link to the user's own (methods-worktree.cjs makes it). A task with no tree reads nothing new.
+// told when the tree's node_modules is a link to the user's own (tree-modules.cjs makes one when it cannot copy the folder). A task with no tree reads nothing new.
 const fs = require('node:fs');
 const path = require('node:path');
 const fwd = (p) => String(p).replace(/\\/g, '/');
@@ -26,11 +26,11 @@ function whereLine(p, ownFiles) {
   return `\n\nThis task is worked in its tree at ${p} (absolute path). Read, edit, run commands and commit there by absolute path (for example \`git -C ${p} status\`), not in your current folder.`;
 }
 
-// '' or where the task is worked, then the shared node_modules line. `substrate` is the worker's ('codex' reads only the latter); null (unknown) is told as Claude Code.
+// '' or where the task is worked, then the shared node_modules line and the packages to build first. `substrate` is the worker's ('codex' reads only the latter two); null (unknown) is told as Claude Code.
 function treeLine(task, substrate, ownFiles = false) {
   const p = treePath(task);
   if (!p || (task.acceptance && task.acceptance.verdict === true)) return ''; // a reviewer reads the reviewed tree from its own line (review-scratch.cjs)
-  return (substrate === 'codex' ? '' : whereLine(p, ownFiles)) + sharedModulesLine(p);
+  return (substrate === 'codex' ? '' : whereLine(p, ownFiles)) + sharedModulesLine(p) + require('../core/unbuilt-packages.cjs').workerLine(task.worktree);
 }
 
 module.exports = { treeLine, treePath };
