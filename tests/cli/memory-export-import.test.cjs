@@ -37,7 +37,7 @@ function fakeCore(seedRows = []) {
   let n = 0;
   const core = {
     rows, calls,
-    run: { list: async () => ({ runs: [] }) },
+    run: { list: async () => ({ runs: [{ id: 'r1', alive: false }] }) },
     memory: {
       store: async (a) => {
         calls.store.push(a);
@@ -123,6 +123,24 @@ test('export: --since filters by created_at, --out writes the file and a receipt
     assert.strictEqual(again.code, 1);
     assert.match(again.text, /exists; export never overwrites/);
     assert.deepStrictEqual(fs.readFileSync(`${dir}/seed.jsonl`), file, 'the first file is untouched');
+  } finally { cleanup(dir); }
+});
+
+test('export: with no --namespace a run with notes exports its whole project namespace; the receipt says where it looked, the exported lines do not', async () => {
+  const dir = sandbox();
+  try {
+    const core = fakeCore([
+      { id: 'n1', namespace: 'project/acme', type: 'note', text: 'a note', created_at: 1 },
+      { id: 'd1', namespace: 'project/acme', type: 'decision', text: 'a decision', created_at: 2 },
+      { id: 'r1', namespace: 'run/run-p', type: 'fact', text: 'a run record', created_at: 3 },
+    ]);
+    core.run.list = async () => ({ runs: [{ id: 'run-p', alive: false, project: 'acme', memory_levers: JSON.stringify({ project: 'acme', notes: true }) }] });
+    const out = await run(dir, ['export'], core);
+    assert.deepStrictEqual(lines(out.text).map(x => x.id || x.count), [2, 'n1', 'd1'], 'every line of the output is a row or the header');
+    assert.strictEqual(out.json.scope, 'project');
+    const file = await run(dir, ['export', '--out', 'notes.jsonl'], core);
+    assert.match(file.text, /exported project\/acme \(/);
+    assert.strictEqual(fs.readFileSync(`${dir}/notes.jsonl`, 'utf8'), out.text);
   } finally { cleanup(dir); }
 });
 
@@ -338,6 +356,26 @@ test('REAL export: a dead store is read from its copy, creating nothing, and the
   } finally { cleanup(dir); }
 });
 
+test('REAL export of a project says how many records of the run it leaves out: on stderr beside clean lines, in the receipt and in the JSON', async () => {
+  const dir = sandbox();
+  const dataDir = `${dir}/.belay`;
+  try {
+    const core = await openCore({ dataDir, caller: { role: 'orchestrator', run_id: 'run-p', pid: process.pid } });
+    try {
+      await core.run.attach({ adapter_pid: process.pid, project: 'acme', memory_levers: JSON.stringify({ project: 'acme', notes: true }) });
+      await core.memory.store({ namespace: 'run/run-p', text: 'decision: keep the old port', type: 'decision', embed: false });
+    } finally { await core.shutdownOwner(); await core.close(); }
+    const cli = (...a) => spawnSync(process.execPath, [CLI, 'memory', 'export', ...a, '--data', dataDir], { cwd: ROOT, windowsHide: true, encoding: 'utf8' });
+    const said = /1 record of run run-p .*belay memory export --namespace run\/run-p/;
+    const plain = cli();
+    assert.strictEqual(lines(plain.stdout).length, 1, 'only the header: the project has no rows');
+    assert.match(plain.stderr, said);
+    assert.match(cli('--out', `${dir}/x.jsonl`).stdout, said);
+    assert.strictEqual(JSON.parse(cli('--json').stdout).run_records_left_out, 1);
+    assert.strictEqual(cli('--namespace', 'run/run-p').stderr, '');
+  } finally { cleanup(dir); }
+});
+
 test('REAL import: an exported file round trips into another data dir through the real memory.store', async () => {
   const dir = sandbox();
   try {
@@ -454,7 +492,7 @@ test('REAL export then import: superseded and refuted rows do not come back live
     } finally { await c.shutdownOwner(); await c.close(); }
     assert.deepStrictEqual(await lasting(src), { index: 1 });
     for (const [file, extra] of [['live.jsonl', []], ['all.jsonl', ['--all']]]) {
-      const out = spawnSync(process.execPath, [CLI, 'memory', 'export', 'run-q', '--out', `${dir}/${file}`, '--data', src, ...extra], { cwd: ROOT, windowsHide: true, encoding: 'utf8' });
+      const out = spawnSync(process.execPath, [CLI, 'memory', 'export', '--namespace', 'run/run-q', '--out', `${dir}/${file}`, '--data', src, ...extra], { cwd: ROOT, windowsHide: true, encoding: 'utf8' });
       assert.strictEqual(out.status, 0, out.stderr);
     }
     assert.strictEqual(lines(fs.readFileSync(`${dir}/live.jsonl`, 'utf8')).length - 1, 1, 'only the live decision is exported');
