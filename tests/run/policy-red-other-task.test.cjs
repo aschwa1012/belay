@@ -235,11 +235,47 @@ for (const fixState of ['done', 'cancelled']) test(`a check that a time limit cu
   } finally { CB.runCheck = real; await e.close(); }
 });
 
+// The printed way out, followed to the letter: merge_checks when the words name it, then the check in the integrate's checks. `call`: the orchestrator's own first try
+// adds a check that states no limit either, so its merge is red for a check of the call.
+for (const kind of ['run', 'task', 'both', 'call']) test(`the words of a halt that only the default time limit made lift it: ${{ run: 'a merge check of the run', task: 'a task\'s check', both: 'a command both state', call: 'a check of the orchestrator\'s own call beside a task\'s' }[kind]}`, async () => {
+  const argv = [node, '-e', '"suite"'], mine = [node, '-e', '"mine"'], real = CB.runCheck;
+  CB.runCheck = async (a, cwd, ms, o) => ([argv[2], mine[2]].includes(a[2]) && String(cwd).includes('integrate-') && ms <= 120000 ? { executable: true, exit_code: 1, ms, timed_out: true, stdout: '', stderr: '' } : real(a, cwd, ms, o)); // it needs more than the default
+  const e = await M.env({ label: `red-words-${kind}` });
+  try {
+    const repo = makeRepo(e.dir), own = kind === 'run' ? M.PASS : { commands: [{ argv }] };
+    await e.orch.run.attach({ adapter_pid: process.pid, project_dir: repo });
+    if (kind === 'run' || kind === 'both') await e.orch.run.setMergeChecks({ merge_checks: [{ argv }] });
+    const w = await work(e, repo, 'w', { 'w.txt': 'w\n' }, own, M.without(M.PLAN, 'fix'));
+    await e.tick();
+    const [wake] = (await e.poll()).filter((x) => x.exception === 'E8');
+    const EX = require('../../src/run/explain.cjs');
+    const lift = async () => EX.liftWords(EX.halts(e.watcher.active(), await M.rowsOf(e), M.RUN));
+    const long = (a) => ({ argv: a, timeout_ms: 600000 });
+    if (kind === 'call') assert.strictEqual((await e.orch.integration.merge({ task_ids: [w.t.id], checks: [long(argv), { argv: mine }] })).passed, false);
+    await e.poll();
+    const said = await lift();
+    for (const text of [wake.text, said]) {
+      assert.match(text, /a longer timeout_ms in .*integrate checks/);
+      assert.strictEqual(/merge_checks, then/.test(text), kind === 'run' || kind === 'both', text);
+    }
+    let now = 1000000;
+    const idle = [{ id: 'nobody', run_id: M.RUN, state: 'running', turns: 1, mid_turn: 0, pid: process.pid, pid_alive: true }], stall = SW.createStallWatcher({ core: {}, runId: M.RUN, now: () => now, reminders: false }), seen = new Map();
+    stall.poll(seen, e.watcher.snapshot(), idle); now += 120000;
+    const [stalled] = stall.poll(seen, e.watcher.snapshot(), idle);
+    assert.ok(stalled && stalled.text.includes(said) && bytes(stalled.text) <= PW.WAKE_TEXT_MAX, `whole in the stall wake beside a uuid: ${stalled && stalled.text}`);
+    if (/in merge_checks, then/.test(said)) await e.orch.run.setMergeChecks({ merge_checks: [long(argv)], reason: 'it needs more time' });
+    const m = await e.orch.integration.merge({ task_ids: [w.t.id], checks: [long(argv), ...(kind === 'call' ? [long(mine)] : [])] });
+    assert.strictEqual(m.passed, true, JSON.stringify(m.checks));
+    await e.poll();
+    assert.deepStrictEqual([...(await M.halted(e))], []);
+  } finally { CB.runCheck = real; await e.close(); }
+});
+
 test('a head that only the default time limit made red is told as that, with the way to a longer one, at any id length', () => {
-  for (const n of [8, 36, 64]) {
-    const text = PW.textOf({ exception: 'E8', task_id: 'b'.repeat(n), field: 'integrate', trigger: { table: 'policy_step', id: 's1', seq: 5 }, detail: { step: 'integrate', error: `E_RED_HEAD: ${'m'.repeat(n)} 1a2b3c4 ${'a'.repeat(n)} default_timeout` }, seq: 1, key: 'k' });
+  for (const run of ['', ' run']) for (const n of [8, 36, 64]) {
+    const text = PW.textOf({ exception: 'E8', task_id: 'b'.repeat(n), field: 'integrate', trigger: { table: 'policy_step', id: 's1', seq: 5 }, detail: { step: 'integrate', error: `E_RED_HEAD: ${'m'.repeat(n)} 1a2b3c4 ${'a'.repeat(n)} default_timeout${run}` }, seq: 1, key: 'k' });
     assert.ok(bytes(text) <= 206, text);
-    assert.match(text, /default 120 s.*timeout_ms in integrate checks/);
+    assert.match(text, run ? /default 120 s.*timeout_ms in merge_checks, then in integrate checks/ : /default 120 s.*timeout_ms in integrate checks/);
     assert.doesNotMatch(text, /tree_of/);
   }
 });

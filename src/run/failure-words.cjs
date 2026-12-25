@@ -91,8 +91,12 @@ const escalate = (reason) => `"escalate": { "kind": "blocked", "reason": "${reas
 
 // Whether belay's default limit is all that failed on a merged head (an integration row's checks).
 const onlyDefault = (checks) => { const bad = (checks || []).filter((c) => c && c.passed === false); return bad.length > 0 && bad.every((c) => c.default_timeout === true); };
-// What a merge-side fix is told then: the check may only need more time, which the builder cannot give it. The reason names where the orchestrator can: the task that
-// states the check is done, so its acceptance cannot change, and a repeated integrate that names no checks is answered with the merge that stands. '' otherwise.
-const mergeLimit = (checks) => (onlyDefault(checks) ? ` If the check passes when it may run longer, change nothing: release this task with ${escalate('set a longer timeout_ms in integrate checks and merge_checks')} in the result, and the orchestrator decides.` : '');
+// Whose check needs the longer limit then, null when more than the default limit failed: `task` (the task that states it is done, so its acceptance cannot change; the
+// `checks` of an integrate give it more time) or `run` (one of the run's own merge checks is among them: the run's entry is kept over the call's, so it is raised
+// first). Either way the integrate must name the check: one that names none is answered with the merge the plan made, and runs nothing.
+const moreTime = (checks) => (!onlyDefault(checks) ? null : checks.some((c) => c && c.passed === false && c.run_level === true) ? 'run' : 'task');
+const TIME_WAY = { task: 'a longer timeout_ms in integrate checks', run: 'a longer timeout_ms in merge_checks, then in integrate checks' }; // the one wording of the wakes, the lifts and the fix; short: a lift must fit the stall wake beside a uuid
+// What a merge-side fix is told then: the check may only need more time, which the builder cannot give it. The reason names where the orchestrator can. '' otherwise.
+const mergeLimit = (checks) => (onlyDefault(checks) ? ` If the check passes when it may run longer, change nothing: release this task with ${escalate(`set ${TIME_WAY[moreTime(checks)]}`)} in the result, and the orchestrator decides.` : '');
 
-module.exports = { checkName, pathList, sentBack, lastWord, endOf, onlyDefault, mergeLimit };
+module.exports = { checkName, pathList, sentBack, lastWord, endOf, onlyDefault, moreTime, TIME_WAY, mergeLimit };

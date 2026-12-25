@@ -198,8 +198,8 @@ function redLeft(row, work, byId, planFor) {
 // The error of an integrate step on a red head that nothing carries: with the task whose check failed when the step's own plan has a fix step (`fixable`), and marked when belay's
 // default time limit is all that failed. The wake words come from it (policy-wakes.cjs E8).
 function redError(row, blamed, fixable) {
-  const time = FW.onlyDefault(row.checks);
-  return fixable || time ? `E_RED_HEAD: ${row.id} ${String(row.head_sha || '').slice(0, 7)} ${blamed}${time ? ' default_timeout' : ''}` : `integration ${row.id} checks failed`;
+  const time = FW.moreTime(row.checks); // `run`: a merge check of the run is among them, which is given more time elsewhere than a task's
+  return fixable || time ? `E_RED_HEAD: ${row.id} ${String(row.head_sha || '').slice(0, 7)} ${blamed}${time ? ` default_timeout${time === 'run' ? ' run' : ''}` : ''}` : `integration ${row.id} checks failed`;
 }
 // An integration the plan made that stopped on a conflict, or whose checks failed, and no newer integration names its tasks.
 // -> { kind, integration, task (the one to fix), root, rev, step, worker, ... } | the same with { cap: true, used, max } | with { no_start } (a merge check that cannot start: no builder

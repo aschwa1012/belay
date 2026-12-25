@@ -90,7 +90,8 @@ test('a check stopped at belay\'s default limit is told with that limit and the 
   assert.doesNotMatch(text, /9 minute|Fix it/);
   assert.match(told([run('test', { timed_out: true, timeout_ms: 5000 })]), /timed out after 5 s.*Fix it/);
   const spec = (over, ...more) => PR.mergeSpec({ kind: 'checks', task: { id: 'T' }, integration: { checks: [{ argv: ['npm', 'test'], passed: false, exit_code: 1, timed_out: true, ...over }, ...more] } }, 'r');
-  assert.match(spec(atDefault), /npm test timed out at belay's default 120 s.*"escalate".*merge_checks/);
+  assert.match(spec(atDefault), /npm test timed out at belay's default 120 s.*"escalate".*timeout_ms in integrate checks"/);
+  assert.match(spec({ ...atDefault, run_level: true }), /"escalate".*timeout_ms in merge_checks, then in integrate checks"/, 'a merge check of the run is raised there');
   assert.doesNotMatch(spec({ timeout_ms: 5000 }), /exit 1|"escalate"/);
   assert.doesNotMatch(spec(atDefault, { argv: ['npm', 'run', 'lint'], passed: false, exit_code: 2 }), /change nothing/, 'another check really failed');
 });
