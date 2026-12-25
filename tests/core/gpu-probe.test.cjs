@@ -150,7 +150,7 @@ test('probe: refusals for no runtime, a model not fetched, no GPU, no discrete G
     const other = await P.probe(base({ models: ['org/rr'], clientOpts: { workerPath: FAKE, workerOpts: { fake: { load_fail: true, load_fail_msg: 'Invalid GGUF magic. Expected "GGUF"' } } } }));
     assert.strictEqual(other.refusal.reason, 'model_corrupt', 'a model file the runtime cannot read is named as such, not as a probe fault');
     assert.match(other.refusal.message, /org\/rr \(file .*\) could not be read as a model/, 'the model id and the file are named');
-    assert.match(other.refusal.options.join(' '), /belay embedder delete --gpu --model org\/rr[\s\S]*belay embedder fetch --gpu --model org\/rr/);
+    assert.match(other.refusal.options.join(' '), /delete its folder by hand: .+\/org\/rr@[\s\S]*belay embedder fetch --gpu --model org\/rr/);
     assert.deepStrictEqual([other.model, other.file], ['org/rr', 'm.gguf']);
     for (const msg of ['failed to load C:/m/qwen3-reranker.gguf: Vulkan driver version too old', 'GGUF version 1 is not supported by llama.cpp anymore']) {
       const notDamage = await P.probe(base({ models: ['org/rr'], clientOpts: { workerPath: FAKE, workerOpts: { fake: { load_fail: true, load_fail_msg: msg } } } }));

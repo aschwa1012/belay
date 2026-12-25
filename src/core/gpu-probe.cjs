@@ -311,7 +311,7 @@ async function probeInner(opts = {}) {
         if (!OOM.test(String(x && x.message))) {
           if (!CORRUPT.test(String(x && x.message))) throw x;
           const file = e.files && e.files[0] ? e.files[0].path : 'its file';
-          return refuse('model_corrupt', `${e.id} (file ${file}) could not be read as a model: ${String(x.message).replace(/[\u0000-\u001f]/g, ' ').slice(0, 200)}. The file in the model cache is corrupt or incomplete`, [`delete it: belay embedder delete --gpu --model ${e.id}`, `fetch it again: belay embedder fetch --gpu --model ${e.id}`, 'or use a CPU profile'], { model: e.id, file });
+          return refuse('model_corrupt', `${e.id} (file ${file}) could not be read as a model: ${String(x.message).replace(/[\u0000-\u001f]/g, ' ').slice(0, 200)}. The file in the model cache is corrupt or incomplete`, [`delete its folder by hand: ${K.modelDir(e, cacheDir)}`, `fetch it again: belay embedder fetch --gpu --model ${e.id}`, 'or use a CPU profile'], { model: e.id, file });
         }
         const n = needed({ ...peaks, [e.id]: { peak_mb: e.vram_mb_ref } }, headroomMb);
         return refuse('insufficient_vram', `the GPU ran out of memory loading ${e.id}: ${x.message}. The set needs about ${n.needed_mb} MiB (the table's hint for this model, plus headroom) and ${fd.free_mb} MiB of dedicated memory is free on ${device.name}`,

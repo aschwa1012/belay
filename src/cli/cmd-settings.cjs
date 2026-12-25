@@ -75,7 +75,7 @@ function listResult(found, json) {
   const memoryError = K.memoryBlockError(found);
   const notice = MN.noticeForConfig(found); // the panel reads this; null once a project is set
   const prices = require('./prices-config.cjs').rows(found); // the price table in force: built-in rows and the config's `prices` block
-  const payload = { prices, found: found.found, path: found.path, parse_error: found.parse_error || null, ...(memoryError ? { memory_error: memoryError } : {}), memory_notice: notice, memory_heavy: K.heavyConfigured(found), settings: rows };
+  const payload = { prices, found: found.found, path: found.path, parse_error: found.parse_error || null, ...(memoryError ? { memory_error: memoryError } : {}), memory_notice: notice, settings: rows };
   if (json) return { code: 0, text: '', json: payload };
   const width = Math.max(...SETTING_NAMES.map((k) => k.length));
   const lines = [found.found ? `config: ${found.path}` : 'config: none found (settings <key> <value> writes one)'];
@@ -111,7 +111,7 @@ const fail = (message, key, extra = {}) => ({
 // the text the config was parsed from (null when the file did not exist); if the file differs just
 // before the rename, another writer got in between and this write would silently undo theirs. A window
 // remains between that compare and the rename: Windows has no compare-and-swap rename. There is no lock
-// because the other writers are the operator's editor and the panel's Memory menu (ADR 0050 amendment 3), which runs this command, one press at a time.
+// because the other writer is the operator's editor.
 function writeAtomic(file, text, expectRaw) {
   const tmp = `${file}.${process.pid}.tmp`;
   try {

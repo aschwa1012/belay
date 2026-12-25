@@ -11,21 +11,17 @@ import { askLine, askOpen } from './held'
 import { cells, wordWrap, wrapHard } from './wrap'
 import { clip, INDENT, Line, Section, shortModel, type Act, type Ctx, type Els } from './base'
 import { Table } from './table'
-import { badgeOf } from './memory'
-import { MemoryPane } from './memview'
 import { agentNote, belayView, IDLE_TEXT, pausedText, unknownText } from './activity'
-import { Activity, Fatal, Footer, Header, hhmm, Legend, Notices, taskSegs, widthOf } from './sections'
-import { BRAND, ERR, headSeg, OK, WARN } from './theme'
-import { modelRows } from './warm'
+import { Activity, Fatal, Footer, Header, hhmm, Legend, Notices, taskSegs } from './sections'
+import { BRAND, ERR, OK, WARN } from './theme'
 import { unreadLine, unreadWord } from './unread'
 
 export type { Act, Ctx, Els }
 
 // ---- the band ----------------------------------------------------------------------------------
 
-export function Band({ E, snap, ui, now, cols, act, menu }: Ctx) {
+export function Band({ E, snap, ui, now, cols, act }: Ctx) {
   const { Box, Button } = E
-  const badge = badgeOf(menu)
   if (snap.fatal) return <Fatal E={E} text={snap.fatal} cols={cols} />
   const lines = bandLines(snap, ui, now, cols)
   const err = snap.errors[0]
@@ -37,9 +33,8 @@ export function Band({ E, snap, ui, now, cols, act, menu }: Ctx) {
       {snap.memoryNotice && <MemoryNotice E={E} snap={snap} cols={cols} />}
       {lines.map((segs, i) => (
         <Box key={`band${i}`}>
-          <Line E={E} segs={segs} k={`l${i}`} w={i === 0 ? cols - toggle.length - (badge > 0 ? String(badge).length + 3 : 0) : cols} />
+          <Line E={E} segs={segs} k={`l${i}`} w={i === 0 ? cols - toggle.length : cols} />
           {i === 0 && <Button key="open" label={toggle} plain dimColor onPress={act.toggle} />}
-          {i === 0 && badge > 0 && <Line E={E} segs={[{ t: ` [${badge}]`, c: WARN }]} k="badge" />}
         </Box>
       ))}
       {stale && wrapHard(stale, cols).map((t, i) => <Line E={E} w={cols} segs={[{ t, dim: true }]} k={`stale${i}`} />)}
@@ -280,49 +275,21 @@ function MemoryOff({ E, n, cols }: { E: Els; n: BelayMemoryNotice; cols: number 
 
 // ---- the memory row ----------------------------------------------------------------------------
 
-// One line: the heading, the Memory menu button with its badge, and the run's embedder (the Memory menu's one way in from the pane). The run's retrieval models follow, one row each.
-export function MemoryRow({ E, snap, act, cols, menu }: Ctx) {
-  const { Box, Button } = E
-  const badge = badgeOf(menu)
-  const label = '◇ memory menu'
-  const emb: Seg[] = snap.embedder ? [{ t: '  embedder ', dim: true }, { t: snap.embedder, c: snap.embedder === 'ok' ? OK : WARN }] : []
-  const used = cells('MEMORY  ') + cells(label) + (badge > 0 ? cells(` [${badge}]`) : 0)
-  const tight = used > cols // a very narrow pane: the button goes under the heading
-  const beside = !tight && emb.length > 0 && used + widthOf(emb) <= cols
-  const button = (
-    <Box key="smem-b">
-      <Button key="mem" plain dimColor label={label} onPress={() => act.mem({ kind: 'tab', tab: 'profiles' })} />
-      {badge > 0 && <Line E={E} k="badge" segs={[{ t: ` [${badge}]`, c: WARN }]} />}
-    </Box>
-  )
-  return (
-    <Box key="smem" flexDirection="column" marginTop={1}>
-      <Box key="smem-h">
-        <Line E={E} k="smem-t" segs={[headSeg('MEMORY'), { t: '  ' }]} />
-        {!tight && button}
-        {beside && <Line E={E} k="smem-e" segs={emb} />}
-      </Box>
-      {tight || (emb.length > 0 && !beside) || snap.retrievalModels.length
-        ? <Box paddingLeft={INDENT} flexDirection="column">
-          {tight && button}
-          {emb.length > 0 && !beside && <Line E={E} w={cols - INDENT} k="smem-e2" segs={[{ ...emb[0]!, t: emb[0]!.t.trimStart() }, emb[1]!]} />}
-          {modelRows(snap.retrievalModels).map((segs, i) => <Line E={E} w={cols - INDENT} k={`pm${i}`} segs={segs} />)}
-        </Box>
-        : null}
-    </Box>
-  )
+// The heading and the run's embedder. Nothing is drawn while belay gave no embedder state.
+export function MemoryRow({ E, snap, cols }: Ctx) {
+  if (!snap.embedder) return null
+  return <Section E={E} k="smem" title="MEMORY" cols={cols} summary={[{ t: 'embedder ', dim: true }, { t: snap.embedder, c: snap.embedder === 'ok' ? OK : WARN }]} />
 }
 
 // ---- the pane ----------------------------------------------------------------------------------
 
 export function Pane(c: Ctx) {
-  const { E, snap, ui, now, act, cols, menu } = c
+  const { E, snap, ui, cols } = c
   const { Box } = E
   if (snap.fatal) return <Fatal E={E} text={snap.fatal} cols={cols} />
   const inner = { ...c, cols: cols - INDENT }
   const live = snap.agents.filter(isLive).length
   const busy = snap.agents.filter(isBusy).length
-  if (ui.memTab !== null) return <Box flexDirection="column"><Header {...c} /><MemoryPane E={E} state={menu} ui={ui} now={now} cols={cols} act={act} /></Box>
   return (
     <Box flexDirection="column">
       <Header {...c} />

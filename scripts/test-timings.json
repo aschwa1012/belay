@@ -3,12 +3,11 @@
   "adapter-pipe-bounds.test.cjs": 1, "agents-cache.test.cjs": 2, "agents-footer-combined.test.cjs": 1, "agents.test.cjs": 5,
   "argv-free-text.test.cjs": 1, "attach-memory-default.test.cjs": 1, "bom-readers.test.cjs": 1, "check-flake-show.test.cjs": 3,
   "check-history-receipts.test.cjs": 7, "config.test.cjs": 1, "cost-display.test.cjs": 5, "default-project.test.cjs": 1,
-  "delayed-kill.test.cjs": 7, "embedder-delete-store-dir.test.cjs": 1, "embedder-names.test.cjs": 1,
+  "delayed-kill.test.cjs": 7, "embedder-names.test.cjs": 1,
   "embedder-setting.test.cjs": 1, "embedder.test.cjs": 16, "epipe.test.cjs": 1, "first-run-leftovers.test.cjs": 1,
   "first-run.test.cjs": 22, "fix-flag.test.cjs": 1, "init-fetch.test.cjs": 1, "intervene.test.cjs": 75, "logs-diff.test.cjs": 15,
   "memory-embed-heavy.test.cjs": 1, "memory-embed.test.cjs": 1, "memory-export-import.test.cjs": 3, "memory-held.test.cjs": 6,
-  "memory-levers-line.test.cjs": 1, "memory-lifecycle.test.cjs": 3, "memory-menu-delete.test.cjs": 1,
-  "memory-menu-live.test.cjs": 1, "memory-menu.test.cjs": 1, "memory-notice-effective.test.cjs": 39, "memory-notice.test.cjs": 24,
+  "memory-levers-line.test.cjs": 1, "memory-lifecycle.test.cjs": 3, "memory-notice-effective.test.cjs": 39, "memory-notice.test.cjs": 24,
   "memory-promote.test.cjs": 5, "memory-reembed.test.cjs": 1, "memory-report.test.cjs": 3, "memory-search-log.test.cjs": 3,
   "memory-security.test.cjs": 1, "memory-stages.test.cjs": 8, "memory-views.test.cjs": 4, "memory.test.cjs": 14,
   "notices-merge-checks.test.cjs": 1, "notices-merges.test.cjs": 2, "notices-searchlog.test.cjs": 5, "notices.test.cjs": 6,
@@ -95,7 +94,7 @@
   "memory-index-rank.test.cjs": 7, "memory-index.test.cjs": 1, "memory-k2-chances.test.cjs": 1, "memory-k2-lifecycle.test.cjs": 1,
   "memory-k2-review-fixes.test.cjs": 1, "memory-k2-writes.test.cjs": 1, "memory-keyword-terms.test.cjs": 1,
   "memory-legacy-unreadable.test.cjs": 1, "memory-levers-retired.test.cjs": 1, "memory-lifecycle-fixes.test.cjs": 3,
-  "memory-menu-imports.test.cjs": 1, "memory-nominate.test.cjs": 1, "memory-note-contract-lifecycle.test.cjs": 1,
+  "memory-nominate.test.cjs": 1, "memory-note-contract-lifecycle.test.cjs": 1,
   "memory-note-contract.test.cjs": 3, "memory-note-gate.test.cjs": 1, "memory-note-report.test.cjs": 3,
   "memory-note-review.test.cjs": 36, "memory-notes-handback.test.cjs": 1, "memory-notes-review.test.cjs": 1,
   "memory-notes-shape.test.cjs": 1, "memory-notes-verify.test.cjs": 1, "memory-notice.test.cjs": 1, "memory-off.test.cjs": 1,
@@ -202,7 +201,7 @@
   "worktree-tools.test.cjs": 12
  },
  "tests/mod": {
-  "panel-activity.test.cjs": 1, "panel-cadence.test.cjs": 1, "panel-memory.test.cjs": 1, "panel-model.test.cjs": 1,
+  "panel-activity.test.cjs": 1, "panel-cadence.test.cjs": 1, "panel-model.test.cjs": 1,
   "panel-rebind.test.cjs": 1, "plugin-parse.test.cjs": 1
  },
  "tests/run": {
