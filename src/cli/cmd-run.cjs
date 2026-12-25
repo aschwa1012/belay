@@ -176,7 +176,7 @@ async function run(ctx) {
       workerId, method: 'worker.pause', params: { worker_id: workerId, caller, ...(reason ? { reason } : {}) }, boundMs: pauseBoundMs(),
     }),
     resumeWorker: (workerId, caller) => callWorkerAdapter(core, dataDir, {
-      workerId, method: 'worker.resume', params: { worker_id: workerId, caller }, boundMs: resumeBoundMs(),
+      workerId, method: 'worker.resume', params: { worker_id: workerId, caller, with_run: true }, boundMs: resumeBoundMs(),
     }),
   });
   const opCaller = { role: 'operator', run_id: parsed.runId, pid: process.pid };

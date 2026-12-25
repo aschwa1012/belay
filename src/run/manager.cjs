@@ -346,7 +346,7 @@ function createRunManager({ core, dataDir, runId, paths = {}, memoryLevers = nul
 
       const overridden = firstTextOverride ? await firstTextOverride(d.branch) : undefined;
       let firstText = overridden !== undefined ? overridden : await restartFirstText(w, d.branch, { core, ctx, hold });
-      firstText = (await MP.relaunch(w, ctx, firstText, { fresh: d.branch === 'replace', message: appendMessage })) + leaseNote(hold) + lostNote(w) + await require('./home-tree-note.cjs').note(w, core, hold); // ADR 0042 decision 3: minus the rows already shown, only where that conversation still holds them
+      firstText = (await MP.relaunch(w, ctx, firstText, { fresh: d.branch === 'replace', message: appendMessage })) + leaseNote(hold) + lostNote(w) + (w.handedBack && skipDeadPidKill && d.branch === 'resume' ? '' : await require('./home-tree-note.cjs').note(w, core, hold)); // no tree for a worker that a resume has just told it holds no task (pause.cjs); ADR 0042 decision 3: minus the rows already shown, only where that conversation still holds them
       if (d.branch === 'replace') {
         w.sessionId = null;
         require('./cost-carry.cjs').fresh(w); // a fresh session's total starts at zero: what the earlier sessions reported stays in the row

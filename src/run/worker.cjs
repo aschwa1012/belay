@@ -19,6 +19,7 @@ const MT = require('./midturn.cjs'); // what the stream says about the running t
 const TR = require('./turn-record.cjs'); // 6i-2 fix round (item 3, should-fix): onTurnEnd's checkpoint/memory write, gated on shutdownFlags
 const HL = require('./head-lookup.cjs'); // W2-3: base_sha at record creation, head_sha at settle (write-row.cjs)
 const PI = require('./pid-identity.cjs'); // ADR 0039: pid_created, read once at spawn
+const QT = require('./quiet-turn.cjs'); // a turn whose end wakes nobody
 const SW = require('./silent-worker.cjs'); // ADR 0074 amendment 17: a worker whose stream went quiet with no tool call open
 
 const DIGEST_KEEP = 20;
@@ -247,7 +248,7 @@ function receiptFields(w, state) {
 // (the queued write's own failure never rejects this — it lands in `w.lastError`, as above).
 function turnStarted(w, ctx, send) {
   const sent = send ? send() : undefined;
-  w.turnEnded = false;
+  w.turnEnded = false; QT.forget(w);
   SW.begin(w); // a message starts a turn the model owes a reply to
   const p = w.queue.then(() => ctx.writeRow(w, 'running')).catch((e) => {
     w.lastError = { where: 'worker.write/turn-started', code: e && e.code, message: e && e.message };
@@ -354,6 +355,7 @@ async function onTurnEnd(w, e, ctx) {
     r({ usage: e.usage, checkpoint_id: checkpointId, is_error: e.is_error, paused: afterInterrupt, subtype: e.subtype });
   }
   if (w.watch) await require('./researcher-watch.cjs').turnEnd(w, ctx); // files that changed while a researcher ran commands: recorded before the row that wakes
+  if (w.quietNext != null) await QT.note(w, ctx); // a turn that tells nothing: recorded before the row, too. No await for any other turn: its row is written in the tick in which the waiters above are answered
   // 6e-5 item 3: no row is written here while a park is under way — the exit handler's own write is the
   // only one a park ever produces, so the store never claims a non-live state for a still-live process.
   // Nor while a stop is under way: a turn ending after doStop's `stopping` row must not restate `running` over it
