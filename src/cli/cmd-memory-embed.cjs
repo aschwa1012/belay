@@ -74,7 +74,7 @@ async function doEmbed(core, parsed, ctx, found) {
     await core.memory.warm({ wait: true, timeout_ms: WARM_MS });
   } catch (e) {
     const d = e && e.detail;
-    const fix = require('../run/embedder-guard.cjs').fixFor(e.code, d && d.cause, d && (d.phase || d.op_phase));
+    const fix = require('../run/embedder-guard.cjs').fixFor(e.code, d && d.cause, d && (d.phase || d.op_phase), d && d.model);
     return fail(1, e.code || 'E_INTERNAL', `the embedder cannot load, so nothing was embedded or written: ${e.message}`, { fix, found: listed.total, written: 0 });
   }
 
