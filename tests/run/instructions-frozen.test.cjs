@@ -1,5 +1,6 @@
 'use strict';
 require('../helpers/tmp.cjs');
+require('../helpers/locked-default.cjs'); // about the locked launch: a pass coder is given no copy
 // instructions-frozen.test.cjs — the project folder's CLAUDE.md and CLAUDE.local.md as on disk at run start reach every Claude
 // Code worker and reviewer, committed or not, and a later edit does not. Real git for the tree; the fake executable; no Claude Code.
 

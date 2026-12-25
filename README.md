@@ -83,7 +83,7 @@ Notes are on by default, for a project name `belay init` takes from your git rem
 
 ## Install and first run
 
-belay runs on **Windows 10 and 11 only**. It runs Claude Code on your **Claude subscription** login by default; a run bills an API key only when you start it with `belay run --allow-api-key` (or your own `BELAY_ALLOW_API_KEY=1`) ([INSTALL.md](INSTALL.md) says what that changes).
+belay runs on **Windows 10 and 11 only**. It runs Claude Code on your **Claude subscription** login by default; a run bills an API key only when you start it with `belay run --allow-api-key` (or your own `BELAY_ALLOW_API_KEY=1`) ([INSTALL.md](INSTALL.md) says what that changes). The interactive orchestrator is your own session: if your Claude Code settings name an API key, it uses that key.
 
 | What | Version |
 |---|---|
@@ -96,8 +96,10 @@ belay runs on **Windows 10 and 11 only**. It runs Claude Code on your **Claude s
 
 belay also uses one embedding model, about 252 MB, downloaded once per machine, for searching notes. A run with notes on (the default) needs it; `belay init` offers the download and `belay doctor` checks it.
 
+npm 12 installs from GitHub only with `--allow-git=root`; npm 11 accepts the same line.
+
 ```powershell
-npm install -g github:aschwa1012/belay#v0.6.1
+npm install -g --allow-git=root github:aschwa1012/belay#v0.7.0
 cd C:\path\to\your-project                      # a git repository with a commit
 belay init --gitignore                          # writes belay.config.json, creates .belay\, offers the model download
 belay doctor                                    # should say "ready to run"
@@ -117,6 +119,7 @@ belay run --interactive
 - **A plan that runs itself.** The orchestrator declares the tasks once, and belay's plan builds, reviews, fixes, merges and checks each task, and starts the tasks waiting on it, without a model deciding each step. The orchestrator is woken only for a decision ([above](#a-plan-that-runs-itself)).
 - **Plans with reviews and checks.** Each piece of work gets its own builder and its own reviewer by default. Tell the orchestrator in the brief when another shape fits: several tasks can share one builder or one reviewer, a step can name a worker that already exists, a review step can list up to four reviewers, a build or review step can name its worker's model and effort, and trivial work can be done with no plan at all. The orchestrator's task list stays compact on a large run: a finished task that needs nothing more is one short row. Before it creates a batch, the orchestrator can preview how many workers that batch would start. `merge_checks` names the commands that check the merged code. `max_parallel_builds` changes how many builds run at once; on a small or busy machine, try 4.
 - **Claude Code and Codex workers.** The orchestrator can spawn a Codex CLI worker, and a plan's build or review step can name the Codex substrate. belay finds Codex through `BELAY_CODEX_EXE`, then `codex_exe` in `belay.config.json`, then `codex` on PATH.
+- **Your own Claude Code setup.** The orchestrator and the Claude Code workers launch on your settings, plugins, skills, hooks, MCP servers and instruction files. `belay settings worker_surface locked` gives them only belay's tools instead ([below](#your-own-claude-code-setup-in-a-run)).
 - **Notes.** Workers hand back short facts the code and docs do not tell; later workers on the same project get the few that match their task, marked verified or not, and can search the rest. Notes are kept in the project's store on your machine. `belay memory` reads and manages them; `belay settings memory.notes false` turns them off ([above](#notes-what-one-run-learns-the-next-run-gets)).
 - **Watching and stepping in.** The panel, `belay agents`, `belay tasks`, `belay notices` and `belay status` show the run. `belay message` sends a worker a turn, `belay pause` and `belay resume` park and bring back a worker or a whole run, `belay take-control` moves a task to you, and `belay stop` ends a run and its workers.
 - **Cost and receipts.** The panel and `belay agents` show each agent's estimated cost at API rates; `belay receipts <run-id>` gives each agent's model, turns, tokens, cost, tool calls and checks, and what each Claude Code worker's session had (tools, servers, plugins, the size of its first call). A run pauses once the cost of its finished turns reaches 90% of a `budget_usd` limit, and `belay resume <run-id> --budget <usd>` continues it.
@@ -125,7 +128,7 @@ belay run --interactive
 
 ## Your own Claude Code setup in a run
 
-Each agent of a run launches on the run's worker surface, `locked` or `pass`. Set it with `worker_surface` in `belay.config.json`, at the top level or per agent type as `agents.<type>.worker_surface`; the orchestrator's is `agents.orchestrator.worker_surface`.
+Each agent of a run launches on the run's worker surface, `pass` (the default) or `locked`. Set it with `worker_surface` in `belay.config.json`, at the top level or per agent type as `agents.<type>.worker_surface`; the orchestrator's is `agents.orchestrator.worker_surface`.
 
 - `locked`: the agent sees only the tools, instructions and settings belay gives it. None of your settings, plugins, skills, other MCP servers, account connectors, global `CLAUDE.md` or auto memory. Your project's own `CLAUDE.md` and `CLAUDE.local.md` are passed in as they were when the run started.
 - `pass`: the agent runs on your own Claude Code setup (settings, plugins, skills, hooks, MCP servers, built-in tools). It loads your instruction files itself, as your own session does: a worker in the tree of its first task, where it stays while it works later tasks in other trees. Reviewers, and any worker started on a review task, read only your user-level settings, and get the project's `CLAUDE.md` as it was when the run started, so nothing from the tree they judge loads. Codex workers and belay's stage jobs always launch locked.
@@ -133,13 +136,12 @@ Each agent of a run launches on the run's worker surface, `locked` or `pass`. Se
 What you can change for pass-mode agents:
 
 - `workers.allow_subagents`: `true` lets workers use the tools that start agents or message other sessions. Without it they are left out. An orchestrator in pass mode keeps them. It also lets a Claude Code worker's shell start its own `claude` or `codex` session, which belay otherwise blocks.
-- `agents.<type>.deny_tools`: built-in tools a worker type leaves out. A researcher leaves out `Bash`, `PowerShell` and `Monitor` unless you change it.
+- `agents.<type>.deny_tools`: built-in tools a worker type leaves out. A researcher leaves out `Edit`, `Write` and `NotebookEdit` unless you change it. (`agents.<type>.tools` counts for locked workers only.)
 - `workers.exclude`, and `agents.<type>.exclude`, which adds to it: lists of `tools`, `mcp_servers`, `plugins` and `instructions` to leave out. An excluded MCP server is not started.
 - `workers.connectors`: the claude.ai account connectors a worker may have, by name; none unless you name them. `agents.<type>.connectors` replaces that list for one type, and a spawn can only narrow it. The headless orchestrator reads only `agents.orchestrator.connectors`. An interactive orchestrator in pass mode keeps your connectors: it is your own session.
 
 ```json
 {
-  "worker_surface": "pass",
   "workers": {
     "exclude": { "mcp_servers": ["my-local-db"], "plugins": ["noisy-plugin"] },
     "connectors": ["Gmail"]

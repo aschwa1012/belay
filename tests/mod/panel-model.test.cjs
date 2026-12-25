@@ -203,11 +203,16 @@ test('settleLine: stdout receipt, stderr pretty error, and an unknown outcome fo
   assert.strictEqual(M.settleLine(0, 'x', ''), `${unknown} (exit 0)`);
 });
 
-test('reasonProblem: over 160 characters, or exactly a global option, is refused; anything else is not', () => {
-  assert.strictEqual(M.reasonProblem('x'.repeat(160)), null);
-  assert.match(M.reasonProblem('x'.repeat(161)), /161 characters; at most 160/);
-  for (const f of ['--json', '--fix', '--data', '--help', '-h', '--']) assert.match(M.reasonProblem(f), /cannot be exactly/);
-  for (const ok of ['--json x', '-x', '--reason', 'json', '-h!']) assert.strictEqual(M.reasonProblem(ok), null, ok);
+test('settleCommand: safe to paste, by the rule of shell-arg.cjs, with the data folder of the run', () => {
+  const S = require('../../src/cli/shell-arg.cjs');
+  for (const v of ['n1', 'C:/a b/.belay', 'a,b', '-x', '', 'a"b', 'a\u201db', 'a;b', 'a$b', 'a`b', 'a%b', 'a&b', 'a\nb', '/home/x']) {
+    assert.deepStrictEqual([M.pasteArg(v), M.pastePath(v)], [S.argOf(v), S.pathArgOf(v)], JSON.stringify(v));
+  }
+  assert.deepStrictEqual(M.settleCommand('archive', 'n1', 'C:\\my work\\.belay'), { text: 'belay memory held settle n1 --archive --data "C:/my work/.belay" --if-awaiting --reason', whole: true });
+  assert.deepStrictEqual(M.settleCommand('release', 'n1', null), { text: 'belay memory held settle n1 --release --if-awaiting --reason', whole: true });
+  const cut = M.settleCommand('reoffer', 'n1', 'C:/a$b');
+  assert.strictEqual(cut.whole, false, 'a command that lacks the folder is not offered for copying');
+  assert.match(cut.text, /--reoffer --if-awaiting --reason \(add --data/);
 });
 
 test('launcherLine reads the error the real CLI prints to stderr', async () => {

@@ -174,7 +174,7 @@ test('two passes never write the same refuted-note wake twice', { timeout: 60000
     return { note: { id: note_id }, review: { ref: 'r1' }, shown: [], notes_written_by_shown: [] };
   };
   await withEnv(sb, async () => {
-    const runP = start(core, RUN, sb, { timeoutMs: 30000, notes: true });
+    const runP = start(core, RUN, sb, { timeoutMs: 30000, notes: true, agentDefaults: { types: {}, path: null, surface: 'locked' } }); // locked: the fake core keeps no run row, so the fake adapter could not list a notes run's tools
     await until(() => listN >= 3, 15000, 'polls running');
     receipt = true;
     await until(() => stalled, 5000, 'the pass to stall in noteRefutation');
