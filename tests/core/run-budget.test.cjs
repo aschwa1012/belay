@@ -165,3 +165,12 @@ test('the status block shows the figure the guard pauses on: the ledger plus the
   const i = RB.blockOf({ budget_usd: 10, budget: JSON.stringify({ orchestrator: { counted: false } }) }, { usd: 6, unknown_turns: 0 });
   assert.strictEqual(i.spent_usd, 6);
 });
+
+test('the line of a run at or past its limit says "limit reached", not "under"; the state value stays, and a pause or an override is named first', () => {
+  const block = (usd, row = {}) => RB.blockOf({ budget_usd: 10, budget: null, ended_at: 5, ...row }, { usd, unknown_turns: 0 });
+  const word = (b) => /reported \(([^)]*)\)/.exec(RB.textOf(b))[1];
+  assert.deepStrictEqual([9.5, 10, 12].map((usd) => word(block(usd))), ['under', 'limit reached', 'limit reached']);
+  assert.strictEqual(block(12).state, 'under');
+  assert.strictEqual(word(block(12, { ended_at: null, paused_at: 5, paused_by: 'operator:1 [budget (run, $12.00 of $10.00 reported)]' })), 'paused');
+  assert.strictEqual(word(block(12, { budget: JSON.stringify({ overrides: { run: true } }) })), 'overridden');
+});

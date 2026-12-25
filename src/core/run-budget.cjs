@@ -193,7 +193,8 @@ function textOf(b) {
   const f = b.in_flight && b.in_flight.usd > 0 ? b.in_flight : null;
   const part = f && f.partial ? ', partial: a stream is not yet read to its end' : '';
   const fl = !f ? '' : f.counted ? `; ${m(f.usd)} of it in flight (estimate${part}), counted` : `; ${m(f.usd)} in flight (estimate${part}), not counted`;
-  return `${b.unknown_turns ? 'at least ' : ''}${m(b.spent_usd)} of ${m(b.limit_usd)} reported${orch} (${b.state})${fl}${b.unknown_turns ? `; ${b.unknown_turns} turn${b.unknown_turns === 1 ? '' : 's'} report no dollars` : ''}${b.orchestrator_note ? `; ${b.orchestrator_note}` : ''}`;
+  const state = b.state === 'under' && b.spent_usd >= b.limit_usd ? 'limit reached' : b.state; // `under` is every run neither paused nor overridden; an ended one keeps no pause, whatever it spent
+  return `${b.unknown_turns ? 'at least ' : ''}${m(b.spent_usd)} of ${m(b.limit_usd)} reported${orch} (${state})${fl}${b.unknown_turns ? `; ${b.unknown_turns} turn${b.unknown_turns === 1 ? '' : 's'} report no dollars` : ''}${b.orchestrator_note ? `; ${b.orchestrator_note}` : ''}`;
 }
 
 module.exports = { SOFT_THRESHOLD, isLimit, checkLimit, ledgerOn, taskLimit, attachLimit, attachRecord, reportedOf, noteTask, noteRows, turnTask, spendOf, detailOf, usageSpend, setBudget, statusBlock, blockOf, publishedInFlight, textOf };
