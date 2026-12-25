@@ -303,7 +303,7 @@ test('the brief says what to do with a reported entry, and pins its size for one
   const b = buildBrief({ runId: 'r1', project: 'acme', held: entries, head: 'abc123' });
   assert.match(b, /release it only on your own cites that show it is correct/);
   assert.match(b, /answer undecided with a reason: it stays held for the operator/);
-  assert.strictEqual(Buffer.byteLength(b), 1965, 'byte pin of the brief frame with three bare entries');
+  assert.strictEqual(Buffer.byteLength(b), 2253, 'byte pin of the brief frame with three bare entries');
 });
 
 test('the stage binds the offered hold row and revision to each verdict, never taking them from the model\'s text; a verdict for a note it did not offer is refused and listed', async () => {

@@ -6,7 +6,7 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 const { env, fakeManager, json, LV, RUN } = require('./close-stages-env.cjs');
 const { PROJECT, A, A_NEAR } = require('../core/lifecycle-env.cjs');
-const { runReview } = require('../../src/run/review-stage.cjs');
+const { runReview, buildBrief } = require('../../src/run/review-stage.cjs');
 
 let X, T;
 before(async () => { X = await env(); T = X.T; await X.worker('apply', 'w-head'); });
@@ -31,7 +31,7 @@ test('the archive reviewer is given the run\'s head, so it can archive a write-t
   assert.strictEqual(T.row(v).namespace, `archive/${PROJECT}`);
 });
 
-test('the head the stage passes is that of the reviewer worktree, and none is invented when no worker has one', async () => {
+test('the head the stage passes is that of the reviewer worktree',async () => {
   const v = await writeTimeHold('head from worker');
   const seen = [];
   const core = X.coreFor('apply');
@@ -40,6 +40,16 @@ test('the head the stage passes is that of the reviewer worktree, and none is in
   await runReview({ core: spy, runId: RUN.apply, lv: { ...LV.apply }, dataDir: T.dir, getManager: async () => fakeManager(T, 'apply', json('verdicts', [verdict])), worktree: T.repo, force: true });
   assert.strictEqual(seen.length, 1);
   assert.strictEqual(seen[0].head_sha, T.head);
+});
+
+test('a review of a folder where no worker of the run has a head uses the folder\'s current commit, so a verdict that quotes a file is applied', async () => {
+  const v = await writeTimeHold('head of the folder');
+  const mgr = fakeManager(T, 'propose', json('verdicts', [{ id: v, verdict: 'archive', reason: 'the code shows it', cites: [T.cite] }]));
+  const out = await runReview({ core: X.coreFor('propose'), runId: RUN.propose, lv: { ...LV.propose }, dataDir: T.dir, getManager: async () => mgr, worktree: T.repo, force: true });
+  assert.deepStrictEqual([out.result.counts.applied, out.result.counts.refused], [1, 0], JSON.stringify(out.result));
+  const brief = require('node:fs').readFileSync(/(\S+brief\.md)/.exec(mgr.spawned[0].prompt)[1], 'utf8');
+  assert.match(brief, new RegExp(`${T.head}.*not merged into that commit`));
+  assert.match(buildBrief({ runId: 'r', project: 'p', held: [], head: null }), /No commit is known .*cite its streams/, 'outside git');
 });
 
 test('the head and the directory the reviewer works in come from one worker, and the brief names that head', async () => {
