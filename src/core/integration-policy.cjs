@@ -24,6 +24,19 @@ function checkTakeOver(caller, args, method) {
   return args.take_over;
 }
 
+// `for_run`: the run a hand merge acts for. The operator's command line belongs to no run, so a merge into a run's own branch names that run: its
+// row, its merge checks and its slots are the run's then, and the run's plan, done wake and clean-up see the merge as the run's. Any other role is
+// refused, not ignored: a merge that dropped the argument would land on another branch than the caller asked for. -> the caller to act as.
+function actFor(E, caller, args) {
+  if (args.for_run === undefined) return caller;
+  if (caller.role !== 'operator') throw err('E_ROLE', `integration.merge: for_run is the operator's; a ${caller.role} merges for its own run (${caller.run_id})`, { field: 'for_run', role: caller.role });
+  const id = args.for_run;
+  if (typeof id !== 'string' || !rows.current(E.store, 'run', id)) throw err('E_NOT_FOUND', `integration.merge: for_run names no run the store knows: ${id}`, { field: 'for_run', run_id: id });
+  const own = `belay/integrate/${id}`;
+  if (args.into !== undefined && args.into !== own) throw err('E_ARGS', `integration.merge: for_run ${id} merges into ${own} only, not ${args.into}`, { field: 'for_run', into: args.into });
+  return { ...caller, run_id: id };
+}
+
 function checkArgs(args) {
   const ids = args.task_ids;
   if (!Array.isArray(ids) || !ids.length || ids.length > MAX_TASKS || ids.some((x) => typeof x !== 'string' || !x)) {
@@ -174,4 +187,4 @@ function mergedElsewhere(E, caller, args, view, targets) {
   return PS.duplicate(E, caller, 'integration', row.id, { ...view(row), existing: true });
 }
 
-module.exports = { checkTakeOver, checkArgs, readTasks, targetsOf, policyGuard, standingMerge, mergedElsewhere, assertOwnBranch, MAX_TASKS, MAX_REASON };
+module.exports = { actFor, checkTakeOver, checkArgs, readTasks, targetsOf, policyGuard, standingMerge, mergedElsewhere, assertOwnBranch, MAX_TASKS, MAX_REASON };

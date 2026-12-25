@@ -26,9 +26,9 @@ function stale(r) {
 }
 
 // One row per integration: its outcome (the last row before any removal, so a later `integration.remove` neither reorders it
-// nor changes its time), newest by when it began (its first row). A store from before the table existed has had none.
+// nor changes its time), newest by when it began (its first row). `made_by`: who wrote that first row, so who made the merge. A store from before the table existed has had none.
 function newestFirst(store) {
-  const sql = `SELECT t.* FROM integration t JOIN (SELECT id, MIN(seq) AS first, MAX(CASE WHEN removed_at IS NULL THEN seq END) AS outcome
+  const sql = `SELECT t.*, (SELECT f.written_by FROM integration f WHERE f.seq = x.first) AS made_by FROM integration t JOIN (SELECT id, MIN(seq) AS first, MAX(CASE WHEN removed_at IS NULL THEN seq END) AS outcome
                FROM integration GROUP BY id) x ON t.seq = x.outcome ORDER BY x.first DESC`;
   try { return store.p(sql).all().map((r) => rows.parseRow('integration', r)); } catch (e) {
     if (/no such table/i.test(String(e && e.message))) return [];

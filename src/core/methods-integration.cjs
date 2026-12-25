@@ -23,7 +23,7 @@ const CD = require('./check-dedup.cjs');
 const ID = require('./proc-identity.cjs');
 const MUG = require('./merge-user-gate.cjs');
 const PS = require('./policy-stamp.cjs');
-const { checkTakeOver, checkArgs, readTasks, policyGuard, standingMerge, mergedElsewhere, assertOwnBranch } = require('./integration-policy.cjs');
+const { actFor, checkTakeOver, checkArgs, readTasks, policyGuard, standingMerge, mergedElsewhere, assertOwnBranch } = require('./integration-policy.cjs');
 const { refuseCrossRun } = require('./cross-run.cjs');
 const CL = require('./call-limits.cjs');
 const FIT_OVERHEAD_MS = 5000; // per command, beyond its own timeout: the environment record and the spawn are charged to the budget too
@@ -287,6 +287,7 @@ const onHead = (out, carried) => new Set([...out.merged.flatMap((m) => [m.task_i
 async function merge(E, caller, args) {
   W.ownBootProbe(E);
   args = W.present(args);
+  caller = actFor(E, caller, args); // a hand merge into a run's own branch is that run's merge from here on, written by the operator
   const claim = policyGuard(E, caller, args); // ADR 0072 decision 5
   checkArgs(args);
   const takeOver = checkTakeOver(caller, args, 'integration.merge');
@@ -417,7 +418,7 @@ async function list(E, caller, args) {
   // `outcome_at` and `began_seq`: when each integration ended and the order they began in, read as task.list reads them (newestFirst: the last row before a
   // removal of the tree), so a removal that appended a row with a later `written_at` moves neither.
   const newest = require('./integration-state.cjs').newestFirst(E.store);
-  const at = new Map(newest.map((o, i) => [o.id, { outcome_at: o.written_at, began_seq: newest.length - i }]));
+  const at = new Map(newest.map((o, i) => [o.id, { outcome_at: o.written_at, began_seq: newest.length - i, made_by: o.made_by }]));
   const all = rows.currentAll(E.store, 'integration').map((r) => ({ ...view(r), ...(at.get(r.id) || { outcome_at: r.written_at, began_seq: Infinity }) }));
   return { integrations: args && args.run_id ? all.filter((r) => r.run_id === args.run_id) : all };
 }

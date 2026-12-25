@@ -146,6 +146,7 @@ const VARIANTS = [
   ['E7', (i) => ex('E7', i.task, 'none', { review: i.rev, n: 3, titles: [WIDE.slice(0, 80), PLAIN.slice(0, 40)] }, trig(i.trig)), ['holds with 3 should-fix']],
   ['E9', (i) => ex('E9', i.task, 'fix', { step: 'fix', error: `${PLAIN} ${i.dt}` }, trig(i.trig)), ['Step fix not taken']],
   ['E13', (i) => ex('E13', i.task, 'none', { task: i.dt, commands: [PLAIN.slice(0, 80), 'npm test', 'npm run lint'] }, trig(i.trig)), ['Not a halt']], // the statement stays at every id length
+  ['E14', (i) => ex('E14', i.task, 'merge', { merge: i.trig, commands: [PLAIN.slice(0, 40), 'npm test'] }, { table: 'integration', id: i.trig, seq: 367 }), ['and merge', 'task_create tree_of this task, task_assign, integrate.']],
   ['E8 stop', (i) => ex('E8', i.task, 'build', { step: 'build', error: `builder ${i.wk} stopped by orchestrator; task_assign the task` }, trig(i.trig)), ['task_assign the task']],
   ['E8 sharer', (i) => ex('E8', i.task, 'integrate', { step: 'integrate', error: `E_SHARER: a task the work shares a tree with is not held; sharer ${i.shar}` }, trig(i.trig)), ['not held']],
   ['E8 fix_checks', (i) => ex('E8', i.task, 'fix_checks', { step: 'fix_checks', error: `${PLAIN} ${i.dt}` }, trig(i.trig)), ['fix_checks:']],
