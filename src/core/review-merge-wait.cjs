@@ -21,7 +21,8 @@ function waitsForMerge(get, b, a, merged = () => false, seen = new Set()) {
   if (!t || t.state === 'done' || t.repairs || !p || !p.build || seen.has(b)) return false;
   seen.add(b);
   const mergesA = !!(planOf(get(a)) || {}).integrate && !merged(a);
-  return (Array.isArray(t.depends_on) ? t.depends_on : []).some((d) => (d === a && mergesA) || waitsForMerge(get, d, a, merged, seen));
+  // A dependency on a review waits for the works it judged (review-deps.cjs).
+  return require('./review-deps.cjs').worksBehind(t.depends_on, get).some((d) => (d === a && mergesA) || waitsForMerge(get, d, a, merged, seen));
 }
 
 // -> { waiting, merge_of } for the first pair of `deps` in that state, else null. `override`: { id, policy }, a plan about to replace a task's own.

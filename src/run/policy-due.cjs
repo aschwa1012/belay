@@ -8,6 +8,7 @@ const STEPS = require('./policy-steps-run.cjs');
 const RF = require('./policy-rounds.cjs');
 const FUP = require('./policy-follow-up.cjs'); // when a follow-up is due, and who works and re-checks it
 const BSR = require('./build-share-run.cjs'); // tasks whose build spawns carry one `share` label use one plan-spawned builder
+const RD = require('../core/review-deps.cjs'); // what a dependency on a review stands for
 const RS = require('../core/review-share.cjs'); // tasks whose review steps carry one `share` label use one plan-spawned reviewer
 const PP = require('./review-panel.cjs'); // a work several reviewers judge at once: who a fix waits for, who re-reviews it, whose should-fix a follow-up carries
 const RT = require('./review-trigger.cjs'); // the claim key of a step on one work through a review (one per covered work when the review judged several)
@@ -126,7 +127,7 @@ function due(snap) {
     // made is open in its own tree, and is built here like any other planned task.
     if (BG.buildBlock(x, plan, gateCtx) === null) {
       const spent = taken.has(keyOf('build', tref(x))) || !!(snap.halted && snap.halted.has(x.id)); // a claimed or halted candidate will not be taken this pass: it does not hold a slot
-      const deps = Array.isArray(x.depends_on) ? x.depends_on : [];
+      const deps = RD.worksBehind(x.depends_on, (i) => byId.get(i)); // a review has no branch: the tree is cut from where the work it judged is
       const fromRun = deps.some((d) => merged(byId.get(d) || {}));
       const dw = deps.length === 1 ? (byId.get(deps[0]) || {}) : null; // one done dependency, when neither its plan nor the dependency's merges: its branch holds the work, so the tree is cut from it
       const depBranch = !fromRun && !plan.integrate && dw && dw.state === 'done' && !(planOf(dw, byId) || { plan: {} }).plan.integrate && dw.worktree && typeof dw.worktree.branch === 'string' ? dw.worktree.branch : null;

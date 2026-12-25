@@ -30,10 +30,14 @@ function startOf(t, facts) {
     const d = facts.byId.get(id);
     if (d && d.state === 'cancelled') return `never: ${id} is cancelled and a cancelled dependency does not open; cancel this task and create it again without that dependency`;
   }
-  for (const id of Array.isArray(t.depends_on) ? t.depends_on : []) {
-    const d = facts.byId.get(id);
+  const deps = Array.isArray(t.depends_on) ? t.depends_on : [], get = (id) => facts.byId.get(id);
+  const RD = require('./review-deps.cjs');
+  for (const id of deps) { const no = RD.refusedText(get(id), get); if (no) return `not yet: review ${id} has to hold, and ${no.text}`; }
+  // A review is waited for until it holds, then the works it judged as if this task depended on them (review-deps.cjs).
+  for (const id of new Set([...deps, ...RD.worksBehind(deps, get)])) {
+    const d = get(id);
     if (!d) continue;
-    if (merges(d)) { if (!(d.state === 'done' && landed(facts.integrationOf(d)))) waits.push(`${id} (merged, checks green)`); }
+    if (isReview(d)) { if (d.state !== 'done') waits.push(`${id} (holds)`); } else if (merges(d)) { if (!(d.state === 'done' && landed(facts.integrationOf(d)))) waits.push(`${id} (merged, checks green)`); }
     else if (d.state !== 'done') waits.push(`${id} (done)`);
   }
   return waits.length ? `after ${waits.join(', ')}` : 'now';
