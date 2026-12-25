@@ -31,10 +31,11 @@ test('a failed turn wakes though the plan made up the check of an older hand-bac
   const s = { workers: [row('w1')], tasks: [task] };
   const { evalSeen } = await RH.read(coreOf(s), RUN);
   s.tasks = [{ ...task, state: 'assigned', results: { trigger: 'release', evaluated_at: 20, passed: false, executable: true, checks: [] } }];
-  const end = { worker_id: 'w1', event: 'turn_end', turn: 5, seq: 2 };
-  const out = await RE.enrichWakes(coreOf(s), RUN, [{ ...end, turn_error: { turn: 5, subtype: null, cause: 'usage_limit' } }], evalSeen, { workers: s.workers });
-  assert.deepStrictEqual(told(out), [['w1', 'turn_end', 5, 0]]);
-  assert.deepStrictEqual(evalSeen.absorbed, [{ worker_id: 'w1', task_ids: ['t1'] }], 'the plan still takes the hand-back');
+  const end = (turn, over) => RE.enrichWakes(coreOf(s), RUN, [{ worker_id: 'w1', event: 'turn_end', turn, seq: turn, ...over }], evalSeen, { workers: s.workers });
+  assert.deepStrictEqual(told(await end(5, { turn_error: { turn: 5, subtype: null, cause: 'usage_limit' } })), [['w1', 'turn_end', 5, 0]]);
+  assert.deepStrictEqual(evalSeen.absorbed, [{ worker_id: 'w1', task_ids: ['t1'] }], 'the stall wake still follows the hand-back');
+  s.tasks = [{ ...s.tasks[0], results: { ...s.tasks[0].results, evaluated_at: 30 } }];
+  assert.deepStrictEqual(told(await end(6)), [['w1', 'turn_end', 6, 0]], 'nor is a clean turn taken for that hand-back');
 });
 
 test('an escalation without a plan that nobody answered is told, and a failed read of the tasks leaves everything to be told', async () => {
