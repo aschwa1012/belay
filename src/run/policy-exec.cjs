@@ -28,13 +28,14 @@ const BSR = require('./build-share-run.cjs'); // tasks whose build spawns carry 
 const crypto = require('node:crypto');
 const DUE = require('./policy-due.cjs'); // which steps are due on a snapshot (the pure half, moved out of this file)
 const { due, buildsInFlight, planOf, parse, MAX_PARALLEL_BUILDS } = DUE;
+const RET = require('./policy-return.cjs'); // the workers the end of an earlier life of the run took from their tasks
 const MB = require('./policy-merge-batch.cjs'); // the integrates due in one pass, merged by one call
 
 const errText = (e) => `${(e && e.code) || 'E_INTERNAL'}: ${String((e && e.message) || e).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 800)}`;
 const keyOf = BG.keyOf;
 const RESTART_GRACE_MS = 150000; // a restart claim younger than this may still be coming up: no other worker is started for its step
 const MERGING = new Set(['integrate', 'rerun_merge']); // the steps that merge into the run's branch: one at a time, beside the rest of the pass
-const SENDS = new Set(['build', 'review', 'fix', 're_review', 'follow_up', 'relaunch', 'restart_silent', ...RF.SENDING]); // the steps that send a worker work (the budget rule); integrate sends none
+const SENDS = new Set(['build', 'review', 'fix', 're_review', 'follow_up', 'relaunch', 'restart_silent', RET.STEP, ...RF.SENDING]); // the steps that send a worker work (the budget rule); integrate sends none
 const mergedOk = PW.mergedOk; // landed, and its integration's checks did not fail (the build gate's test, shared with policy-wakes.cjs)
 
 // `core`: the harness view of the adapter's core (policy.claim and policy.finish are the harness channel's). `assignFor(stepCore)`: the
@@ -59,6 +60,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   const stopped = () => closed || gate.aborted || closing();
   const pending = new Set(); // steps running detached (a re-run of an evaluation, a pass beside a merge): claimed started, settled when they end
   let merging = false; // an integrate step of this adapter is in flight: merges into the run's branch are one at a time, and the rest of the plan goes on beside it
+  let returning = Promise.resolve(); // the returns of this life's start, one after the other
   let side = null; // the pass a tick starts while a merge and its checks run
 
   const read = async (fn, field, fallback) => { const r = await fn({}); return (r && r[field]) || fallback; };
@@ -85,6 +87,8 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
       if (s.run_id !== runId || s.outcome !== 'started') continue;
       if (s.claimant_pid && await live(s.claimant_pid, s.claimant_created)) continue;
       try {
+        // A return the end of the run cut off is no failure of the task: the next life has a return of its own, which a halt would hold back.
+        if (s.step === RET.STEP) { await g.policy.finish({ seq: s.seq, outcome: 'skipped', error: 'the run ended before the worker was back' }); out.push(s.seq); continue; }
         await g.policy.finish(s.effect
           ? { seq: s.seq, outcome: 'done', row_ref: s.effect }
           : s.partial
@@ -126,12 +130,12 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   // Every read the recheck needs, on fresh rows; `seqs`: the claims of the step (or of a batch of merges) that are not counted as taken. -> { run, early } when the run
   // has ended or is paused, else { run, tasks, list (the candidates due now), halts }.
   async function freshFor(c, seqs) {
-    const run = (await rd(() => g.run.get({}), 'run.get')).run;
+    const got = await rd(() => g.run.get({}), 'run.get'), run = got.run, life = RET.lifeOf(got);
     if (!run || run.ended_at != null) return { run, early: 'the run has ended after the step was claimed' };
     if (run.paused_at != null) return { run, early: 'E_PAUSED: the run was paused after the step was claimed; the claim is reopened and the step retaken after the resume' };
     const tasks = await rd(() => read(g.task.list, 'tasks', []), 'task.list');
     const integrations = c.step === 'integrate' || c.step === 'build' || c.trigger.table === 'integration' ? await rd(async () => staleMarked(await read(g.integration.list, 'integrations', [])), 'integration.list') : [];
-    const rl = c.step === 'relaunch' || c.step === 'restart_silent' ? { steps: (await rd(() => readSteps(), 'policy.list')).filter((r) => !(r.step === c.step && r.outcome === 'started' && r.trigger_table === c.trigger.table && r.trigger_id === c.trigger.id && Number(r.trigger_seq) === c.trigger.seq)), workers: await rd(() => read(g.worker.list, 'workers', []), 'worker.list') } : {}; // this claim is not a used relaunch
+    const rl = c.step === 'relaunch' || c.step === 'restart_silent' || c.step === RET.STEP ? { life, steps: (await rd(() => readSteps(), 'policy.list')).filter((r) => !(r.step === c.step && r.outcome === 'started' && r.trigger_table === c.trigger.table && r.trigger_id === c.trigger.id && Number(r.trigger_seq) === c.trigger.seq)), workers: await rd(() => read(g.worker.list, 'workers', []), 'worker.list') } : {}; // this claim is not a used relaunch
     const stepLogNow = await rd(() => readSteps(), 'policy.list');
     const roundSteps = stepLogNow.filter((r) => !seqs.includes(r.seq)); // the rounds read the step log, without this step's own claim
     const ex = await rd(() => extras(tasks, run), 'run.get or failures');
@@ -196,7 +200,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   async function busyGate(c, allRows, tasks) {
     const spawns = (c.step === 'build' && c.build && c.build.spawn) || (c.step === 'review' && c.review && c.review.spawn);
     const peer = c.step === 'fix' && c.peers && c.peers.length ? c.peers[0] : null; // a fix waits for a review that has not answered, as it would for a busy worker
-    if (!peer && (!c.worker || spawns || !SENDS.has(c.step) || c.step === 'relaunch')) return null;
+    if (!peer && (!c.worker || spawns || !SENDS.has(c.step) || c.step === 'relaunch' || c.step === RET.STEP)) return null;
     const a = peer ? { busy: { task_id: peer.id } } : await STEPS.availability({ core: { worker: g.worker, task: { list: async () => ({ tasks }) } } }, c.worker, 'worker'); // the pass's own task rows: no extra read
     if (!a.busy) return null;
     const t = c.trigger;
@@ -252,8 +256,10 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     return res;
     }
     // A re-run holds nothing else back: the claim stays started while the evaluation runs, and the pass goes on (the plan reads a started re-run as waiting).
-    if (!RF.RERUN_STEPS.has(c.step)) return finishStep();
-    const p = finishStep().catch((e) => log(`policy ${c.step} ${row.seq}: ${errText(e)}`)).then(() => { pending.delete(p); return stopped() ? null : tick().catch(() => {}); }); // the next step is taken at once, and settle() waits for it
+    // So does the return of a worker, one at a time: a slow start holds back the next return and nothing else.
+    const back = c.step === RET.STEP;
+    if (!back && !RF.RERUN_STEPS.has(c.step)) return finishStep();
+    const p = (back ? (returning = returning.then(finishStep, finishStep)) : finishStep()).catch((e) => log(`policy ${c.step} ${row.seq}: ${errText(e)}`)).then(() => { pending.delete(p); return stopped() ? null : tick().catch(() => {}); }); // the next step is taken at once, and settle() waits for it
     pending.add(p);
     return { outcome: 'started', detached: true };
   }
@@ -315,7 +321,7 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     const tasks = await read(g.task.list, 'tasks', []);
     if (!swept) { out.swept = await sweep(steps); swept = true; }
     if (!tasks.some((t) => t.run_id === runId && parse(t.policy))) return out;
-    const run = (await g.run.get({})).run;
+    const got = await g.run.get({}), run = got.run, life = RET.lifeOf(got);
     if (!run || run.ended_at != null) { out.held = 'ended'; return out; }
     if (run.paused_at != null) { out.held = 'paused'; return out; }
     const integrations = await staleMarked(await read(g.integration.list, 'integrations', []));
@@ -325,8 +331,8 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
     const halted = haltsOf(snap);
     const allSteps = readSteps; // the busy gate looks its own wait row up in the whole log
     const claimed = BG.claimedMap(steps); // a step whose (step, trigger) already has a claim is not taken again (build-gate.cjs, the readers' filter too)
-    const workers = (require('./policy-relaunch.cjs').mayNeed(tasks.filter((t) => t.run_id === runId), steps, runId, (t) => PW.rootOf(t, new Map(tasks.map((r) => [r.id, r])))) || require('./policy-silent.cjs').mayNeed(tasks, runId)) && g.worker && g.worker.list ? await read(g.worker.list, 'workers', []) : undefined; // worker rows only while a task a builder may have left open exists
-    const dueNow = due({ runId, tasks, integrations, steps, workers, halted, ...ex, ...(dataDir ? { isKilled: (w) => KM.isKilled(dataDir, w.id, w.pid, w.pid_created) } : {}), maxBuilds: maxBuildsOf(run) });
+    const workers = (life || require('./policy-relaunch.cjs').mayNeed(tasks.filter((t) => t.run_id === runId), steps, runId, (t) => PW.rootOf(t, new Map(tasks.map((r) => [r.id, r])))) || require('./policy-silent.cjs').mayNeed(tasks, runId)) && g.worker && g.worker.list ? await read(g.worker.list, 'workers', []) : undefined; // worker rows only while a task a builder may have left open exists
+    const dueNow = due({ runId, tasks, integrations, steps, workers, life, halted, ...ex, ...(dataDir ? { isKilled: (w) => KM.isKilled(dataDir, w.id, w.pid, w.pid_created) } : {}), maxBuilds: maxBuildsOf(run) });
     if (readFails.size) { const keys = new Set(dueNow.map((d) => keyOf(d.step, d.trigger))); for (const k of readFails.keys()) if (!keys.has(k)) readFails.delete(k); } // a claim no longer due has no count
     const beside = []; // the integrate step runs beside the rest of the pass: a build, review or fix for another task is not held behind a merge's checks
     let ownLane = false; // this pass set `merging`: its merges are the ones in flight
