@@ -43,7 +43,7 @@ belay starts every session in Claude Code's `auto` permission mode. A worker tha
 Nothing is on the npm registry yet. Install from GitHub:
 
 ```powershell
-npm install -g --allow-git=root github:aschwa1012/belay#v0.6.1
+npm install -g --allow-git=root github:aschwa1012/belay#v0.7.0
 ```
 
 npm 12 refuses to install from git without `--allow-git=root` (`EALLOWGIT`); npm 11 accepts the same line. The flag applies to this command only. It lets npm fetch the package you name from git, and still refuses any dependency that comes from git. npm also warns about install scripts of `onnxruntime-node` and `protobufjs`: belay works without them, so there is nothing to allow.
@@ -56,7 +56,7 @@ Check it:
 belay --version
 ```
 
-It should print `belay 0.6.1`. `belay --help` prints `belay 0.6.1 — orchestration harness`, then every command with its mode.
+It should print `belay 0.7.0`. `belay --help` prints `belay 0.7.0 — orchestration harness`, then every command with its mode.
 
 ### If belay cannot find Claude Code
 
@@ -182,7 +182,7 @@ Then Claude Code opens as the orchestrator. Type your brief. Type `/orch` to ope
 After you quit, belay closes the run. It stops the workers, removes the worktrees it no longer needs, and prints a receipt with:
 
 - the run id and how it ended;
-- the exit code and the run's fix limits;
+- the exit code of the orchestrator's Claude Code session and the run's fix limits;
 - the worktrees it removed and kept, with the reason for each it kept;
 - one `cost:` line saying what the run cost and how sure belay is of it;
 - a `needs a look:` line, only when the run held an escalation, an exception or a worker whose last turn failed, left finished work off its branch or could not check that, ended on a red head, or (headless) ended because its orchestrator failed: then it names the cause and the unfinished tasks, and a line below it says how to go on;
@@ -267,7 +267,7 @@ belay transcript <run-id>
 2. Install again:
 
    ```powershell
-   npm install -g --allow-git=root github:aschwa1012/belay#v0.6.1
+   npm install -g --allow-git=root github:aschwa1012/belay#v0.7.0
    ```
 
 3. Check the store and your instructions:
@@ -289,7 +289,7 @@ This leaves your data. Remove it by hand if you want it gone:
 - the `<project>.worktrees\` folder beside each project, and the `belay/*` branches (`git branch --list "belay/*"`);
 - `%LOCALAPPDATA%\belay\models` (the model);
 - `%TEMP%\belay-run\` (orchestrator files and run receipts);
-- `%TEMP%\belay\` (the workers' temp folders, which a run normally removes when it ends).
+- `%TEMP%\belay\` (the workers' temp folders).
 
 ## Troubleshooting
 
