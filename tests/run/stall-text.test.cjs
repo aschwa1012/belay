@@ -143,17 +143,35 @@ test('an open second fix of the work with a finished E1 keeps that halt: the sta
   for (const o of out) assert.match(o.text, /halted, unanswered[^;]*: X /);
 });
 
-test('an E1 on done work that the done wake does not count finished (work done with no review in its plan) is still named by the stall wake', () => {
-  const P2 = { build: { worker: 'b1' }, integrate: 'on_hold' }; // no review step
-  const Y = T('Y', { seq: 40, policy: P2, policy_rev: 1, handoff: { by: 'b1', at: 1 }, results: rel(2), integration: { state: 'merged', id: 'i1', passed: true } });
-  const s2 = { runId: RUN, tasks: [Y], integrations: [I('i1', 30)], steps: [], failures: [], rounds: { caps: { max: 2, hard: null } } };
-  const ex = PW.derive(s2);
-  assert.ok(ex.some((e) => e.exception === 'E1' && e.task_id === 'Y' && ['review', 'integrate'].includes(e.field)), `derive: ${JSON.stringify(ex.map((e) => [e.exception, e.task_id, e.field]))}`);
-  assert.strictEqual(PW.finishedE1(ex.find((e) => e.exception === 'E1'), Y), false);
+// Work Y done under a plan with no review step, and merged by the orchestrator. -> its exceptions, its done wake and the stall wakes of an hour.
+function mergedUnreviewed({ merge = {}, passed = true, fixes = [] } = {}) {
+  const Y = T('Y', { seq: 40, policy: { build: { worker: 'b1' }, integrate: 'on_hold' }, policy_rev: 1, handoff: { by: 'b1', at: 1 }, results: rel(2), integration: { state: 'merged', id: 'i1', at: 3, passed, ...merge } });
+  const s2 = { runId: RUN, tasks: [Y, ...fixes], integrations: [{ ...I('i1', 30), passed }], steps: [], failures: [], rounds: { caps: { max: 2, hard: null } } };
   const c = clock(), w = createStallWatcher({ core: {}, runId: RUN, now: c.now, pidAlive: () => false }), seen = new Map(), out = [], t0 = c.t;
   const workers = [{ id: 'b1', run_id: RUN, state: 'running', turns: 3, mid_turn: 0, pid: 1, pid_alive: true }];
-  while (c.t - t0 <= 10 * 60000) { out.push(...w.poll(seen, s2, workers)); c.tick(10000); }
-  assert.ok(out.length >= 1 && out.every((o) => o.text.includes('Y') && /halted, unanswered/.test(o.text)), JSON.stringify(out.map((o) => o.text)));
+  while (c.t - t0 <= 60 * 60000) { out.push(...w.poll(seen, s2, workers)); c.tick(10000); }
+  const ex = PW.derive(s2);
+  return { e1: ex.filter((e) => e.exception === 'E1').map((e) => `${e.task_id}:${e.field}`), done: doneOf(s2, ex), wakes: out.map((o) => o.text) };
+}
+
+test('work with no review in its plan, merged by the orchestrator with passing checks, is halted no more: no stall wake, and the done wake comes', () => {
+  const r = mergedUnreviewed();
+  assert.deepStrictEqual([r.e1, r.wakes], [[], []]);
+  assert.ok(r.done);
+});
+
+test('that halt stays, and the stall wake names it, while the merge does not carry the whole work with checks that did not fail', () => {
+  const F = (over) => T('F', { seq: 95, repairs: 'Y', ...over });
+  for (const [name, a] of Object.entries({
+    'its checks failed': { passed: false },
+    'a fix is open': { fixes: [F({ state: 'open' })] },
+    'a done fix is not merged': { fixes: [F({ results: rel(5), integration: { state: 'not_merged', into: null } })] },
+    'the merge was forced before the work was done': { merge: { at: 1 } },
+  })) {
+    const r = mergedUnreviewed(a);
+    assert.deepStrictEqual([r.e1, r.done], [['Y:review'], null], name);
+    assert.ok(r.wakes.length >= 1 && r.wakes.every((t) => /halted, unanswered[^;]*: Y /.test(t)), `${name}: ${JSON.stringify(r.wakes)}`);
+  }
 });
 }
 
