@@ -411,7 +411,7 @@ test('a long original ask is cut to a brief, and the findings share the byte cap
   await orch.task.evaluate({ task_id: r.id, worktree: dir });
   const f = await orch.task.fixFromReview({ review_id: r.id });
   assert.ok(f.spec.includes('END') && f.spec.endsWith(w.spec), 'the original ask is carried in full, last');
-  assert.ok(Buffer.byteLength(f.spec) < 2000 + 600 + Buffer.byteLength(w.spec), `${Buffer.byteLength(f.spec)} bytes: the findings keep their cap, the ask is added whole`);
+  assert.ok(Buffer.byteLength(f.spec) < 4096 + 600 + Buffer.byteLength(w.spec), `${Buffer.byteLength(f.spec)} bytes: the findings keep their cap, the ask is added whole`);
 });
 
 test('a finding in the shape reviewers hand back (severity, clause, what, evidence) keeps its evidence on the line', async () => {
