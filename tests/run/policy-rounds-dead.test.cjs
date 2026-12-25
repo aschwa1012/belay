@@ -168,6 +168,86 @@ test('a re_review aimed at a refuter that died: the same reviewer restarted', as
   } finally { await e.close(); }
 });
 
+// A Claude Code worker between turns has the row `running` with mid_turn 0, never `idle` (that is Codex): what every live builder waiting for its review looks like.
+const waiting = (e, id, extra = {}) => e.orch.worker.write({ id, state: 'running', pid: process.pid, mid_turn: 0, last_event_at: Date.now(), ...extra });
+const reReviewsOf = (e, fixId) => e.raw("SELECT DISTINCT id FROM task WHERE depends_on LIKE ? AND acceptance LIKE '%verdict%'", `%${fixId}%`);
+
+test('a builder waiting between turns does not keep its dead reviewer from being brought back, and is left running; during that review it is refused a fix order, and a write into the tree is flagged', async () => {
+  const e = await env('dead-rereview-waiting');
+  try {
+    const { work, builder, fixId, tree } = await fixedThenRefuterDead(e);
+    const home = (id) => `${e.dir}/data/workers/${id}/home`; // where the run manager starts a worker that goes to its task's tree
+    await waiting(e, builder, { worktree: home(builder) });
+    await e.orch.worker.write({ id: 'rv-1', state: 'dead', pid: deadPid(), exit_code: 1, death_established_by: 'exit-event', worktree: home('rv-1') });
+    const stopped = [];
+    const out = await e.exec({ restartWorker: revive(e), stopWorker: async (id) => { stopped.push(id); } }).tick();
+    assert.deepStrictEqual(stepsOut(out, 're_review'), [['re_review', 'done']], JSON.stringify(stepRows(e).map((s) => s.error)));
+    assert.deepStrictEqual(stopped, []);
+    const rr = reReviewsOf(e, fixId)[0].id;
+    assert.strictEqual(holder(e, rr), 'rv-1');
+    await e.orch.run.attach({ adapter_pid: process.pid, project_dir: tree.split('.worktrees/')[0] });
+    const order = await e.orch.task.create({ spec: 'one more thing', acceptance: { commands: [] }, tree_of: work.id });
+    await assert.rejects(e.orch.task.assign({ task_id: order.id, worker_id: builder }), (err) => err.detail.tree_occupied === true && err.detail.holder === 'rv-1', 'a fix order during the review');
+    write(tree, 'late.txt', 'the builder was messaged and wrote\n');
+    const l = e.raw('SELECT id FROM lease WHERE task_id = ? ORDER BY seq DESC LIMIT 1', rr)[0];
+    await (await e.worker('rv-1')).lease.release({ lease_id: l.id, reason: 'done', result: { verdict: 'holds', summary: 'ok', findings: [] } });
+    assert.strictEqual((await e.orch.task.get({ task_id: rr })).handoff.tree.changed, true);
+  } finally { await e.close(); }
+});
+
+test('a waiting builder that wakes while its reviewer is being restarted: the review is not given out beside it', async () => {
+  const e = await env('dead-rereview-wakes');
+  try {
+    const { builder, fixId } = await fixedThenRefuterDead(e);
+    await waiting(e, builder);
+    const restartWorker = async (id) => { await revive(e)(id); await waiting(e, builder, { mid_turn: 1 }); };
+    const out = await e.exec({ restartWorker, stopWorker: async () => {} }).tick();
+    assert.deepStrictEqual(stepsOut(out, 're_review'), [['re_review', 'exception']]);
+    assert.match(stepRows(e).find((s) => s.step === 're_review').error, new RegExp(`${builder} is in`));
+    assert.deepStrictEqual(reReviewsOf(e, fixId), [], 'no review was made');
+  } finally { await e.close(); }
+});
+
+test('a waiting builder that wakes while a slow restart of its reviewer spans two passes: the retake does not give the review out beside it', async () => {
+  const e = await env('dead-rereview-wakes-slow');
+  try {
+    const { builder, fixId } = await fixedThenRefuterDead(e);
+    await waiting(e, builder);
+    const x = e.exec({ restartWorker: async () => ({ relaunch_in_flight: true }), stopWorker: async () => {} });
+    assert.deepStrictEqual(stepsOut(await x.tick(), 're_review'), [['re_review', 'skipped']]);
+    await waiting(e, builder, { mid_turn: 1 });
+    await revive(e)('rv-1');
+    assert.deepStrictEqual(stepsOut(await later(() => x.tick(), 90000), 're_review'), [['re_review', 'exception']]);
+    assert.deepStrictEqual(reReviewsOf(e, fixId), [], 'no review was made');
+  } finally { await e.close(); }
+});
+
+test('a builder whose own background command still runs after its hand-back is not waiting: its reviewer is not restarted beside it', async () => {
+  const e = await env('dead-rereview-background');
+  try {
+    const { builder } = await fixedThenRefuterDead(e);
+    await waiting(e, builder); // the row says nothing of the command: bg_running is written only while the worker holds a lease
+    const record = { turnEnded: true, bgTasks: new Map([['t1', { task_id: 't1', status: 'running', started_at: Date.now() }]]) };
+    const calls = [];
+    const out = await e.exec({ recordOf: (id) => (id === builder ? record : null), restartWorker: async (id) => { calls.push(id); }, stopWorker: async () => {} }).tick();
+    assert.deepStrictEqual(stepsOut(out, 're_review'), [['re_review', 'exception']]);
+    assert.deepStrictEqual(calls, []);
+  } finally { await e.close(); }
+});
+
+test('a builder brought back for a fix stops the reviewer waiting between turns in its tree first', async () => {
+  const e = await env('dead-fix-waiting-reviewer');
+  try {
+    const { builder } = await refuted(e);
+    await die(e, builder);
+    await waiting(e, 'rv-1');
+    const order = [];
+    const out = await e.exec({ restartWorker: async (id) => { order.push(`restart ${id}`); await revive(e)(id); }, stopWorker: async (id) => { order.push(`stop ${id}`); } }).tick();
+    assert.deepStrictEqual(stepsOut(out, 'fix'), [['fix', 'done']], JSON.stringify(stepRows(e).map((s) => s.error)));
+    assert.deepStrictEqual(order, ['stop rv-1', `restart ${builder}`]);
+  } finally { await e.close(); }
+});
+
 test('a re_review whose refuter cannot be restarted goes to a fresh reviewer of review.spawn in the work\'s tree; a kill mark or no path is the exception it was', async () => {
   const e = await env('dead-rereview-spawn');
   try {
