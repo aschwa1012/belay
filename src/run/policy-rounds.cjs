@@ -5,7 +5,7 @@
 // the digest and the receipts print the name:
 //   fix_eval     a hand-back whose own evaluation failed goes back to its builder (a round)
 //   fix_run      a hand-back whose evaluation could not run, twice, goes back to its builder (a round)
-//   rerun_eval   the evaluation that could not run is run again, once per hand-back (no round)
+//   rerun_eval   the evaluation that could not run, or that the end of the worker cut off, is run again, once per hand-back (no round)
 //   rerun_alone  a failure that ran beside other evaluations is run again with none beside it, once per hand-back (no round)
 //   reask        a reviewer that released with no verdict is asked again, once per review (no round, a bound of its own)
 //   fix_conflict an integrate conflict goes to the builder of the conflicting task as a fix task (not a fix round: its own bound, max_conflict_rounds; conflict-fix.cjs)
@@ -121,6 +121,8 @@ function action(x, P, rf) {
     if (P.fix !== 'builder' || ce.reason !== 'hook') return null;
     return round('fix_run', 'commit refused by a hook', `belay: your hand-back of task ${x.id} was not committed: a git hook refused it (${clean(String(ce.error).replace(/^git commit failed: /, ''), 300)}). Fix what the hook reports in your worktree, and release the task again.`, 'commit hook');
   }
+  // The end of its worker cut the evaluation off (readFailures `cut`): belay makes it up, once, for a review's verdict and for a plan with no fix step too.
+  if (!own && !since('rerun_eval').length && rf.failures.some((e) => e.cut && e.task_id === x.id && Number(e.written_at) >= hand)) return othersEvaluating(x, rf, hand) ? { wait: true } : { step: 'rerun_eval', worker: handBy(x) };
   if (!own && !isReviewTask(x) && P.fix === 'builder' && !(r.stale && r.trigger === 'release' && Number(r.evaluated_at) >= hand)) { // results judged under an amended acceptance are no cause for a re-run or a fix_run
     const f = rf.failures.filter((e) => e.task_id === x.id && e.code !== 'E_CANCELLED' && Number(e.written_at) >= hand).sort((a, b) => Number(a.seq) - Number(b.seq)).pop();
     if (!f) return null;
@@ -281,9 +283,28 @@ function mergeSpec(m, runId) {
 }
 
 // The run's release_failed events (an evaluation that ended with no result), each with the task it was for; [] when there is no ledger read or it fails.
-async function readFailures(core, runId) {
+// With `tasks`, the hand-backs whose evaluation the end of their worker cut off are added (`cutOff`), so every reader sees them as evaluations that ended with no result.
+async function readFailures(core, runId, tasks = null, inHand = null) {
   if (!core || !core.memory || typeof core.memory.events !== 'function') return [];
-  try { return (((await core.memory.events({ run_id: runId, kinds: ['release_failed'] })) || {}).events || []).map((e) => ({ ...e, task_id: e.task_id || (Array.isArray(e.row_ids) ? e.row_ids[0] : null) })); } catch { return []; }
+  let out;
+  try { out = (((await core.memory.events({ run_id: runId, kinds: ['release_failed'] })) || {}).events || []).map((e) => ({ ...e, task_id: e.task_id || (Array.isArray(e.row_ids) ? e.row_ids[0] : null) })); } catch { return []; }
+  const unread = (tasks || []).filter((t) => t.run_id === runId && unreadHand(t, out));
+  if (!unread.length || !core.worker || !core.worker.list) return out;
+  try { return out.concat(cutOff(unread, ((await core.worker.list({})) || {}).workers || [], inHand)); } catch { return out; } // unknown: asked again on the next read
+}
+
+// A hand-back that no evaluation has read and that has no failure record.
+const unreadHand = (t, fails) => t.state === 'released' && !!t.handoff && !t.handoff.stood_down && !(t.results && Number(t.results.evaluated_at) >= Number(t.handoff.at))
+  && !fails.some((f) => f.task_id === t.id && Number(f.written_at) >= Number(t.handoff.at));
+// The run manager evaluates a hand-back when its worker's turn ends. When the run ended or crashed before that, no turn end comes and nothing would. (A worker that
+// dies within the run is looked after by the run manager itself, late-handback.cjs.) `unread`: such hand-backs; `inHand(workerId)`: whether this process still evaluates for that worker. -> one entry
+// each, in the shape of a release_failed event, `cut: true`. A worker that may still run (any other state, a paused one, or no row) is waited for, and one that
+// the user or the orchestrator stopped is theirs: belay starts nothing on its work.
+const gone = (w) => w.state === 'dead' || (w.state === 'stopped' && w.stopped_by === 'run_close');
+function cutOff(unread, workers, inHand) {
+  const byId = new Map(workers.map((w) => [w.id, w]));
+  return unread.filter((t) => { const w = byId.get(t.handoff.by); return !!w && gone(w) && !(inHand && inHand(w.id)); })
+    .map((t) => ({ id: `cut:${t.id}:${t.handoff.at}`, cut: true, kind: 'release_failed', code: t.handoff.commit && t.handoff.commit.error ? 'E_COMMIT' : 'E_NOT_STARTED', task_id: t.id, worker_id: t.handoff.by, run_id: t.run_id, written_at: Number(t.handoff.at), seq: Number(t.seq) || 0, message: JSON.stringify({ by: 'the worker ended before its hand-back was evaluated', seq: Number(t.seq) || 0 }) }));
 }
 
 module.exports = { rootIdOf, rerunMergeAction, headRow, blamedOf, failedTask, fixingPlan, conflictTasks, waitingIds, redOf, RERUN_STEPS, commitAction, commitHeld, noCommit, readFailures, ctxOf, capsOf, action, flakyDue, mergeAction, mergeFixOf, isMergeFix, mergeSpec, stepRounds, used, left, failing, checkName, ROUND_STEPS, MERGE_FIX_STEPS, SENDING, STEP_NAMES, REASK_MAX };

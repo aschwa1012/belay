@@ -68,7 +68,11 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
   const buildShareOf = new Map(); // worker id -> the share label of the build step that spawned it
   const retire = createRetire({ spawnedFor, shareOf, buildShareOf, retired, read, g, stopWorker, log, errText, runId, recordOf });
   // What policy-rounds.cjs needs beside the rows: the run's fix caps, and the evaluations that ended with no result (read only when a hand-back waits on one).
-  const extras = async (tasks, run) => ({ rounds: { caps: RF.capsOf(run) }, failures: tasks.some((t) => t.run_id === runId && t.state === 'released' && t.handoff) ? await RF.readFailures(g, runId) : [] });
+  const extras = async (tasks, run) => ({ rounds: { caps: RF.capsOf(run) }, failures: tasks.some((t) => t.run_id === runId && t.state === 'released' && t.handoff) ? await RF.readFailures(g, runId, tasks, inHand) : [] });
+  // Whether the run manager still has an evaluation for this worker running or about to start, after the worker itself ended, or is bringing the worker back (its next turn end evaluates): nothing is run a second time.
+  // A worker that died under this run manager has its hand-back looked for by the manager itself for a few seconds (late-handback.cjs): the plan waits until that look has ended.
+  const looking = (w) => !!w.settled && w.settledState === 'dead' && !(w.lateHandback && w.lateHandback.launches === w.launches && w.lateHandback.done);
+  const inHand = (id) => { const w = recordOf ? recordOf(id) : null; return !!w && !!(looking(w) ||w.op || w.restartInFlight || (w.evaluation && !w.evaluation.done) || w.releaseIds || w.pendingTurnEnd || w.turnClosing); };
 
   // Once per adapter life, at its first pass: a claim still `started` whose claimant is no longer alive (pid and creation time) belongs to a life that
   // ended mid-step; a live claimant's claim, ours or another adapter's on the same run, is left alone. A claim with no claimant is a dead one's. Its effect may have landed: the row stamped with the claim's trigger (policy.list's `effect`) is
