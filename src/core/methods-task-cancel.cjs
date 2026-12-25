@@ -8,6 +8,17 @@
 const { err } = require('./errors.cjs');
 const rows = require('./rows.cjs');
 
+// The unfinished tasks that wait for `id`, directly or through one another, nearest first: `id` never becomes done, so none of them can start. {} when there are none.
+function neverStart(store, id) {
+  const open = rows.currentAll(store, 'task').filter((t) => t.state !== 'done' && t.state !== 'cancelled' && Array.isArray(t.depends_on));
+  const found = [];
+  for (let from = [id]; from.length;) {
+    from = open.filter((t) => t.id !== id && !found.includes(t.id) && t.depends_on.some((d) => from.includes(d))).map((t) => t.id);
+    found.push(...from);
+  }
+  return found.length ? { never_start: { tasks: found, next: `they wait for ${id}, or for a task that does, and what a task depends on cannot be changed: cancel each (task_cancel) and create the ones still wanted anew, under new ids (a cancelled task keeps its id), depending on what replaces ${id}, or without it if nothing does` } } : {};
+}
+
 async function cancel(E, caller, args) {
   if (!args.task_id || typeof args.task_id !== 'string') throw err('E_ARGS', 'task.cancel needs a task_id');
   if (args.reason !== undefined && typeof args.reason !== 'string') throw err('E_ARGS', 'task.cancel reason must be a string');
@@ -27,7 +38,7 @@ async function cancel(E, caller, args) {
     const released = held ? rows.append(E.store, 'lease', { ...held, released_at: t }, by, t) : null;
     const results = { ...(task.results || {}), cancelled: { at: t, by: caller.role, reason: args.reason || null, released_lease_id: held ? held.id : null } };
     const row = rows.append(E.store, 'task', { ...task, state: 'cancelled', results }, by, t);
-    return { task: row, released_lease: released, files_released: Array.isArray(task.files_owned) ? task.files_owned : [] };
+    return { task: row, released_lease: released, files_released: Array.isArray(task.files_owned) ? task.files_owned : [], ...neverStart(E.store, task.id) };
   });
   E.noteWrite();
   return out;
