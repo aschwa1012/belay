@@ -368,6 +368,7 @@ class Engine {
     if (run && run.ended_at != null) {
       throw err('E_ARGS', `${method}: run ${caller.run_id} has already ended, so a ${caller.role} launched for it writes nothing; nothing was written`, { method, run_id: caller.run_id, ended_at: run.ended_at, role: caller.role, run_ended: true });
     }
+    return run; // read for every such write, so dispatch can say that the run is paused (paused-run.cjs) without another read
   }
 
   async handle(method, params) {
@@ -388,7 +389,7 @@ class Engine {
     const args = { ...p };
     delete args.caller;
     if (method.startsWith('memory.')) require('./memory-reach.cjs').normalizeArgs(args); // one spelling per namespace before any routing or reach check
-    if (spec.kind === 'write' && !ENDED_RUN_EXEMPT.has(method)) this.assertRunOpen(caller, method);
+    const run = spec.kind === 'write' && !ENDED_RUN_EXEMPT.has(method) ? this.assertRunOpen(caller, method) : null;
     // ADR 0072 decision 3: a call made for a policy step is made under an open claim, whatever the method: a finished or foreign claim stamps nothing.
     if (spec.kind === 'write') require('./policy-stamp.cjs').openClaim(this, caller);
     const off = this.memoryOff(method);
@@ -399,6 +400,7 @@ class Engine {
     const out = spec.kind === 'write' ? await require('./held-guard.cjs').runAs(caller, () => spec.fn(this, caller, args)) : await spec.fn(this, caller, args);
     // ADR 0050 decision 4: a row written in a run whose pinned routing has heavy embedders is embedded by each of them before the call returns.
     if (spec.kind === 'write' && this.owner && this.owner.stopped !== true) { const HN = require('./heavy-notes.cjs'); if (HN.feeds(method)) await HN.afterWrite(this, caller, method, undefined, t0); }
+    if (run && run.paused_at != null) return require('./paused-run.cjs').told(method, run, out);
     return out;
   }
 }

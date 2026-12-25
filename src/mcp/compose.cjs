@@ -154,9 +154,10 @@ function createCompose({ callCore, manager, openManager, dataDir = null, runId =
     const { view = 'compact', assignCore: _never, ...rest } = args || {}; // assignCore is the policy executor's own argument, never a tool's
     const m = await openManager();
     const row = await m.spawn(rest);
-    const pv = row && typeof m._worker === 'function' && m._worker(row.id) ? m._worker(row.id).previousHolder : null; // the worker the task was taken from (stand-down.cjs)
-    if (view === 'debug') return pv ? { ...row, previous_holder: pv } : row;
-    const out = { ...compactSpawn(row, rest.model), ...(pv ? { previous_holder: pv } : {}) };
+    const w = (row && typeof m._worker === 'function' && m._worker(row.id)) || {};
+    const said = { ...(w.previousHolder ? { previous_holder: w.previousHolder } : {}), ...(w.runPaused ? { run_paused: w.runPaused } : {}) }; // the worker the task was taken from (stand-down.cjs); the run is paused (spawn-move.cjs)
+    if (view === 'debug') return Object.keys(said).length ? { ...row, ...said } : row;
+    const out = { ...compactSpawn(row, rest.model), ...said };
     const lease = row && row.task_id ? await leaseNote(row.task_id, row.id) : null;
     return lease ? { ...out, lease } : out;
   }
