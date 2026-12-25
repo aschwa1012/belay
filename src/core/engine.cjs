@@ -160,7 +160,7 @@ const METHODS = {
   // build step 6b, ADR 0019 decision 6: operator only, the CLI's `worker rm` (mode W); no MCP tool.
   'worker.forget': { roles: ['operator'], kind: 'write', fn: run.forgetWorker },
 
-  'task.create': { roles: ORCH, kind: 'write', fn: task.create },
+  'task.create': { roles: ORCH, kind: 'write', fn: lazy('./unlanded-work.cjs', 'create') }, // methods-task.cjs create, and a line when the new tree lacks the run's merged work
   // build step 6a, ADR 0010 §4 amendment 1: opened to the operator as well (see the comment above
   // ORCH_OR_OPERATOR); the MCP adapter's task_assign tool stays orchestrator-only.
   'task.assign': { roles: ORCH_OR_OPERATOR, kind: 'write', fn: require('./paused-run.cjs').gate(task.assign) },
