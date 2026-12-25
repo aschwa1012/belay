@@ -116,7 +116,7 @@ test('status text: an open row with a dead adapter pid reads not running, an end
     assert.ok(lines[7].startsWith('established_by: '), `${runId}: line 8 must be established_by::\n${r.stdout}`);
     if (expectedRunLine instanceof RegExp) assert.match(lines[8], expectedRunLine);
     else assert.strictEqual(lines[8], expectedRunLine, `${runId}: the run: line must match exactly`);
-    if (runId === 'run-dead-adapter') assert.match(lines.splice(9, 1)[0], /^next: .*--continue run-dead-adapter --data /, 'only a run that was cut off names a next step');
+    if (runId === 'run-dead-adapter') assert.match(lines.splice(9, 1)[0], /^next: .*--continue run-dead-adapter /, 'only a run that was cut off names a next step');
     assert.match(lines[9], /^store: schema 3, last written by belay@\S+\+(?:[0-9a-f]{12}|unknown)$/, `${runId}: the store: line must name the stamp:\n${r.stdout}`);
     assert.strictEqual(lines.length, 10,`${runId}: unexpected extra lines:\n${r.stdout}`);
     assert.strictEqual(others.length, runId === 'run-live' ? 0 : 1, `${runId}: only a run that is not w1's own counts it as another run's:\n${r.stdout}`);
@@ -147,6 +147,13 @@ test('status: a run whose adapter is gone reads closing while its run process st
     if (core) { try { await core.shutdownOwner(); } catch { /* best effort */ } try { await core.close(); } catch { /* best effort */ } }
     cleanup(d);
   }
+});
+
+test('the next step of a run that was cut off names the data folder, or says to add it when its name is not safe to paste (a short name such as RUNNER~1)', () => {
+  const next = (dataDir) => require('../../src/cli/run-life.cjs').lifeOf({ id: 'r', run_mode: 'headless' }, [], [], dataDir).next;
+  assert.match(next('C:/p/.belay'), /--continue r --data C:\/p\/\.belay; belay tasks r --data C:\/p\/\.belay lists/);
+  const plain = next('C:/RUNNER~1/.belay');
+  assert.ok(plain.includes('--continue r; ') && plain.includes('add --data and the data folder') && !plain.includes('~'), plain);
 });
 
 test('status text: no store prints no store line, and a store that predates the stamp prints schema 1, unstamped', () => {
