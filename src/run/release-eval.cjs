@@ -15,6 +15,7 @@ const crypto = require('node:crypto');
 const reviewWake = require('./review-wake.cjs');
 const { gitWords, commitWho, commitReasonTail, commitFacts } = require('./commit-wake.cjs'); // the failed-commit wake words
 const IW = require('./instruction-wake.cjs'); // the changes to files that steer an agent, as a tail
+const TH = require('./turn-handed.cjs'); // what a turn handed back itself
 const MT = require('./midturn.cjs'); // whether a worker's turn is open (awaitsEvaluation)
 const { forecastTask } = require('../core/conflict-forecast.cjs');
 
@@ -322,7 +323,7 @@ async function enrichWakes(core, runId, events, seen, { holdMs = 0, now = Date.n
   if (!events.some((e) => e.event === 'turn_end' || e.event === 'death' || e.event === 'silent') && !pending.size && !held.size && !(seen.deathHeld && seen.deathHeld.size) && !(seen.silentHeld && seen.silentHeld.size)) return events;
   let tasks = null;
   try { tasks = ((await core.task.list({})) || {}).tasks || []; } catch { /* nothing is attached and nothing lands this poll */ }
-  if (!tasks) { const flushed = [...held.values()].map((h) => h.ev).concat([...(seen.deathHeld || new Map()).values(), ...(seen.silentHeld || new Map()).values()].map((h) => h.ev)); held.clear(); if (seen.deathHeld) seen.deathHeld.clear(); if (seen.silentHeld) seen.silentHeld.clear(); return flushed.concat(events); }
+  if (!tasks) { TH.unread(seen, events); const flushed = [...held.values()].map((h) => h.ev).concat([...(seen.deathHeld || new Map()).values(), ...(seen.silentHeld || new Map()).values()].map((h) => h.ev)); held.clear(); if (seen.deathHeld) seen.deathHeld.clear(); if (seen.silentHeld) seen.silentHeld.clear(); return flushed.concat(events); }
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const PR = require('./policy-relaunch.cjs');
   const PW = require('./policy-wakes.cjs'); // ADR 0073: a task under a plan wakes on exceptions only, so its routine events are consumed here and not sent
@@ -391,16 +392,16 @@ async function enrichWakes(core, runId, events, seen, { holdMs = 0, now = Date.n
   for (const ev of events) {
     if (held.has(ev.worker_id)) release(ev.worker_id);
     if (ev.event !== 'turn_end') { out.push(ev); continue; }
-    const evs = []; const ing = []; let sawPolicy = false; const took = [];
+    const evs = []; const ing = []; let sawPolicy = false; const took = []; const own = TH.handedBy(seen, tasks, runId, ev);
     for (const t of tasks) {
       if (t.run_id !== runId || !t.handoff || t.handoff.by !== ev.worker_id) continue;
       if (t.handoff.stood_down) { const key = `${t.id}:${t.handoff.at}`; if (!(seen.stood = seen.stood || new Set()).has(key) && t.state === 'released') { seen.stood.add(key); evs.push({ task_id: t.id, stood_down: t.handoff.stood_down }); } continue; } // a stand-down is a fact for the wake, once
       const planned = polOf(t), pol = planned && taken(t) ? planned : null;
       if (!planned) { const x = PW.unplannedEscalation(t, new Map(tasks.map((o) => [o.id, o]))); if (x && !(seen.escalated = seen.escalated || new Set()).has(x.uid)) { seen.escalated.add(x.uid); out.push(PW.wakeOf(x)); } } // ADR 0074 amendment 4: an escalation wakes for a task under no plan too; a planned one is the policy watcher's
-      if (pol && (landed(t) || unevaluated(t, runId, ev.worker_id))) { sawPolicy = true; took.push(t.id); }
+      if (pol && (landed(t) || unevaluated(t, runId, ev.worker_id))) { took.push(t.id); if (own.has(t.id)) sawPolicy = true; }
       if (landed(t)) { seen.set(t.id, t.results.evaluated_at); pending.delete(t.id); if (t.state === 'done') kick(t); if (!pol) evs.push(summaryOf(t, byId, forecasts)); } else if (unevaluated(t, runId, ev.worker_id) && failedOf(t, ev.turn)) { const s = failure(failedOf(t, ev.turn)); if (s && !pol) evs.push(s); } else if (unevaluated(t, runId, ev.worker_id)) { pending.set(t.id, { worker_id: ev.worker_id, since: t0, turn: ev.turn }); if (!pol) ing.push(t.id); kick(t); }
     }
-    if (sawPolicy && !evs.length && !ing.length) { (seen.absorbed || (seen.absorbed = [])).push({ worker_id: ev.worker_id, task_ids: took }); if (!ev.turn_error) continue; } // the turn end of a hand-back of a task under a plan is routine, unless the turn failed (the hand-back can be an older turn's); a turn end with no hand-back is not, and wakes as before. stall-wake.cjs reads `absorbed`
+    if (took.length && !evs.length && !ing.length) { (seen.absorbed || (seen.absorbed = [])).push({ worker_id: ev.worker_id, task_ids: took }); if (sawPolicy && !ev.turn_error) continue; } // the turn end of a hand-back of a task under a plan is routine, unless the turn failed; the end of a turn that handed nothing back itself is not (turn-handed.cjs). `absorbed` arms the stall wake after the check (stall-wake.cjs), whether or not this turn end wakes
     if (ing.length && holdMs > 0) { held.set(ev.worker_id, { ev, evs, ids: ing, since: t0 }); continue; }
     if (evs.length) ev.evaluated = evs;
     if (ing.length) ev.evaluating = ing;
