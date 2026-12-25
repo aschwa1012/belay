@@ -67,6 +67,24 @@ test('pass: a fresh launch and a resume drop the fixed surface, deny the agent t
   }
 });
 
+test('workers.allow_subagents leaves a pass worker open to other sessions\' messages, not a locked one; a restart by a run without it refuses them', async () => {
+  const sb = sandbox(); const core = createFakeCore();
+  const inbound = (id) => JSON.parse(fs.readFileSync(path.join(sb.data, 'workers', id, 'settings.json'), 'utf8')).crossSessionInbound;
+  const a = mgr(sb, core, { ...PASS, allowSubagents: true }); const locked = mgr(sb, createFakeCore(), { types: {}, path: null, surface: 'locked', allowSubagents: true }); const b = mgr(sb, core, PASS);
+  try {
+    await a.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-open' });
+    assert.strictEqual(inbound('w-open'), undefined);
+    await locked.spawn({ substrate: 'claude-code', worktree: sb.worktree, prompt: 'hi', worker_id: 'w-locked' });
+    assert.strictEqual(inbound('w-locked'), 'refuse');
+    await a.stop({ worker_id: 'w-open', mode: 'kill', timeout_ms: 8000 });
+    await b.restart({ worker_id: 'w-open', first_turn_timeout_ms: 30000 }); // another process relaunches it: the file is written again
+    assert.strictEqual(inbound('w-open'), 'refuse');
+  } finally {
+    for (const m of [b, locked, a]) await m.shutdown();
+    cleanup(sb.data);
+  }
+});
+
 test('pass: a reviewer and a worker on a review task launch on the user source only, and a coder is given no pasted file', async () => {
   const sb = sandbox(); const core = createFakeCore();
   const a = mgr(sb, core, PASS); let b = null;

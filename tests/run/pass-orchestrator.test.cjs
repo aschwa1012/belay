@@ -42,6 +42,17 @@ test('pass: the orchestrator drops the fixed surface, keeps belay\'s config last
   } finally { cleanup(d); }
 });
 
+test('no orchestrator refuses other sessions\' messages: headless and interactive, pass and locked', () => {
+  const d = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-orch-inbound-')));
+  try {
+    for (const interactive of [false, true]) for (const mode of ['pass', 'locked']) {
+      const pass = PO.options({ mode, defaults: ORCH_PASS, interactive });
+      const r = L.writeOrchestratorFiles({ dir: `${d}/${mode}-${interactive}`, runId: 'r', dataDir: `${d}/.belay`, mcpPath: 'x.cjs', settingsPath: null, cwd: `${d}/wt`, killGuard: !interactive, pass });
+      assert.ok(!('crossSessionInbound' in JSON.parse(fs.readFileSync(r.settingsPath, 'utf8'))), `${mode}, interactive: ${interactive}`);
+    }
+  } finally { cleanup(d); }
+});
+
 async function orchestrate(knob) {
   const d = fwd(fs.mkdtempSync(path.join(os.tmpdir(), 'belay-pass-orch-')));
   const dataDir = `${d}/.belay`;
