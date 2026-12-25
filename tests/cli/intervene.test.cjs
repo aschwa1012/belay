@@ -282,8 +282,8 @@ async function withAssignRun(fn) {
 test('task assign: as the operator, assigns an open task to a live worker over the pipe and returns the rows; a task whose dependency is open is refused E_DEPENDENCY_OPEN naming the blocker', () => withAssignRun(async ({ core, dataDir }) => {
     const t1 = await core.task.create({ spec: 'assigned to the live worker w1' });
     const a1 = cliSync(['task', 'assign', t1.id, 'w1'], dataDir);
-    assert.strictEqual(a1.status, 0, `${a1.stdout} / ${a1.stderr}`);
-    assert.strictEqual(a1.receipt.assigned, true);
+    assert.strictEqual(a1.receipt.assigned, true, `${a1.stdout} / ${a1.stderr}`);
+    assert.deepStrictEqual([a1.status, a1.receipt.delivered.sent], [1, false], 'no adapter launched w1 here, so nothing could tell it, and the exit code says so');
     assert.strictEqual(a1.receipt.task.id, t1.id);
     assert.strictEqual(a1.receipt.task.state, 'assigned');
     assert.strictEqual(a1.receipt.new_lease.holder, 'w1');

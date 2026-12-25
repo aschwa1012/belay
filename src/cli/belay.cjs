@@ -47,7 +47,7 @@ const COMMANDS = {
   memory:  { mode: 'R', module: './cmd-memory.cjs',  summary: MEMORY_SUMMARY },
   logs:    { mode: 'R', module: './cmd-logs.cjs',    summary: "a worker's stream.jsonl: path, byte offset, then the tail; -f follows, bounded" },
   'take-control': { mode: 'C', module: './cmd-take-control.cjs', summary: "move a task's lease to the operator over the run pipe, then pause the worker that held it over its adapter's pipe" },
-  task:    { mode: 'C', module: './cmd-task.cjs',    summary: 'task assign <task-id> <worker-id>: assign an open task to a live worker over the run pipe' },
+  task:    { mode: 'C', module: './cmd-task.cjs',    summary: 'task assign <task-id> <worker-id>: give a task to a live worker over the run pipe, and send it the task' },
   worker:  { mode: 'C', module: './cmd-worker.cjs',  summary: 'worker kill|rm|stop|restart <worker-id>: kill by the exact spawned pid, forget a dead worker\'s rows, or stop and restart over the adapter\'s pipe' },
   message: { mode: 'C', module: './cmd-message.cjs', summary: "message <worker-id> <text>: write a turn to a worker's stdin over the adapter's pipe (Codex: a resume process)" },
   pending: { mode: 'R', module: './cmd-pending.cjs', summary: 'list tool calls waiting on a verdict: id, worker, tool, input digest, age, whether the requesting adapter is alive' },

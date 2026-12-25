@@ -37,7 +37,9 @@ async function rig(dir, runId) {
   const core = await openCore({ dataDir, caller: { role: 'orchestrator', run_id: runId, pid: process.pid } });
   await core.run.attach({ adapter_pid: process.pid });
   const m = createRunManager({ core, dataDir, runId, paths: { claudeExe: FAKE_CLAUDE, codexExe: FAKE_CODEX, userSettings: USER_SETTINGS } });
-  const control = createWorkerControl({ redeem: null, dataDir, manager: m });
+  const callCore = (dotted, a) => { const [group, name] = dotted.split('.'); return core[group][name](a); };
+  const compose = require('../../src/mcp/compose.cjs').createCompose({ callCore, manager: () => m, dataDir, runId }); // as the adapter wires it (belay-mcp.cjs)
+  const control = createWorkerControl({ redeem: null, dataDir, manager: m, deliver: compose.deliverAssigned });
   await control.listen();
   return { dataDir, core, m, control };
 }
@@ -47,7 +49,8 @@ async function teardown({ core, m, control }, dir) {
   cleanup(dir);
 }
 
-test('belay task assign: the holder of a task assigned to another worker is interrupted mid-turn and told over the adapter pipe', async () => {
+// `taken`: the operator had taken the task in between and w1 was not paused (a pause that failed), so the lease that is replaced is the operator's.
+for (const taken of [false, true]) test(`belay task assign: the holder of a task assigned to another worker${taken ? ', taken by the operator in between without a pause,' : ''} is interrupted mid-turn and told over the adapter pipe, and the new holder is then sent the task`, async () => {
   const dir = sandbox();
   process.env.FAKE_ANSWER_GATE_FILE = `${dir}/gate`; // holds every answer: the notice turn answers once the test opens it
   process.env.FAKE_RECV_FILE = `${dir}/recv.jsonl`;
@@ -60,6 +63,10 @@ test('belay task assign: the holder of a task assigned to another worker is inte
     const t = await core.task.create({ spec: 'held by w1, then given to w2' });
     await core.task.assign({ task_id: t.id, worker_id: 'w1' });
     assert.strictEqual(m._worker('w1').turnEnded, false, 'w1 is mid-turn');
+    if (taken) {
+      const op = await openCore({ dataDir, caller: { role: 'operator', run_id: 'cli', pid: process.pid } });
+      try { await op.lease.takeControl({ task_id: t.id }); } finally { await op.close(); }
+    }
 
     const pending = cliAsync(['task', 'assign', t.id, 'w2'], dataDir);
     for (let i = 0; i < 1000 && !(fs.existsSync(`${dir}/recv.jsonl`) && /no longer yours/.test(fs.readFileSync(`${dir}/recv.jsonl`, 'utf8'))); i += 1) await new Promise((res) => setTimeout(res, 20));
@@ -71,8 +78,14 @@ test('belay task assign: the holder of a task assigned to another worker is inte
     assert.strictEqual(r.receipt.previous_holder.worker_id, 'w1');
     assert.strictEqual(r.receipt.previous_holder.how, 'interrupted');
     assert.strictEqual(r.receipt.stood_down, undefined);
-    const recv = fs.readFileSync(`${dir}/recv.jsonl`, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).find((x) => /no longer yours/.test(x.text || ''));
+    for (let i = 0; i < 1000 && !/Task: held by w1/.test(fs.readFileSync(`${dir}/recv.jsonl`, 'utf8')); i += 1) await new Promise((res) => setTimeout(res, 20)); // w2 reads its stdin after the answer
+    const all = fs.readFileSync(`${dir}/recv.jsonl`, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const recv = all.find((x) => /no longer yours/.test(x.text || ''));
     assert.ok(recv, 'w1 read the notice');
+    assert.strictEqual(r.receipt.delivered.sent, true, JSON.stringify(r.receipt.delivered));
+    const task = all.findIndex((x) => /Task: held by w1, then given to w2/.test(x.text || ''));
+    assert.ok(task > all.indexOf(recv) && all[task].text.includes(r.receipt.new_lease.id), 'w2 was sent the task with its lease, after w1 was told');
+    assert.strictEqual(m._worker('w2').taskId, t.id, 'the adapter knows what w2 works on');
     assert.strictEqual(recv.in_turn, false, 'the turn was cut before it');
   } finally { delete process.env.FAKE_ANSWER_GATE_FILE; delete process.env.FAKE_RECV_FILE; if (r0) await teardown(r0, dir); else cleanup(dir); }
 });
@@ -93,6 +106,7 @@ test('belay task assign: an old holder that cannot be reached is a warning and e
     assert.strictEqual(r.status, 1, `${r.stdout} / ${r.stderr}`);
     assert.strictEqual(r.receipt.assigned, true, 'the lease moved');
     assert.strictEqual(r.receipt.previous_holder.how, 'failed');
+    assert.strictEqual(r.receipt.delivered, undefined, 'the new holder is sent nothing while the old one may still be writing');
     assert.match(r.receipt.previous_holder.remedy, /belay worker kill w1/);
     assert.doesNotMatch(JSON.stringify(r.receipt), /belay stop w1/);
   } finally { if (r0) await teardown(r0, dir); else cleanup(dir); }
@@ -106,6 +120,8 @@ test('belay task assign: the warning for an old holder that could not be stood d
   assert.match(text, /belay worker kill w1 \(by exact pid\)/);
   assert.match(text, /task_assign of t1 to w2 sends it the task/);
   assert.doesNotMatch(text, /worker_message/, 'worker_message neither sends the hand-back rule nor moves the record');
+  assert.match(renderText({ ...receipt, previous_holder: null, delivered: { sent: false, reason: 'the pipe did not answer' } }), /w2 was NOT told of the task: the pipe did not answer\..*run this command again/);
+  assert.match(renderText({ ...receipt, previous_holder: null, delivered: { sent: null, reason: 'no answer' } }), /w2 may not have been told/);
   const shared = renderText({ ...receipt, previous_holder: { worker_id: 'w1', how: 'told', still_holds: ['t2'], shares_tree: { path: 'C:/wt', still_holds: ['t2'] } } });
   assert.match(shared, /it goes on with t2 in C:\/wt, the directory w2 works in/);
 });
