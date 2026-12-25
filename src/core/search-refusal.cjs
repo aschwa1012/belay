@@ -4,8 +4,7 @@
 // code in `code`, and the refusal as the only entry of `fallback.failed` (mode 'refused'); it carries no ranks. Only a search that parsed and
 // was asked to log is recorded (the same lever, owner and internal-search rules as a served one); a bad argument is not a search. Never throws.
 
-const SL = require('./search-log.cjs');
-const ST = require('./search-tier.cjs');
+const SC = require('./search-candidates.cjs');
 
 function wrap(searchRun) {
   return async function search(E, caller, args, internal = {}) {
@@ -18,8 +17,8 @@ function wrap(searchRun) {
         const abandoned = args && args[Symbol.for('belay.search.abandoned')];
         const { o, lv } = st;
         if (o && lv && lv.search_log && E.owner && internal.log !== false && !(abandoned && abandoned.abandoned)) {
-          SL.record(E, caller, {
-            kind: 'search', tier: o.tier, query: o.query, mode: o.mode, namespaces: o.namespaces, k: o.k, offset: o.offset, ms: { total: Date.now() - t0 }, capMb: lv.search_log_cap_mb,
+          SC.logSearch(E, caller, {
+            kind: 'search', query: o.query, mode: o.mode, namespaces: o.namespaces, k: o.k, offset: o.offset, ms: { total: Date.now() - t0 }, capMb: lv.search_log_cap_mb,
             ranks: [], code: e.code || 'E_INTERNAL', fallback: { failed: [{ mode: 'refused', code: e.code || 'E_INTERNAL', message: String(e.message || e) }] },
           });
         }
@@ -33,11 +32,11 @@ function wrap(searchRun) {
 function logRefusal(E, params, refusal) {
   try {
     const caller = params.caller;
-    const lv = ST.leversOfSearch(E, caller);
+    const lv = SC.leversOfSearch(E, caller);
     if (!lv.search_log || !E.owner) return;
     const code = refusal.code || 'E_INTERNAL';
-    SL.record(E, caller, {
-      kind: 'search', tier: ST.tierFor(E, caller), query: params.query, mode: params.mode, namespaces: params.namespaces || (params.namespace ? [params.namespace] : null), k: params.k, offset: params.offset,
+    SC.logSearch(E, caller, {
+      kind: 'search', query: params.query, mode: params.mode, namespaces: params.namespaces || (params.namespace ? [params.namespace] : null), k: params.k, offset: params.offset,
       ms: {}, capMb: lv.search_log_cap_mb, ranks: [], code, fallback: { failed: [{ mode: 'refused', code, message: String(refusal.message || refusal) }] },
     });
   } catch { /* the log is a record, never the search's failure */ }

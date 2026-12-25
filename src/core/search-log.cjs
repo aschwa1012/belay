@@ -6,10 +6,10 @@
 // The row: run_id and worker_id as events carry them (the worker id is the CALLER's, never an argument: a worker cannot attribute a row
 // to another worker, invariant 3); `row_ids` the ranked candidate ids; `bytes` the size of the row's two text columns; `message` one
 // JSON object:
-//   { v, role, worker_id, for_worker, for_task, channel, tier: { profile, embedder, reranker, device }, mode, namespaces, k, offset,
+//   { v, role, worker_id, for_worker, for_task, channel, tier: { embedder }, mode, namespaces, k, offset,
 //     query (scrubbed, cut at QUERY_MAX), query_cut, ranks: [{ id, before, after }], ms: { <stage>: n, total: n }, fallback: null | {...} }
-// `before` is the id's place after fusion, `after` its place after the reranker (the same when none ran); both 1-based. `for_worker` and
-// `for_task` are set only by the harness channel, for an index it builds for a worker.
+// `before` and `after` are the id's 1-based place, always the same (search-candidates.cjs rankRecord); a row of 0.7.0 or older can hold more
+// (a profile, a reranker, two different places). `for_worker` and `for_task` are set only by the harness channel, for an index it builds for a worker.
 // The query and every fallback message are ALWAYS scrubbed (redact.cjs), whatever the run's `redact` lever says: the log is a research
 // record read outside the run.
 //
@@ -78,22 +78,20 @@ function account(E, added, capMb) {
   } catch { /* the log is a record, never the search's failure */ }
 }
 
-// record(E, caller, { kind, tier, query, mode, namespaces, k, offset, ranks, ms, fallback, capMb, for_worker, for_task }) -> the event row or null.
+// record(E, caller, { kind, embedder, query, mode, namespaces, k, offset, ranks, ms, fallback, capMb, for_worker, for_task }) -> the event row or null.
 function record(E, caller, o) {
   try {
     if (!E.owner) return null; // a copy writes nothing
     const { recordEventSync } = require('./methods-ledger.cjs'); // lazily: the read path loads this file
     const q = typeof o.query === 'string' ? redact(o.query).text : null;
     const cut = q !== null && q.length > QUERY_MAX;
-    const t = o.tier || {};
     const harness = caller.channel === 'harness';
     const fallback = o.fallback && Array.isArray(o.fallback.failed)
       ? { ...o.fallback, failed: o.fallback.failed.map(f => ({ ...f, message: scrub(f.message) })) } : (o.fallback || null);
     const detail = {
       v: 1, role: caller.role, worker_id: caller.worker_id || null, for_worker: harness ? o.for_worker || null : null, for_task: harness ? o.for_task || null : null,
       channel: caller.channel || null,
-      tier: { profile: t.profile || null, embedder: t.embedder || null, reranker: t.reranker || null, device: t.device || null },
-      ...(o.pinned_tier ? { pinned_tier: { profile: o.pinned_tier.profile || null, embedder: o.pinned_tier.embedder || null, reranker: o.pinned_tier.reranker || null, device: o.pinned_tier.device || null } } : {}), // an index ranks on nano whatever the worker's tier is: `tier` is what served, `pinned_tier` what the worker was pinned with
+      tier: { embedder: o.embedder || null },
       mode: o.mode || null, namespaces: o.namespaces || null, k: o.k ?? null, offset: o.offset ?? 0,
       query: cut ? q.slice(0, QUERY_MAX) : q, query_cut: cut,
       ranks: o.ranks || [], ms: o.ms || {}, fallback,
