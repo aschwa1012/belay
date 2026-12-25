@@ -204,6 +204,7 @@ const CODEX_WORDS = [
   [', commit, and release the task again.', ', and release the task again.'],
   ['Make sure your work is committed, and release', 'Make sure your changes are in your worktree, and release'],
   ['commit your work in your worktree (git add, git commit), run your checks, and release', 'make sure your changes are in your worktree, run your checks, and release'],
+  [RF.LEFTOVERS, 'Do not delete a file of the project because a check or test changed it. Name in your hand-back every changed file that is not your work.'],
   [', run your checks, commit, and release.', ', run your checks, and release.'],
   [', make those checks pass, commit, and release.', ', make those checks pass, and release.'],
 ];
@@ -311,4 +312,4 @@ async function noteFlaky(c, env) {
 
 const RUNNERS = { fix_eval: reassign, fix_run: reassign, reask: reassign, rerun_alone: rerun, rerun_eval: rerun, fix_conflict: mergeFix, fix_checks: mergeFix, fix_commit: mergeFix, note_flaky: noteFlaky };
 
-module.exports = { readyWorker, writersIn, lookOnRetake, giveTask, RUNNERS, STEP_NAMES: RF.STEP_NAMES };
+module.exports = { readyWorker, writersIn, lookOnRetake, giveTask, wording, RUNNERS, STEP_NAMES: RF.STEP_NAMES };

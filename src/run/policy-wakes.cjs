@@ -118,7 +118,8 @@ function fixRoundsLeft(rv, extra = 0) {
 }
 
 function finalFixJudged(work, R, tasks, byId, firstSeq) {
-  const fixes = tasks.filter((t) => t.id !== work.id && t.repairs && rootOf(t, byId).id === work.id);
+  const { isCommitFix } = require('../core/commit-fix.cjs'); // the ask to commit is never reviewed itself: the review of the task it was made for judges it
+  const fixes = tasks.filter((t) => t.id !== work.id && t.repairs && !isCommitFix(t) && rootOf(t, byId).id === work.id);
   if (!fixes.length || !fixes.every((t) => firstSeq.has(t.id))) return true;
   const born = (t) => firstSeq.get(t.id);
   const newest = fixes.reduce((a, b) => (born(b) > born(a) ? b : a));

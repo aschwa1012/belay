@@ -32,6 +32,7 @@ function index(store, tasks, integrations) {
   let policyMade = new Set();
   try { policyMade = new Set(store.p('SELECT t.id AS id FROM task t JOIN (SELECT id, MIN(seq) AS m FROM task GROUP BY id) x ON t.seq = x.m WHERE t.acted_by = \'policy\' AND t.repairs IS NOT NULL').all().map((r) => r.id)); } catch { /* an old store without the column */ }
   const byId = new Map(tasks.map((t) => [t.id, t]));
+  const askIds = require('./commit-fix.cjs').fixAskIds(store, (id) => byId.get(id)); // the ask to commit a fix, which is no round of its own (commit-fix.cjs)
   // The work a chain of fixes began from: a fix of a fix counts its round on the original work, as the review reads it.
   const rootOf = (t) => { for (let n = 0; t.repairs && byId.has(t.repairs) && n < 100; n++) t = byId.get(t.repairs); return t.id; };
   // A cancelled review judged nothing; a cancelled fix still spent its round, as task.create counts it.
@@ -50,8 +51,9 @@ function index(store, tasks, integrations) {
   const notice = new Map(rows.currentAll(store, 'run').map((r) => [r.id, r.max_fix_rounds == null ? null : Number(r.max_fix_rounds)]));
   const followCaps = new Map(runs.map((r) => [r.id, r.max_follow_ups == null ? null : Number(r.max_follow_ups)]));
   const conflictCaps = new Map(runs.map((r) => [r.id, CF.maxOf(r)]));
-  return { born, rootOf, reviewsOf, fixesOf, followsOf, caps, capSource, defaultCaps, notice, followCaps, byId, conflictIds, policyMade, conflictCaps };
+  return { born, rootOf, reviewsOf, fixesOf, followsOf, caps, capSource, defaultCaps, notice, followCaps, byId, conflictIds, askIds, policyMade, conflictCaps };
 }
+const isAsk = (ix, id) => !!ix.askIds && ix.askIds.has(id);
 
 const decidedAt = (r) => Number(r.results && r.results.evaluated_at) || 0;
 const latest = (xs, at) => xs.reduce((a, b) => (at(b) > at(a) ? b : a));
@@ -185,12 +187,12 @@ function ofTask(task, ix) {
   const runId = fixes.length ? fixes[fixes.length - 1].run_id : task.run_id;
   const cap = ix.caps.has(runId) ? ix.caps.get(runId) : null;
   const isCf = (id) => !!ix.conflictIds && ix.conflictIds.has(id);
-  const used = fixes.filter((f) => f.run_id === runId && !isCf(f.id)).length; // fix rounds: a conflict fix is not one
+  const used = fixes.filter((f) => f.run_id === runId && !isCf(f.id) && !isAsk(ix, f.id)).length; // fix rounds: a conflict fix is not one, nor is the ask to commit a fix
   const conflictUsed = fixes.filter((f) => f.run_id === runId && isCf(f.id)).length;
   const conflictCap = ix.conflictCaps && ix.conflictCaps.has(runId) ? ix.conflictCaps.get(runId) : null;
   const stated = ix.notice.has(runId) ? ix.notice.get(runId) : null;
   const limit = stated != null ? (cap != null ? Math.min(stated, cap) : stated) : (cap == null ? DEFAULT_MAX_FIX_ROUNDS : cap); // what stops the plan: the run's max_fix_rounds (no more than the hard cap), else 2 when there is no hard cap, else the hard cap
-  const out = { state: verdictOf(last), review_id: last.id, rounds: fixes.filter((f) => !isCf(f.id)).length, rounds_left: Math.max(0, limit - used), fix_hard_cap_left: cap == null ? null : Math.max(0, cap - used), fix_rounds_used: used, conflict_rounds_used: conflictUsed, max_conflict_rounds: conflictCap, conflict_rounds_left: conflictCap == null ? null : Math.max(0, conflictCap - conflictUsed), max_fix_rounds: limit, fix_hard_cap: cap, fix_hard_cap_source: ix.capSource ? ix.capSource.get(runId) || null : null };
+  const out = { state: verdictOf(last), review_id: last.id, rounds: fixes.filter((f) => !isCf(f.id) && !isAsk(ix, f.id)).length, rounds_left: Math.max(0, limit - used), fix_hard_cap_left: cap == null ? null : Math.max(0, cap - used), fix_rounds_used: used, conflict_rounds_used: conflictUsed, max_conflict_rounds: conflictCap, conflict_rounds_left: conflictCap == null ? null : Math.max(0, conflictCap - conflictUsed), max_fix_rounds: limit, fix_hard_cap: cap, fix_hard_cap_source: ix.capSource ? ix.capSource.get(runId) || null : null };
   const panel = panelOf(reviews, fixes, ix, live);
   if (panel) out.panel = panel;
   // Only when the earlier hold is the one thing that would have let the work through: a refutation or a review still out already stops it, and
@@ -220,7 +222,7 @@ function pastDefault(task, ix) {
   const runId = fixes.length ? fixes[fixes.length - 1].run_id : task.run_id;
   const dflt = ix.defaultCaps && ix.defaultCaps.has(runId) ? ix.defaultCaps.get(runId) : null;
   const isCf = (id) => !!ix.conflictIds && ix.conflictIds.has(id);
-  const used = fixes.filter((f) => f.run_id === runId && !isCf(f.id)).length;
+  const used = fixes.filter((f) => f.run_id === runId && !isCf(f.id) && !isAsk(ix, f.id)).length;
   return dflt != null && used > dflt ? { fix_default_cap: dflt, fix_past_default_cap: used - dflt } : {};
 }
 

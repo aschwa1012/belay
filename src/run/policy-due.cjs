@@ -119,7 +119,7 @@ function due(snap) {
       if (a && a.step) out.push({ step: a.step, task_id: x.id, trigger: tref(x), policy_rev: rev, worker: a.worker, root_id: root.id, ...(plan.build ? { build: plan.build } : {}), ...(a.prompt ? { prompt: a.prompt } : {}) });
       else if (RF.flakyDue(x, rf)) out.push({ step: 'note_flaky', task_id: x.id, trigger: tref(x), policy_rev: rev });
       const ca = RF.commitAction(x, plan, rf); // a done hand-back with no commit past its base goes back to its builder as a fix task
-      if (ca && ca.step) out.push({ step: 'fix_commit', task_id: x.id, trigger: tref(x), policy_rev: rev, worker: ca.worker, ...(plan.build ? { build: plan.build } : {}), conflict_task: x.id, spec: ca.spec });
+      if (ca && ca.step) out.push({ step: 'fix_commit', task_id: root.id, trigger: tref(x), policy_rev: rev, worker: ca.worker, ...(plan.build ? { build: plan.build } : {}), conflict_task: x.id, spec: ca.spec });
     }
     // build: an open work task nobody holds, whose dependencies are all done, and the plan names who builds it (a worker, or a spawn).
     // A task the orchestrator assigned has a lease and is skipped; a fix is made and assigned by its own step. A follow-up the follow_up step
@@ -170,7 +170,7 @@ function due(snap) {
       }
     }
     // re_review: a fix task is done on belay's own evaluation and nothing reviews it yet; the review goes to the one who refuted.
-    if (x.repairs && x.state === 'done' && plan.re_review === 'refuter' && isRelease(x) && !(rf && RF.isMergeFix(rf, x))) { // a fix that resolved a merge is checked by the retried merge, not re-reviewed
+    if (x.repairs && x.state === 'done' && plan.re_review === 'refuter' && isRelease(x) && !(rf && (RF.isMergeFix(rf, x) || RF.commitHeld(x, rf, plan)))) { // a fix that resolved a merge is checked by the retried merge, not re-reviewed; one left uncommitted is committed first
       for (const c of PP.reReviews(x, root, byId, (reviewsOf.get(x.id) || []).filter((r) => !leftOver(r)), snap.steps)) out.push({ step: 're_review', task_id: root.id, trigger: c.trigger, policy_rev: rev, worker: c.worker, ...(plan.review && PP.entryOf(plan, snap.steps, all, c.worker) ? { review: PP.entryOf(plan, snap.steps, all, c.worker) } : {}), fix_id: x.id, review_id: c.review_id, ...(c.panel ? { panel: c.panel } : {}) }); // one per refuter the fix answers
     }
     // follow_up (B1, ADR 0064): the work's review holds with should-fix findings, no follow-up answers that review yet and the run's

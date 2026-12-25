@@ -107,15 +107,17 @@ function one(E, caller, args, own, runTop) {
     const conflictFix = !!claim && claim.step === 'fix_conflict';
     const cfIds = CF.conflictIds(E.store, stateOf);
     const conflictUsed = chain.filter(o => cfIds.has(o.id)).length;
-    const used = chain.length - conflictUsed;
-    if (conflictFix) {
+    const COF = require('./commit-fix.cjs'), taskOf = (tid) => byTask.get(tid); // the ask to commit a fix is no round either: it completes the round the fix is
+    const askIds = COF.fixAskIds(E.store, taskOf), ask = COF.claimAsksFix(claim, taskOf);
+    const used = chain.length - conflictUsed - chain.filter(o => askIds.has(o.id)).length;
+    if (ask) { /* no cap and no notice: it is asked once per fix (run/policy-rounds.cjs) */ } else if (conflictFix) {
       const bound = CF.maxOf(run);
       if (conflictUsed >= bound) fixNotice = `task ${root} now has ${conflictUsed + 1} conflict fix task${conflictUsed === 0 ? '' : 's'} in this run, past max_conflict_rounds ${bound}`;
     } else if (hard != null && used >= hard) {
       throw err('E_FIX_ROUNDS', `task ${root} already has ${used} fix task${used === 1 ? '' : 's'} and this run's fix_hard_cap is ${hard}${run.fix_hard_cap_source ? ` (${run.fix_hard_cap_source})` : ''}; no further fix task can be created for it in this run, and nothing was written`, { task_id: id, repairs, root, fix_rounds_used: used, fix_hard_cap: hard, fix_hard_cap_source: run.fix_hard_cap_source || null });
     }
-    if (!conflictFix) capNotice = HC.noticeFor(run, root, used); // past the default hard cap nobody set: the fix is made, the fact is shown
-    if (!conflictFix && cap != null && used >= cap) fixNotice = `task ${root} now has ${used + 1} fix task${used === 0 ? '' : 's'} in this run, past max_fix_rounds ${cap}`;
+    if (!conflictFix && !ask) capNotice = HC.noticeFor(run, root, used); // past the default hard cap nobody set: the fix is made, the fact is shown
+    if (!conflictFix && !ask && cap != null && used >= cap) fixNotice = `task ${root} now has ${used + 1} fix task${used === 0 ? '' : 's'} in this run, past max_fix_rounds ${cap}`;
   }
 
   if (own.follows_up) require('./methods-follow-up.cjs').checkCap(E, caller, id, own.follows_up, own.worktree && own.worktree.inherited_from != null ? own.worktree : null); // ADR 0064 decision 5: its own cap, never a fix round
