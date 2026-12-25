@@ -100,7 +100,7 @@ test('a merge fix left uncommitted holds the retried merge until it is committed
 
 test('the wake for a spent fix cap still comes when the work had been asked to commit', () => {
   const ask = T('C', { created_seq: 2, repairs: 'W', depends_on: ['W'], policy_made: true, made_for: { table: 'task', id: 'W' } }); // the ask of the work itself: the one round
-  const R = { ...refutation, created_seq: 3 };
+  const R = { ...refutation, created_seq: 3, results: rel(21, { passed: false, checks: [{ kind: 'verdict', executable: true, passed: false, detail: { verdict: 'refuted', summary: 'no', findings: [] } }] }) };
   const revisions = [['W', 1], ['C', 2], ['R', 3]].map(([id, seq]) => ({ id, seq, policy_rev: id === 'W' ? 1 : null, evaluated_at: null, written_at: seq }));
   assert.deepStrictEqual(PW.derive({ ...snap([work(), ask, R]), revisions }).map((x) => x.exception), ['E2']);
 });
