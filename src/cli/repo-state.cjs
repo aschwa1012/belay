@@ -1,7 +1,7 @@
 'use strict';
 // repo-state.cjs — what a project's git repository is, read from the files of .git and never by running git (a read command starts no
 // process). belay cuts each worker's tree from a commit, so a repository whose HEAD names no commit yet fails at the first tree
-// ("fatal: invalid reference: HEAD"). States: no_git (no .git above the folder: runs work, with no worker trees), no_commit (a repository
+// ("fatal: invalid reference: HEAD"). States: no_git (no .git above the folder: a run starts, with no worker trees), no_commit (a repository
 // whose HEAD points at a branch with no commit), detached (HEAD is a commit id), branch (HEAD is a branch with a commit), unknown (a
 // layout this does not read, such as reftable: never refused).
 

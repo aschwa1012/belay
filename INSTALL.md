@@ -24,6 +24,8 @@ git --version
 
 Any current version will do. belay uses git to make a worktree and a branch for each task, and to merge them. It runs git with long paths on, so deep folders work.
 
+Commits need a name and an email. If you have never set them, run `git config --global user.name "Your Name"` and `git config --global user.email "you@example.com"`.
+
 ## 3. Claude Code 2.1.354 or later, logged in
 
 Install Claude Code and sign in with your Claude subscription, as [its documentation](https://code.claude.com/docs) describes. Then:
@@ -49,6 +51,8 @@ npm install -g --allow-git=root github:aschwa1012/belay#v0.7.0
 npm 12 refuses to install from git without `--allow-git=root` (`EALLOWGIT`); npm 11 accepts the same line. The flag applies to this command only. It lets npm fetch the package you name from git, and still refuses any dependency that comes from git. npm also warns about install scripts of `onnxruntime-node` and `protobufjs`: belay works without them, so there is nothing to allow.
 
 This installs the package `@aschwa1012/belay` and puts `belay` on your PATH. It has one optional dependency, `@huggingface/transformers` 4.3.0, which runs the embedding model. Do not install with `--omit=optional`, or a run will refuse to start.
+
+If PowerShell says that running scripts is disabled, type `npm.cmd` and `belay.cmd` instead of `npm` and `belay`, or allow local scripts for your account once: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
 Check it:
 
