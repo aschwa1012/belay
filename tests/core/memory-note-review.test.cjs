@@ -162,7 +162,7 @@ test('R2: a refuted verdict is a report: the note is held, its status is left, n
 test('R2b: a quote is checked word for word and stored redacted, on the note, on the hold and in the receipt', async () => {
   const secret = 'gh' + 'p_' + 'x7'.repeat(18); // made up, joined from parts
   for (const [i, v] of ['confirmed', 'refuted'].entries()) {
-    const w = await written(`w-s${i}`, `K6${i}`, `the loader printed ${secret} at the start\n`);
+    const w = await written(`w-s${i}`, `K${55 + i}`, `the loader printed ${secret} at the start\n`);
     const rt = await review(`rev-s${i}`, w.task, [verdict(w.note, v, [cite(`printed ${secret} at the start`)], `it printed ${secret}`)]);
     const out = await apply(rt);
     assert.strictEqual(out.applied.length, 1, JSON.stringify(out.refused.map((r) => r.code)));
