@@ -147,6 +147,10 @@ test('path 2, required: nothing pauses the run, so a worker is told to go on, an
     assert.strictEqual(w && w.code, 'E_SEMANTIC_REQUIRED');
     assert.match(w.message, /Your task is unchanged.*mode "keyword"/);
     assert.doesNotMatch(w.message, /wait|resume/i);
+    const { vectorLimit } = core('call-limits.cjs');
+    const lost = c._tryOwner;
+    c._tryOwner = async (m, p) => (vectorLimit(m, p) ? lost(m, p) : { ok: false }); // as in _tryOwner: only a call that needs a vector pings the owner first and throws; any other goes on to the copy
+    await assert.rejects(hybrid(c, worker), (e) => e.code === 'E_SEMANTIC_REQUIRED');
     const r = await c.handle('memory.search', { caller: worker, namespace: 'run/r', query: 'owner pipe', mode: 'keyword' });
     assert.strictEqual(r.results.length, 1);
   }, worker);
