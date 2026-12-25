@@ -98,6 +98,7 @@ function exceptionOf(ev) {
   }
 }
 
+const endedAt = (i) => Number(i.outcome_at ?? i.written_at); // when a merge ended (integration.list `outcome_at`): removing its worktree, as the end of a run does, writes the row again with a later `written_at`
 const failing = (r) => ((r && r.checks) || []).filter((c) => c && c.passed === false);
 const beside = (c) => (Array.isArray(c.concurrent) ? c.concurrent.length : 0);
 const checkName = (c) => (c.kind === 'command' ? `command ${Array.isArray(c.argv) ? c.argv.slice(0, 3).join(' ') : '?'}${c.exit_code != null ? ` exit ${c.exit_code}` : ''}` : c.kind || '?');
@@ -166,7 +167,7 @@ function derive(snap) {
   const landedAt = (d) => {
     const u = byId.get(d);
     if (!u) return null;
-    if (!RD.isReview(u) && (policyOf(u, byId) || {}).integrate) { const m = (snap.integrations || []).filter((i) => i.run_id === runId && ['merged', 'evaluated'].includes(i.state) && Array.isArray(i.task_ids) && i.task_ids.includes(d)).map((i) => Number(i.written_at)).filter(Number.isFinite); return m.length ? Math.max(...m) : null; }
+    if (!RD.isReview(u) && (policyOf(u, byId) || {}).integrate) { const m = (snap.integrations || []).filter((i) => i.run_id === runId && ['merged', 'evaluated'].includes(i.state) && Array.isArray(i.task_ids) && i.task_ids.includes(d)).map(endedAt).filter(Number.isFinite); return m.length ? Math.max(...m) : null; }
     const t = Number(u.results && u.results.evaluated_at) || Number(u.handoff && u.handoff.at) || null;
     return t;
   };
@@ -338,7 +339,7 @@ function derive(snap) {
     const cutMerge = (s.step === 'integrate' || s.step === 'rerun_merge') && /^interrupted: /.test(String(s.error || '')); // a merge that ended with its process (policy-exec.cjs sweep): the work may be on the branch, so the merge made again finds it there already
     const orchestratorRow = !!t && (t.policy_rev != null && s.policy_rev != null && Number(t.policy_rev) !== Number(s.policy_rev)
       || (byOrch(t) && (t.state === 'cancelled' || t.state === 'assigned'))
-      || ((MERGE_SIDE.has(s.step) || cutMerge) && (snap.integrations || []).some((o) => o.run_id === runId && o.into_branch === `belay/integrate/${runId}` && o.passed === true && Number(o.written_at) > end && (((cutMerge || /^E_RED_HEAD/.test(String(s.error || ''))) && Array.isArray(o.task_ids) && o.task_ids.includes(root.id)) || (Array.isArray(o.merged) ? o.merged : []).some((m) => m && !m.already && (m.task_id === root.id || (byId.get(m.task_id) && rootOf(byId.get(m.task_id), byId).id === root.id)))))) // only a merge into the run's own integration branch answers a failed step (a merge into another branch leaves the run's head as it was); an E_RED_HEAD (a head nothing fixes) and a merge cut short are answered by a later merge that passes with the task on it; any other: a later merge that put the work (or a fix of it) on the branch and passed its checks, the orchestrator's own included; the cumulative task_ids say nothing
+      || ((MERGE_SIDE.has(s.step) || cutMerge) && (snap.integrations || []).some((o) => o.run_id === runId && o.into_branch === `belay/integrate/${runId}` && o.passed === true && endedAt(o) > end && (((cutMerge || /^E_RED_HEAD/.test(String(s.error || ''))) && Array.isArray(o.task_ids) && o.task_ids.includes(root.id)) || (Array.isArray(o.merged) ? o.merged : []).some((m) => m && !m.already && (m.task_id === root.id || (byId.get(m.task_id) && rootOf(byId.get(m.task_id), byId).id === root.id)))))) // only a merge into the run's own integration branch answers a failed step (a merge into another branch leaves the run's head as it was); an E_RED_HEAD (a head nothing fixes) and a merge cut short are answered by a later merge that passes with the task on it; any other: a later merge that put the work (or a fix of it) on the branch and passed its checks, the orchestrator's own included; the cumulative task_ids say nothing
       || tasks.some((o) => byOrch(o) && o.id !== root.id && (o.repairs === root.id || (Array.isArray(o.depends_on) && o.depends_on.includes(root.id)))));
     if (cap && s.step === 'fix') add('E2', root, trigger, 'fix', { step: s.step, error: s.error }, R && R.results ? (trig !== R ? { ...evOf(R), key: `${evOf(R).key}!${trig.id}` } : evOf(R)) : { key: `step${s.seq}`, seq: Number(s.seq) }, { lifted: !!orchestratorRow });
     else if (/^E_BUDGET/.test(String(s.error || ''))) add('E9', root, trigger, s.step, { step: s.step, error: s.error }, { key: `step${s.seq}`, seq: Number(s.seq) }, { lifted: true }); // a step refused at the budget's soft threshold (policy-budget.cjs): the wake is the budget's, and it halts nothing
