@@ -90,12 +90,14 @@ test('a folder a program works in is left and named, the rest goes, and the next
   }
 });
 
-test('a console that is closing cuts the removal, and what is left can still be judged by a later run', async () => {
+test('a console that is closing, or a Ctrl-C that shortened the close, cuts the removal, and what is left can still be judged by a later run', async () => {
   const root = sandbox();
   try {
     const run = leftBehind(root, ['w1']);
-    const r = await closeTemp({ core: coreWith([{ id: 'w1', state: 'dead' }]), runId: 'r1', dataDir: DATA, endedRow: ended, closed, ce: { leftMs: () => 0 }, root });
-    assert.deepStrictEqual([r.cut, r.removed], [true, 0]);
-    assert.ok(fs.readdirSync(run).some((n) => WT.OWNER_RE.test(n)), 'the owner file stays');
+    for (const cut of [{ ce: { leftMs: () => 0 } }, { interrupt: { requested: () => true } }]) {
+      const r = await closeTemp({ core: coreWith([{ id: 'w1', state: 'dead' }]), runId: 'r1', dataDir: DATA, endedRow: ended, closed, ...cut, root });
+      assert.deepStrictEqual([r.cut, r.removed], [true, 0]);
+      assert.ok(fs.readdirSync(run).some((n) => WT.OWNER_RE.test(n)), 'the owner file stays');
+    }
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

@@ -68,7 +68,7 @@ const HOLDS_FILE = process.env.BELAY_TEST_MODE === '1' ? (process.env.BELAY_TEST
 // TASK.md's step 5 fixes. `stopControl` (build step 5c, may be undefined) is handed the one hook a
 // `belay stop` needs: the child's pid, a derived-facts view of whether it has exited, and a way to
 // end it the same way the stdin-close rule does.
-async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopControl }) {
+async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopControl, interrupt = null }) { // interrupt: the run's Ctrl-C handler, which outlives this call (run-interrupt.cjs)
   const t0 = Date.now();
   const {
     worktree, promptText, orchestratorDir, model, allowedTools,
@@ -161,6 +161,7 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
     if (state.stallTicker) { state.stallTicker.stop(); state.stallTicker = null; } // the stall watcher's awake clock (stall-wake.cjs of)
     hold.clearTimeoutClock(); silence.stop();
     if (sigintHandler) { process.off('SIGINT', sigintHandler); sigintHandler = null; }
+    if (interrupt) interrupt.orchestratorGone(); // the caller's handler stays for the close
   }
 
   async function killChild() {
@@ -190,8 +191,9 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
     try { if (child.stdin && !child.stdin.destroyed) child.stdin.end(); } catch { /* already gone */ }
     if (state.boundStarted) return;
     state.boundStarted = true;
-    const gone = await P.waitPidGone(child.pid, { timeoutMs: closeGraceMs, intervalMs: 100 });
-    if (gone === null) { state.killedAfterClose = true; await killChild(); }
+    const wait = P.waitPidGone(child.pid, { timeoutMs: closeGraceMs, intervalMs: 100 });
+    const gone = await (interrupt ? interrupt.race(wait) : wait);
+    if (gone === null && child.exitCode === null && child.signalCode === null) { state.killedAfterClose = true; await killChild(); }
   }
 
   // 5c: `belay stop`'s facts, set by a second 'exit' listener after the one that finalises state.
@@ -461,8 +463,8 @@ async function runOrchestrator({ core, runId, dataDir, spec, onAttached, stopCon
       }
       if (state.finishing) return; // the child already exited while attach was in flight
 
-      sigintHandler = () => { closeThenKillOnDeadline('interrupted'); };
-      process.on('SIGINT', sigintHandler);
+      if (interrupt) interrupt.arm({ stop: () => { closeThenKillOnDeadline('interrupted'); }, closing: () => state.finishing });
+      else { sigintHandler = () => { closeThenKillOnDeadline('interrupted'); }; process.on('SIGINT', sigintHandler); }
 
       hold.begin(() => { // now, or at the resume of a run that is paused already (run-hold.cjs)
         readyTimer = setTimeout(() => {

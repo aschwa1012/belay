@@ -16,7 +16,7 @@ const SAY_AFTER_MS = 3000; // a removal that takes longer is announced
 const ENDED = ['stopped', 'dead', 'forgotten'];
 
 // Returns the receipt's `worker_temp` block, or null when the run's end was not written or its workers were not closed.
-async function closeTemp({ core, runId, dataDir, endedRow, closed, ce = null, say = null, boundMs = BOUND_MS, sayAfterMs = SAY_AFTER_MS, root }) {
+async function closeTemp({ core, runId, dataDir, endedRow, closed, ce = null, interrupt = null, say = null, boundMs = BOUND_MS, sayAfterMs = SAY_AFTER_MS, root }) { // interrupt: a headless run's (run-interrupt.cjs)
   if (!endedRow || endedRow.ended_at == null || !closed) return null;
   if ((closed.errors || []).length) return { error: 'the close could not read the run\'s workers' };
   let interrupted = false;
@@ -27,7 +27,7 @@ async function closeTemp({ core, runId, dataDir, endedRow, closed, ce = null, sa
     const t0 = Date.now();
     const unproven = new Set(unprovenWorkers(closed));
     const rows = ((await core.worker.list({ states: ENDED })).workers || []).filter((w) => w.run_id === runId && !unproven.has(w.id) && !(w.pid != null && pidAlive(w.pid)));
-    const stop = () => interrupted || Date.now() - t0 >= boundMs || (!!ce && ce.leftMs(RI.END_RESERVE_MS) <= 0);
+    const stop = () => interrupted || (!!interrupt && interrupt.requested()) || Date.now() - t0 >= boundMs || (!!ce && ce.leftMs(RI.END_RESERVE_MS) <= 0);
     return await WT.removeRun(runId, new Set(rows.map((w) => w.id)), { dataDir, stop, ...(root ? { root } : {}) });
   } catch (e) { return { error: (e && e.message) || String(e) }; }
   finally { clearTimeout(told); for (const sig of ['SIGINT', 'SIGBREAK']) process.off(sig, onInterrupt); }

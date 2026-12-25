@@ -298,7 +298,8 @@ async function run(ctx) {
   let leftovers = null; // ADR 0054 amendment 2: what the orchestrator's shell left running, and what was done about it
   let reviewRounds = { value: null, reason: 'the run was never attached, so no tasks were read' };
   // ADR 0039 follow-up: one worker close (ADR 0029); a fast close runs it inside the loop, before the gate collect.
-  const fastClose = RI.fastOf(ce);
+  const intr = ce ? null : require('../run/run-interrupt.cjs').createInterrupt({ runId: parsed.runId, say, ...((process.env.BELAY_TEST_MODE === '1' && ctx.interruptDeps) || {}) }); // a headless run's Ctrl-C, until run.json is written
+  const fastClose = RI.fastOf(ce) || intr;
   const workerClose = RI.onceClose(ce, () => ((ctx.interactiveDeps && ctx.interactiveDeps.closeRunWorkers) || closeRunWorkers)({ core, runId: parsed.runId, graceMs: parsed.close_grace_ms, fast: fastClose, orchestrator: () => RID.orchestratorRef() }), () => !!attachRow);
   try {
     try {
@@ -315,7 +316,7 @@ async function run(ctx) {
           notes: !!(parsed.levers.memory_levers && parsed.levers.memory_levers.notes), // wave 4: the refuted-note wake reads receipts only for a notes run
           budgetWake: budget, // the budget pause's own wake, written past the run's hold; the headless orchestrator's cost feeds the guard
         },
-        onAttached, stopControl: attachHook, console: ce, print: RI.printer(ctx), deps: ctx.interactiveDeps,
+        onAttached, stopControl: attachHook, console: ce, interrupt: intr, print: RI.printer(ctx), deps: ctx.interactiveDeps,
         wakeRelease: ce ? () => runPauseControl.takeResume() : undefined,
         wakeHeld: ce ? () => runPauseControl.isPaused() : undefined, // ADR 0037 amendment 5 decision 6: a run pause holds the wakes
       });
@@ -323,6 +324,8 @@ async function run(ctx) {
       crashedBy = `belay run crashed before the orchestrator loop returned: ${(e && e.message) || String(e)}`;
     }
 
+    if (intr) intr.orchestratorGone(); // also when the loop threw: from here Ctrl-C belongs to the close
+    if (intr) await require('./run-early-receipt.cjs').write({ core, runId: parsed.runId, dir: orchestratorDir, facts: { mode, data_dir: dataDir, spec_path: specPath, orchestrator_dir: orchestratorDir, levers: parsed.levers }, partial, crashedBy, attachRow, interrupt: intr });
     // 5c design item 5: wait for any in-flight `belay stop`'s worker phase and flushed reply before
     // this process stops being the owner. Resolves at once (with null) when no stop was ever requested.
     // Decision 6 (L9): once a SIGHUP is recorded every wait below is cut to the time left, in this order:
@@ -343,6 +346,7 @@ async function run(ctx) {
         if (partial) postFailure = chain(postFailure, 'worker close', msg);
         else crashedBy = chain(crashedBy, 'worker close', msg);
       };
+      if (say && !intr.pressed()) say('belay: closing the workers');
       try {
         closed = await RI.within(ce, workerClose(), "the run's worker close", null, failClose); // interactiveDeps.closeRunWorkers: the test seam
         if (!closed && fastClose) closed = finalizeCut(fastClose.progress); // a cut close still names every worker it did not stop (ADR 0048 decision 4)
@@ -363,7 +367,7 @@ async function run(ctx) {
       let interrupted = false;
       const onInterrupt = () => { interrupted = true; };
       for (const sig of ['SIGINT', 'SIGBREAK']) process.on(sig, onInterrupt);
-      try { closeStages = await runCloseStages({ core, runId: parsed.runId, levers: parsed.levers, dataDir, worktree: parsed.worktree, goal: parsed.promptText, ce, late, stages: ctx.closeStagesModule, deps: ctx.closeStagesDeps, log: (m) => RI.printer(ctx)(`${m}\n`), interrupted: () => interrupted });
+      try { closeStages = await runCloseStages({ core, runId: parsed.runId, levers: parsed.levers, dataDir, worktree: parsed.worktree, goal: parsed.promptText, ce, late, stages: ctx.closeStagesModule, deps: ctx.closeStagesDeps, log: (m) => RI.printer(ctx)(`${m}\n`), interrupted: () => interrupted || !!(intr && intr.requested()) });
         const survivors = [...['scrub', 'review'].map((k) => closeStages && closeStages[k] && closeStages[k].survivor), ...((closeStages && closeStages.survivors) || [])].filter(Boolean);
         for (const r of (closeStages && closeStages.refused) || []) RI.printer(ctx)(`a recorded run-close child (pid ${r.pid}) was not killed: ${r.detail}
 `); // not ours: the pid is another process, so not a survivor
@@ -373,13 +377,16 @@ async function run(ctx) {
         reviewRounds, countReviewRounds, late,
       });
       ({ reviewRounds, endedRow, gotRun } = er);
+      if (intr && closed && !closed.still_alive.length) intr.done('workers');
+      if (intr && endedRow) intr.done('end');
       for (const x of er.errors) { // a failed write after a returned loop is chained, never the cause; without a loop it is the crash
         if (partial) postFailure = chain(postFailure, x.what, x.msg);
         else if (!crashedBy) crashedBy = `belay run crashed while ending the run: ${x.msg}`;
       }
       // The adapter has closed and run.end has settled the rows; this process still owns the store.
-      memoryEnd = await memoryRunEnd({ core, runId: parsed.runId, levers: parsed.levers, ce, late: (m) => { postFailure = chain(postFailure, 'fast close', m); } }); treesClosed = await require('./run-trees.cjs').closeTrees({ core, runId: parsed.runId, keep: parsed.levers.keep_task_worktrees === true, landedOn: parsed.landedOn, endedRow, closed, ce, late, say: ctx.json ? undefined : (m) => RI.printer(ctx)(`${m}\n`), deps: process.env.BELAY_TEST_MODE === '1' ? ctx.treesDeps : undefined }); taskChecks = await require('./run-checks.cjs').collect({ core, runId: parsed.runId, startedAt: gotRun && gotRun.run ? gotRun.run.started_at : null }); // ADR 0065: the clean task trees, before the review wait; ADR 0069: each task's checks
-      workerTemp = await require('./run-temp.cjs').closeTemp({ core, runId: parsed.runId, dataDir, endedRow, closed, ce, say: ctx.json ? null : (m) => RI.printer(ctx)(`${m}\n`) }); // the workers' temp folders, those of an earlier process of this run included
+      memoryEnd = await memoryRunEnd({ core, runId: parsed.runId, levers: parsed.levers, ce, late: (m) => { postFailure = chain(postFailure, 'fast close', m); } }); treesClosed = await require('./run-trees.cjs').closeTrees({ core, runId: parsed.runId, keep: parsed.levers.keep_task_worktrees === true, landedOn: parsed.landedOn, endedRow, closed, ce, late, interrupt: intr, say: ctx.json ? undefined : (m) => RI.printer(ctx)(`${m}\n`), deps: process.env.BELAY_TEST_MODE === '1' ? ctx.treesDeps : undefined }); taskChecks = await require('./run-checks.cjs').collect({ core, runId: parsed.runId, startedAt: gotRun && gotRun.run ? gotRun.run.started_at : null }); // ADR 0065: the clean task trees, before the review wait; ADR 0069: each task's checks
+      if (intr && treesClosed && !treesClosed.skipped && !treesClosed.error) intr.done('trees');
+      workerTemp = await require('./run-temp.cjs').closeTemp({ core, runId: parsed.runId, dataDir, endedRow, closed, ce, interrupt: intr, say: ctx.json ? null : (m) => RI.printer(ctx)(`${m}\n`) }); // the workers' temp folders, those of an earlier process of this run included
     }
   } finally {
     // shutdownOwner() on every path this far, because becomeOwner's owner: true still stands.
@@ -465,13 +472,13 @@ async function run(ctx) {
     review_rounds: reviewRounds.value, review_rounds_reason: reviewRounds.reason,
     workers_closed: closed ? workersClosedBlock(closed, endedRow ? (endedRow.workers_marked_dead || []) : null) : null,
     ...(closeStages ? { close_stages: closeStages } : {}), ...DT.receiptBlock(driveTmpStart, DT.snapshot(DT.folder())), ...(await require('./run-prepared.cjs').left(core, parsed.runId)), // close_stages only with notes on; prepared_left: merges kept for the user
-    ...(memoryEnd ? { memory_run_end: memoryEnd } : {}), ...(treesClosed ? { worktrees_closed: treesClosed } : {}), ...(workerTemp ? { worker_temp: workerTemp } : {}), ...(taskChecks || {}), ...(await require('../run/run-digest.cjs').receiptField(core, dataDir, parsed.runId)), ...require('../run/review-scratch.cjs').closeRun(dataDir, parsed.runId, parsed.levers, { waitMs: ce && ce.hupSeen() ? 0 : 3000 }), // the run-end memory jobs; the reviewers' scratch removed (ADR 0054 amendment 1)
+    ...(memoryEnd ? { memory_run_end: memoryEnd } : {}), ...(treesClosed ? { worktrees_closed: treesClosed } : {}), ...(workerTemp ? { worker_temp: workerTemp } : {}), ...(taskChecks || {}), ...(await require('../run/run-digest.cjs').receiptField(core, dataDir, parsed.runId)), ...require('../run/review-scratch.cjs').closeRun(dataDir, parsed.runId, parsed.levers, { waitMs: fastClose.requested() ? 0 : 3000 }), // the run-end memory jobs; the reviewers' scratch removed (ADR 0054 amendment 1)
   };
   try {
     fs.writeFileSync(receiptPath, `${JSON.stringify({ ...receipt, receipt_path: receiptPath }, null, 2)}\n`);
-    receipt.receipt_path = receiptPath;
+    receipt.receipt_path = receiptPath; require('./run-early-receipt.cjs').remove(orchestratorDir);
   } catch { /* the orchestrator dir may be gone in some edge case; the receipt still returns */ }
-  if (ce) ce.dispose(); // after run.json (L8): a SIGHUP while it is written is still recorded, not fatal
+  (ce || intr).dispose(); // after run.json (L8): a SIGHUP while it is written is still recorded, not fatal
 
   return { code, text: renderText(receipt), json: receipt };
 }
