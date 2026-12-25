@@ -325,15 +325,18 @@ test('task assign: a worker whose row claims dead, or claims starting over a dea
     assert.strictEqual((await core.task.get({ task_id: t3b.id })).state, 'open', 'a refused assign must not have written the task row');
 }));
 
-test('task assign: a task the operator holds is refused E_OPERATOR_HOLDS; a bare task, an unknown subcommand and --run are usage errors', () => withAssignRun(async ({ core, dataDir }) => {
+test('task assign: gives a task taken with take-control to a worker, as take-control says; a bare task, an unknown subcommand and --run are usage errors', () => withAssignRun(async ({ core, dataDir }) => {
     const t4 = await core.task.create({ spec: 'the operator takes this one before anyone is assigned' });
     const took = cliSync(['take-control', t4.id], dataDir);
     assert.strictEqual(took.status, 0, `take-control: ${took.stdout} / ${took.stderr}`);
     assert.strictEqual(took.receipt.new_lease.holder_role, 'operator');
     const a4 = cliSync(['task', 'assign', t4.id, 'w1'], dataDir);
-    assert.strictEqual(a4.status, 1, `${a4.stdout} / ${a4.stderr}`);
-    assert.strictEqual(a4.receipt.error.code, 'E_OPERATOR_HOLDS');
-    assert.strictEqual(a4.receipt.error.detail.task_id, t4.id);
+    assert.strictEqual(a4.receipt.assigned, true, `${a4.stdout} / ${a4.stderr}`);
+    assert.strictEqual(a4.receipt.old_lease.id, took.receipt.new_lease.id);
+    assert.strictEqual((await core.task.get({ task_id: t4.id })).lease.holder, 'w1');
+    const { renderText } = require('../../src/cli/cmd-take-control.cjs');
+    assert.match(renderText({ ...took.receipt, paused_worker: { paused: true, worker_id: 'w1' } }), new RegExp(`belay task assign ${t4.id} <worker> .*belay resume w1`));
+    assert.match(renderText({ ...took.receipt, paused_worker: { paused: false, worker_id: 'w1', reason: 'docked for Codex' } }), /belay worker stop w1[^]*belay task assign/, 'a worker that was not paused is to be stopped first');
 
     // usage: a bare `task` and an unknown subcommand are usage errors before anything is opened.
     const usageNone = cliSync(['task'], dataDir);
