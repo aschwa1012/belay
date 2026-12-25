@@ -96,7 +96,9 @@ function createBudgetGuard({ core, runId, runLimit = null, source = null, pauseR
   // A re-attach of the same life: what an earlier run process recorded (a raised limit, overrides, task limits) is kept, not reset.
   // The task limits come first from the task rows (task.budget_usd, which can be stale after a raise), read once and only when the run's
   // ledger is on; the run row's budget record is applied on top and wins, as the live limit (status and the record read it).
-  async function loadAttach(runRow) {
+  // `lastSession` ({ epoch, usd } or null): what the interactive session before this one cost, read from its finished transcript. It is written into the record,
+  // with a limit or without, for the readers of the earlier lives' cost (run-lives.cjs); like every such estimate it never counts toward the limit.
+  async function loadAttach(runRow, lastSession = null) {
     if (!runRow || typeof runRow !== 'object') return;
     if (runRow.paused_at != null && ownPause(runRow)) open = carriedPause(runRow); // paused by an earlier life's breach: nothing to check until its resume
     if (require('../core/run-budget.cjs').ledgerOn(runRow)) {
@@ -111,9 +113,10 @@ function createBudgetGuard({ core, runId, runLimit = null, source = null, pauseR
     const o = (b && b.orchestrator) || {};
     orch.base = Math.max(earlier ? earlier.usd : 0, (Number(o.base) || 0) + (o.counted === true ? Number(o.last) || 0 : 0)); orch.last = 0;
     const carries = orch.base > 0 && limit != null; // the plan's budget rule and status read the base from the record
-    if (!b) { loaded = true; if (carries) rec.orchestrator = orchRecord(); if (countInFlight || carries) await flush().catch(() => {}); return; } // the lever is part of the record status reads
+    if (lastSession) rec.earlier_estimates = { ...((b && b.earlier_estimates) || {}), [lastSession.epoch]: lastSession.usd };
+    if (!b) { loaded = true; if (carries) rec.orchestrator = orchRecord(); if (countInFlight || carries || lastSession) await flush().catch(() => {}); return; } // the lever is part of the record status reads
     const stale = !!(b.in_flight_workers || (b.orchestrator && b.orchestrator.in_flight_usd));
-    Object.assign(rec, b);
+    Object.assign(rec, b, lastSession ? { earlier_estimates: rec.earlier_estimates } : {});
     rec.counts_in_flight = countInFlight; // this life's lever, not a record from an earlier one
     orch.inFlight = 0; rec.in_flight_workers = null; if (rec.orchestrator) rec.orchestrator.in_flight_usd = 0; // a figure the earlier life left is not this life's
     if (carries) rec.orchestrator = orchRecord();
@@ -122,7 +125,7 @@ function createBudgetGuard({ core, runId, runLimit = null, source = null, pauseR
     if (b.overrides) { overrides.run = !!b.overrides.run; for (const t of b.overrides.tasks || []) overrides.tasks.add(t); }
     for (const [id, v] of Object.entries(b.tasks || {})) taskLimits.set(id, v);
     loaded = true;
-    if (countInFlight || stale || carries) await flush().catch(() => {});
+    if (countInFlight || stale || carries || lastSession) await flush().catch(() => {});
   }
 
   async function check(taskId) {

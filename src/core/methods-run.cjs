@@ -318,12 +318,12 @@ async function listRuns(E) {
   }
   // A run that was carried on: what its earlier orchestrators cost, and when the present life began (run-lives.cjs). One row is read for each earlier life.
   const RL = require('./run-lives.cjs');
-  const carried = (id) => {
+  const carried = ({ id, budget }) => {
     const lives = RL.livesOf(hist.get(id));
-    return lives.length < 2 ? {} : { orch_earlier: RL.earlierOf(lives.slice(0, -1).map(l => E.store.p('SELECT * FROM run WHERE seq = ?').get(l[l.length - 1].seq))), orch_since: Number(lives[lives.length - 1][0].written_at) };
+    return lives.length < 2 ? {} : { orch_earlier: RL.earlierOf(lives.slice(0, -1).map(l => E.store.p('SELECT * FROM run WHERE seq = ?').get(l[l.length - 1].seq)), { budget }), orch_since: Number(lives[lives.length - 1][0].written_at) };
   };
   const runs = rows.currentAll(E.store, 'run')
-    .map(r => parseRunRow({ ...r, ...carried(r.id), alive: !!(r.ended_at == null && pidAlive(r.adapter_pid)), life_pids: lifePids(hist.get(r.id) || []), life_started_at: require('./merge-checks-log.cjs').lifeStartOf(hist.get(r.id) || []) }))
+    .map(r => parseRunRow({ ...r, ...carried(r), alive: !!(r.ended_at == null && pidAlive(r.adapter_pid)), life_pids: lifePids(hist.get(r.id) || []), life_started_at: require('./merge-checks-log.cjs').lifeStartOf(hist.get(r.id) || []) }))
     .sort((a, b) => b.seq - a.seq);
   return { runs };
 }

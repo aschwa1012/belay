@@ -189,12 +189,14 @@ function runParks(epochs) {
 }
 
 // The last step before the launch, while the rows are still the earlier life's -> { promptText (what the orchestrator is sent), parks (runParks, or
-// null: a new run, or one that died while paused, whose pause is still on its row and is resumed as such: run-pause.cjs adopt) }.
+// null: a new run, or one that died while paused, whose pause is still on its row and is resumed as such: run-pause.cjs adopt), lastSession (what the
+// interactive session before this one cost: run-orch-cost.cjs; read before keepReceipt renames the receipt that can name its transcript) }.
 async function prepare({ core, runId, promptText, orchestratorDir }) {
   const { run, epochs } = await core.run.get();
-  if (!run) return { promptText, parks: null };
+  if (!run) return { promptText, parks: null, lastSession: null };
+  const lastSession = await require('./run-orch-cost.cjs').lastSession({ core, runId, orchestratorDir });
   keepReceipt(orchestratorDir);
-  return { promptText: await promptWith({ core, runId, promptText }), parks: run.paused_at == null ? runParks(epochs) : null };
+  return { promptText: await promptWith({ core, runId, promptText }), parks: run.paused_at == null ? runParks(epochs) : null, lastSession };
 }
 
 module.exports = { takeContinue, refuseEarly, refuse, prepare, sectionOf };

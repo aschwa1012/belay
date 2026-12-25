@@ -37,3 +37,12 @@ test('a life with no figure is not known, a stopped one is a lower bound, and an
   // An interactive life ($2 estimated), a headless one ($1 reported) and one with no figure, which both carried the record along: the estimate is counted once.
   assert.deepStrictEqual(figures(earlierFrom([ended({ budget: estimate(2, 77) }), live(), reported(1, { budget: estimate(2, 77) }), live(), ended({ budget: estimate(2, 77) }), live()])), [3, 1, 2, 1, true]);
 });
+
+test('what was read of an interactive session\'s transcript when the run went on replaces the older estimate of its budget record, and a reported cost stands', () => {
+  const read = (by, own) => JSON.stringify({ ...(own ? JSON.parse(own) : {}), earlier_estimates: by });
+  const first = ended({ epoch: 2, budget: estimate(2, 77) });
+  assert.deepStrictEqual(figures(earlierFrom([first, live({ epoch: 3, budget: read({ 2: 5 }, estimate(2, 77)) })])), [1, 0, 5, 0, true]);
+  // Two interactive lives, then a headless one: each once. The second never checked the budget, so its record still carries the first one's estimate.
+  assert.deepStrictEqual(figures(earlierFrom([first, live({ epoch: 3 }), ended({ epoch: 4, budget: read({ 2: 5 }, estimate(2, 77)) }), live({ epoch: 5 }), reported(1, { epoch: 6 }), live({ epoch: 7, budget: read({ 2: 5, 4: 3 }) })])), [3, 1, 8, 0, true]);
+  assert.deepStrictEqual(figures(earlierFrom([first, live({ epoch: 3 }), ended({ epoch: 4, budget: read({ 2: 5 }, estimate(2, 77)) }), live({ epoch: 5, budget: read({ 2: 5 }, estimate(2, 77)) })])), [2, 0, 5, 1, true], 'the second one\'s transcript was gone: the figure it carried along is not its own');
+});
