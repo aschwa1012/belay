@@ -44,30 +44,31 @@ function gitBashFolder() {
   return folders.get(git);
 }
 
-// The environment checks run in -> { env, changed, launcher }: `env` is process.env itself unless `changed`.
+// The environment checks run in -> { env, held, launcher }: process.env itself when nothing differs, without the variables whose names
+// look like secrets (`held`, held-env.cjs).
 async function checkEnv() {
-  const env = process.env;
-  if (process.platform !== 'win32' || !firstBashIsLauncher(env)) return { env, changed: false, launcher: false };
+  const H = require('./held-env.cjs'), held = H.heldNames();
+  const env = H.withoutHeld(process.env, held);
+  if (process.platform !== 'win32' || !firstBashIsLauncher(process.env)) return { env, held, launcher: false }; // process.env finds a name in any letter case, a copy does not
   const bin = await gitBashFolder();
-  if (!bin) return { env, changed: false, launcher: true };
+  if (!bin) return { env, held, launcher: true };
   const key = pathKeyOf(env);
-  return { env: { ...env, [key]: `${bin}${path.delimiter}${env[key]}` }, changed: true, launcher: false };
+  return { env: { ...env, [key]: `${bin}${path.delimiter}${env[key]}` }, held, launcher: false };
 }
 
 // runCommand for a check. A check the launcher failed says so on the last line of its stderr, which is what a wake quotes.
 // `links`: the node_modules links belay recorded for its tree; one goes first when the check reinstalls packages (check-unlink.cjs).
 async function runCheck(argv, cwd, timeoutMs, { links = [], ...opts }) {
-  const { env, changed, launcher } = await checkEnv(), U = require('./check-unlink.cjs');
+  const { env, held, launcher } = await checkEnv(), U = require('./check-unlink.cjs');
   try { U.unlinkFor(argv, cwd, links); } catch (e) {
     return { executable: false, exit_code: null, ms: 0, timed_out: false, stdout: '', stderr: '', spawn_error: `not run: it reinstalls packages, and belay could not remove the tree's node_modules link, so your own node_modules would be emptied (${e.code || e.message})` };
   }
-  const r = await require('./evaluate.cjs').runCommand(argv, cwd, timeoutMs, { ...opts, ...(changed ? { env: require('./long-paths.cjs').withLongPaths(env) } : {}) });
+  const r = await require('./evaluate.cjs').runCommand(argv, cwd, timeoutMs, { ...opts, env: require('./long-paths.cjs').withLongPaths(env) });
   if (r.executable && r.exit_code === 0) return r;
   const gone = U.goneNote(links);
   if (gone) return { ...r, stderr: `${r.stderr}${r.stderr ? '\n' : ''}${gone}` };
-  if (!launcher) return r;
-  const failed = r.executable ? LAUNCHER_FAILED.test(`${r.stdout}\n${r.stderr}`.replace(/\0/g, '')) : /^bash(\.exe)?$/i.test(argv[0]);
-  return failed ? { ...r, stderr: `${r.stderr}${r.stderr ? '\n' : ''}${NO_BASH}` } : r;
+  const failed = launcher && (r.executable ? LAUNCHER_FAILED.test(`${r.stdout}\n${r.stderr}`.replace(/\0/g, '')) : /^bash(\.exe)?$/i.test(argv[0]));
+  return failed ? { ...r, stderr: `${r.stderr}${r.stderr ? '\n' : ''}${NO_BASH}` } : require('./held-env.cjs').explain(r, cwd, held);
 }
 
 module.exports = { checkEnv, runCheck };

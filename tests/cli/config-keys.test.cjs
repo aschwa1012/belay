@@ -40,7 +40,7 @@ test('a limit the run has anyway, or that sets none, does not stop it', (t) => {
 });
 
 test('a config with only names belay reads gets no warning', (t) => {
-  const config = { data_dir: '.belay', claude_exe: null, codex_exe: null, worker_surface: 'locked', mod: { pane: 'docked' }, memory: {}, agents: {}, workers: {}, prices: {}, run: { budget_usd: 5, policy: {}, merge_checks: [], landed_on: 'origin/main' } };
+  const config = { data_dir: '.belay', claude_exe: null, codex_exe: null, worker_surface: 'locked', mod: { pane: 'docked' }, memory: {}, agents: {}, workers: {}, prices: {}, pass_env: ['STRIPE_TEST_KEY'], run: { budget_usd: 5, policy: {}, merge_checks: [], landed_on: 'origin/main' } };
   const got = parse(t, config);
   assert.deepStrictEqual([got.error, got.levers.warnings], [undefined, undefined]);
 });

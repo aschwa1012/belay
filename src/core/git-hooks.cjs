@@ -65,7 +65,8 @@ async function runTraced(cwd, args, opts = {}) {
     const r = await G.run(cwd, args, { ...opts, register: 'check', env: { ...(opts.env || {}), GIT_TRACE2_EVENT: file } }); // hooks are the repository's code: a process they start is not the operator
     let hooks = null;
     try { hooks = hooksIn(fs.readFileSync(file, 'utf8')); } catch { /* no trace written */ }
-    return { ...r, hooks };
+    const H = require('./held-env.cjs'), held = !r.ok && hooks && hooks.some((h) => h.exit_code !== 0) ? H.namedIn(`${r.stdout}\n${r.stderr_tail}`, H.heldNames()) : [];
+    return { ...r, ...(held.length ? { stderr_tail: `${r.stderr_tail}\n${H.note(held, 'git hook')}` } : {}), hooks }; // a hook that failed naming a variable belay held back
   } finally {
     live.delete(file);
     fs.rmSync(file, { force: true });

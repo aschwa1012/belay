@@ -47,7 +47,8 @@ test('another bash first on PATH leaves the environment of checks alone', { skip
   fs.mkdirSync(own);
   fs.writeFileSync(path.join(own, 'bash.exe'), 'not a program');
   process.env.PATH = `${own};${apps};${PATH_WAS}`;
-  assert.strictEqual((await core('check-bash.cjs').checkEnv()).env, process.env);
+  const { env } = await core('check-bash.cjs').checkEnv();
+  assert.strictEqual(env[Object.keys(env).find((k) => /^path$/i.test(k))], process.env.PATH); // the PATH only: a failure prints what is compared
 });
 
 test('with a Git that has no bash, a check the launcher fails names the cause', { skip: !WIN && 'Windows only' }, async () => {
