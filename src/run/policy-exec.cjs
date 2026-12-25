@@ -78,12 +78,12 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
 
   // Once per adapter life, at its first pass: a claim still `started` whose claimant is no longer alive (pid and creation time) belongs to a life that
   // ended mid-step; a live claimant's claim, ours or another adapter's on the same run, is left alone. A claim with no claimant is a dead one's. Its effect may have landed: the row stamped with the claim's trigger (policy.list's `effect`) is
-  // named, else the claim is an interrupted exception. It is never resumed or retried. A merge the live store owner still runs (`in_flight`) is left for a later pass.
+  // named, else the claim is an interrupted exception. It is never resumed or retried. An integrate step whose work the orchestrator has merged since is superseded by that merge (late-merge.cjs). A merge the live store owner still runs (`in_flight`) is left for a later pass.
   async function sweep(steps, tasks) {
     const out = [];
     let left = false;
     const merged = (s) => s.outcome === 'started' && s.step === 'integrate' && !!s.effect, byId = new Map(tasks.map((t) => [t.id, t]));
-    const ints = steps.some((s) => merged(s) || s.in_flight) ? await staleMarked(await read(g.integration.list, 'integrations', [])) : [];
+    const ints = steps.some((s) => s.outcome === 'started' && (s.step === 'integrate' || s.in_flight)) ? await staleMarked(await read(g.integration.list, 'integrations', [])) : [];
     const runs = (s) => !!s.in_flight && !ints.some((i) => i.stale === true && `integration:${i.id}` === s.partial); // `in_flight` goes by the pid alone, which this process may have been given after the one that merged had ended
     const redOf = (s) => (merged(s) ? RF.redLeft(ints.find((i) => `integration:${i.id}` === s.effect), byId.get(s.task_id), byId, (t) => planOf(t, byId)) : null);
     const seen = new Map();
@@ -95,8 +95,11 @@ function createPolicyExecutor({ core, runId, assignFor, spawnFor = null, restart
       try {
         // A return the end of the run cut off is no failure of the task: the next life has a return of its own, which a halt would hold back.
         if (s.step === RET.STEP) { await g.policy.finish({ seq: s.seq, outcome: 'skipped', error: 'the run ended before the worker was back' }); out.push(s.seq); continue; }
-        const red = redOf(s);
-        await g.policy.finish(red
+        const red = redOf(s), late = !red && (s.effect || (s.ended && s.ended.outcome !== 'exception')) ? null : require('./late-merge.cjs').of(s, tasks, byId, ints);
+        if (late && late.running) { left = true; continue; } // the orchestrator is merging the work now: its result says how the step ends
+        await g.policy.finish(late
+          ? { seq: s.seq, outcome: 'superseded', row_ref: `integration:${late.by.id}` }
+          : red
           ? { seq: s.seq, outcome: 'exception', row_ref: s.effect, error: red }
           : s.effect
           ? { seq: s.seq, outcome: 'done', row_ref: s.effect }
