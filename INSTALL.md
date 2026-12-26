@@ -168,7 +168,14 @@ belay first prints which spec it used:
 belay: no spec: belay's defaults for C:/path/to/your-project
 ```
 
-If earlier runs in this project crashed or were cut short, it next prints what it removed of their finished worktrees (`dead-run trees at start: ...`). Then, before it hands over the console:
+Then it prints a line for each of these that applies:
+
+- `belay: removing the reviewers' scratch of 1 ended run`: reviewers' test files that an ended run left in `.belay\scratch` are removed.
+- `dead-run trees at start: ...`: what it removed of the finished worktrees of runs that crashed or were cut short.
+- `belay run: checks and git hooks run without STRIPE_TEST_KEY: ...`: your shell has a variable that looks like a secret, and the project's files mention it. A similar line, `agents run without ...`, names one that an MCP server of yours reads. If it is needed, stop the run, type the command belay prints and start again.
+- `belay run: by the setting pass_env, agents, checks and git hooks have ...`: the variables you let through. Check that you know every name.
+
+Then, before it hands over the console:
 
 ```
 belay run <run-id> (interactive)
@@ -283,7 +290,13 @@ belay run belay-spec.json --continue <run-id>
    ```
 
 3. Check the store and your instructions:
-   - The model stays in its cache.
+   - From 0.7.0 or older: the commands that check the work (such as `npm test`), git hooks and belay's own git calls no longer get variables from your shell whose names look like secrets (`..._KEY`, `..._TOKEN`, `..._PASSWORD` and the like). If your tests, a hook or a Git LFS download need some, name them all in one command, in the project's folder. Every worker can then read them:
+
+     ```powershell
+     belay settings pass_env STRIPE_TEST_KEY,NPM_TOKEN
+     ```
+
+   - The model stays in its cache. If you had fetched larger search models or rerankers with 0.7.0 or older, nothing uses them now and belay does not delete them. To free the space, delete these yourself while no run is live: everything in `%LOCALAPPDATA%\belay\models` except the folders `onnx-community` and `Xenova`, and the whole folder `%LOCALAPPDATA%\belay\gpu-runtime`.
    - Back up `.belay\` before the first run of a new version, because that run upgrades the store in place. From 0.4.0, the store keeps schema version 3 and gains columns and indexes.
    - If you copied the orchestrator instructions into a `prompt_file`, the old copy still runs, with a warning that it is stale. To get the changes, write it again with `belay prompt --interactive` (or `--headless`, for the mode your copy was for) `--out <your prompt_file> --force`, then make your edits again. A run with no spec, or with `brief_file`, picks up the new instructions by itself.
 
@@ -338,12 +351,31 @@ This leaves your data. Remove it by hand if you want it gone:
 
 **A run is still alive after you expected it to end.** Find it with `belay status`, then run `belay stop <run-id>`. belay stops processes by exact process id. If it cannot prove a process is the one it started, it refuses, names the pid and prints how to end that process yourself.
 
+**A run crashed or ended with work left.** You can carry it on, with its tasks, reviews and branches. `belay status` names the last run. In the project's folder, type `belay run --interactive --continue <run-id>`, or `belay run belay-spec.json --continue <run-id>` for a headless run. If an interactive run was started with a spec file, name that file after `run`.
+
 **A run crashed and left worktrees.** The next `belay run` in the project removes the finished ones at its start. To do it now, `belay worktree prune` lists what it would remove, and `belay worktree prune --yes` removes it.
 
 **A task fails with a `Co-Authored-By` or "Generated with" line.** Its commits carry an attribution line. The failure gives the command that rewrites them. Or set `"allow_commit_attribution": true` in the run spec.
 
 **A task's check fails to start a tool.** Checks run without a shell.
 - `npm` and `npx` start only when npm is installed beside the Node that runs belay, as the standard Node.js installer does.
-- Other `.cmd` tools, pipes and `&&` do not work.
+- Other `.cmd` tools, such as `pnpm`, `yarn` or `tsc`, do not start by their name, and pipes and `&&` do not work.
 
-Use `node <script>`, or the command your test script runs, such as `node --test`.
+Start a tool of the project through `npx`, or name the shell. In `belay.config.json` or a run spec, `merge_checks` then looks like this (in the config it goes under `run`):
+
+```json
+"merge_checks": [
+  { "argv": ["npx", "tsc", "--noEmit"] },
+  { "argv": ["cmd", "/c", "pnpm test"] }
+]
+```
+
+The checks of a single task are the orchestrator's: ask it to write them the same way. `node <script>` and `node --test` always start.
+
+**A check or a git hook fails because a key is missing.** Checks and git hooks do not get variables from your shell whose names look like secrets. A failed check says `belay held back <NAME> from this check` when its output or the project's files name the variable. A failed hook says `belay held back <NAME> from this git hook` only when its own output names it. Otherwise you see only the error of the test or the hook. Type the command that the message gives, or name the variable yourself, then start the run again:
+
+```powershell
+belay settings pass_env STRIPE_TEST_KEY,NPM_TOKEN
+```
+
+The command replaces the whole list, so give all the names at once: names only, never values. Every worker can read a variable you name. [Known limits](docs/known-limits.md) says which names are held back.
